@@ -140,12 +140,15 @@ pub fn worktree_path(
 }
 
 fn repository_key(checkout: &Path) -> Result<String, WorktreeError> {
+    Ok(worktree_bucket(&common_git_dir(checkout)?))
+}
+
+fn common_git_dir(checkout: &Path) -> Result<PathBuf, WorktreeError> {
     let common = wt_git(checkout, &["rev-parse", "--git-common-dir"])?;
-    let common = checkout
+    checkout
         .join(common.trim())
         .canonicalize()
-        .map_err(|e| WorktreeError(format!("cannot resolve the Git directory: {e}")))?;
-    Ok(worktree_bucket(&common))
+        .map_err(|e| WorktreeError(format!("cannot resolve the Git directory: {e}")))
 }
 
 pub(crate) fn worktree_bucket(common: &Path) -> String {
@@ -259,6 +262,7 @@ fn available_branch(root: &Path, requested: &str) -> Result<String, WorktreeErro
 struct RegisteredWorktree {
     path: PathBuf,
     branch: Option<String>,
+    locked: bool,
 }
 
 fn wt_git<S: AsRef<std::ffi::OsStr>>(root: &Path, args: &[S]) -> Result<String, WorktreeError> {
@@ -277,11 +281,16 @@ fn registered_worktrees(root: &Path) -> Result<Vec<RegisteredWorktree>, Worktree
             worktrees.push(RegisteredWorktree {
                 path: PathBuf::from(path),
                 branch: None,
+                locked: false,
             });
         } else if let Some(branch) = line.strip_prefix("branch refs/heads/")
             && let Some(worktree) = worktrees.last_mut()
         {
             worktree.branch = Some(branch.to_string());
+        } else if (line == "locked" || line.starts_with("locked "))
+            && let Some(worktree) = worktrees.last_mut()
+        {
+            worktree.locked = true;
         }
     }
     Ok(worktrees)
@@ -353,6 +362,183 @@ pub fn remove(root: &Path, worktree: &Path) -> Result<(), WorktreeError> {
     }
     if let Some(branch) = registered.and_then(|registered| registered.branch) {
         delete_branch_without_own_commits(root, &branch);
+    }
+    Ok(())
+}
+
+pub struct ChildWorktree {
+    pub id: String,
+    pub path: PathBuf,
+    pub info: tcode_core::project::WorktreeInfo,
+    pub data_dir: PathBuf,
+}
+
+impl ChildWorktree {
+    pub fn release(&self, users: &HashSet<PathBuf>) -> Result<(), WorktreeError> {
+        self.check(users)?;
+        remove_registered(&self.info.root_project_path, &self.path, false)
+    }
+
+    pub fn check(&self, users: &HashSet<PathBuf>) -> Result<(), WorktreeError> {
+        let root = &self.info.root_project_path;
+        let worktree = &self.path;
+        let branch = &self.info.branch;
+        let root = root
+            .canonicalize()
+            .map_err(|e| path_err("resolve", root, e))?;
+        let common = common_git_dir(&root)?;
+        let expected = worktrees_root(&self.data_dir.canonicalize().map_err(io_error)?)
+            .join(worktree_bucket(&common))
+            .join(path_safe(&self.id));
+        if !worktree.is_absolute()
+            || !worktree.symlink_metadata().map_err(io_error)?.is_dir()
+            || worktree.canonicalize().map_err(io_error)? != expected
+            || root == expected
+            || !expected
+                .join(".git")
+                .symlink_metadata()
+                .map_err(io_error)?
+                .is_file()
+        {
+            return Err(WorktreeError("not this child's dedicated worktree".into()));
+        }
+        let trees = registered_worktrees(&root)?;
+        if !trees.iter().any(|tree| same_path(&tree.path, &root)) {
+            return Err(WorktreeError("the original checkout is unavailable".into()));
+        }
+        let linked = trees
+            .iter()
+            .skip(1)
+            .find(|tree| same_path(&tree.path, &expected))
+            .ok_or_else(|| WorktreeError("the child worktree is not registered".into()))?;
+        if linked.locked {
+            return Err(WorktreeError("the child worktree is locked".into()));
+        }
+        let admin = PathBuf::from(wt_git(worktree, &["rev-parse", "--absolute-git-dir"])?.trim())
+            .canonicalize()
+            .map_err(io_error)?;
+        let backlink = std::fs::read_to_string(admin.join("gitdir")).map_err(io_error)?;
+        if admin.parent() != Some(common.join("worktrees").as_path())
+            || !same_path(&admin.join(backlink.trim_end()), &expected.join(".git"))
+        {
+            return Err(WorktreeError(
+                "the worktree's Git registration has changed".into(),
+            ));
+        }
+        for marker in [
+            "index.lock",
+            "MERGE_HEAD",
+            "MERGE_AUTOSTASH",
+            "CHERRY_PICK_HEAD",
+            "REVERT_HEAD",
+            "sequencer",
+            "rebase-apply",
+            "rebase-merge",
+            "BISECT_START",
+        ] {
+            if admin.join(marker).try_exists().map_err(io_error)? {
+                return Err(WorktreeError(format!("unfinished Git operation: {marker}")));
+            }
+        }
+        if !branch.starts_with(BRANCH_PREFIX) || linked.branch.as_ref().is_some_and(|b| b != branch)
+        {
+            return Err(WorktreeError(
+                "the child worktree has switched branches".into(),
+            ));
+        }
+        if wt_git(
+            worktree,
+            &[
+                "for-each-ref",
+                "--contains=HEAD",
+                "--count=1",
+                "refs/heads/",
+            ],
+        )?
+        .is_empty()
+        {
+            return Err(WorktreeError("no local branch retains HEAD".into()));
+        }
+        check_release_files(&root, worktree)?;
+        for path in users {
+            let resolved = match path.canonicalize() {
+                Ok(resolved) => resolved,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(err) => return Err(path_err("verify usage of", path, err)),
+            };
+            if resolved.starts_with(&expected) {
+                return Err(WorktreeError(
+                    "a thread, project or terminal uses this worktree".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn check_release_files(root: &Path, worktree: &Path) -> Result<(), WorktreeError> {
+    if wt_git(worktree, &["ls-files", "-v", "-z"])?
+        .split_terminator('\0')
+        .any(|entry| !entry.starts_with("H "))
+    {
+        return Err(WorktreeError(
+            "cannot verify all tracked files in this worktree".into(),
+        ));
+    }
+    let status = crate::git::git_command(worktree)
+        .args([
+            "status",
+            "--porcelain",
+            "-z",
+            "--untracked-files=all",
+            "--ignored",
+            "--ignore-submodules=none",
+        ])
+        .output()
+        .map_err(io_error)?;
+    if !status.status.success() || !status.stderr.is_empty() {
+        return Err(WorktreeError(format!(
+            "cannot verify the worktree contents ({}): {}",
+            status.status,
+            String::from_utf8_lossy(&status.stderr).trim()
+        )));
+    }
+    let status = std::str::from_utf8(&status.stdout)
+        .map_err(|error| WorktreeError(format!("cannot read a worktree path: {error}")))?;
+    if status.is_empty() {
+        return Ok(());
+    }
+    let seeds: HashSet<_> = worktree_include_files(root)?.into_iter().collect();
+    for entry in status.split_terminator('\0') {
+        let Some(path) = entry.strip_prefix("!! ") else {
+            return Err(WorktreeError(format!(
+                "uncommitted worktree changes: {entry:?}"
+            )));
+        };
+        let source = root.join(path);
+        let copy = worktree.join(path);
+        if !seeds.contains(path)
+            || !source.symlink_metadata().map_err(io_error)?.is_file()
+            || !copy.symlink_metadata().map_err(io_error)?.is_file()
+            || !crate::git::git_command(root)
+                .args([
+                    "diff",
+                    "--no-index",
+                    "--quiet",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--",
+                ])
+                .arg(&source)
+                .arg(&copy)
+                .status()
+                .map_err(io_error)?
+                .success()
+        {
+            return Err(WorktreeError(format!(
+                "ignored file is not an unchanged .worktreeinclude copy: {path:?}"
+            )));
+        }
     }
     Ok(())
 }
@@ -853,6 +1039,86 @@ mod tests {
         let _ = std::fs::remove_dir_all(&external.path);
         assert_eq!(remove(&root, &external.path), Ok(()));
         assert_eq!(remove(&root, &external.path), Ok(()));
+        let _ = std::fs::remove_dir_all(temp);
+    }
+
+    fn child_checkout(root: &Path, child: &ProvisionedWorktree, temp: &Path) -> ChildWorktree {
+        ChildWorktree {
+            id: child.path.file_name().unwrap().to_str().unwrap().to_owned(),
+            path: child.path.clone(),
+            info: tcode_core::project::WorktreeInfo {
+                root_project_path: root.to_owned(),
+                base: child.base.clone(),
+                branch: child.branch.clone(),
+            },
+            data_dir: temp.to_owned(),
+        }
+    }
+
+    #[test]
+    fn release_rechecks_edits_and_ignored_files_and_leaves_commits_on_the_child_branch() {
+        let (temp, root) = scratch_repo("tcode-release-edits");
+        commit_file(&root, ".gitignore", ".env*\n", "ignore local files");
+        std::fs::write(root.join(".worktreeinclude"), ".env*\n").unwrap();
+        std::fs::write(root.join(".env"), "seed\n").unwrap();
+        run(&root, &["config", "status.showUntrackedFiles", "no"]);
+        let child = provision_for_test(&root, "dev", &temp);
+        commit_file(&child.path, "change", "work\n", "child change");
+        let checkout = child_checkout(&root, &child, &temp);
+        checkout.check(&HashSet::new()).unwrap();
+
+        for file in ["tracked.txt", "new.txt", ".env.new", ".env"] {
+            let path = child.path.join(file);
+            std::fs::write(&path, "local edit\n").unwrap();
+            assert!(checkout.release(&HashSet::new()).is_err(), "removed {file}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "local edit\n");
+            match file {
+                "tracked.txt" => run(&child.path, &["restore", file]),
+                ".env" => std::fs::copy(root.join(file), path).map(drop).unwrap(),
+                _ => std::fs::remove_file(path).unwrap(),
+            }
+        }
+        checkout.release(&HashSet::new()).unwrap();
+        assert!(!child.path.exists());
+        assert_eq!(
+            run_git(&root, &["show", "tcode/dev:change"]).unwrap(),
+            "work\n"
+        );
+        let _ = std::fs::remove_dir_all(temp);
+    }
+
+    #[test]
+    fn release_requires_the_child_checkout_and_a_branch_retaining_its_head() {
+        let (temp, root) = scratch_repo("tcode-release-owner");
+        let child = provision_for_test(&root, "review", &temp);
+        let mut checkout = child_checkout(&root, &child, &temp);
+        checkout.id = "another".into();
+        assert!(checkout.release(&HashSet::new()).is_err());
+        checkout.id = "review".into();
+        #[cfg(unix)]
+        {
+            let alias = temp.join("alias");
+            std::os::unix::fs::symlink(&child.path, &alias).unwrap();
+            assert!(checkout.release(&HashSet::from([alias.clone()])).is_err());
+            checkout.path = alias;
+            assert!(checkout.release(&HashSet::new()).is_err());
+            checkout.path = child.path.clone();
+        }
+        run(&root, &["worktree", "lock", child.path.to_str().unwrap()]);
+        assert!(checkout.check(&HashSet::new()).is_err());
+        run(&root, &["worktree", "unlock", child.path.to_str().unwrap()]);
+        run(&child.path, &["bisect", "start"]);
+        assert!(checkout.release(&HashSet::new()).is_err());
+        run(&child.path, &["bisect", "reset"]);
+        run(&child.path, &["checkout", "-b", "tcode/other"]);
+        assert!(checkout.release(&HashSet::new()).is_err());
+        run(&child.path, &["checkout", "--detach"]);
+        commit_file(&child.path, "change", "only here\n", "detached change");
+        assert!(checkout.release(&HashSet::new()).is_err());
+        run(&child.path, &["branch", "retained"]);
+        checkout.release(&HashSet::new()).unwrap();
+        assert!(!child.path.exists());
+        assert!(has_branch(&root, &child.branch));
         let _ = std::fs::remove_dir_all(temp);
     }
 

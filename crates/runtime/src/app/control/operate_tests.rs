@@ -1226,7 +1226,9 @@ fn move_thread_moves_the_caller_and_keeps_its_turn() {
 
 #[test]
 fn a_thread_under_a_collaboration_is_told_it_and_starts_its_collaborators_only() {
-    use tcode_core::collaboration::{Collaboration, CollaborationMember, ModelGuide, ModelRef};
+    use tcode_core::collaboration::{
+        Collaboration, CollaborationMember, ModelGuide, ModelRef, Templates,
+    };
     use tcode_core::control::{AgentGrant, AgentScope, ModelGrant};
     use tcode_protocol::InjectedChannel;
 
@@ -1286,6 +1288,7 @@ fn a_thread_under_a_collaboration_is_told_it_and_starts_its_collaborators_only()
         .instructions
         .clone()
         .expect("lead is told the collaboration");
+    assert!(!brief.contains(&Templates::bundled().lead), "{brief}");
     assert!(brief.contains("Implements what it is handed."), "{brief}");
     assert!(brief.contains("Brief it one change at a time."), "{brief}");
     lead.fence(cx, "lead");

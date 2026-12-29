@@ -11,7 +11,8 @@ use gpui::{Role, Subscription};
 use gpui_base::{PopoverState, StyledExt as _};
 
 use tcode_core::collaboration::{
-    Collaboration, CollaborationKind, CollaborationMember, ModelGuide, ModelRef, Templates,
+    Collaboration, CollaborationKind, CollaborationMember, ModelGuide, ModelRef, PlanTemplate,
+    Templates,
 };
 use tcode_protocol::CommandResponse;
 
@@ -95,9 +96,17 @@ pub(crate) fn open_plan(
     let templates = store.update(cx, |store, cx| store.collaboration_templates(cx));
     let store = store.clone();
     window.spawn_then(cx, templates, |templates, window, cx| match templates {
-        Ok(templates) => PlanDialog::open(store, collaboration, templates, window, cx),
+        Ok(templates) => PlanDialog::open(store, collaboration, templates, None, window, cx),
         Err(error) => window.notify_error(error, cx),
     });
+}
+
+fn plan_name(plan: &PlanTemplate) -> String {
+    match plan.id.as_str() {
+        "general" => ts!("templates.general"),
+        "parallel-review" => ts!("templates.parallel_review"),
+        _ => plan.id.clone(),
+    }
 }
 
 type Leaving = Rc<dyn Fn(&mut App)>;
@@ -196,6 +205,78 @@ impl CollaborationsPanel {
         });
     }
 
+    fn plan_menu(&self, compact: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let templates = self.templates.as_ref()?;
+        if templates.plans.is_empty() {
+            return None;
+        }
+        let panel = cx.entity();
+        Some(
+            crate::material::overlay_popover("collaboration-plans", cx)
+                .anchor(gpui::Anchor::TopRight)
+                .trigger(
+                    Button::new_dbg("collaboration-from-template")
+                        .ghost_outline_compact()
+                        .aria_label(t!("templates.create"))
+                        .child(menu_label(t!("templates.create"), cx)),
+                )
+                .content(move |_, window, cx| {
+                    let popover = cx.entity();
+                    let rows = panel
+                        .read(cx)
+                        .templates
+                        .iter()
+                        .flat_map(|t| &t.plans)
+                        .enumerate()
+                        .map(|(index, plan)| {
+                            let label = plan_name(plan);
+                            let panel = panel.clone();
+                            let plan = plan.clone();
+                            let popover = popover.clone();
+                            crate::material::accessible_clickable(
+                                crate::material::menu_item_frame(
+                                    compact,
+                                    crate::material::ItemFill::Hover,
+                                    cx,
+                                ),
+                                ("collaboration-plan", index),
+                                Role::MenuItem,
+                                label.clone(),
+                                cx,
+                            )
+                            .dbg(format!("collaboration-plan-{}", plan.id))
+                            .w_full()
+                            .text_body(compact, cx)
+                            .cursor_pointer()
+                            .child(label)
+                            .on_click(move |_, window, cx| {
+                                popover.update(cx, |state, cx| state.dismiss(window, cx));
+                                let panel = panel.read(cx);
+                                if let Some(templates) = panel.templates.clone() {
+                                    PlanDialog::open(
+                                        panel.store.clone(),
+                                        None,
+                                        templates,
+                                        Some(plan.clone()),
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            })
+                        });
+                    v_flex()
+                        .w(crate::sizing::fit_viewport(
+                            300.,
+                            window.viewport_size().width,
+                        ))
+                        .p_1()
+                        .gap_0p5()
+                        .children(rows)
+                })
+                .into_any_element(),
+        )
+    }
+
     fn plans(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let store = self.store.read(cx);
         let collaborations = store.settings_ref().collaborations.clone();
@@ -266,8 +347,20 @@ impl CollaborationsPanel {
         kids!(
             v_flex().w_full(),
             kids!(
-                h_flex().w_full().items_end(),
-                crate::material::group_caption(t!("section"), cx).flex_1(),
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .justify_end()
+                    .items_end()
+                    .gap_2(),
+                crate::material::group_caption(t!("section"), cx).map(|title| if compact {
+                    title.w_full()
+                } else {
+                    title.flex_1()
+                }),
+                ..self
+                    .plan_menu(compact, cx)
+                    .map(|menu| div().pb_1().child(menu)),
                 div().pb_1().child(
                     Button::new_dbg("collaboration-new")
                         .outline_sm()
@@ -408,7 +501,11 @@ impl CollaborationsPanel {
     fn templates_group(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let (title, detail) = match &self.templates {
             Some(templates) => (
-                ts!("templates.count", count = templates.roles.len()),
+                ts!(
+                    "templates.count",
+                    plans = templates.plans.len(),
+                    count = templates.roles.len()
+                ),
                 ts!("templates.updated", date = templates.updated_at.as_str()),
             ),
             None => (ts!("templates.loading"), String::new()),
@@ -466,6 +563,7 @@ struct MemberDraft {
     id: String,
     model: ModelRef,
     mandate: Entity<TextareaState>,
+    suggestion: String,
     efforts: Vec<String>,
 }
 
@@ -623,7 +721,7 @@ pub(crate) struct PlanDialog {
     members: Vec<MemberDraft>,
     templates: Templates,
     member_picker: Entity<ProviderModelPicker>,
-    joining: Vec<ModelRef>,
+    suggestions: Vec<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -632,6 +730,7 @@ impl PlanDialog {
         store: Entity<WorkspaceStore>,
         collaboration: Option<Collaboration>,
         templates: Templates,
+        plan: Option<PlanTemplate>,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -642,6 +741,7 @@ impl PlanDialog {
                     collaboration
                         .as_ref()
                         .map(|collaboration| collaboration.name.clone())
+                        .or_else(|| plan.as_ref().map(plan_name))
                         .unwrap_or_default(),
                 )
             });
@@ -649,10 +749,10 @@ impl PlanDialog {
                 Some(collaboration) if collaboration.is_dual() => (None, Some(collaboration)),
                 team => (team, None),
             };
-            let lead_mandate = team.map_or_else(
-                || templates.lead.clone(),
-                |collaboration| collaboration.lead_mandate.clone(),
-            );
+            let lead_mandate = team
+                .map(|team| team.lead_mandate.clone())
+                .or_else(|| plan.as_ref().map(|plan| plan.lead.clone()))
+                .unwrap_or_default();
             let lead_mandate = cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .auto_grow(3, 8)
@@ -729,17 +829,26 @@ impl PlanDialog {
                         dialog.choose(DualRole::Executor, model_ref(&picked.0), cx);
                     },
                 ),
-                cx.subscribe(
+                cx.subscribe_in(
                     &member_picker,
-                    |dialog: &mut PlanDialog, _, picked: &ModelSelected, cx| {
+                    window,
+                    |dialog: &mut PlanDialog, _, picked: &ModelSelected, window, cx| {
                         let model = model_ref(&picked.0);
-                        if dialog.joining.contains(&model)
-                            || dialog.members.iter().any(|member| member.model == model)
-                        {
+                        if dialog.members.iter().any(|member| member.model == model) {
                             return;
                         }
-                        dialog.joining.push(model);
-                        dialog.members_changed(cx);
+                        let efforts = effort_levels(dialog.store.read(cx), &model)
+                            .and_then(|efforts| efforts.default)
+                            .into_iter()
+                            .collect();
+                        dialog.members.push(MemberDraft {
+                            id: uuid::Uuid::new_v4().to_string(),
+                            model,
+                            mandate: cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8)),
+                            suggestion: String::new(),
+                            efforts,
+                        });
+                        dialog.members_changed(window, cx);
                     },
                 ),
                 cx.subscribe(&store, |_, _, change: &StoreChange, cx| {
@@ -759,6 +868,7 @@ impl PlanDialog {
                             .auto_grow(2, 8)
                             .default_value(member.mandate.clone())
                     }),
+                    suggestion: String::new(),
                     efforts: member.efforts.clone(),
                 })
                 .collect();
@@ -789,7 +899,11 @@ impl PlanDialog {
                 members,
                 templates,
                 member_picker,
-                joining: Vec::new(),
+                suggestions: plan
+                    .into_iter()
+                    .flat_map(|plan| plan.members)
+                    .map(|member| member.mandate)
+                    .collect(),
                 _subscriptions: subscriptions,
             }
         });
@@ -834,15 +948,24 @@ impl PlanDialog {
             && (self.kind == CollaborationKind::Team || self.executor.model.is_some())
     }
 
-    fn members_changed(&mut self, cx: &mut Context<Self>) {
-        let mut taken = taken(&self.members);
-        taken.extend(self.joining.iter().map(|model| {
-            (
-                model.provider,
-                model.model.clone(),
-                model.profile_id.clone(),
-            )
-        }));
+    fn members_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.members.len();
+        for (index, member) in self.members.iter_mut().enumerate() {
+            let suggestion = if count == 1 {
+                self.suggestions.join("\n")
+            } else {
+                self.suggestions.get(index).cloned().unwrap_or_default()
+            };
+            if suggestion != member.suggestion
+                && member.mandate.read(cx).value() == member.suggestion
+            {
+                member.mandate.update(cx, |input, cx| {
+                    input.set_value(suggestion.clone(), window, cx)
+                });
+                member.suggestion = suggestion;
+            }
+        }
+        let taken = taken(&self.members);
         self.member_picker
             .update(cx, |picker, cx| picker.set_taken(taken, cx));
         cx.notify();
@@ -1208,27 +1331,15 @@ impl PlanDialog {
     }
 
     fn team_lead(&self, cx: &mut Context<Self>) -> AnyElement {
-        let template = self.templates.lead.clone();
         kids!(
             v_flex().w_full().gap(cx.theme().tokens.spacing.sm),
             self.caption(t!("lead.title"), t!("lead.description"), cx),
             h_flex().child(self.lead.picker.clone()),
-            Textarea::new(&self.lead_mandate).placeholder(t!("lead.mandate_placeholder")),
-            kids!(
-                h_flex().w_full().gap_2().items_center(),
-                div()
-                    .grow_min()
-                    .text_secondary(false, cx)
-                    .child(t!("lead.template_hint")),
-                Button::new("collaboration-lead-template")
-                    .ghost_xs()
-                    .label(t!("lead.template_restore"))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let template = template.clone();
-                        this.lead_mandate
-                            .update(cx, |input, cx| input.set_value(template, window, cx));
-                    }))
-            )
+            div()
+                .text_body(false, cx)
+                .font_medium()
+                .child(t!("lead.instructions")),
+            Textarea::new(&self.lead_mandate).placeholder(t!("lead.mandate_placeholder"))
         )
         .into_any_element()
     }
@@ -1267,11 +1378,11 @@ impl PlanDialog {
                             .ghost_xs()
                             .icon(IconName::Close)
                             .tooltip(t!("members.remove"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 if index < this.members.len() {
                                     this.members.remove(index);
                                 }
-                                this.members_changed(cx);
+                                this.members_changed(window, cx);
                             }))
                     ),
                     Textarea::new(&member.mandate).placeholder(t!("members.mandate_placeholder")),
@@ -1305,15 +1416,21 @@ impl PlanDialog {
             })
             .collect();
         let none = cards.is_empty().then(|| {
-            div()
+            v_flex()
                 .w_full()
+                .gap(spacing.sm)
                 .p(px(10.))
                 .rounded(crate::material::radius_card(cx))
                 .border_1()
                 .border_dashed()
                 .border_color(cx.theme().border)
                 .text_secondary(false, cx)
-                .child(t!("members.none"))
+                .child(t_if!(
+                    self.suggestions.is_empty(),
+                    "members.none",
+                    "members.suggestions"
+                ))
+                .children(self.suggestions.iter().cloned())
         });
         kids!(
             v_flex().w_full().gap(spacing.sm),
@@ -1331,19 +1448,6 @@ impl PlanDialog {
 
 impl Render for PlanDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        for model in std::mem::take(&mut self.joining) {
-            let mandate = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8));
-            let efforts = effort_levels(self.store.read(cx), &model)
-                .and_then(|efforts| efforts.default)
-                .into_iter()
-                .collect();
-            self.members.push(MemberDraft {
-                id: uuid::Uuid::new_v4().to_string(),
-                model,
-                mandate,
-                efforts,
-            });
-        }
         let spacing = cx.theme().tokens.spacing;
 
         let name = kids!(
@@ -1566,17 +1670,14 @@ impl Render for GuideDialog {
 mod tests {
     use super::*;
     use crate::test_client::{ScriptedHost, add_root_view};
-    use crate::test_frames::{click, draw_settled, resize_desktop};
+    use crate::test_frames::{click, draw_settled, resize, resize_desktop};
     use agent::{ModelSpec, OptionDescriptor, OptionRole, ProviderKind, SelectOption};
     use gpui::TestAppContext;
     use tcode_protocol::{
         Command, ProvidersStatus, Query, QueryResponse, ServerEvent, SettingsPatch, Topic,
     };
 
-    #[gpui::test]
-    fn a_scheme_made_dual_keeps_both_kinds_while_open_and_saves_two_models(
-        cx: &mut TestAppContext,
-    ) {
+    fn host_with_models(cx: &mut TestAppContext) -> ScriptedHost {
         let host = ScriptedHost::local(cx);
         let model = |id: &str| ModelSpec {
             id: id.into(),
@@ -1608,6 +1709,92 @@ mod tests {
                 ..Default::default()
             })),
         );
+        host
+    }
+
+    fn saved_collaborations(host: &ScriptedHost) -> Vec<Collaboration> {
+        host.commands()
+            .into_iter()
+            .filter_map(|(_, command)| match command {
+                Command::PatchSettings {
+                    patch: SettingsPatch::SaveCollaboration(saved),
+                } => Some(saved),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[gpui::test]
+    fn team_templates_are_opt_in_and_suggest_assignments_for_the_chosen_models(
+        cx: &mut TestAppContext,
+    ) {
+        let host = host_with_models(cx);
+        cx.run_until_parked();
+        let store = host.store.clone();
+        let (_panel, cx) = add_root_view(cx, move |window, cx| {
+            cx.new(|cx| CollaborationsPanel::new(store, window, cx))
+        });
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        resize(cx, 1200., 1200.);
+        click(cx, "collaboration-new");
+        let templates = Templates::bundled();
+        for (id, query) in host.queries() {
+            if matches!(query, Query::CollaborationTemplates) {
+                host.reply_query(
+                    id,
+                    Ok(QueryResponse::CollaborationTemplates(templates.clone())),
+                );
+            }
+        }
+        draw_settled(cx);
+        click(cx, "collaboration-lead-pick");
+        click(cx, "settings-model-option-0");
+        click(cx, "collaboration-save");
+
+        let [blank]: [Collaboration; 1] = saved_collaborations(&host)
+            .try_into()
+            .expect("saved a blank team");
+        assert!(blank.lead_mandate.is_empty());
+        assert!(blank.members.is_empty());
+
+        let plan = templates
+            .plans
+            .iter()
+            .find(|p| p.id == "parallel-review")
+            .unwrap();
+        for count in [1, 2] {
+            click(cx, "collaboration-from-template");
+            click(cx, "collaboration-plan-parallel-review");
+            click(cx, "collaboration-lead-pick");
+            click(cx, "settings-model-option-0");
+            click(cx, "collaboration-member-add");
+            for _ in 0..count {
+                click(cx, "settings-model-option-0");
+            }
+            click(cx, "collaboration-member-add");
+            click(cx, "collaboration-save");
+            let saved = saved_collaborations(&host);
+            assert_eq!(saved.len(), 1, "save with {count} collaborators");
+            let team = &saved[0];
+            assert_eq!(team.lead_mandate, plan.lead);
+            assert_eq!(team.members.len(), count);
+            if count == 1 {
+                assert_eq!(
+                    team.members[0].mandate,
+                    format!("{}\n{}", plan.members[0].mandate, plan.members[1].mandate)
+                );
+            } else {
+                assert_eq!(team.members[0].mandate, plan.members[0].mandate);
+                assert_eq!(team.members[1].mandate, plan.members[1].mandate);
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn a_scheme_made_dual_keeps_both_kinds_while_open_and_saves_two_models(
+        cx: &mut TestAppContext,
+    ) {
+        let host = host_with_models(cx);
         let scheme = |value| serde_json::from_value::<Collaboration>(value).unwrap();
         let team = scheme(serde_json::json!({
             "id": "scheme", "name": "Scheme",
@@ -1650,16 +1837,7 @@ mod tests {
         click(cx, "collaboration-kind-dual");
         click(cx, "collaboration-save");
 
-        let saved: Vec<Collaboration> = host
-            .commands()
-            .into_iter()
-            .filter_map(|(_, command)| match command {
-                Command::PatchSettings {
-                    patch: SettingsPatch::SaveCollaboration(saved),
-                } => Some(saved),
-                _ => None,
-            })
-            .collect();
+        let saved = saved_collaborations(&host);
         let executor = saved[0].members[0].id.clone();
         assert_eq!(
             saved,

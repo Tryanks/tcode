@@ -8,10 +8,20 @@ pub fn cache_path(data_dir: &Path) -> PathBuf {
     data_dir.join("collaboration-templates.json")
 }
 
+fn from_repository(text: &str) -> Result<Templates, String> {
+    let mut templates = Templates::parse(text)?;
+    for bundled in Templates::bundled().plans {
+        if !templates.plans.iter().any(|plan| plan.id == bundled.id) {
+            templates.plans.push(bundled);
+        }
+    }
+    Ok(templates)
+}
+
 pub fn stored(data_dir: &Path) -> Templates {
     let bundled = Templates::bundled();
     match std::fs::read_to_string(cache_path(data_dir)) {
-        Ok(text) => match Templates::parse(&text) {
+        Ok(text) => match from_repository(&text) {
             Ok(kept) if kept.updated_at > bundled.updated_at => kept,
             Ok(_) => bundled,
             Err(error) => {
@@ -39,6 +49,29 @@ pub fn fetch() -> Result<(String, Templates), String> {
         .into_reader()
         .read_to_string(&mut text)
         .map_err(|error| failed(&error))?;
-    let templates = Templates::parse(&text).map_err(|error| failed(&error))?;
+    let templates = from_repository(&text).map_err(|error| failed(&error))?;
     Ok((text, templates))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_newer_cache_of_role_templates_keeps_the_bundled_plans() {
+        let dir = agent::test_support::TempDir::new("collaboration-templates");
+        std::fs::write(
+            cache_path(&dir),
+            r#"{"version":1,"updatedAt":"2099-01-01","lead":"Decide.","roles":[{"name":"Editor","mandate":"Edit."}]}"#,
+        )
+        .unwrap();
+        let templates = stored(&dir);
+        assert_eq!(templates.roles[0].mandate, "Edit.");
+        assert!(
+            templates
+                .plans
+                .iter()
+                .any(|plan| plan.id == "parallel-review")
+        );
+    }
 }

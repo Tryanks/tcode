@@ -129,7 +129,7 @@ fn a_thread_moves_into_a_worktree_of_its_projects_repository() {
 }
 
 #[test]
-fn a_subagent_started_in_a_worktree_works_in_it() {
+fn a_lead_can_release_its_subagents_idle_worktree_without_losing_the_conversation() {
     let cx = &mut TestAppContext::default();
     let root =
         std::env::temp_dir().join(format!("tcode-dispatch-worktree-{}", uuid::Uuid::new_v4()));
@@ -141,6 +141,9 @@ fn a_subagent_started_in_a_worktree_works_in_it() {
     test_store.upsert_project(&project).unwrap();
     stored_thread(&test_store, "parent", ProviderKind::Codex, &root, |p| {
         p.project_id = Some(project.id.clone())
+    });
+    stored_thread(&test_store, "unrelated", ProviderKind::Codex, &root, |m| {
+        m.project_id = Some(project.id.clone())
     });
     let (state, providers) = controlled_host(cx, &test_store);
     state.subscribe(cx, Topic::Index);
@@ -171,8 +174,90 @@ fn a_subagent_started_in_a_worktree_works_in_it() {
             Some(expected_branch.as_str())
         );
     }
-    assert_eq!(providers.started(cx, 1).options.cwd, expected_path);
-    remove_git_worktree(&root, &expected_path).unwrap();
+    let child = providers.started(cx, 1);
+    assert_eq!(child.options.cwd, expected_path);
+    state.open(cx, &child_id);
+    child.start_turn(cx, "child-turn");
+    let release = |cx: &mut TestAppContext| {
+        lead.control(
+            cx,
+            "git",
+            serde_json::json!({"thread_id": child_id, "op": "release_worktree"}),
+        )
+        .unwrap()
+    };
+    assert_eq!(release(cx)["outcome"], "skipped");
+    child.play([
+        ev::assistant("result", "Checked the workspace."),
+        report_result_event("report", "Checked the workspace."),
+        completed_turn("child-turn"),
+    ]);
+    child.fence(cx, &child_id);
+    state.cmd_ok(
+        cx,
+        Command::SettleSession {
+            session_id: child_id.clone(),
+        },
+    );
+
+    let other = first_turn(&state, cx, &providers, "unrelated", 2);
+    let refused = other
+        .control(
+            cx,
+            "git",
+            serde_json::json!({"thread_id": child_id, "op": "release_worktree"}),
+        )
+        .unwrap();
+    assert_eq!(refused["outcome"], "skipped", "{refused}");
+
+    let move_other = |cwd| Command::MoveSession {
+        session_id: "unrelated".into(),
+        project_id: project.id.clone(),
+        cwd: Some(cwd),
+    };
+    other.play([completed_turn("turn")]);
+    other.fence(cx, "unrelated");
+    state.cmd_ok(cx, move_other(expected_path.clone()));
+    assert_eq!(release(cx)["outcome"], "skipped");
+    state.cmd_ok(cx, move_other(root.clone()));
+
+    open_terminal_drawer(&state, cx, 4, &child_id);
+    let terminal_id = state.read(|s| s.terminals_of(&child_id).unwrap().terminals[0].id);
+    assert_eq!(release(cx)["outcome"], "skipped");
+    state.cmd_ok(
+        cx,
+        Command::CloseTerminal {
+            session_id: child_id.clone(),
+            terminal_id,
+        },
+    );
+
+    let pending = expected_path.join("untracked");
+    std::fs::write(&pending, "retain").unwrap();
+    assert_eq!(release(cx)["outcome"], "failed");
+    assert_eq!(std::fs::read_to_string(&pending).unwrap(), "retain");
+    assert_eq!(
+        state.read(|s| s.find_meta(&child_id).unwrap().cwd),
+        expected_path
+    );
+    std::fs::remove_file(pending).unwrap();
+    let released = release(cx);
+    assert_eq!(released["outcome"], "applied", "{released}");
+    assert!(!expected_path.exists());
+    let saved = test_store
+        .load_index()
+        .unwrap()
+        .into_iter()
+        .find(|m| m.id == child_id)
+        .unwrap();
+    assert!(saved.worktree.is_none());
+    assert_eq!(saved.cwd, root);
+    let history = Timeline::fold_events(test_store.read_events(&child_id).unwrap());
+    assert!(history.entries.iter().any(|entry| matches!(
+        &entry.content, EntryContent::Item(ItemContent::AssistantMessage { text, .. }) if text == "Checked the workspace."
+    )));
+    state.send(cx, &child_id, "Continue");
+    assert_eq!(providers.started(cx, 3).options.cwd, root);
     let _ = std::fs::remove_dir_all(&root);
 }
 

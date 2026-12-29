@@ -278,10 +278,10 @@ param_types! {
         ? reference: String => "Instead of key: PR URL or owner/repo#number; required for link.",
         op: PullRequestOp => "link, unlink, watch, unwatch, refresh, or a write: {\"comment\": {\"body\"}}, {\"reply\": {\"review_thread_id\", \"body\"}}, {\"resolve\": {\"review_thread_id\"}}.",
     }
-    enum GitOp @schema @snake { CheckoutBranch { branch: String }, Commit { message: String, included: Option<Vec<String>> }, Push, Pull, CommitPush { message: String, included: Option<Vec<String>> }, PublishBranch, MergeWorktree }
+    enum GitOp @schema @snake { CheckoutBranch { branch: String }, Commit { message: String, included: Option<Vec<String>> }, Push, Pull, CommitPush { message: String, included: Option<Vec<String>> }, PublishBranch, MergeWorktree, ReleaseWorktree }
     struct GitParams @schema {
         thread_id: String,
-        op: GitOp => "{\"checkout_branch\": {\"branch\"}}, {\"commit\": {\"message\", \"included\"?}}, push, pull, {\"commit_push\": {\"message\", \"included\"?}}, publish_branch or merge_worktree.",
+        op: GitOp => "{\"checkout_branch\": {\"branch\"}}, {\"commit\": {\"message\", \"included\"?}}, push, pull, {\"commit_push\": {\"message\", \"included\"?}}, publish_branch, merge_worktree or release_worktree.",
     }
     struct CreateProjectParams @schema { root: String => "Absolute path." }
     struct MoveThreadParams @schema {
