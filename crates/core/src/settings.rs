@@ -413,6 +413,10 @@ crate::serde_types! {
         + allow_evaluate: bool,
     }
 
+    pub struct UsagePrice @copy {
+        input: f64, output: f64, ? cache_read: Option<f64>, ? cache_write: Option<f64>,
+    }
+
     pub enum SettingsPatch @tag("type", "content") {
         SourceControlHost { host: String, kind: HostKind, enabled: Option<bool>, account: Option<Option<String>> },
         RemoveSourceControlHost { host: String },
@@ -424,6 +428,7 @@ crate::serde_types! {
         ProviderUpdateChecksDisabled(bool),
         TcodeUpdateChecksDisabled(bool),
         NetworkProxy(Option<String>),
+        UsagePrice { model: String, usd_per_million: Option<UsagePrice> },
         InactiveFrameThrottleDisabled(bool),
         ScrollToLatestOnSend(bool),
         ShortenLongCommands(bool),
@@ -667,6 +672,7 @@ crate::serde_types! {
         = provider_update_checks_disabled: bool,
         ? tcode_update_checks_disabled: Option<bool>,
         ? network_proxy: Option<String>,
+        ? usage_prices_per_million_usd: BTreeMap<String, UsagePrice>,
         = inactive_frame_throttle_disabled: bool,
         + scroll_to_latest_on_send: bool,
         + shorten_long_commands: bool,
@@ -760,7 +766,7 @@ impl Default for Settings {
             source_control github language providers profiles codex_binary claude_binary
             theme_mode sidebar_collapsed word_wrap_diffs skip_delete_confirmation
             live_command_panel_disabled provider_update_checks_disabled
-            network_proxy inactive_frame_throttle_disabled continue_on_restart
+            network_proxy usage_prices_per_million_usd inactive_frame_throttle_disabled continue_on_restart
             background_commands_on_steer auto_settle_on_merge
             project_settlement_overrides project_merge_methods remove_agent_credits_on_merge
             subagents computer_use browser control visualize tcode_plugins collaborations model_guides
@@ -874,6 +880,20 @@ impl Settings {
             SettingsPatch::NetworkProxy(value) => {
                 self.network_proxy = proxy_endpoint(value.as_deref())?;
             }
+            SettingsPatch::UsagePrice { model, usd_per_million } => {
+                let model = model.trim();
+                if model.is_empty() {
+                    return Err("Expected a model name.");
+                }
+                if let Some(price) = usd_per_million {
+                    if !price.is_valid() {
+                        return Err("Expected finite, non-negative token prices.");
+                    }
+                    self.usage_prices_per_million_usd.insert(model.into(), price);
+                } else {
+                    self.usage_prices_per_million_usd.remove(model);
+                }
+            }
             SettingsPatch::SourceControlHost { host, kind, enabled, account } => {
                 let entry = self
                     .source_control
@@ -946,6 +966,20 @@ impl Settings {
     }
 }
 
+impl UsagePrice {
+    pub fn is_valid(self) -> bool {
+        [
+            Some(self.input),
+            Some(self.output),
+            self.cache_read,
+            self.cache_write,
+        ]
+        .into_iter()
+        .flatten()
+        .all(|rate| rate.is_finite() && rate >= 0.0)
+    }
+}
+
 impl SettingsPatch {
     pub fn is_display_preference(&self) -> bool {
         macro_rules! classify {
@@ -977,7 +1011,7 @@ impl SettingsPatch {
             ];
             restricted_struct: [
                 SourceControlHost, RemoveSourceControlHost, ProjectSettlement, ProjectMergeMethod,
-                RemoveCollaboration, TcodePlugin
+                RemoveCollaboration, TcodePlugin, UsagePrice
             ]
         )
     }

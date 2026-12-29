@@ -4,6 +4,8 @@ mod codex;
 mod grok;
 mod opencode;
 mod pi;
+mod price_cache;
+mod pricing;
 mod report;
 
 use std::collections::HashSet;
@@ -19,6 +21,7 @@ use tcode_protocol::{UsageScan, UsageSourceStatus, UsageUnavailable};
 
 use crate::import::{is_read_rollout, open_rollout, parse_timestamp_ms as timestamp_ms};
 use crate::store::SessionStore;
+pub use price_cache::{PriceCache, UsagePrices};
 pub use report::UsageWindow;
 
 #[derive(Default, Debug, Clone, PartialEq)]
@@ -236,6 +239,7 @@ fn scan_account(
                 || r.tokens.reasoning > Some(0)
                 || r.tokens.cache_write_1h > Some(0)
                 || r.reported_cost_usd > Some(0.0)
+                || (provider == Grok && r.reported_cost_usd == Some(0.0))
         });
         store
             .save_usage(provider, profile, &path, &stamp, &records)

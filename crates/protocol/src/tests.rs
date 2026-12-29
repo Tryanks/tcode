@@ -1172,6 +1172,7 @@ fn usage_is_requested_with_client_boundaries_and_progress_arrives_on_providers()
         ]})
     );
     let totals = UsageTotals {
+        cost: None,
         tokens: tcode_core::usage::UsageTokens {
             output: Some(4),
             reasoning: Some(0),
@@ -1183,6 +1184,7 @@ fn usage_is_requested_with_client_boundaries_and_progress_arrives_on_providers()
     let result = HostMessage::QueryResult {
         id: 1,
         result: Ok(QueryResponse::UsageReport(Box::new(UsageReport {
+            pricing: None,
             total: totals.clone(),
             accounts: vec![AccountUsage {
                 provider,
@@ -1209,6 +1211,82 @@ fn usage_is_requested_with_client_boundaries_and_progress_arrives_on_providers()
             "total":sum, "accounts":[{"provider":"codex","profile_id":"codex","usage":sum}],
             "models":[{"provider":"codex","model":"m","usage":sum}],
             "projects":[{"usage":sum}], "buckets":[sum]
+        }}}}}),
+        decode_host_line,
+    );
+}
+
+#[test]
+fn usage_prices_patch_one_model_and_reports_distinguish_missing_prices_from_zero() {
+    use tcode_core::settings::{Settings, UsagePrice};
+    use tcode_core::usage::UsageCost;
+
+    let mut settings: Settings = serde_json::from_str("{}").unwrap();
+    let price = UsagePrice {
+        input: 3.0,
+        output: 15.0,
+        cache_read: Some(0.0),
+        cache_write: None,
+    };
+    let value = json!({"input":3.0,"output":15.0,"cache_read":0.0});
+    for (usd_per_million, literal) in [(Some(price), value.clone()), (None, json!(null))] {
+        let patch = SettingsPatch::UsagePrice {
+            model: "m".into(),
+            usd_per_million,
+        };
+        settings.apply(patch.clone()).unwrap();
+        let saved = serde_json::to_value(&settings).unwrap();
+        if usd_per_million.is_some() {
+            assert_eq!(saved["usage_prices_per_million_usd"], json!({"m":value}));
+        } else {
+            assert!(saved.get("usage_prices_per_million_usd").is_none());
+        }
+        assert_wire(
+            &ClientMessage {
+                principal: None,
+                key: None,
+                id: 1,
+                payload: ClientPayload::Command(Command::PatchSettings { patch }),
+            },
+            json!({"id":1,"payload":{"type":"command","content":{"type":"patch_settings","content":{
+                "patch":{"type":"usage_price","content":{"model":"m","usd_per_million":literal}}
+            }}}}),
+            |line| decode_client_line(line).map_err(|_| ProtocolError::decode("refused")),
+        );
+    }
+    let report = UsageReport {
+        pricing: Some(UsagePricing {
+            fetched_at: Some(123),
+            failed: true,
+        }),
+        total: UsageTotals {
+            tokens: tcode_core::usage::UsageTokens {
+                output: Some(10),
+                ..Default::default()
+            },
+            sessions: 1,
+            cost: Some(UsageCost {
+                output_usd: 0.01,
+                unsplit_usd: 0.2,
+                unpriced_records: 1,
+                unpriced_tokens: 4,
+                ..Default::default()
+            }),
+        },
+        ..Default::default()
+    };
+    assert_wire(
+        &HostMessage::QueryResult {
+            id: 1,
+            result: Ok(QueryResponse::UsageReport(Box::new(report))),
+        },
+        json!({"type":"query_result","content":{"id":1,"result":{"Ok":{"type":"usage_report","content":{
+            "pricing":{"fetched_at":123,"failed":true},
+            "total":{"tokens":{"output":10},"sessions":1,"cost":{
+                "input_usd":0.0,"cache_read_usd":0.0,"cache_write_usd":0.0,"output_usd":0.01,
+                "unsplit_usd":0.2,"unpriced_records":1,"unpriced_tokens":4
+            }},
+            "accounts":[], "models":[], "projects":[], "buckets":[]
         }}}}}),
         decode_host_line,
     );

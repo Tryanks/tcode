@@ -155,6 +155,15 @@ fn database(db: &mut Connection) -> rusqlite::Result<Vec<UsageRecord>> {
     Ok(unique)
 }
 
+pub(super) fn free_model(record: &UsageRecord) -> bool {
+    let model = record.model.as_deref().unwrap_or_default();
+    match record.model_provider.as_deref() {
+        Some("opencode") => model == "big-pickle" || model.ends_with("-free"),
+        Some("opencode-go") => model == "beam-contributor" || model.ends_with("-free"),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 #[test]
 fn migration_and_forks_keep_one_charge_and_compaction_spend() {

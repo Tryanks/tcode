@@ -1,8 +1,10 @@
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use agent::JsonValueExt as _;
+use agent::{JsonValueExt as _, ProviderKind};
 use serde_json::Value;
+use tcode_core::settings::UsagePrice;
 
 use super::{UsageRecord, UsageTokens, lines};
 
@@ -121,6 +123,61 @@ pub(super) fn read(path: &Path) -> io::Result<Vec<UsageRecord>> {
         }
     })?;
     Ok(records)
+}
+
+#[derive(Default)]
+pub(super) struct Turns {
+    timestamp: u64,
+    records: HashMap<String, Vec<(String, UsageRecord)>>,
+}
+
+impl Turns {
+    pub fn push(
+        &mut self,
+        profile: String,
+        record: UsageRecord,
+        manual: impl Fn(&UsageRecord) -> Option<UsagePrice>,
+        mut visit: impl FnMut(ProviderKind, String, UsageRecord),
+    ) {
+        if self.timestamp != record.timestamp_ms {
+            self.flush(manual, &mut visit);
+            self.timestamp = record.timestamp_ms;
+        }
+        let key = record
+            .dedupe_key
+            .strip_suffix(record.model.as_deref().unwrap_or_default())
+            .unwrap_or(&record.dedupe_key);
+        self.records
+            .entry(key.to_owned())
+            .or_default()
+            .push((profile, record));
+    }
+
+    pub fn flush(
+        &mut self,
+        manual: impl Fn(&UsageRecord) -> Option<UsagePrice>,
+        mut visit: impl FnMut(ProviderKind, String, UsageRecord),
+    ) {
+        for (_, mut rows) in self.records.drain() {
+            if let Some(i) = rows.iter().position(|(_, r)| {
+                r.model.is_none() && r.tokens.total() == 0 && r.reported_cost_usd.is_some()
+            }) {
+                let (profile, amount) = rows.swap_remove(i);
+                if !rows
+                    .iter()
+                    .any(|(_, r)| manual(r).is_some() || r.reported_cost_usd.is_some())
+                {
+                    visit(ProviderKind::Grok, profile, amount);
+                    for (_, r) in &mut rows {
+                        r.reported_cost_usd = Some(0.0);
+                    }
+                }
+            }
+            for (profile, record) in rows {
+                visit(ProviderKind::Grok, profile, record);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

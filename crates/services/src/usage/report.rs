@@ -1,25 +1,33 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::PathBuf;
 
-use tcode_core::settings::provider_key;
+use agent::ProviderKind;
+use tcode_core::settings::{UsagePrice, provider_key};
+use tcode_core::usage::UsageCost;
 use tcode_protocol::{AccountUsage, ModelUsage, ProjectUsage, UsageReport, UsageTotals};
 
-use super::{SessionStore, UsageTokens};
+use super::{SessionStore, UsagePrices, UsageRecord, UsageTokens, grok};
 
 #[derive(Default)]
 struct Group {
-    totals: UsageTotals,
+    tokens: UsageTokens,
+    cost: UsageCost,
     sessions: HashSet<usize>,
 }
 
 impl Group {
-    fn add(&mut self, tokens: UsageTokens, session: Option<usize>) {
-        self.totals.tokens.accumulate(tokens);
-        if let Some(session) = session
-            && self.sessions.insert(session)
-        {
-            self.totals.sessions += 1;
+    fn add(&mut self, tokens: UsageTokens, cost: UsageCost, session: Option<usize>) {
+        self.tokens.accumulate(tokens);
+        self.cost.accumulate(cost);
+        self.sessions.extend(session);
+    }
+
+    fn totals(self) -> UsageTotals {
+        UsageTotals {
+            tokens: self.tokens,
+            sessions: self.sessions.len() as u64,
+            cost: Some(self.cost),
         }
     }
 }
@@ -38,6 +46,8 @@ impl UsageWindow {
         &self,
         store: &SessionStore,
         mut roots: HashMap<PathBuf, String>,
+        prices: &UsagePrices,
+        overrides: &BTreeMap<String, UsagePrice>,
     ) -> io::Result<UsageReport> {
         let worktrees = crate::worktree::worktrees_root(store.root());
         let buckets: Vec<_> = roots
@@ -53,13 +63,20 @@ impl UsageWindow {
             .collect();
         roots.extend(buckets);
         let mut sessions = HashMap::new();
-        let mut total = UsageTotals::default();
+        let mut total = Group::default();
         let mut accounts = HashMap::new();
         let mut models = HashMap::new();
         let mut projects = HashMap::new();
         let mut buckets = Vec::from_iter((1..self.0.len()).map(|_| Group::default()));
         let range = self.0[0]..self.0[buckets.len()];
-        store.visit_usage(range, |provider, profile_id, record| {
+        let manual = |record: &UsageRecord| {
+            overrides
+                .get(record.model.as_deref()?.trim())
+                .copied()
+                .filter(|price| price.is_valid())
+        };
+        let mut add = |provider, profile_id: String, record: UsageRecord| {
+            let cost = prices.table.cost(provider, &record, manual(&record));
             let session = record.session_id.map(|id| {
                 let next = sessions.len();
                 *sessions
@@ -73,28 +90,38 @@ impl UsageWindow {
                 .cloned();
             let bucket = self.0.partition_point(|&edge| edge <= record.timestamp_ms) - 1;
             let tokens = record.tokens;
-            total.tokens.accumulate(tokens);
-            buckets[bucket].add(tokens, session);
+            total.add(tokens, cost, None);
+            buckets[bucket].add(tokens, cost, session);
             accounts
                 .entry((provider, profile_id))
                 .or_insert_with(Group::default)
-                .add(tokens, session);
+                .add(tokens, cost, session);
             models
                 .entry((provider, record.model_provider, record.model))
                 .or_insert_with(Group::default)
-                .add(tokens, session);
+                .add(tokens, cost, session);
             projects
                 .entry(project_id)
                 .or_insert_with(Group::default)
-                .add(tokens, session);
+                .add(tokens, cost, session);
+        };
+        let mut grok = grok::Turns::default();
+        store.visit_usage(range, |provider, profile, record| {
+            if provider == ProviderKind::Grok {
+                grok.push(profile, record, manual, &mut add);
+            } else {
+                add(provider, profile, record);
+            }
         })?;
+        grok.flush(manual, add);
+        let mut total = total.totals();
         total.sessions = sessions.len() as u64;
         let mut accounts: Vec<_> = accounts
             .into_iter()
             .map(|((provider, profile_id), g)| AccountUsage {
                 provider,
                 profile_id,
-                usage: g.totals,
+                usage: g.totals(),
             })
             .collect();
         let mut models: Vec<_> = models
@@ -103,14 +130,14 @@ impl UsageWindow {
                 provider,
                 model_provider,
                 model,
-                usage: g.totals,
+                usage: g.totals(),
             })
             .collect();
         let mut projects: Vec<_> = projects
             .into_iter()
             .map(|(project_id, g)| ProjectUsage {
                 project_id,
-                usage: g.totals,
+                usage: g.totals(),
             })
             .collect();
         let rank = |usage: &UsageTotals| std::cmp::Reverse(usage.tokens.total());
@@ -133,11 +160,12 @@ impl UsageWindow {
         projects
             .sort_by(|a, b| (rank(&a.usage), &a.project_id).cmp(&(rank(&b.usage), &b.project_id)));
         Ok(UsageReport {
+            pricing: Some(prices.status),
             total,
             accounts,
             models,
             projects,
-            buckets: buckets.into_iter().map(|g| g.totals).collect(),
+            buckets: buckets.into_iter().map(Group::totals).collect(),
         })
     }
 }

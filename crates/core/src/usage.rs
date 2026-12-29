@@ -3,9 +3,33 @@ crate::serde_types! {
         ? uncached_input: Option<u64>, ? cache_read: Option<u64>, ? cache_write: Option<u64>,
         ? cache_write_1h: Option<u64>, ? output: Option<u64>, ? reasoning: Option<u64>,
     }
+    pub struct UsageCost @default @copy {
+        input_usd: f64, cache_read_usd: f64, cache_write_usd: f64, output_usd: f64,
+        unsplit_usd: f64, unpriced_records: u64, unpriced_tokens: u64,
+    }
     pub enum UsageWindowKind @copy @eq @hash @snake { FiveHour, Weekly, Other { minutes: u32 } }
     pub struct UsageWindow { kind: UsageWindowKind, scope: Option<String>, used_percent: f32, resets_at: Option<u64> }
     pub struct ProviderUsage @default { fetched_at: u64, plan: Option<String>, windows: Vec<UsageWindow>, error: Option<String> }
+}
+
+impl UsageCost {
+    pub fn total_usd(self) -> f64 {
+        self.input_usd
+            + self.cache_read_usd
+            + self.cache_write_usd
+            + self.output_usd
+            + self.unsplit_usd
+    }
+
+    pub fn accumulate(&mut self, other: Self) {
+        self.input_usd += other.input_usd;
+        self.cache_read_usd += other.cache_read_usd;
+        self.cache_write_usd += other.cache_write_usd;
+        self.output_usd += other.output_usd;
+        self.unsplit_usd += other.unsplit_usd;
+        self.unpriced_records += other.unpriced_records;
+        self.unpriced_tokens = self.unpriced_tokens.saturating_add(other.unpriced_tokens);
+    }
 }
 
 impl UsageTokens {

@@ -2001,7 +2001,35 @@ fn usage_survives_transcript_rewrites_session_removal_and_log_cleanup() {
         (PathBuf::from("/"), "outer".into()),
         (PathBuf::from("/project"), "inner".into()),
     ]);
-    let report = window.report(&store, roots).unwrap();
+    let prices = crate::usage::UsagePrices::default();
+    let overrides = BTreeMap::from([(
+        "advisor".into(),
+        tcode_core::settings::UsagePrice {
+            input: 1.0,
+            output: 2.0,
+            cache_read: None,
+            cache_write: None,
+        },
+    )]);
+    let report = window.report(&store, roots, &prices, &overrides).unwrap();
+    let cost = report.total.cost.unwrap();
+    assert!((cost.total_usd() - 0.114496).abs() < 1e-12);
+    assert_eq!(cost.unpriced_records, 2);
+    assert_eq!(
+        cost.unpriced_tokens,
+        4 + 21449 + 200899 + 612 + 2 + 316716 + 33564 + 2933
+    );
+    assert_eq!(report.accounts[0].usage.cost, Some(cost));
+    assert_eq!(report.projects[0].usage.cost, Some(cost));
+    assert_eq!(report.models[0].usage.cost.unwrap().unpriced_records, 2);
+    assert_eq!(
+        report.models[1].usage.cost.unwrap().total_usd(),
+        cost.total_usd()
+    );
+    assert_eq!(
+        report.buckets[1].cost.unwrap().total_usd(),
+        cost.total_usd()
+    );
     assert_eq!(report.accounts[0].profile_id, "work");
     assert_eq!(report.projects[0].project_id.as_deref(), Some("inner"));
     assert_eq!(report.total.sessions, 1);
@@ -2016,7 +2044,7 @@ fn usage_survives_transcript_rewrites_session_removal_and_log_cleanup() {
     assert_eq!(last.reasoning, Some(1180));
     let first = UsageWindow::new(vec![t + 60_000, t + 120_000])
         .unwrap()
-        .report(&store, HashMap::new())
+        .report(&store, HashMap::new(), &prices, &overrides)
         .unwrap();
     assert_eq!(first.total, report.buckets[1]);
     assert_eq!(first.projects[0].project_id, None);

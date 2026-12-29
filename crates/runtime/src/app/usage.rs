@@ -89,9 +89,11 @@ impl AppState {
                 }
             }
         }
+        let prices = self.providers.usage_prices.clone();
+        let overrides = self.settings.usage_prices_per_million_usd.clone();
         cx.unblock(move || {
             window
-                .report(&store, roots)
+                .report(&store, roots, &prices.current(store.root()), &overrides)
                 .map(|report| QueryResponse::UsageReport(Box::new(report)))
                 .map_err(|error| ProtocolError::new("io_error", error.to_string()))
         })

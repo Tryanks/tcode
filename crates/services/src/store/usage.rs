@@ -128,7 +128,7 @@ impl SessionStore {
                 "SELECT provider, profile_id, dedupe_key, timestamp_ms,
                 session_id, cwd, model, model_provider, speed, model_calls, reported_cost_usd,
                 uncached_input, cache_read, cache_write, cache_write_1h, output, reasoning
-                FROM usage_records WHERE timestamp_ms >= ?1 AND timestamp_ms < ?2",
+                FROM usage_records WHERE timestamp_ms >= ?1 AND timestamp_ms < ?2 ORDER BY timestamp_ms",
                 (range.start, range.end),
                 |row| {
                     let provider = provider_from_key(&text(row, 0)?)
