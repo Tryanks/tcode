@@ -166,7 +166,6 @@ struct Column {
     window_seen: Option<(gpui::Size<Pixels>, (bool, bool))>,
     zoom: crate::panes::Zoom,
     layout_swap: crate::panes::LayoutSwap,
-    routes: crate::motion::Scene<Route>,
     thread_body: crate::motion::Scene<ThreadBody>,
     thread_body_shown: Option<ThreadBody>,
     leads: Vec<ThreadPage>,
@@ -634,7 +633,6 @@ struct Departed {
     column: Option<Column>,
     links: Vec<Link>,
     sidebar: Entity<SessionsSidebar>,
-    route: Route,
     destination: Destination,
 }
 
@@ -1212,9 +1210,6 @@ impl Render for AppShell {
         let body = if self.compact(cx) {
             self.departed.clear();
             self.attachments = Default::default();
-            if let Some(column) = self.column.as_mut() {
-                column.routes = Default::default();
-            }
             self.render_compact(window, cx)
         } else {
             self.render_wide(window, cx)

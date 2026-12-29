@@ -99,16 +99,6 @@ impl<K: Clone + Eq + Hash> Scene<K> {
 }
 
 impl<K: Clone + Eq + Hash> SceneFrame<K> {
-    pub(crate) fn unshared(&self, scene: &K, shares: impl Fn(&K) -> bool) -> f32 {
-        self.layers
-            .iter()
-            .skip_while(|(key, _)| key != scene)
-            .skip(1)
-            .filter(|(above, _)| !shares(above))
-            .map(|(_, opacity)| 1. - opacity)
-            .product()
-    }
-
     pub(crate) fn scenes(&self) -> impl Iterator<Item = &K> {
         self.layers.iter().map(|(key, _)| key)
     }

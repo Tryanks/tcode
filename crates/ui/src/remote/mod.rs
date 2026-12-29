@@ -474,6 +474,7 @@ pub struct RemotePanel {
     window_state: Entity<WindowState>,
     form: PairForm,
     pairing: bool,
+    focus_invitation: bool,
     fixed_machine: bool,
     hosts_scroll: ScrollHandle,
     pair_scroll: ScrollHandle,
@@ -505,10 +506,14 @@ impl RemotePanel {
                 |this: &mut Self, state, window, cx| {
                     let pairing = state.read(cx).destination() == Destination::Pair;
                     match (std::mem::replace(&mut this.pairing, pairing), pairing) {
-                        (true, false) => this.form.leave(window, cx),
+                        (true, false) => {
+                            this.focus_invitation = false;
+                            this.form.leave(window, cx);
+                        }
                         (false, true) => {
                             this.form.restart();
                             this.form.clear(window, cx);
+                            this.focus_invitation = true;
                         }
                         _ => {}
                     }
@@ -551,6 +556,7 @@ impl RemotePanel {
             window_state,
             form,
             pairing: false,
+            focus_invitation: false,
             fixed_machine,
             hosts_scroll: ScrollHandle::new(),
             pair_scroll: ScrollHandle::new(),
@@ -1614,6 +1620,11 @@ impl RemotePanel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let compact = self.window_state.read(cx).compact;
+        if std::mem::take(&mut self.focus_invitation) {
+            self.form
+                .invitation
+                .update(cx, |input, cx| input.focus(window, cx));
+        }
         let busy = self.form.busy;
         let ready = !busy && self.form.request(cx).is_some() && self.form.typed_address(cx).is_ok();
         let scannable = self.client(cx).supports_qr();

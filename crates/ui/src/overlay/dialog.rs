@@ -18,13 +18,95 @@ type Decision = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) -> bool>;
 type Closed = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type ContentBuilder = Rc<dyn Fn(DialogContent, &mut Window, &mut App) -> DialogContent>;
 
-pub(crate) struct ActiveDialog {
+pub(super) struct ActiveDialog {
     pub id: usize,
     pub closing: bool,
     pub layer: usize,
-    pub focus_handle: FocusHandle,
-    pub previous_focus_handle: Option<WeakFocusHandle>,
+    pub focus: DialogFocus,
     pub builder: DialogBuilder,
+}
+
+pub(super) struct DialogFocus {
+    pub handle: FocusHandle,
+    pub previous: Option<WeakFocusHandle>,
+}
+
+impl DialogFocus {
+    pub fn take(window: &mut Window, cx: &mut App) -> Self {
+        let previous = window.focused(cx).map(|focus| focus.downgrade());
+        let handle = cx.focus_handle();
+        handle.focus(window, cx);
+        Self { handle, previous }
+    }
+
+    pub fn restore(&self, window: &mut Window, cx: &mut App) {
+        if !self.handle.contains_focused(window, cx) {
+            return;
+        }
+        if let Some(previous) = self
+            .previous
+            .as_ref()
+            .and_then(WeakFocusHandle::upgrade)
+            .filter(|focus| focus.is_rendered(window))
+        {
+            previous.focus(window, cx);
+        } else {
+            window.blur(cx);
+            window.defer(cx, |window, cx| {
+                if window.focused(cx).is_none() {
+                    crate::shell::return_keyboard(window, cx);
+                }
+            });
+        }
+    }
+}
+
+pub(crate) struct PageDialog<K> {
+    page: K,
+    focus: DialogFocus,
+}
+
+impl<K: Copy + Eq> PageDialog<K> {
+    pub(crate) fn sample(
+        slot: &mut Option<Self>,
+        page: Option<K>,
+        window: &mut Window,
+        cx: &mut App,
+        close: impl Fn(&mut App) + 'static,
+    ) -> Option<(K, Dialog)> {
+        let presence = motion::appear("page-dialog", page.is_some(), window, cx);
+        let topmost = !super::dialog_open(window, cx);
+        if let Some(page) = page {
+            let active = slot.get_or_insert_with(|| Self {
+                page,
+                focus: DialogFocus::take(window, cx),
+            });
+            if topmost
+                && !gpui_base::GlobalState::is_in_deferred_context(cx)
+                && (active.page != page || !active.focus.handle.contains_focused(window, cx))
+            {
+                active.focus.handle.focus(window, cx);
+            }
+            active.page = page;
+        } else if let Some(active) = slot {
+            active.focus.restore(window, cx);
+            if !presence.should_render() {
+                *slot = None;
+            }
+        }
+        let active = slot.as_ref()?;
+        let base = gpui_base::Dialog::new(cx).request_close(move |_, _, cx| close(cx));
+        let dialog = Dialog {
+            base: DialogBase::Dialog(base),
+            centered: true,
+            ..Dialog::new(cx)
+        }
+        .close_button(false)
+        .layer(0, topmost)
+        .focus_handle(active.focus.handle.clone())
+        .presence(presence);
+        Some((active.page, dialog))
+    }
 }
 
 pub type DialogBuilder = Rc<dyn Fn(Dialog, &mut Window, &mut App) -> Dialog>;
@@ -207,7 +289,6 @@ impl DialogBase {
                     .on_ok(move |event, window, cx| on_ok(event, window, cx))
                     .on_cancel(move |event, window, cx| on_cancel(event, window, cx))
                     .on_close(move |event, window, cx| on_close(event, window, cx))
-                    .request_close(|_, window, cx| window.close_dialog(cx))
             };
         }
         match self {
@@ -300,6 +381,7 @@ pub struct Dialog {
     width: Pixels,
     max_width: Option<Pixels>,
     close_button: bool,
+    centered: bool,
     fill: bool,
     sheet: bool,
     overlay_closable: bool,
@@ -314,7 +396,9 @@ pub struct Dialog {
 impl Dialog {
     pub fn new(cx: &mut App) -> Self {
         Self {
-            base: DialogBase::Dialog(gpui_base::Dialog::new(cx)),
+            base: DialogBase::Dialog(
+                gpui_base::Dialog::new(cx).request_close(|_, window, cx| window.close_dialog(cx)),
+            ),
             style: StyleRefinement::default(),
             title: None,
             footer: None,
@@ -323,6 +407,7 @@ impl Dialog {
             width: px(DIALOG_WIDTH),
             max_width: None,
             close_button: true,
+            centered: false,
             fill: false,
             sheet: false,
             overlay_closable: true,
@@ -336,7 +421,9 @@ impl Dialog {
     }
     fn alert(cx: &mut App) -> Self {
         let mut this = Self::new(cx);
-        this.base = DialogBase::Alert(gpui_base::AlertDialog::new(cx));
+        this.base = DialogBase::Alert(
+            gpui_base::AlertDialog::new(cx).request_close(|_, window, cx| window.close_dialog(cx)),
+        );
         this.close_button = false;
         this.overlay_closable = false;
         this
@@ -454,16 +541,28 @@ impl RenderOnce for Dialog {
                         .px(inset)
                         .pb(sheet.insets.bottom + inset);
                 }
-                el.left(x)
-                    .top(y + motion::lift(progress))
-                    .w(width)
+                let el = if self.centered {
+                    let margin = if crate::window_caption::traffic_light_inset(window, cx) > x {
+                        px(crate::window_caption::CAPTION_STRIP_HEIGHT)
+                    } else {
+                        inset
+                    };
+                    el.relative()
+                        .top(motion::lift(progress))
+                        .max_h(viewport.height - margin * 2.)
+                        .overflow_hidden()
+                } else {
+                    el.left(x)
+                        .top(y + motion::lift(progress))
+                        .max_h(viewport.height - y - inset)
+                        .min_h_24()
+                        .gap(inset)
+                        .p(inset)
+                };
+                el.w(width)
                     .when_some(self.max_width, |el, width| el.max_w(width))
-                    .max_h(viewport.height - y - inset)
-                    .min_h_24()
                     .flex()
                     .flex_col()
-                    .gap(inset)
-                    .p(inset)
                     .bg(cx.theme().popover)
                     .border_1()
                     .border_color(cx.theme().border)
@@ -523,7 +622,7 @@ impl RenderOnce for Dialog {
             )
         } else {
             self.base.render(
-                self.layer,
+                self.layer + usize::from(!self.centered),
                 self.topmost && !exiting,
                 self.focus_handle,
                 self.keyboard && !exiting,

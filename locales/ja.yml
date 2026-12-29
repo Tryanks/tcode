@@ -704,6 +704,7 @@ migration:
   quitting: "停止中です。データは失われません。次回 Tcode を起動したときにアップグレードを続行します。"
   failed: "アップグレードを完了できませんでした：%{reason}"
 settings:
+  close: "設定を閉じる"
   threads_section: "スレッド"
   settling_section: "完了"
   panels_section: "パネル"

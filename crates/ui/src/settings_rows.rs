@@ -36,12 +36,25 @@ pub(crate) fn content_column(
         .child(column.w(px(CONTENT_MAX_WIDTH)).max_w_full())
 }
 
-pub fn content_header(strip: gpui_base::Toolbar, cx: &App) -> gpui_base::Toolbar {
-    strip.px(cx.theme().tokens.spacing.xl).justify_center()
-}
-
-pub fn content_header_column() -> gpui::Div {
-    h_flex().w(px(CONTENT_MAX_WIDTH)).max_w_full()
+pub(crate) fn content_header(
+    id: &'static str,
+    title: impl IntoElement,
+    close_id: &'static str,
+    close_label: impl Into<SharedString>,
+    state: &Entity<crate::window_state::WindowState>,
+    cx: &App,
+) -> gpui_base::Toolbar {
+    let state = state.clone();
+    crate::material::bar(id, crate::material::Bar::Strip, false, cx)
+        .pl(cx.theme().tokens.spacing.xl)
+        .child(title)
+        .child(
+            crate::widgets::button::close_button(close_id, close_label).on_click(
+                move |_, _, cx| {
+                    state.update(cx, |state, cx| state.back(cx));
+                },
+            ),
+        )
 }
 
 pub fn settings_group(

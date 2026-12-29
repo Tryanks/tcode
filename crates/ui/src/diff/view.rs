@@ -741,7 +741,6 @@ impl DiffPanel {
         let hosts_caption = self.at_window_corner
             && window_caption::hosts_caption_for_state(
                 window_caption::CaptionSurface::RightPanel,
-                self.window_state.read(cx).route(),
                 panel_open,
                 active,
             );

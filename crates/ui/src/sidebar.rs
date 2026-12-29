@@ -16,7 +16,6 @@ use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::menu::{ContextMenuExt as _, DropdownMenu as _};
 use crate::widgets::scrollbar::Scrollbar;
 use crate::widgets::spinner::Spinner;
-use crate::widgets::tooltip::Tooltip;
 use gpui::Action;
 use gpui::ListAlignment;
 use gpui::ListState;
@@ -39,7 +38,7 @@ use tcode_core::{
 use crate::store::{HostKey, SettledHeld, StoreChange, ThreadKey, TopicKind, WorkspaceStore};
 use crate::time::{humanize_ago, now_secs};
 use crate::window_drag_area;
-use crate::window_state::{Destination, Route, WindowState};
+use crate::window_state::{Destination, WindowState};
 
 mod actions;
 mod arrange;
@@ -1252,32 +1251,88 @@ impl SessionsSidebar {
         cx.notify();
     }
 
-    fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        bar("sidebar-footer", Bar::Toolbar, false, cx).child(kids!(
-            selectable_row(
-                crate::material::accessible_clickable(
-                    h_flex(),
-                    "sidebar-settings",
-                    Role::Button,
-                    tr!("settings.title"),
-                    cx,
+    fn render_machine_control(
+        &self,
+        lead: &Entity<WorkspaceStore>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let button = crate::material::toolbar_icon_button(
+            "sidebar-hosts",
+            IconName::Monitor,
+            tr!("hosts.title"),
+            false,
+        )
+        .dbg("sidebar-feature-hosts")
+        .square()
+        .click(cx, |this, _, window, cx| {
+            this.on_manage_hosts(&ManageHosts, window, cx);
+        });
+        if self.sectioned() {
+            return button.into_any_element();
+        }
+        let name = crate::machines::host_title(lead, cx);
+        let detail = if lead.read(cx).is_remote() {
+            Some(crate::remote::connection_label(lead.read(cx), cx))
+        } else {
+            crate::machines::own_name(lead, cx)
+        };
+        let tooltip = match detail {
+            Some(detail) => ss!("{name}\n{detail}"),
+            None => name,
+        };
+        let dot = crate::motion::step(
+            ("sidebar-hosts", "connection"),
+            cx.theme()
+                .connection_color(&lead.read(cx).connection_state()),
+            window,
+            cx,
+        );
+        h_flex()
+            .gap_xs(cx)
+            .child(
+                button.tooltip(tooltip).child(
+                    crate::material::status_chip_dot(dot)
+                        .absolute()
+                        .top_0()
+                        .right_0(),
                 ),
-                false,
-                false,
-                cx,
             )
-            .flex_1()
-            .text_body(false, cx)
-            .text_color(cx.theme().sidebar_foreground)
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.window_state
-                    .update(cx, |state, cx| state.open_settings(cx));
-            })),
-            crate::muted_icon(IconName::Settings, cx),
-            div().flex_1().child(fade_text(tr!("settings.title"))),
-            if crate::shell::settings_offer_update(cx) => crate::settings_page::about::update_dot(cx).dbg("sidebar-settings-update")
-        ))
+            .child_if(lead.read(cx).view_only(), || {
+                headers::view_only_mark("sidebar-hosts-view-only".into(), false, cx)
+            })
+            .into_any_element()
+    }
+
+    fn render_footer(
+        &self,
+        lead: &Entity<WorkspaceStore>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let settings = crate::material::toolbar_icon_button(
+            "sidebar-settings",
+            IconName::Settings,
+            tr!("settings.title"),
+            false,
+        )
+        .dbg("sidebar-settings")
+        .square()
+        .child_if(crate::shell::settings_offer_update(cx), || {
+            crate::settings_page::about::update_dot(cx)
+                .dbg("sidebar-settings-update")
+                .absolute()
+                .top_0()
+                .right_0()
+        })
+        .click(cx, |this, _, _, cx| {
+            this.window_state
+                .update(cx, |state, cx| state.open_settings(cx));
+        });
+        bar("sidebar-footer", Bar::Toolbar, false, cx)
+            .child(self.render_machine_control(lead, window, cx))
+            .spacer()
+            .child(settings)
     }
 }
 
@@ -1512,7 +1567,6 @@ impl Render for SessionsSidebar {
             root,
             self.render_app_row(window, cx),
             self.render_search_row(cx),
-            self.render_machine_control(&lead, window, cx),
             header,
             self.loading_body(
                 |this, window, cx| {
@@ -1526,7 +1580,7 @@ impl Render for SessionsSidebar {
                 window,
                 cx,
             ),
-            self.render_footer(cx),
+            self.render_footer(&lead, window, cx),
         )
         .into_any_element()
     }
