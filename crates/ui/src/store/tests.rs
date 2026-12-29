@@ -779,14 +779,13 @@ fn preview_reads_the_attachment_route_when_saved_hosts_are_stale(cx: &mut TestAp
         relay: None,
         addrs: vec!["192.168.31.5:47420".into()],
         last_connected_unix: None,
-        group_id: None,
-        group_name: None,
+        groups: Vec::new(),
+        departures: Vec::new(),
         label: None,
+        icon: None,
         version: None,
         space_id: None,
         space_name: None,
-        hidden: None,
-        removals: None,
     };
     client.remember_host(host.clone()).unwrap();
     struct NoTunnels;

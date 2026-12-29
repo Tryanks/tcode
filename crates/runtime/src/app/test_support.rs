@@ -554,6 +554,8 @@ impl TestEntity {
                 key,
                 id,
                 payload,
+                group: None,
+                reach: None,
             },
             tcode_client::attachment::AttachmentPolicy::LOCAL,
         );

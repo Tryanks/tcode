@@ -796,10 +796,11 @@ impl AppShell {
         let sidebar = cx.new(|cx| SessionsSidebar::new(Vec::new(), window_state.clone(), cx));
         let palette = cx.new(|cx| CommandPalette::new(window_state.clone(), window, cx));
         let known_local_group = client
-            .local_machine_group()
-            .ok()
-            .flatten()
-            .map(|(id, _)| id);
+            .local_machine_groups()
+            .unwrap_or_default()
+            .into_iter()
+            .next()
+            .map(|group| group.id);
         let machines = cx.new(|_| crate::machines::Directory::read(client.as_ref()));
         let mut shell = Self {
             window_state,
@@ -1126,6 +1127,7 @@ pub(crate) fn request_host(request: HostRequest, window: &mut Window, cx: &mut A
             HostRequest::Paired(host) => shell.open_paired(*host, window, cx),
             HostRequest::Leave(host) => shell.leave_host(&host, window, cx),
             HostRequest::Move { host, earlier } => shell.move_host(&host, earlier, cx),
+            HostRequest::Scope(_) | HostRequest::Machine(_) | HostRequest::Hide { .. } => {}
         });
     });
 }

@@ -90,7 +90,8 @@ fn a_device_paired_with_one_member_reaches_every_member_and_outlives_the_first()
         desktop
             .hosting(HostingAction::Group(GroupAction::Join {
                 link: earlier,
-                address: Some("127.0.0.1".into())
+                address: Some("127.0.0.1".into()),
+                access: None,
             }))
             .is_err()
     );
@@ -101,6 +102,7 @@ fn a_device_paired_with_one_member_reaches_every_member_and_outlives_the_first()
         GroupAction::Join {
             link,
             address: Some("127.0.0.1".into()),
+            access: None,
         },
     );
     assert_eq!(joined.group.as_ref().unwrap().machines.len(), 2);
@@ -109,8 +111,8 @@ fn a_device_paired_with_one_member_reaches_every_member_and_outlives_the_first()
     let from_window = saved(&window, &headless);
     assert_eq!(
         (
-            from_window.group_id.as_deref(),
-            from_window.group_name.as_deref()
+            from_window.groups.first().map(|group| group.id.as_str()),
+            from_window.groups.first().map(|group| group.name.as_str())
         ),
         (Some(home.id.as_str()), Some("Home"))
     );
@@ -125,8 +127,8 @@ fn a_device_paired_with_one_member_reaches_every_member_and_outlives_the_first()
     assert_eq!(
         (
             paired.name.as_str(),
-            paired.group_id.as_deref(),
-            paired.group_name.as_deref()
+            paired.groups.first().map(|group| group.id.as_str()),
+            paired.groups.first().map(|group| group.name.as_str())
         ),
         ("Desktop", Some(home.id.as_str()), Some("Home"))
     );
@@ -174,6 +176,7 @@ fn joining_without_an_address_where_no_lookup_finds_one_asks_for_the_address() {
         .hosting(HostingAction::Group(GroupAction::Join {
             link: desk.new_invitation().url(),
             address: None,
+            access: None,
         }))
         .unwrap_err();
     assert_eq!(
@@ -199,6 +202,7 @@ fn a_lost_device_removed_on_one_member_is_refused_by_every_member() {
         GroupAction::Join {
             link: desk.new_invitation().url(),
             address: Some("127.0.0.1".into()),
+            access: None,
         },
     );
     let phone = device(&phone_dir, "Phone");
@@ -233,6 +237,7 @@ fn leaving_while_a_member_is_offline_reaches_it_when_it_returns() {
         GroupAction::Join {
             link: desk.new_invitation().url(),
             address: Some("127.0.0.1".into()),
+            access: None,
         },
     );
     let phone_dir = dir("leave-phone");
@@ -310,6 +315,7 @@ fn an_older_machine_removed_with_a_device_hears_the_device_first_and_its_removal
         GroupAction::Join {
             link: desk.new_invitation().url(),
             address: Some("127.0.0.1".into()),
+            access: None,
         },
     );
     let phone = device(&phone_dir, "Phone");
@@ -378,6 +384,7 @@ fn a_desktop_joins_together_with_its_own_window() {
         GroupAction::Join {
             link: nas.new_invitation().url(),
             address: Some("127.0.0.1".into()),
+            access: None,
         },
     );
     let desk_id = desk.endpoint_id();

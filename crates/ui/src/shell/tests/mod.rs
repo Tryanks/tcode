@@ -168,7 +168,8 @@ fn mount_restored_with_outbox<'a>(
                 host_id: "last-host".into(),
                 collapsed: false,
             }],
-            left: Vec::new(),
+            hidden: Vec::new(),
+            machine: None,
         }),
         ..Default::default()
     };
@@ -296,8 +297,9 @@ impl WorkspaceHost {
 fn saved_machine(host_id: &str, group: bool) -> tcode_client::pairing::PairedHost {
     let mut host = paired_host(host_id, host_id);
     host.addrs = vec!["127.0.0.1:47503".into()];
-    host.group_id = group.then(|| "group".into());
-    host.group_name = group.then(|| "Home".into());
+    if group {
+        host.groups = vec![crate::test_client::host_group("group")];
+    }
     host
 }
 

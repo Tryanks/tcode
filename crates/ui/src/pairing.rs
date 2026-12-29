@@ -194,6 +194,7 @@ mod tests {
             port: 47420,
             space: None,
             group: None,
+            peer: false,
         }
     }
 

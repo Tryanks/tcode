@@ -516,12 +516,20 @@ pub struct RosterMachine {
     pub revision: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removed: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_access: Option<tcode_protocol::GroupDeviceAccess>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Roster {
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub direct: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub machines: Vec<RosterMachine>,
 }
 
@@ -978,6 +986,8 @@ impl GroupState {
         Roster {
             id: self.id.clone(),
             name: self.name.clone(),
+            direct: false,
+            title: None,
             machines: self
                 .machines
                 .iter()
@@ -1000,6 +1010,8 @@ impl GroupState {
                             .values()
                             .fold(0, |sum: u64, count| sum.saturating_add(*count)),
                     ),
+                    icon: None,
+                    device_access: None,
                 })
                 .collect(),
         }

@@ -226,7 +226,7 @@ impl AppState {
             subagent: meta.has_lead(),
             model_guide: meta.guide_for.is_some(),
             machines: self.settings.control.machines
-                && (self.machine_link()).is_ok_and(|link| link.standing().grouped),
+                && (self.machine_link()).is_ok_and(|link| link.standing().grouped()),
             title: self.settings.agent_titles && !meta.has_lead(),
             hand_over: meta.dual.is_some(),
             settles_finished: self.settings.settlement_automation != SettlementAutomation::Off,

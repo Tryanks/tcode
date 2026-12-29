@@ -381,6 +381,8 @@ pub(crate) fn handle_client_message(
         payload,
         key,
         principal,
+        group: _,
+        reach: _,
     } = message;
     cx.principal = principal.unwrap_or(Principal::Full);
     cx.space = match &cx.principal {
@@ -1080,6 +1082,8 @@ pub(crate) mod tests {
                 key: None,
                 id: 1,
                 payload: ClientPayload::Subscribe(Subscription::new(topic)),
+                group: None,
+                reach: None,
             };
             conn.to_host
                 .send_blocking(tcode_protocol::encode_line(&msg).unwrap())

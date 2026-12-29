@@ -529,12 +529,12 @@ pub fn existing_machine_id(data_dir: &Path) -> io::Result<Option<EndpointId>> {
     Ok(Some(parse_secret_key(secret_key)?.public()))
 }
 
-pub fn existing_machine_group(data_dir: &Path) -> io::Result<Option<(String, String)>> {
+pub fn existing_machine_groups(data_dir: &Path) -> io::Result<Vec<tcode_client::host::LocalGroup>> {
     let Some(value) = read_json_if_present::<serde_json::Value>(&data_dir.join(HOST_FILE))? else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let Some(group) = value.get("group").filter(|group| !group.is_null()) else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let id = group["id"]
         .as_str()
@@ -543,7 +543,11 @@ pub fn existing_machine_group(data_dir: &Path) -> io::Result<Option<(String, Str
     let name = group["name"]
         .as_str()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid group name"))?;
-    Ok(Some((id.to_owned(), name.to_owned())))
+    Ok(vec![tcode_client::host::LocalGroup {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        direct: false,
+    }])
 }
 
 pub(crate) fn read_if_present(path: &Path) -> io::Result<Option<Vec<u8>>> {

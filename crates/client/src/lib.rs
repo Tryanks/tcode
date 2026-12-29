@@ -103,6 +103,8 @@ impl Write {
             id,
             key: Some(entry.key.clone()),
             payload: ClientPayload::Command(entry.command.clone()),
+            group: None,
+            reach: None,
         })?
         .len();
         let stored_bytes = if entry.command.contains_secret() {
@@ -649,6 +651,8 @@ impl HostLink {
                 id: write.id,
                 key: Some(write.entry.key.clone()),
                 payload: ClientPayload::Command(write.entry.command.clone()),
+                group: None,
+                reach: None,
             };
             let Ok(line) = encode_line(&message) else {
                 break;
@@ -670,6 +674,8 @@ impl HostLink {
             key: None,
             id,
             payload,
+            group: None,
+            reach: None,
         })?;
         self.inner
             .to_host

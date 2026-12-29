@@ -669,6 +669,8 @@ fn scoped_ping(
         key: Some(key),
         principal: Some(Principal::Full),
         payload: tcode_protocol::ClientPayload::Query(Query::Ping),
+        group: None,
+        reach: None,
     };
     client
         .to_host
@@ -827,6 +829,8 @@ fn space_links_scope_members_survive_link_changes_and_revoke_until_repaired() {
                 name: "forged".into(),
             }),
         }),
+        group: None,
+        reach: None,
     };
     client
         .to_host

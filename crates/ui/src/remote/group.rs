@@ -1004,39 +1004,40 @@ fn open_join(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
         cx.new(|cx| InputState::new(window, cx).placeholder(t!("join.address_placeholder")));
     let brought = brought(&spaces, cx);
     let submit: Submit = Rc::new(clone_move!(link, address => move |window, cx| {
-        let typed = link.read(cx).value().trim().to_owned();
-        if typed.is_empty() {
-            return false;
-        }
-        if !tcode_client::pairing::parse_pair_url(&typed)
-            .is_some_and(|invite| invite.group.is_some())
-        {
-            window.notify_error(t!("join.not_a_group_link"), cx);
-            return false;
-        }
-        let address = address.read(cx).value().trim().to_owned();
-        let action = GroupAction::Join {
-            link: typed,
-            address: (!address.is_empty()).then_some(address),
-        };
-        use crate::WindowSpawnExt as _;
-        let task = spaces.update(cx, |spaces, cx| spaces.act_group(action, cx));
-        window.spawn_then(
-            cx,
-            task,
-            |result: Result<HostingState, String>, window, cx| {
-                let notification = match result {
-                    Ok(state) => Notification::info(t!(
-                        "join.joined",
-                        name = state.group.map(|group| group.name).unwrap_or_default()
-                    )),
-                    Err(error) => Notification::error(t!("failed", error = error)),
-                };
-                window.push_notification(notification, cx);
-            },
-        );
-        true
-    }));
+            let typed = link.read(cx).value().trim().to_owned();
+            if typed.is_empty() {
+                return false;
+            }
+            if !tcode_client::pairing::parse_pair_url(&typed)
+                .is_some_and(|invite| invite.group.is_some())
+            {
+                window.notify_error(t!("join.not_a_group_link"), cx);
+                return false;
+            }
+            let address = address.read(cx).value().trim().to_owned();
+            let action = GroupAction::Join {
+                link: typed,
+                address: (!address.is_empty()).then_some(address),
+    access: None,
+    };
+            use crate::WindowSpawnExt as _;
+            let task = spaces.update(cx, |spaces, cx| spaces.act_group(action, cx));
+            window.spawn_then(
+                cx,
+                task,
+                |result: Result<HostingState, String>, window, cx| {
+                    let notification = match result {
+                        Ok(state) => Notification::info(t!(
+                            "join.joined",
+                            name = state.group.map(|group| group.name).unwrap_or_default()
+                        )),
+                        Err(error) => Notification::error(t!("failed", error = error)),
+                    };
+                    window.push_notification(notification, cx);
+                },
+            );
+            true
+        }));
     let (link_field, address_field) = (link.clone(), address.clone());
     window.open_dialog(cx, move |dialog, _, _| {
         let link_field = link_field.clone();

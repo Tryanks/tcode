@@ -1,4 +1,4 @@
-use tcode_client::host::{WorkspaceHost, WorkspacePreference, WorkspaceScope};
+use tcode_client::host::{LocalGroup, WorkspaceHost, WorkspacePreference, WorkspaceScope};
 use tcode_client::pairing::PairedHost;
 
 use crate::attachment::AttachmentTarget;
@@ -15,30 +15,38 @@ pub(crate) struct Device<'a> {
 }
 
 pub(crate) fn listed(host: &PairedHost) -> bool {
-    !host.hidden.is_some_and(|claim| claim.hides_from_devices())
+    !host
+        .groups
+        .first()
+        .and_then(|group| group.hidden)
+        .is_some_and(|claim| claim.hides_from_devices())
 }
 
 fn joins_group(host: &PairedHost, group_id: &str, local_machine_id: Option<&str>) -> bool {
     host.space_id.is_none()
         && Some(host.host_id.as_str()) != local_machine_id
-        && host.group_id.as_deref() == Some(group_id)
+        && host
+            .groups
+            .first()
+            .is_some_and(|group| group.id == group_id)
 }
 
 pub(crate) fn group_name<'a>(
     group_id: &str,
     saved: &'a [PairedHost],
-    local_group: Option<&'a (String, String)>,
+    local_group: Option<&'a LocalGroup>,
 ) -> Option<&'a str> {
-    if let Some((id, name)) = local_group
-        && id == group_id
-        && !name.is_empty()
+    if let Some(local) = local_group
+        && local.id == group_id
+        && !local.name.is_empty()
     {
-        return Some(name.as_str());
+        return Some(local.name.as_str());
     }
     saved.iter().find_map(|host| {
-        (host.space_id.is_none() && host.group_id.as_deref() == Some(group_id))
-            .then_some(host.group_name.as_deref())
-            .flatten()
+        host.groups
+            .first()
+            .filter(|group| host.space_id.is_none() && group.id == group_id)
+            .map(|group| group.name.as_str())
             .filter(|name| !name.is_empty())
     })
 }
@@ -63,10 +71,10 @@ pub(crate) fn active_scope(device: &Device) -> WorkspaceScope {
     }
     let scope_of_host = |host: &PairedHost| -> WorkspaceScope {
         if host.space_id.is_none()
-            && let Some(group_id) = &host.group_id
+            && let Some(group) = host.groups.first()
         {
             WorkspaceScope::Group {
-                group_id: group_id.clone(),
+                group_id: group.id.clone(),
             }
         } else {
             WorkspaceScope::Host {
@@ -148,7 +156,7 @@ pub(crate) fn active_scope(device: &Device) -> WorkspaceScope {
 pub(crate) fn members(device: &Device) -> Vec<AttachmentTarget> {
     let remote = |host: &PairedHost| AttachmentTarget::Remote(Box::new(host.clone()));
     match active_scope(device) {
-        WorkspaceScope::Empty => Vec::new(),
+        WorkspaceScope::Empty | WorkspaceScope::All => Vec::new(),
         WorkspaceScope::Local => device
             .local
             .then_some(AttachmentTarget::Local)
@@ -221,7 +229,7 @@ pub(crate) fn set_scope(workspace: &mut WorkspacePreference, scope: WorkspaceSco
 }
 
 pub(crate) fn collapsed(workspace: &WorkspacePreference, host_id: &str) -> bool {
-    workspace.left.iter().any(|left| left == host_id)
+    workspace.hidden.iter().any(|hidden| hidden == host_id)
         || workspace
             .hosts
             .iter()
@@ -265,7 +273,7 @@ pub(crate) fn shift(
 
 pub(crate) fn set_collapsed(workspace: &mut WorkspacePreference, host: &HostKey, collapsed: bool) {
     if !collapsed {
-        workspace.left.retain(|left| left != host.name());
+        workspace.hidden.retain(|hidden| hidden != host.name());
     }
     match workspace
         .hosts
@@ -284,6 +292,7 @@ pub(crate) fn set_collapsed(workspace: &mut WorkspacePreference, host: &HostKey,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tcode_client::pairing::HostGroup;
 
     fn saved(id: &str, group: Option<&str>, space: bool) -> PairedHost {
         PairedHost {
@@ -293,14 +302,22 @@ mod tests {
             relay: None,
             addrs: Vec::new(),
             last_connected_unix: None,
-            group_id: group.map(str::to_owned),
-            group_name: group.map(|g| format!("Group {g}")),
+            groups: group
+                .map(|g| HostGroup {
+                    id: g.into(),
+                    name: format!("Group {g}"),
+                    direct: false,
+                    hidden: None,
+                    removals: None,
+                })
+                .into_iter()
+                .collect(),
+            departures: Vec::new(),
             label: None,
+            icon: None,
             version: None,
             space_id: space.then(|| "s".into()),
             space_name: space.then(|| "Shared".into()),
-            hidden: None,
-            removals: None,
         }
     }
 
@@ -314,7 +331,8 @@ mod tests {
                     collapsed: false,
                 })
                 .collect(),
-            left: Vec::new(),
+            hidden: Vec::new(),
+            machine: None,
         }
     }
 
@@ -327,13 +345,11 @@ mod tests {
         let g2_a = saved("g2-a", Some("g2"), false);
         let space = saved("space", None, true);
         let own = saved("own", Some("g1"), false);
-        let unlisted = PairedHost {
-            hidden: Some(tcode_client::pairing::HiddenClaim {
-                hidden: tcode_protocol::Hidden::FromDevices,
-                revision: 2,
-            }),
-            ..saved("g1-unlisted", Some("g1"), false)
-        };
+        let mut unlisted = saved("g1-unlisted", Some("g1"), false);
+        unlisted.groups[0].hidden = Some(tcode_client::pairing::HiddenClaim {
+            hidden: tcode_protocol::Hidden::FromDevices,
+            revision: 2,
+        });
         let all = [
             solo.clone(),
             other.clone(),

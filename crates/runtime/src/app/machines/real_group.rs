@@ -148,6 +148,7 @@ pub(super) fn pair_group(desk: &Machine, laptop: &Machine) {
     laptop.group(GroupAction::Join {
         link,
         address: Some("127.0.0.1".into()),
+        access: None,
     });
 }
 

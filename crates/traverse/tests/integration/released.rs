@@ -252,6 +252,7 @@ fn a_0_5_9_machine_and_this_build_tell_each_other_apart_and_refuse() {
         machine.group(GroupAction::Join {
             link: state["invite"].as_str().unwrap().to_owned(),
             address: Some("127.0.0.1".into()),
+            access: None,
         });
         tcode_traverse::block_on(async {
             session._conn.closed().await;

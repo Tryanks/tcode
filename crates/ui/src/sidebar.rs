@@ -969,6 +969,7 @@ struct SidebarHost {
 pub struct SessionsSidebar {
     page_origins: crate::motion::expand::Origins,
     hosts: Vec<SidebarHost>,
+    scope_view: Option<crate::scope::ScopeView>,
     window_state: Entity<WindowState>,
     expanded_groups: HashSet<ProjectKey>,
     expanded_settled: HashSet<Shelf>,
@@ -1118,6 +1119,7 @@ impl SessionsSidebar {
         let mut sidebar = Self {
             page_origins: Default::default(),
             hosts: Vec::new(),
+            scope_view: None,
             window_state,
             expanded_groups: HashSet::new(),
             expanded_settled: HashSet::new(),
@@ -1616,6 +1618,17 @@ impl Render for SessionsSidebar {
 }
 
 impl SessionsSidebar {
+    pub fn set_scope_view(&mut self, view: crate::scope::ScopeView, cx: &mut Context<Self>) {
+        if self.scope_view.as_ref() != Some(&view) {
+            self.scope_view = Some(view);
+            cx.notify();
+        }
+    }
+
+    pub fn scope_view(&self) -> Option<&crate::scope::ScopeView> {
+        self.scope_view.as_ref()
+    }
+
     pub(super) fn attach_row_actions(el: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         crate::on_actions!(
             el,

@@ -80,6 +80,8 @@ fn machine(id: &str, this_machine: bool) -> GroupMachineInfo {
         version: None,
         inbound: Some(tcode_protocol::Inbound::All),
         hidden: None,
+        device_access: None,
+        icon: None,
     }
 }
 
@@ -137,7 +139,11 @@ fn removing_a_machine_removes_the_devices_checked_with_it(cx: &mut TestAppContex
                     device("laptop", Some("home"), false),
                     device("tablet", None, false),
                 ],
+                access: None,
+                direct: false,
+                invitation: None,
             }),
+            groups: Vec::new(),
         })),
     );
     host.poll();
@@ -184,6 +190,7 @@ fn roles_only(host_id: &str) -> HostingState {
             browser: false,
         }),
         group: None,
+        groups: Vec::new(),
     }
 }
 
@@ -267,6 +274,9 @@ fn another_machines_group_page_does_not_call_that_machine_this_one(cx: &mut Test
         accept_updates: true,
         device_access: GroupDeviceAccess::Operate,
         devices: Vec::new(),
+        access: None,
+        direct: false,
+        invitation: None,
     });
     host.push(
         Topic::Hosting,
@@ -305,6 +315,9 @@ fn removing_a_machine_does_not_offer_the_acting_machines_own_window(cx: &mut Tes
             device("studio-window", Some("studio"), true),
             device("desktop", Some("home"), false),
         ],
+        access: None,
+        direct: false,
+        invitation: None,
     });
     host.push(
         Topic::Hosting,

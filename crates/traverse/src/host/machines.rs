@@ -84,6 +84,8 @@ impl MachineBridge {
             key: None,
             payload: ClientPayload::Query(Query::Machine(request)),
             principal: None,
+            group: None,
+            reach: None,
         })?;
         if self.to_host.send(line).await.is_err() {
             self.waiting.lock().unwrap().remove(&id);
@@ -161,6 +163,8 @@ pub(super) async fn ask_update(
         key: None,
         payload: ClientPayload::Query(Query::UpdateTo(request)),
         principal: None,
+        group: None,
+        reach: None,
     }) else {
         return UpdateReply::refused(UpdateReply::FAILED);
     };
@@ -287,6 +291,7 @@ impl Shared {
             &ClientLine::Machine {
                 protocol_version: tcode_protocol::PROTOCOL_VERSION,
                 version: Some(self.version()),
+                group: None,
             },
         )
         .await?;
@@ -343,6 +348,7 @@ impl Shared {
             MachineCall::Request {
                 machine,
                 request,
+                reach: _,
                 reply,
             } => {
                 let result = self
@@ -351,7 +357,11 @@ impl Shared {
                     .unwrap_or_else(|failure| Err(error(MACHINE_UNREACHABLE, failure.to_string())));
                 let _ = reply.try_send(result);
             }
-            MachineCall::Machines { probe, reply } => {
+            MachineCall::Machines {
+                probe,
+                reach: _,
+                reply,
+            } => {
                 let _ = reply.try_send(self.machines(probe).await);
             }
             MachineCall::Update {
@@ -384,6 +394,8 @@ impl Shared {
                     id: machine.id.clone(),
                     name: machine.name.clone(),
                     label: machine.label.as_ref().and_then(|label| label.text.clone()),
+                    icon: None,
+                    group: group.state.id.clone(),
                     this_machine: machine.id == this,
                     accepts_threads: machine.accepts.map(|accepts| accepts.threads),
                     accepts_projects: machine.accepts.map(|accepts| accepts.projects),

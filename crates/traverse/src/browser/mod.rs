@@ -769,6 +769,7 @@ impl Shared {
                     group: None,
                     roles: None,
                     own_interfaces: None,
+                    groups: Vec::new(),
                 }
             }
         };

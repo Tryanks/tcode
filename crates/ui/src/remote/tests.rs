@@ -95,6 +95,7 @@ fn a_link_that_found_no_path_asks_for_the_address_and_retries_with_it(cx: &mut T
         traverse: Vec::new(),
         relay: None,
         port: 47420,
+        peer: false,
     };
     let link = tcode_client::pairing::pair_url(&invite);
     cx.update(|window, cx| {
@@ -313,12 +314,13 @@ fn update_all_asks_every_machine_that_can_act_on_it_and_no_other(cx: &mut TestAp
 fn a_member_not_listed_on_devices_is_left_off_the_machines_page(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let member = |id: &str, hidden: Option<tcode_protocol::Hidden>| PairedHost {
-        group_id: Some("home".into()),
-        group_name: Some("Home".into()),
-        hidden: hidden.map(|hidden| tcode_client::pairing::HiddenClaim {
-            hidden,
-            revision: 4,
-        }),
+        groups: vec![tcode_client::pairing::HostGroup {
+            hidden: hidden.map(|hidden| tcode_client::pairing::HiddenClaim {
+                hidden,
+                revision: 4,
+            }),
+            ..crate::test_client::host_group("home")
+        }],
         ..paired_host(id, id)
     };
     let phone = TestHost::named("Phone", "phone").with_hosts(vec![
@@ -358,8 +360,7 @@ fn a_machine_closed_to_devices_reads_as_closed_while_the_device_retries(cx: &mut
 fn a_group_member_not_open_here_can_be_renamed_through_one_that_is(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let member = |id: &str| PairedHost {
-        group_id: Some("home".into()),
-        group_name: Some("Home".into()),
+        groups: vec![crate::test_client::host_group("home")],
         ..paired_host(id, id)
     };
     let den = crate::test_client::ScriptedHost::remote("den", "den", cx);

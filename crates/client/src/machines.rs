@@ -10,6 +10,8 @@ pub struct MachineInfo {
     pub id: String,
     pub name: String,
     pub label: Option<String>,
+    pub icon: Option<String>,
+    pub group: String,
     pub this_machine: bool,
     pub accepts_threads: Option<bool>,
     pub accepts_projects: Option<bool>,
@@ -32,10 +34,12 @@ pub enum MachineCall {
     Request {
         machine: String,
         request: Box<MachineRequest>,
+        reach: Option<Vec<String>>,
         reply: async_channel::Sender<Result<MachineResponse, ProtocolError>>,
     },
     Machines {
         probe: bool,
+        reach: Option<Vec<String>>,
         reply: async_channel::Sender<Result<Vec<MachineInfo>, ProtocolError>>,
     },
     Update {
@@ -45,10 +49,33 @@ pub enum MachineCall {
     },
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GroupStanding {
+    pub id: String,
+    pub roles: MachineRoles,
+    pub machines: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MachineStanding {
     pub roles: MachineRoles,
-    pub grouped: bool,
+    pub groups: Vec<GroupStanding>,
+}
+
+impl MachineStanding {
+    pub fn grouped(&self) -> bool {
+        !self.groups.is_empty()
+    }
+
+    pub fn roles_in(&self, group: Option<&str>, machine: &str) -> MachineRoles {
+        self.groups
+            .iter()
+            .filter(|standing| group.is_none_or(|group| standing.id == group))
+            .filter(|standing| standing.machines.iter().any(|member| member == machine))
+            .map(|standing| standing.roles)
+            .reduce(MachineRoles::most_open)
+            .unwrap_or_default()
+    }
 }
 
 #[derive(Clone, Default)]
@@ -94,12 +121,13 @@ impl MachineLink {
         if held.0 == standing {
             return;
         }
+        held.1
+            .retain(|watcher| watcher.try_send(standing.clone()).is_ok());
         held.0 = standing;
-        held.1.retain(|watcher| watcher.try_send(standing).is_ok());
     }
 
     pub fn standing(&self) -> MachineStanding {
-        self.standing.lock().unwrap().0
+        self.standing.lock().unwrap().0.clone()
     }
 
     pub fn standing_changes(&self) -> async_channel::Receiver<MachineStanding> {
@@ -112,11 +140,13 @@ impl MachineLink {
         &self,
         machine: &str,
         request: MachineRequest,
+        reach: Option<Vec<String>>,
     ) -> impl Future<Output = Result<MachineResponse, ProtocolError>> + Send + 'static {
         let (reply, answer) = async_channel::bounded(1);
         let sent = self.send(MachineCall::Request {
             machine: machine.to_owned(),
             request: Box::new(request),
+            reach,
             reply,
         });
         async move {
@@ -145,9 +175,14 @@ impl MachineLink {
     pub fn machines(
         &self,
         probe: bool,
+        reach: Option<Vec<String>>,
     ) -> impl Future<Output = Result<Vec<MachineInfo>, ProtocolError>> + Send + 'static {
         let (reply, answer) = async_channel::bounded(1);
-        let sent = self.send(MachineCall::Machines { probe, reply });
+        let sent = self.send(MachineCall::Machines {
+            probe,
+            reach,
+            reply,
+        });
         async move {
             sent?;
             answer.recv().await.unwrap_or_else(|_| Err(stopped()))
@@ -188,7 +223,7 @@ mod tests {
                 inbound,
                 ..MachineRoles::default()
             },
-            grouped: true,
+            groups: Vec::new(),
         };
         link.set_standing(taking(Inbound::All));
         let changes = link.standing_changes();
@@ -198,5 +233,29 @@ mod tests {
             .map(|standing| standing.roles.inbound)
             .collect();
         assert_eq!(seen, [Inbound::Off, Inbound::All]);
+    }
+
+    #[test]
+    fn a_machine_is_held_to_the_groups_it_shares() {
+        let group = |id: &str, inbound, machine: &str| GroupStanding {
+            id: id.into(),
+            roles: MachineRoles {
+                inbound,
+                ..MachineRoles::default()
+            },
+            machines: vec![machine.into(), "both".into()],
+        };
+        let standing = MachineStanding {
+            roles: MachineRoles::fresh(),
+            groups: vec![
+                group("home", Inbound::ReadOnly, "desk"),
+                group("work", Inbound::All, "nas"),
+            ],
+        };
+        let inbound = |group, machine| standing.roles_in(group, machine).inbound;
+        assert_eq!(inbound(Some("home"), "both"), Inbound::ReadOnly);
+        assert_eq!(inbound(None, "both"), Inbound::All);
+        assert_eq!(inbound(Some("home"), "nas"), Inbound::Off);
+        assert_eq!(inbound(None, "stranger"), Inbound::Off);
     }
 }

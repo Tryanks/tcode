@@ -869,6 +869,8 @@ mod tests {
                     topic: topic.clone(),
                     after: None,
                 }),
+                group: None,
+                reach: None,
             };
             client
                 .to_host
@@ -900,6 +902,8 @@ mod tests {
             key: None,
             principal: None,
             payload: ClientPayload::Command(Command::CycleProjectSort),
+            group: None,
+            reach: None,
         };
         two.to_host
             .send_blocking(encode_line(&msg).unwrap())
@@ -1005,6 +1009,8 @@ mod tests {
                 key: None,
                 payload: tcode_protocol::ClientPayload::Query(tcode_protocol::Query::Ping),
                 principal: None,
+                group: None,
+                reach: None,
             };
             client
                 .to_host

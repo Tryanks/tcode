@@ -563,6 +563,8 @@ mod tests {
                     id: 42,
                     key: Some(format!("blocked-{index}")),
                     payload: ClientPayload::Command(command),
+                    group: None,
+                    reach: None,
                 },
                 tcode_client::attachment::AttachmentPolicy::LOCAL,
             );
@@ -625,6 +627,8 @@ mod tests {
                     request_id: "approval".into(),
                     decision: ApprovalDecision::Option("allow-always".into()),
                 }),
+                group: None,
+                reach: None,
             },
             tcode_client::attachment::AttachmentPolicy::LOCAL,
         );

@@ -4,7 +4,7 @@ use std::{
     sync::Mutex,
 };
 
-use tcode_client::pairing::{HeardRemovals, HiddenClaim, MAX_ADDRS, PairedHost, valid_host_id};
+use tcode_client::pairing::{HiddenClaim, HostGroup, MAX_ADDRS, PairedHost, valid_host_id};
 
 pub fn load_hosts(data_dir: &Path) -> io::Result<Vec<PairedHost>> {
     let hosts: Vec<PairedHost> =
@@ -55,9 +55,7 @@ pub fn apply_roster(
 ) {
     let Some(roster) = roster else {
         if let Some(host) = hosts.iter_mut().find(|host| host.host_id == from) {
-            host.group_id = None;
-            host.group_name = None;
-            host.label = None;
+            leave_groups(host, |_| true);
         }
         return;
     };
@@ -65,7 +63,6 @@ pub fn apply_roster(
         if Some(machine.id.as_str()) == local {
             continue;
         }
-        let claim = hidden_claim(machine);
         match hosts.iter_mut().find(|host| host.host_id == machine.id) {
             Some(host)
                 if machine.member
@@ -73,14 +70,11 @@ pub fn apply_roster(
                         .removed
                         .is_some_and(|count| host.missed_removal(&roster.id, count)) => {}
             Some(host) if machine.member => {
-                if let Some(count) = machine.removed {
-                    host.hear_removals(&roster.id, count);
-                }
-                host.hear_hidden(Some(&roster.id), claim);
-                host.group_id = Some(roster.id.clone());
-                host.group_name = Some(roster.name.clone());
+                leave_groups(host, |id| id != roster.id);
+                host.enter_group(host_group(roster, Some(machine)));
                 host.name.clone_from(&machine.name);
                 host.label.clone_from(&machine.label);
+                host.icon.clone_from(&machine.icon);
                 if machine.version.is_some() {
                     host.version.clone_from(&machine.version);
                 }
@@ -100,11 +94,7 @@ pub fn apply_roster(
                 if let Some(count) = machine.removed {
                     host.hear_removals(&roster.id, count);
                 }
-                if host.group_id.as_deref() == Some(roster.id.as_str()) {
-                    host.group_id = None;
-                    host.group_name = None;
-                    host.label = None;
-                }
+                leave_groups(host, |id| id == roster.id);
             }
             None if machine.member => hosts.push(PairedHost {
                 host_id: machine.id.clone(),
@@ -115,26 +105,49 @@ pub fn apply_roster(
                 relay: machine.relay.clone(),
                 addrs: machine.addrs.iter().take(MAX_ADDRS).cloned().collect(),
                 last_connected_unix: None,
-                group_id: Some(roster.id.clone()),
-                group_name: Some(roster.name.clone()),
+                groups: vec![host_group(roster, Some(machine))],
+                departures: Vec::new(),
                 label: machine.label.clone(),
+                icon: machine.icon.clone(),
                 version: machine.version.clone(),
-                hidden: claim,
-                removals: machine.removed.map(|count| HeardRemovals {
-                    group: roster.id.clone(),
-                    count,
-                }),
             }),
             None => {}
         }
     }
 }
 
-pub(crate) fn hidden_claim(machine: &crate::group::RosterMachine) -> Option<HiddenClaim> {
-    machine
-        .hidden
-        .zip(machine.revision)
-        .map(|(hidden, revision)| HiddenClaim { hidden, revision })
+fn leave_groups(host: &mut PairedHost, leaves: impl Fn(&str) -> bool) {
+    let left: Vec<String> = host
+        .groups
+        .iter()
+        .filter(|group| leaves(&group.id))
+        .map(|group| group.id.clone())
+        .collect();
+    for id in &left {
+        host.leave_group(id);
+    }
+    if !left.is_empty() && host.groups.is_empty() {
+        host.label = None;
+        host.icon = None;
+    }
+}
+
+pub(crate) fn host_group(
+    roster: &crate::group::Roster,
+    machine: Option<&crate::group::RosterMachine>,
+) -> HostGroup {
+    HostGroup {
+        id: roster.id.clone(),
+        name: roster.title.as_ref().unwrap_or(&roster.name).clone(),
+        direct: roster.direct,
+        hidden: machine.and_then(|machine| {
+            machine
+                .hidden
+                .zip(machine.revision)
+                .map(|(hidden, revision)| HiddenClaim { hidden, revision })
+        }),
+        removals: machine.and_then(|machine| machine.removed),
+    }
 }
 
 fn hosts_lock(data_dir: &Path) -> io::Result<fs::File> {
@@ -231,12 +244,11 @@ mod tests {
             relay: None,
             addrs: vec!["192.168.1.5:47420".into()],
             last_connected_unix: None,
-            group_id: None,
-            group_name: None,
+            groups: Vec::new(),
+            departures: Vec::new(),
             label: None,
+            icon: None,
             version: None,
-            hidden: None,
-            removals: None,
         }
     }
 
@@ -283,7 +295,7 @@ mod tests {
         );
         let claim = |hosts: &[PairedHost], id: &str| {
             let host = hosts.iter().find(|host| host.host_id == id).unwrap();
-            host.hidden.map(|c| (c.hidden, c.revision))
+            host.groups.first()?.hidden.map(|c| (c.hidden, c.revision))
         };
         assert_eq!(
             claim(&hosts, OTHER),
@@ -323,7 +335,13 @@ mod tests {
         );
 
         let mut paired = machine(MACHINE_ID);
-        paired.group_id = Some("BBBBBBBBBBBBBBBBBBBBBB".into());
+        paired.groups = vec![HostGroup {
+            id: "BBBBBBBBBBBBBBBBBBBBBB".into(),
+            name: "Home".into(),
+            direct: false,
+            hidden: None,
+            removals: None,
+        }];
         tcode_client::pairing::remember_host(&mut hosts, paired);
         assert_eq!(
             claim(&hosts, MACHINE_ID),
@@ -346,7 +364,7 @@ mod tests {
         };
         let mut hosts = Vec::new();
         apply_roster(&mut hosts, MACHINE_ID, Some(&home(true, 0)), None);
-        let grouped = |hosts: &[PairedHost]| hosts[0].group_id.is_some();
+        let grouped = |hosts: &[PairedHost]| !hosts[0].groups.is_empty();
         assert!(grouped(&hosts));
 
         apply_roster(&mut hosts, MACHINE_ID, Some(&home(false, 1)), None);

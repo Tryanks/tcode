@@ -14,7 +14,7 @@ use tcode_client::{
         PickedEntry, PickedFile, Transport,
     },
     outbox::Storage,
-    pairing::{PairError, PairInvite, PairedHost},
+    pairing::{HostGroup, PairError, PairInvite, PairedHost},
     speech::SpeechRecognizer,
 };
 use tcode_core::{
@@ -444,12 +444,21 @@ pub(crate) fn paired_host(host_id: &str, name: &str) -> PairedHost {
         relay: None,
         addrs: Vec::new(),
         last_connected_unix: None,
-        group_id: None,
-        group_name: None,
+        groups: Vec::new(),
+        departures: Vec::new(),
         label: None,
+        icon: None,
         version: None,
         space_id: None,
         space_name: None,
+    }
+}
+
+pub(crate) fn host_group(id: &str) -> HostGroup {
+    HostGroup {
+        id: id.into(),
+        name: "Home".into(),
+        direct: false,
         hidden: None,
         removals: None,
     }
@@ -1445,6 +1454,7 @@ pub(crate) fn hosting_state(
         group: None,
         roles: None,
         own_interfaces: None,
+        groups: Vec::new(),
     }
 }
 

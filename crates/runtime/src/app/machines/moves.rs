@@ -387,6 +387,7 @@ impl AppState {
                         root: Some(root.clone()),
                         thread_ids: thread_ids.clone(),
                     },
+                    None,
                 )
                 .await?
             {
@@ -663,7 +664,7 @@ impl AppState {
             };
             let mut code = code.map_err(|message| refusal("move_preview_failed", message))?;
             blockers.append(&mut code.blockers);
-            let machines = link.machines(true).await?;
+            let machines = link.machines(true, None).await?;
             let target = machines
                 .iter()
                 .find(|candidate| candidate.id == machine && !candidate.this_machine);
@@ -684,6 +685,7 @@ impl AppState {
                             root: None,
                             thread_ids: threads.iter().map(|meta| meta.id.clone()).collect(),
                         },
+                        None,
                     )
                     .await
                 {
@@ -1052,6 +1054,7 @@ async fn abort(link: &MachineLink, journal: &Journal) -> bool {
             MachineRequest::MoveAbort {
                 move_id: journal.move_id.clone(),
             },
+            None,
         )
         .await
     {
@@ -1148,7 +1151,7 @@ impl Driver {
         request: MachineRequest,
     ) -> Result<MachineResponse, Stop> {
         self.link
-            .call(&journal.machine, request)
+            .call(&journal.machine, request, None)
             .await
             .map_err(stop_for)
     }
@@ -1253,7 +1256,7 @@ impl Driver {
         }
         let here = self
             .link
-            .machines(false)
+            .machines(false, None)
             .await
             .map_err(stop_for)?
             .into_iter()
@@ -1310,6 +1313,7 @@ impl Driver {
                 MachineRequest::MoveCommit {
                     move_id: journal.move_id.clone(),
                 },
+                None,
             )
             .await;
         self.settle(journal, answer).await
@@ -1371,6 +1375,7 @@ impl Driver {
                         MachineRequest::MoveCommit {
                             move_id: journal.move_id.clone(),
                         },
+                        None,
                     )
                     .await;
                 self.settle(journal, answer).await

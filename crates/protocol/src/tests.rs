@@ -42,6 +42,8 @@ fn client_ndjson_preserves_ids_text_and_record_boundaries() {
             text: "第一行\n\"quoted\"".into(),
             attachment_paths: vec![PathBuf::from("/tmp/image.png")],
         }),
+        group: None,
+        reach: None,
     };
     let line = encode_line(&message).unwrap();
     assert!(line.ends_with('\n'));
@@ -73,6 +75,8 @@ fn model_switches_have_a_literal_wire_and_a_v40_clients_whole_list_still_reads()
         key: Some("edit".into()),
         id: 7,
         payload: ClientPayload::Command(command),
+        group: None,
+        reach: None,
     };
     let profile = |patch| {
         edit(Command::UpdateProfileSettings {
@@ -159,6 +163,8 @@ fn cut_off_commands_have_a_literal_wire() {
             key: None,
             id: 1,
             payload: ClientPayload::Command(command),
+            group: None,
+            reach: None,
         };
         assert_wire(&message, wire, |line| {
             decode_client_line(line).map_err(|_| ProtocolError::decode("refused"))
@@ -191,6 +197,8 @@ fn tcode_update_checks_have_a_literal_wire() {
             key: None,
             id: 1,
             payload: ClientPayload::Command(command),
+            group: None,
+            reach: None,
         };
         let wire = json!({"id": 1, "payload": {"type": "command", "content": wire}});
         assert_wire(&message, wire, |line| {
@@ -264,6 +272,8 @@ fn what_plugins_and_terminals_added_has_a_literal_wire_and_may_be_absent() {
                 session_id: "t".into(),
                 terminal_id,
             }),
+            group: None,
+            reach: None,
         };
         let wire = json!({"id": 1, "payload": {"type": "command", "content": {"type": "restart_terminal", "content": content}}});
         assert_wire(&message, wire, |line| {
@@ -377,6 +387,8 @@ fn an_attachments_name_has_a_literal_wire_and_a_v45_client_sends_none() {
                 ext: "png".into(),
                 name,
             }),
+            group: None,
+            reach: None,
         };
         let wire = json!({"id": 1, "payload": {"type": "query", "content": {"type": "save_attachment", "content": wire}}});
         assert_wire(&message, wire, |line| {
@@ -837,6 +849,8 @@ fn command_output_subscription_uses_its_documented_wire_shape() {
         key: None,
         id: 11,
         payload: ClientPayload::Subscribe(Subscription::new(topic.clone())),
+        group: None,
+        reach: None,
     };
     assert_wire(
         &request,
@@ -898,6 +912,8 @@ fn scope_subscriptions_and_provider_choices_have_literal_wire_contracts() {
                 topic,
                 after: None,
             }),
+            group: None,
+            reach: None,
         };
         assert_eq!(serde_json::to_value(&request).unwrap(), wire);
         assert_eq!(decode_client_line(&wire.to_string()).unwrap(), request);
@@ -1135,6 +1151,8 @@ fn usage_is_requested_with_client_boundaries_and_progress_arrives_on_providers()
             key: None,
             principal: None,
             payload,
+            group: None,
+            reach: None,
         };
         assert_wire(&message, json!({"id":1,"payload":expected}), |line| {
             decode_client_line(line).map_err(|_| ProtocolError::decode("refused"))
@@ -1248,6 +1266,8 @@ fn usage_prices_patch_one_model_and_reports_distinguish_missing_prices_from_zero
                 key: None,
                 id: 1,
                 payload: ClientPayload::Command(Command::PatchSettings { patch }),
+                group: None,
+                reach: None,
             },
             json!({"id":1,"payload":{"type":"command","content":{"type":"patch_settings","content":{
                 "patch":{"type":"usage_price","content":{"model":"m","usd_per_million":literal}}
@@ -1291,4 +1311,29 @@ fn usage_prices_patch_one_model_and_reports_distinguish_missing_prices_from_zero
         }}}}}),
         decode_host_line,
     );
+}
+
+#[test]
+fn a_group_that_is_closed_adds_nothing_to_what_another_group_allows() {
+    let own = crate::MachineRoles::fresh();
+    let closed = own.towards(crate::GroupAccess {
+        choice: crate::GroupChoice::Closed,
+        custom: None,
+    });
+    let reading = own.towards(crate::GroupAccess {
+        choice: crate::GroupChoice::Custom,
+        custom: Some(crate::MachineRoles {
+            inbound: crate::Inbound::ReadOnly,
+            view_only: true,
+            invisible: true,
+            ..Default::default()
+        }),
+    });
+    assert!(closed.invisible);
+    assert!(!reading.invisible);
+    assert_eq!(closed.most_open(reading), reading);
+    assert_eq!(reading.most_open(closed), reading);
+    let open = reading.most_open(own.towards(Default::default()));
+    assert_eq!(open.inbound, crate::Inbound::All);
+    assert!(!open.view_only && open.accept_projects && open.accept_updates);
 }

@@ -307,8 +307,8 @@ impl ClientHost for NativeClientHost {
             .map_err(|error| FileFailure::new(crate::identity::HOST_FILE, error))
     }
 
-    fn local_machine_group(&self) -> Result<Option<(String, String)>, FileFailure> {
-        crate::identity::existing_machine_group(&self.data_dir)
+    fn local_machine_groups(&self) -> Result<Vec<tcode_client::host::LocalGroup>, FileFailure> {
+        crate::identity::existing_machine_groups(&self.data_dir)
             .map_err(|error| FileFailure::new(crate::identity::HOST_FILE, error))
     }
 
@@ -703,12 +703,11 @@ mod tests {
                 relay: None,
                 addrs: vec!["192.168.31.5:47420".into()],
                 last_connected_unix: None,
-                group_id: None,
-                group_name: None,
+                groups: Vec::new(),
+                departures: Vec::new(),
+                icon: None,
                 label: None,
                 version: None,
-                hidden: None,
-                removals: None,
             })
             .unwrap();
         let (locked, received) = std::sync::mpsc::channel();
@@ -843,12 +842,11 @@ mod tests {
             relay: None,
             addrs: Vec::new(),
             last_connected_unix: None,
-            group_id: None,
-            group_name: None,
+            groups: Vec::new(),
+            departures: Vec::new(),
+            icon: None,
             label: None,
             version: None,
-            hidden: None,
-            removals: None,
         };
         assert_eq!(host.remember_host(machine).unwrap_err().file, "hosts.json");
         assert_eq!(host.remove_host(MACHINE_ID).unwrap_err().file, "hosts.json");
@@ -926,7 +924,8 @@ mod tests {
                         collapsed: true,
                     },
                 ],
-                left: vec!["attic".into()],
+                hidden: vec!["attic".into()],
+                machine: Some("studio".into()),
             }),
         };
         host.save_preferences(&preferences).unwrap();
@@ -954,7 +953,8 @@ mod tests {
             serde_json::json!({
                 "scope": {"kind": "group", "group_id": "home"},
                 "hosts": [{"host_id": "local"}, {"host_id": "studio", "collapsed": true}],
-                "left": ["attic"]
+                "hidden": ["attic"],
+                "machine": "studio"
             })
         );
 

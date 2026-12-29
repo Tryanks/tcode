@@ -176,14 +176,14 @@ impl AppShell {
         let preference = DevicePreferences::workspace(cx);
         let last_host_id = client.last_host_id();
         let local_machine_id = client.local_machine_id().ok().flatten();
-        let local_group = client.local_machine_group().ok().flatten();
+        let local_groups = client.local_machine_groups().unwrap_or_default();
         f(&crate::workspace::Device {
             saved: &saved,
             preference: preference.as_ref(),
             last_host_id: last_host_id.as_deref(),
             local: self.setup.local.is_some(),
             local_machine_id: local_machine_id.as_deref(),
-            local_group_id: local_group.as_ref().map(|(id, _)| id.as_str()),
+            local_group_id: local_groups.first().map(|group| group.id.as_str()),
             fixed_machine: client.fixed_machine(),
         })
     }
@@ -197,8 +197,8 @@ impl AppShell {
             return None;
         };
         let saved = self.client.load_hosts().unwrap_or_default();
-        let local_group = self.client.local_machine_group().ok().flatten();
-        crate::workspace::group_name(&group_id, &saved, local_group.as_ref()).map(str::to_owned)
+        let local_groups = self.client.local_machine_groups().unwrap_or_default();
+        crate::workspace::group_name(&group_id, &saved, local_groups.first()).map(str::to_owned)
     }
 
     pub(super) fn members(&self, cx: &App) -> Vec<AttachmentTarget> {
@@ -309,10 +309,11 @@ impl AppShell {
         }
         let current_local_group = self
             .client
-            .local_machine_group()
-            .ok()
-            .flatten()
-            .map(|(id, _)| id);
+            .local_machine_groups()
+            .unwrap_or_default()
+            .into_iter()
+            .next()
+            .map(|group| group.id);
         if current_local_group != self.known_local_group {
             let previous =
                 std::mem::replace(&mut self.known_local_group, current_local_group.clone());
@@ -471,7 +472,10 @@ impl AppShell {
                 .find(|host| {
                     host.host_id == *id
                         && host.space_id.is_none()
-                        && host.group_id.as_deref() == Some(group_id.as_str())
+                        && host
+                            .groups
+                            .first()
+                            .is_some_and(|group| group.id == group_id)
                 })
         {
             targets.push(AttachmentTarget::Remote(Box::new(unlisted)));
@@ -486,7 +490,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if host.space_id.is_none()
-            && let Some(group_id) = host.group_id.clone()
+            && let Some(group_id) = host.groups.first().map(|group| group.id.clone())
         {
             self.open_group(group_id, Some(HostKey::Remote(host.host_id)), window, cx);
             return;

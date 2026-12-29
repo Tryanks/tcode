@@ -96,7 +96,7 @@ impl Machine {
         machine: &str,
         request: MachineRequest,
     ) -> Result<MachineResponse, ProtocolError> {
-        tcode_traverse::block_on(self.link.call(machine, request))
+        tcode_traverse::block_on(self.link.call(machine, request, None))
     }
 
     pub fn stop_hosting(&mut self) {

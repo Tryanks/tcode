@@ -192,6 +192,8 @@ fn an_upload_chunk_crosses_the_socket_after_the_hello() {
             offset: 0,
             bytes: vec![7; tcode_core::attachments::UPLOAD_CHUNK_BYTES],
         }),
+        group: None,
+        reach: None,
     })
     .unwrap();
     tcode_traverse::block_on(async {

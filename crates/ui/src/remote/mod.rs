@@ -27,6 +27,8 @@ mod traverse;
 
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 mod access;
+#[expect(dead_code)]
+mod connection;
 mod group;
 mod qr;
 pub(crate) mod spaces;
@@ -1026,7 +1028,7 @@ impl RemotePanel {
         cx: &App,
     ) -> impl IntoElement {
         let host_id = host.host_id.clone();
-        let member = host.space_id.is_none() && host.group_id.is_some();
+        let member = host.space_id.is_none() && !host.groups.is_empty();
         let waiting = self.updates.read(cx).waiting(&host.host_id);
         let latest = self.latest_tcode(cx);
         let update = match self.update_offer(host, latest.as_deref()) {
@@ -1174,7 +1176,8 @@ impl RemotePanel {
         };
         let preference = crate::device::DevicePreferences::workspace(cx);
         let local_machine_id = client.local_machine_id().ok().flatten();
-        let local_group = client.local_machine_group().ok().flatten();
+        let local_groups = client.local_machine_groups().unwrap_or_default();
+        let local_group = local_groups.first();
         let can_local = cx.global::<ClientAttachment>().can_attach_local();
         let last_host_id = client.last_host_id();
         let active_scope = crate::workspace::active_scope(&crate::workspace::Device {
@@ -1183,14 +1186,14 @@ impl RemotePanel {
             last_host_id: last_host_id.as_deref(),
             local: can_local,
             local_machine_id: local_machine_id.as_deref(),
-            local_group_id: local_group.as_ref().map(|(id, _)| id.as_str()),
+            local_group_id: local_group.map(|group| group.id.as_str()),
             fixed_machine: self.fixed_machine,
         });
         let viewing_group = matches!(
             active_scope,
             tcode_client::host::WorkspaceScope::Group { .. }
         );
-        let local_group_id = local_group.as_ref().map(|(id, _)| id.as_str());
+        let local_group_id = local_group.map(|group| group.id.as_str());
 
         let mut column = v_flex().gap(section_gap(cx));
         let others: Vec<PairedHost> = hosts
@@ -1233,7 +1236,7 @@ impl RemotePanel {
             }
             if host.space_id.is_some() {
                 shared.push(host);
-            } else if let Some(group_id) = host.group_id.clone() {
+            } else if let Some(group_id) = host.groups.first().map(|group| group.id.clone()) {
                 if !crate::workspace::listed(&host) || crate::machines::invisible(&host.host_id, cx)
                 {
                     continue;
@@ -1265,10 +1268,10 @@ impl RemotePanel {
                 });
             }
             let includes_local =
-                can_local && local_group.as_ref().is_some_and(|(id, _)| id == group_id);
+                can_local && local_group.is_some_and(|group| group.id == *group_id);
             let total = members.len() + usize::from(includes_local);
             let group_name: SharedString =
-                crate::workspace::group_name(group_id, &members, local_group.as_ref())
+                crate::workspace::group_name(group_id, &members, local_group)
                     .map(str::to_owned)
                     .unwrap_or_else(|| tr_s!("group.section"))
                     .into();
@@ -1784,8 +1787,8 @@ impl RemotePanel {
     ) -> bool {
         cfg!(any(feature = "remote-hosting", target_family = "wasm"))
             && host.space_id.is_none()
-            && host.group_id.as_deref().is_some_and(|group_id| {
-                (local_group == Some(group_id) && hosting(cx))
+            && host.groups.first().is_some_and(|group| {
+                (local_group == Some(group.id.as_str()) && hosting(cx))
                     || group_managed
                     || self
                         .store_of(&HostKey::Remote(host.host_id.clone()), cx)
@@ -1799,7 +1802,7 @@ impl RemotePanel {
         let Some(host) = hosts.iter().find(|host| host.host_id == action.0).cloned() else {
             return;
         };
-        let Some(group_id) = host.group_id.clone() else {
+        let Some(group_id) = host.groups.first().map(|group| group.id.clone()) else {
             return;
         };
         #[cfg(feature = "remote-hosting")]
@@ -1816,7 +1819,11 @@ impl RemotePanel {
                 hosts
                     .iter()
                     .filter(|other| {
-                        other.space_id.is_none() && other.group_id.as_deref() == Some(&group_id)
+                        other.space_id.is_none()
+                            && other
+                                .groups
+                                .first()
+                                .is_some_and(|group| group.id == group_id)
                     })
                     .map(|other| other.host_id.clone()),
             )
@@ -2020,7 +2027,9 @@ const ROLES_PROTOCOL: u32 = 45;
 
 fn closed_as_older(host: &PairedHost) -> bool {
     !host
-        .hidden
+        .groups
+        .first()
+        .and_then(|group| group.hidden)
         .is_some_and(|claim| claim.hidden == tcode_protocol::Hidden::FromGroup)
         && host
             .version

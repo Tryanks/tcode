@@ -23,6 +23,7 @@ fn join(a: &Machine, b: &Machine) {
     b.group(GroupAction::Join {
         link: a.host().new_invitation().url(),
         address: Some("127.0.0.1".into()),
+        access: None,
     });
 }
 
@@ -49,6 +50,7 @@ async fn machine_stream(conn: &iroh::endpoint::Connection, req: &MachineRequest)
         &ClientLine::Machine {
             protocol_version: PROTOCOL_VERSION,
             version: None,
+            group: None,
         },
     )
     .await

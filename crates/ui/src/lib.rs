@@ -65,6 +65,7 @@ pub mod remote;
 mod run;
 pub(crate) mod runtime_event;
 mod save_file;
+pub mod scope;
 mod scroll;
 pub mod scroll_capture;
 pub mod settings;

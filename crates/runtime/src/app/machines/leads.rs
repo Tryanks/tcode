@@ -129,7 +129,7 @@ impl AppState {
         let (false, Ok(link)) = (due.is_empty(), self.machine_link()) else {
             return;
         };
-        let machines = link.machines(false);
+        let machines = link.machines(false, None);
         let host_cx = cx.clone();
         HostCx::spawn_detached(cx, async move {
             let Ok(machines) = machines.await else {

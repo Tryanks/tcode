@@ -164,7 +164,7 @@ impl AppState {
                     return;
                 }
             };
-            let answer = link.call(&info.id, request).await;
+            let answer = link.call(&info.id, request, None).await;
             let finished = finish_on_host(host_cx, move |state, cx| {
                 let reached = answer.is_ok();
                 let left = answer
@@ -655,7 +655,7 @@ impl AppState {
             Err(refusal) => return Answer::Now(Err(refusal)),
         };
         Answer::Later(cx.spawn_background(async move {
-            let machines = link.machines(true).await.map_err(no_group)?;
+            let machines = link.machines(true, None).await.map_err(no_group)?;
             let machines: Vec<serde_json::Value> = machines
                 .iter()
                 .filter(|info| info.this_machine || info.hidden != Some(Hidden::FromGroup))
@@ -1161,7 +1161,7 @@ fn run_result(target: &str, machine: &str, delivery: Delivery) -> RunResult {
 }
 
 async fn member(link: &MachineLink, machine: &str) -> Result<MachineInfo, String> {
-    let machines = link.machines(false).await.map_err(no_group)?;
+    let machines = link.machines(false, None).await.map_err(no_group)?;
     let info = machines
         .into_iter()
         .find(|info| info.id == machine)

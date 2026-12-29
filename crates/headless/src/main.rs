@@ -325,6 +325,8 @@ fn run_on_host(
         key: None,
         id,
         payload: tcode_protocol::ClientPayload::Command(command),
+        group: None,
+        reach: None,
     })
     .map_err(|error| error.to_string())?;
     connection

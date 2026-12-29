@@ -744,7 +744,7 @@ fn a_report_reaches_a_lead_that_lost_the_receipt_of_its_dispatch() {
         args,
     };
     let Ok(MachineResponse::Control(started)) =
-        smol::block_on(pair.desk.machine.link.call(&pair.laptop_id, reached))
+        smol::block_on(pair.desk.machine.link.call(&pair.laptop_id, reached, None))
     else {
         panic!("the laptop did not start the thread");
     };
@@ -789,7 +789,7 @@ fn a_report_and_a_watch_firing_reach_the_lead_after_their_thread_is_deleted() {
         args,
     };
     let Ok(MachineResponse::Control(started)) =
-        smol::block_on(pair.desk.machine.link.call(&pair.laptop_id, reached))
+        smol::block_on(pair.desk.machine.link.call(&pair.laptop_id, reached, None))
     else {
         panic!("the laptop did not start the thread");
     };
@@ -847,12 +847,13 @@ fn a_report_reaches_its_lead_after_the_project_moves_to_a_third_machine() {
     boxed.machine.group(tcode_protocol::GroupAction::Join {
         link: invitation,
         address: Some("127.0.0.1".into()),
+        access: None,
     });
     boxed
         .machine
         .group(tcode_protocol::GroupAction::SetAcceptProjects(true));
     let box_id = boxed.machine.id();
-    while !smol::block_on(pair.laptop.machine.link.machines(false))
+    while !smol::block_on(pair.laptop.machine.link.machines(false, None))
         .unwrap()
         .iter()
         .any(|m| m.id == box_id)
@@ -963,9 +964,10 @@ fn a_third_machine_cannot_act_on_a_subagent_another_machine_started() {
     other.group(GroupAction::Join {
         link: invitation,
         address: Some("127.0.0.1".into()),
+        access: None,
     });
     let other_id = other.id();
-    while !smol::block_on(pair.laptop.machine.link.machines(false))
+    while !smol::block_on(pair.laptop.machine.link.machines(false, None))
         .unwrap()
         .iter()
         .any(|m| m.id == other_id)
@@ -977,7 +979,7 @@ fn a_third_machine_cannot_act_on_a_subagent_another_machine_started() {
         lead_thread_id: "lead".into(),
         op: tcode_core::control::OwedOp::Cancel { turn: None },
     };
-    let answer = smol::block_on(other.link.call(&pair.laptop_id, cancel));
+    let answer = smol::block_on(other.link.call(&pair.laptop_id, cancel, None));
     assert!(
         !matches!(answer, Ok(MachineResponse::Done)),
         "another machine cancelled the desk's subagent: {answer:?}"
@@ -1269,7 +1271,7 @@ fn attachments_from_another_machine_are_kept_all_or_none() {
             ],
         }),
     };
-    let answer = smol::block_on(pair.desk.machine.link.call(&pair.laptop_id, request));
+    let answer = smol::block_on(pair.desk.machine.link.call(&pair.laptop_id, request, None));
     assert!(answer.is_err(), "{answer:?}");
     let dir =
         tcode_services::user_files::attachment_dir(&pair.dirs.1.0.join("store"), "laptop-own");

@@ -27,6 +27,8 @@ fn raw_msg(
                 key: None,
                 id,
                 payload,
+                group: None,
+                reach: None,
             },
             policy,
         );

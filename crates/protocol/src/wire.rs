@@ -151,7 +151,7 @@ pub(crate) use wire_types;
 
 wire_types! {
     pub struct ProtocolError { pub code: String, pub message: String }
-    pub struct ClientMessage @part { pub id: u64, ? pub key: String, pub payload: ClientPayload, ? pub principal: Principal }
+    pub struct ClientMessage @part { pub id: u64, ? pub key: String, pub payload: ClientPayload, ? pub principal: Principal, ? pub group: String, ? pub reach: Vec<String> }
     pub enum Principal @tagged {
         Full,
         Space { policy_revision: u64, space_id: String, space_name: String, project_ids: Vec<String>, device_id: String, device_name: String, policy: crate::SpacePolicy },

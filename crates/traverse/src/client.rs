@@ -495,16 +495,20 @@ async fn pair_exchange(
                 host_name,
                 space_name,
                 group,
+                ..
             } => {
                 let mut host = invite.paired(host_name);
                 host.space_name = space_name;
-                host.group_id = group.as_ref().map(|roster| roster.id.clone());
-                host.group_name = group.as_ref().map(|roster| roster.name.clone());
-                host.hidden = group
+                host.groups = group
                     .iter()
-                    .flat_map(|roster| &roster.machines)
-                    .find(|machine| machine.id == host.host_id)
-                    .and_then(crate::hosts::hidden_claim);
+                    .map(|roster| {
+                        let row = roster
+                            .machines
+                            .iter()
+                            .find(|machine| machine.id == host.host_id);
+                        crate::hosts::host_group(roster, row)
+                    })
+                    .collect();
                 learn_addresses(&mut host, &connection);
                 if group.is_some() {
                     persist_roster(device, &host.host_id, group.as_ref());
@@ -947,7 +951,7 @@ async fn establish(
                 if !device.version().connects_with(&theirs) {
                     return Err(ConnectionFailure::ProtocolMismatch(Some(Box::new(theirs))));
                 }
-                if group.is_some() || host.group_id.is_some() {
+                if group.is_some() || !host.groups.is_empty() {
                     persist_roster(device, &host.host_id, group.as_ref());
                 }
                 Ok((send, reader, theirs))

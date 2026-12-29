@@ -403,7 +403,7 @@ fn a_project_link_from_before_the_move_names_the_project_it_became(cx: &mut Test
 fn a_link_to_a_machine_invisible_to_the_group_says_so_and_opens_nothing(cx: &mut TestAppContext) {
     reduce_motion(cx);
     let mut nas = saved_machine("nas", true);
-    nas.hidden = Some(tcode_client::pairing::HiddenClaim {
+    nas.groups[0].hidden = Some(tcode_client::pairing::HiddenClaim {
         hidden: tcode_protocol::Hidden::FromGroup,
         revision: 2,
     });

@@ -61,7 +61,7 @@ impl Directory {
         self.local() != Some(id)
             && (self
                 .saved(id)
-                .and_then(|saved| saved.hidden)
+                .and_then(|saved| saved.groups.first()?.hidden)
                 .is_some_and(|claim| claim.hidden == tcode_protocol::Hidden::FromGroup)
                 || self
                     .store_of(id)
@@ -75,7 +75,7 @@ pub(crate) fn group_member(id: &str, cx: &App) -> bool {
             directory
                 .read(cx)
                 .saved(id)
-                .map(|saved| saved.space_id.is_none() && saved.group_id.is_some())
+                .map(|saved| saved.space_id.is_none() && !saved.groups.is_empty())
         })
         .unwrap_or(false)
 }

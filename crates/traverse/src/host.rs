@@ -14,7 +14,7 @@ use iroh::{
     endpoint::{Connection, SendStream, presets},
     protocol::{AcceptError, ProtocolHandler, Router},
 };
-use tcode_client::machines::MachineStanding;
+use tcode_client::machines::{GroupStanding, MachineStanding};
 use tcode_client::pairing::{
     MAX_ADDRS, PairInvite, TRAVERSE_OFF, TRAVERSE_OFFICIAL, encode_secret, pair_url, parse_pair_url,
 };
@@ -403,7 +403,7 @@ impl TraverseHost {
         self.shared.hosting_listeners.clear();
         if let Some(link) = self.shared.mux.machine_link() {
             link.set_standing(MachineStanding {
-                grouped: false,
+                groups: Vec::new(),
                 ..link.standing()
             });
         }
@@ -511,6 +511,7 @@ pub(crate) fn same_hosting(a: &HostingState, b: &HostingState) -> bool {
         group,
         roles,
         own_interfaces,
+        groups,
     } = a;
     *enabled == b.enabled
         && *host_id == b.host_id
@@ -521,6 +522,7 @@ pub(crate) fn same_hosting(a: &HostingState, b: &HostingState) -> bool {
         && *group == b.group
         && *roles == b.roles
         && *own_interfaces == b.own_interfaces
+        && *groups == b.groups
 }
 
 async fn watch_hosting(shared: std::sync::Weak<Shared>) {
@@ -660,6 +662,7 @@ impl Shared {
                 secret: encode_secret(&random),
                 space: None,
                 group: group_id(&state.identity),
+                peer: false,
                 traverse: self.traverse.clone(),
                 relay: addr.relay,
                 port: addr.port,
@@ -711,7 +714,19 @@ impl Shared {
         if let Some(link) = self.mux.machine_link() {
             link.set_standing(MachineStanding {
                 roles: identity.roles,
-                grouped: identity.group.is_some(),
+                groups: identity
+                    .group
+                    .iter()
+                    .map(|group| GroupStanding {
+                        id: group.state.id.clone(),
+                        roles: identity.roles,
+                        machines: group
+                            .state
+                            .member_machines()
+                            .map(|machine| machine.id.clone())
+                            .collect(),
+                    })
+                    .collect(),
             });
         }
     }
@@ -831,6 +846,7 @@ impl Shared {
                             secret: space.secret.clone(),
                             space: Some(space.id.clone()),
                             group: None,
+                            peer: false,
                             traverse: self.traverse.clone(),
                             relay: addr.relay.clone(),
                             port: addr.port,
@@ -1116,6 +1132,15 @@ impl Shared {
                     ProtocolError::new("group_update_failed", error.to_string())
                 })?;
             }
+            HostingAction::InGroup { .. }
+            | HostingAction::SetAccess(_)
+            | HostingAction::RevokeInvitation
+            | HostingAction::Link { .. } => {
+                return Err(ProtocolError::new(
+                    ProtocolError::UNSUPPORTED,
+                    "this machine does not support that action",
+                ));
+            }
         }
         let addr = self.snapshot();
         let state = self.state.lock().unwrap();
@@ -1142,6 +1167,7 @@ impl Shared {
             group: self.group_info(&state, &addr),
             roles: Some(state.identity.roles),
             own_interfaces: Some(*self.own_interfaces.lock().unwrap()),
+            groups: Vec::new(),
         })
     }
 
@@ -1202,6 +1228,7 @@ impl Shared {
                 host_name: state.identity.host_name.clone(),
                 space_name: Some(space_name),
                 group: None,
+                groups: Vec::new(),
             };
         }
         if !self.take_invitation(&mut state, secret) {
@@ -1219,6 +1246,7 @@ impl Shared {
             host_name: state.identity.host_name.clone(),
             space_name: None,
             group: roster(&state.identity, &remote.to_string()),
+            groups: Vec::new(),
         }
     }
 
@@ -1619,6 +1647,8 @@ impl Shared {
                     version: machine.build.as_ref().map(|build| build.version.clone()),
                     inbound: machine.inbound,
                     hidden: machine.hidden,
+                    device_access: None,
+                    icon: None,
                 })
                 .collect(),
             devices: group
@@ -1659,6 +1689,9 @@ impl Shared {
             accept_projects: roles.takes_projects(),
             accept_updates: roles.accept_updates,
             device_access: roles.device_access(),
+            direct: false,
+            access: None,
+            invitation: None,
         })
     }
 
@@ -1819,10 +1852,28 @@ impl Shared {
 
     fn group_action(self: &Arc<Self>, action: GroupAction, origin: Origin) -> io::Result<()> {
         let action = match action {
-            GroupAction::Join { link, address } => {
+            GroupAction::Join {
+                link,
+                address,
+                access: None,
+            } => {
                 return self.join_group(&link, address.as_deref());
             }
             GroupAction::Leave => return self.leave_group(),
+            GroupAction::Join {
+                access: Some(_), ..
+            }
+            | GroupAction::SetAccess(_)
+            | GroupAction::Rename { .. }
+            | GroupAction::SetIcon { .. }
+            | GroupAction::NewInvitation
+            | GroupAction::RevokeInvitation
+            | GroupAction::Promote { .. } => {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "this machine does not support that action",
+                ));
+            }
             action => action,
         };
         if self.set_roles(&action, origin)? {
@@ -2893,6 +2944,7 @@ impl StreamTask {
                 ClientLine::Machine {
                     protocol_version,
                     version,
+                    group: _,
                 } => {
                     let peer = wire::peer_version(protocol_version, version);
                     self.serve_machine(bridge, peer, send, reader).await
@@ -2948,6 +3000,7 @@ impl StreamTask {
                         host_name: self.shared.host_name(),
                         protocol_version: tcode_protocol::PROTOCOL_VERSION,
                         group,
+                        groups: Vec::new(),
                         version: Some(ours),
                     },
                 )

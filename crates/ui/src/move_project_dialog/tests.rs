@@ -78,6 +78,8 @@ fn machine(id: &str, this_machine: bool, accepts_projects: Option<bool>) -> Grou
         version: None,
         inbound: None,
         hidden: None,
+        device_access: None,
+        icon: None,
     }
 }
 
@@ -164,7 +166,11 @@ fn a_move_is_sent_to_the_holder_with_the_place_typed_and_the_box_as_left(cx: &mu
                 accept_updates: true,
                 device_access: GroupDeviceAccess::Operate,
                 devices: Vec::new(),
+                access: None,
+                direct: false,
+                invitation: None,
             }),
+            groups: Vec::new(),
         })),
     );
     holder.sync(cx);
@@ -290,7 +296,11 @@ fn the_move_is_offered_when_the_only_other_machine_refuses_moves(cx: &mut TestAp
                 accept_updates: true,
                 device_access: GroupDeviceAccess::Operate,
                 devices: Vec::new(),
+                access: None,
+                direct: false,
+                invitation: None,
             }),
+            groups: Vec::new(),
         }))
     };
     assert!(!cx.update(|_, cx| offers_move(&store, cx)));
