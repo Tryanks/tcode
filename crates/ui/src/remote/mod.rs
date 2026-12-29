@@ -422,6 +422,10 @@ fn own_machine(cx: &App) -> bool {
     }
 }
 
+fn own_interface(cx: &App) -> bool {
+    own_machine(cx) || cx.global::<ClientAttachment>().host().fixed_machine()
+}
+
 fn own_spaces(cx: &mut App) -> Option<Entity<spaces::Spaces>> {
     #[cfg(feature = "remote-hosting")]
     {
@@ -551,9 +555,6 @@ impl RemotePanel {
                 |this: &mut Self, _, event: &InputEvent, window, cx| match event {
                     InputEvent::Change => {
                         this.form.error = None;
-                        if this.form.should_submit(own_machine(cx), cx) {
-                            this.submit(window, cx);
-                        }
                         cx.notify();
                     }
                     InputEvent::PressEnter {
@@ -1365,9 +1366,6 @@ impl RemotePanel {
     }
 
     pub(crate) fn header_actions(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.fixed_machine {
-            return None;
-        }
         let compact = self.window_state.read(cx).compact;
         let create = own_machine(cx).then(|| {
             row_action(Button::new_dbg("hosts-create-group"), compact, cx)

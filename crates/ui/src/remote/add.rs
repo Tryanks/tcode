@@ -11,7 +11,7 @@ crate::tr_scope!("hosts.pair.");
 
 #[derive(Clone, PartialEq)]
 struct Offered {
-    title: Option<SharedString>,
+    title: SharedString,
     action: SharedString,
     joins: bool,
 }
@@ -45,10 +45,10 @@ impl RemotePanel {
             let _ = this.update_in(cx, |panel, window, cx| {
                 match scanned {
                     Ok(Some(value)) => {
-                        if !panel.form.fill_invite(&value, window, cx) {
-                            panel.form.error = Some(ts!("bad_invite"));
-                        } else if panel.form.should_submit(own_machine(cx), cx) {
+                        if panel.form.fill_invite(&value, window, cx) {
                             panel.submit(window, cx);
+                        } else {
+                            panel.form.error = Some(ts!("bad_invite"));
                         }
                     }
                     Ok(None) => {}
@@ -67,7 +67,7 @@ impl RemotePanel {
         cx.notify();
         let link = tcode_client::pairing::pair_url(&invite);
         let typed = address.map(|address| address.to_string());
-        match Offer::of(&invite, own_machine(cx)) {
+        match Offer::of(&invite, own_interface(cx)) {
             Offer::Pair | Offer::Window => {
                 let pairing = self.client(cx);
                 cx.spawn(async move |this, cx| {
@@ -79,7 +79,8 @@ impl RemotePanel {
                 .detach();
             }
             Offer::Join => {
-                let default = own_spaces(cx)
+                let default = self
+                    .own_hosting(cx)
                     .and_then(|spaces| spaces.read(cx).roles())
                     .unwrap_or_default();
                 let action = HostingAction::Group(GroupAction::Join {
@@ -99,6 +100,21 @@ impl RemotePanel {
         }
     }
 
+    fn own_hosting(&self, cx: &mut App) -> Option<Entity<spaces::Spaces>> {
+        if self.fixed_machine {
+            spaces::for_store(self.stores.first()?, cx)
+        } else {
+            own_spaces(cx)
+        }
+    }
+
+    fn cannot_pair(&self, cx: &App) -> bool {
+        self.fixed_machine
+            && self.form.request(cx).is_some_and(|invite| {
+                matches!(Offer::of(&invite, true), Offer::Pair | Offer::Window)
+            })
+    }
+
     fn connect_machine(
         &mut self,
         invite: PairInvite,
@@ -108,8 +124,9 @@ impl RemotePanel {
         cx: &mut Context<Self>,
     ) {
         use crate::ContextSpawnExt as _;
-        let task = match own_spaces(cx) {
+        let task = match self.own_hosting(cx) {
             Some(spaces) => spaces.update(cx, |spaces, cx| spaces.act_hosting(action, cx)),
+            None if self.fixed_machine => gpui::Task::ready(Err(tr_s!("spaces.detached"))),
             None => gpui::Task::ready(Err(tr_s!("spaces.not_hosting"))),
         };
         cx.spawn_in_then(window, task, move |panel, result, window, cx| {
@@ -137,7 +154,13 @@ impl RemotePanel {
                     ),
                 };
                 window.push_notification(Notification::success(message), cx);
-                panel.select(scope, None, window, cx);
+                if panel.fixed_machine {
+                    panel
+                        .window_state
+                        .update(cx, |state, cx| state.leave_hosts(cx));
+                } else {
+                    panel.select(scope, None, window, cx);
+                }
             }
             cx.notify();
         });
@@ -165,6 +188,9 @@ impl RemotePanel {
     }
 
     fn offered(&self, cx: &App) -> Option<Offered> {
+        if self.cannot_pair(cx) {
+            return None;
+        }
         let invite = self.form.request(cx)?;
         let client = self.client(cx);
         let hosts = client.load_hosts().unwrap_or_default();
@@ -172,20 +198,19 @@ impl RemotePanel {
             .iter()
             .find(|host| host.host_id == invite.host_id)
             .map(|host| host.title().to_owned());
-        let offered = |title: Option<String>, action: String, joins| Offered {
-            title: title.map(Into::into),
+        let offered = |title: String, action: String, joins| Offered {
+            title: title.into(),
             action: action.into(),
             joins,
         };
-        Some(match Offer::of(&invite, own_machine(cx)) {
-            Offer::Pair => offered(None, ts!("action"), false),
+        Some(match Offer::of(&invite, own_interface(cx)) {
             Offer::Join => {
                 let name = invite.group.as_deref().and_then(|id| {
                     let local = client.local_machine_groups().unwrap_or_default();
                     crate::scope::group_name(id, &hosts, &local)
                 });
                 offered(
-                    Some(ts!("group_title")),
+                    ts!("group_title"),
                     match name {
                         Some(name) => ts!("join", name = name),
                         None => ts!("join_unnamed"),
@@ -194,15 +219,19 @@ impl RemotePanel {
                 )
             }
             Offer::Link => offered(
-                Some(ts!("machine_title")),
+                ts!("machine_title"),
                 match machine {
                     Some(name) => ts!("link", name = name),
                     None => ts!("link_unnamed"),
                 },
                 false,
             ),
-            Offer::Window => offered(
-                Some(ts!("machine_title")),
+            Offer::Pair | Offer::Window => offered(
+                if invite.group.is_some() {
+                    ts!("group_title")
+                } else {
+                    ts!("machine_title")
+                },
                 match machine {
                     Some(name) => ts!("window", name = name),
                     None => ts!("window_unnamed"),
@@ -232,6 +261,10 @@ impl RemotePanel {
                     .error
                     .clone()
                     .or_else(|| self.form.invalid(cx).then(|| ts!("bad_invite")))
+                    .or_else(|| {
+                        self.cannot_pair(cx)
+                            .then(|| crate::pairing::pair_error(&PairError::Unsupported))
+                    })
             })
             .flatten();
         let error = crate::motion::shown("hosts-pair-error", error, window, cx).map(|shown| {
@@ -347,13 +380,12 @@ impl RemotePanel {
                     )
                     .flat()
                 });
-                let title = title.map(|title| {
-                    div()
-                        .py_2()
-                        .text_body(compact, cx)
-                        .font_semibold()
-                        .child(title)
-                });
+                let title = div()
+                    .py_2()
+                    .text_body(compact, cx)
+                    .font_semibold()
+                    .child(title);
+                let outcome = format!("hosts-pair-offer-{action}");
                 let button = Button::new_dbg("hosts-pair-submit")
                     .primary()
                     .compact()
@@ -364,8 +396,17 @@ impl RemotePanel {
                     .label(action)
                     .on_click(cx.listener(|panel, _, window, cx| panel.submit(window, cx)));
                 (
-                    Some(shown.fold(kids!(v_flex().w_full(), ..title, ..access))),
-                    Some(shown.fold(h_flex().w_full().pt_2().justify_end().child(button))),
+                    Some(shown.fold(kids!(v_flex().w_full(), title, ..access))),
+                    Some(
+                        shown.fold(
+                            h_flex()
+                                .w_full()
+                                .pt_2()
+                                .justify_end()
+                                .dbg(outcome)
+                                .child(button),
+                        ),
+                    ),
                 )
             }
             None => (None, None),

@@ -67,15 +67,6 @@ impl PairForm {
         !value.trim().is_empty() && parse_pair_url(&value).is_none()
     }
 
-    pub fn should_submit(&self, on_a_machine: bool, cx: &App) -> bool {
-        if self.busy {
-            return false;
-        }
-        let value = self.invitation.read(cx).value();
-        parse_pair_url(&value).is_some_and(|invite| Offer::of(&invite, on_a_machine) == Offer::Pair)
-            && self.attempted.as_deref() != Some(value.trim())
-    }
-
     pub fn needs_address(&self, cx: &App) -> bool {
         self.unreachable
             .as_deref()
@@ -103,7 +94,6 @@ impl PairForm {
     pub fn restart(&mut self) -> u64 {
         self.error = None;
         self.busy = false;
-        self.attempted = None;
         self.unreachable = None;
         self.address_error = None;
         self.generation = self.generation.wrapping_add(1);
@@ -177,7 +167,6 @@ impl PairForm {
     pub fn clear(&mut self, window: &mut Window, cx: &mut App) {
         self.error = None;
         self.let_in = true;
-        self.attempted = None;
         self.unreachable = None;
         self.address_error = None;
         self.address
@@ -244,23 +233,6 @@ mod tests {
         form.read_with(cx, |holder, cx| {
             assert_eq!(holder.0.request(cx), Some(invite()));
             assert!(!holder.0.invalid(cx));
-            assert!(
-                holder.0.should_submit(false, cx),
-                "a link that parses is submitted without a button"
-            );
-        });
-        form.update(cx, |holder, cx| {
-            let (_, _, generation) = holder.0.begin_pair(cx).expect("a request");
-            assert!(!holder.0.should_submit(false, cx));
-            assert!(
-                holder
-                    .0
-                    .finish_pair::<PairedHost>(generation, Err(PairError::Disabled))
-                    .is_none()
-            );
-            assert!(!holder.0.busy);
-            assert!(holder.0.error.is_some());
-            assert!(!holder.0.should_submit(false, cx));
         });
         for rejected in [
             "tcode://pair?v=1&id=abc&code=123456",
@@ -290,7 +262,6 @@ mod tests {
         form.read_with(cx, |holder, cx| {
             assert!(!holder.0.invalid(cx), "an empty field is not an error");
             assert_eq!(holder.0.request(cx), None);
-            assert!(!holder.0.should_submit(false, cx));
         });
     }
 

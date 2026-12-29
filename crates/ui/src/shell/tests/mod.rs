@@ -413,7 +413,8 @@ fn pair_with(
     }
     draw(cx);
     cx.simulate_input(INVITATION);
-    draw(cx);
+    crate::test_frames::draw_settled(cx);
+    crate::test_frames::click_draw(cx, "hosts-pair-submit");
     assert!(client.pairs.borrow().is_none(), "the invitation is sent");
 }
 
