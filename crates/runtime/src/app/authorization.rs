@@ -233,7 +233,7 @@ impl AppState {
                     ApplyTcodeUpdate DeleteSession ControlRemoteChild RestoreDraft MarkSessionRead MarkSessionUnread
                     DeleteProject MoveProject ResumeProjectMove CancelProjectMove CreateProject
                     CreateNewProject SetProjectIcon SetProjectRoot StartExternalImport
-                    PatchSettings ResearchModel SetSidebarCollapsed
+                    PatchSettings ResearchModel SetSidebarCollapsed ChooseSpeechModel
                     ToggleFavoriteModel ToggleProjectCollapsed PreviewReply ShowPreviewHere
                     ReportPreviewTabs ReportPreviewInput SetHostToken VerifyHostToken
                     SetProfileSecret UpdateProfileSettings CreateThirdPartyProfile

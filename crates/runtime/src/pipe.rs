@@ -656,6 +656,7 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
         unit DownloadSpeechModel => if let Some(model) = app.speech_model() { model.download(); };
         unit CancelSpeechModelDownload => if let Some(model) = app.speech_model() { model.cancel_download(); };
         unit DeleteSpeechModel => if let Some(model) = app.speech_model() { model.delete(); };
+        unit ChooseSpeechModel { model language } => if let Some(speech) = app.speech_model() { speech.choose(model, &language); };
         unit DictationAudio { dictation_id pcm } => app.hear_dictation(&dictation_id, &pcm);
         unit FinishDictation { dictation_id } => app.finish_dictation(&dictation_id);
         unit UpdateProviders { providers } => app.update_providers(providers, cx);

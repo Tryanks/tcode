@@ -446,6 +446,32 @@ jobs:
             "tcode-${VERSION}-linux-${{ matrix.arch }}"
           rm -rf "$stage"
 
+      # A device downloads this when it chooses TinyASR (crates/speech/src/tinyasr.rs
+      # names the archive); it is GPL and stays out of the tcode binary.
+      - name: Build the TinyASR recognizer
+        if: matrix.platform != 'ios'
+        shell: bash
+        run: cargo build --release --locked --manifest-path crates/tinyasr-recognizer/Cargo.toml --target "${{ matrix.target }}"
+
+      - name: Package the TinyASR recognizer
+        if: matrix.platform == 'macos' || matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/recognizer/tcode-tinyasr"
+          mkdir -p "$stage"
+          cp "crates/tinyasr-recognizer/target/${{ matrix.target }}/release/tcode-tinyasr" crates/tinyasr-recognizer/LICENSE "$stage/"
+          tar -C "$RUNNER_TEMP/recognizer" -czf "dist/tcode-tinyasr-${VERSION}-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz" tcode-tinyasr
+
+      - name: Package the TinyASR recognizer for Windows
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $stage = "$env:RUNNER_TEMP\recognizer\tcode-tinyasr"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "crates\tinyasr-recognizer\target\${{ matrix.target }}\release\tcode-tinyasr.exe", "crates\tinyasr-recognizer\LICENSE" $stage
+          Compress-Archive -Path $stage -DestinationPath "dist\tcode-tinyasr-$env:VERSION-windows-${{ matrix.arch }}.zip"
+
       - name: List packaged files
         shell: bash
         run: ls -lh dist

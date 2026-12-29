@@ -74,6 +74,11 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      - name: Check the TinyASR recognizer
+        run: |
+          cargo fmt --manifest-path crates/tinyasr-recognizer/Cargo.toml --check
+          cargo clippy --manifest-path crates/tinyasr-recognizer/Cargo.toml --all-targets --locked -- -D warnings
+
       # The release builds Windows on Arm with MSVC, which compiles ggml only
       # with GGML_NATIVE; its probes would run the target's code, so their
       # answers are given: the Armv8.0 baseline every Windows on Arm device has.

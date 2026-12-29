@@ -445,15 +445,17 @@ pub(crate) fn native_host(
         bridge: bridge.clone(),
         requests: microphone_requests.clone(),
     };
-    let speech = tcode_speech::model_speech(&data_dir, microphone.clone());
+    let client = NativeClientHost::new(data_dir.clone(), device_name);
+    let interface_language =
+        tcode_ui::interface_language(&client.load_preferences().unwrap_or_default());
+    let speech = tcode_speech::model_speech(&data_dir, interface_language, microphone.clone());
     let multicast = bridge.object.clone();
     let camera = bridge.clone();
     let installer = bridge.clone();
-    let update = crate::update::AndroidUpdate::start(data_dir.clone(), move |apk| {
-        installer.install_apk(apk)
-    });
+    let update =
+        crate::update::AndroidUpdate::start(data_dir, move |apk| installer.install_apk(apk));
     let host = Rc::new(
-        NativeClientHost::new(data_dir, device_name)
+        client
             .with_platform(platform)
             .with_word_segmenter(SystemWords(bridge.object.clone()))
             .with_model_speech(speech)

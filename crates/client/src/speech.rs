@@ -1,6 +1,6 @@
 use std::{any::Any, future::Future, pin::Pin, rc::Rc, sync::Arc};
 
-use tcode_protocol::{DictationUpdate, SpeechModelStatus};
+use tcode_protocol::{DictationUpdate, SpeechModelKind, SpeechModelStatus};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SpeechEvent {
@@ -141,7 +141,89 @@ pub trait SpeechModel: Send + Sync {
     fn download(&self);
     fn cancel_download(&self);
     fn delete(&self);
+    fn choose(&self, model: SpeechModelKind, language: &str);
 }
+
+pub const LANGUAGES: &[(&str, &str)] = &[
+    ("en", "English"),
+    ("zh-Hans", "简体中文"),
+    ("zh-Hant", "繁體中文"),
+    ("yue", "粵語"),
+    ("ja", "日本語"),
+    ("ko", "한국어"),
+    ("af", "Afrikaans"),
+    ("am", "አማርኛ"),
+    ("ar", "العربية"),
+    ("as", "অসমীয়া"),
+    ("az", "Azərbaycanca"),
+    ("ba", "Башҡортса"),
+    ("be", "Беларуская"),
+    ("bg", "Български"),
+    ("bn", "বাংলা"),
+    ("bs", "Bosanski"),
+    ("cs", "Čeština"),
+    ("da", "Dansk"),
+    ("de", "Deutsch"),
+    ("el", "Ελληνικά"),
+    ("es", "Español"),
+    ("et", "Eesti"),
+    ("fa", "فارسی"),
+    ("fi", "Suomi"),
+    ("fr", "Français"),
+    ("gu", "ગુજરાતી"),
+    ("he", "עברית"),
+    ("hi", "हिन्दी"),
+    ("hr", "Hrvatski"),
+    ("hu", "Magyar"),
+    ("hy", "Հայերեն"),
+    ("id", "Bahasa Indonesia"),
+    ("is", "Íslenska"),
+    ("it", "Italiano"),
+    ("ka", "ქართული"),
+    ("kk", "Қазақ тілі"),
+    ("km", "ខ្មែរ"),
+    ("kn", "ಕನ್ನಡ"),
+    ("ku-Kurmanji", "Kurmancî"),
+    ("ku-Sorani", "کوردیی ناوەندی"),
+    ("ky", "Кыргызча"),
+    ("lo", "ລາວ"),
+    ("lt", "Lietuvių"),
+    ("lv", "Latviešu"),
+    ("mk", "Македонски"),
+    ("ml", "മലയാളം"),
+    ("mn", "Монгол"),
+    ("mr", "मराठी"),
+    ("ms", "Bahasa Melayu"),
+    ("my", "မြန်မာ"),
+    ("nl", "Nederlands"),
+    ("no-Bokmål", "Norsk bokmål"),
+    ("no-Nynorsk", "Norsk nynorsk"),
+    ("or", "ଓଡ଼ିଆ"),
+    ("pa", "ਪੰਜਾਬੀ"),
+    ("pl", "Polski"),
+    ("pt", "Português"),
+    ("ro", "Română"),
+    ("ru", "Русский"),
+    ("si", "සිංහල"),
+    ("sk", "Slovenčina"),
+    ("sl", "Slovenščina"),
+    ("sq", "Shqip"),
+    ("sr", "Српски"),
+    ("sr_latn", "Srpski"),
+    ("sv", "Svenska"),
+    ("ta", "தமிழ்"),
+    ("te", "తెలుగు"),
+    ("tg", "Тоҷикӣ"),
+    ("th", "ไทย"),
+    ("tk", "Türkmençe"),
+    ("tr", "Türkçe"),
+    ("tt", "Татарча"),
+    ("uk", "Українська"),
+    ("ur", "اردو"),
+    ("uz-Latn", "Oʻzbekcha"),
+    ("uz-Cyrl", "Ўзбекча"),
+    ("vi", "Tiếng Việt"),
+];
 
 pub fn to_pcm(samples: &[f32]) -> Vec<u8> {
     samples

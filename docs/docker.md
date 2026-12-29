@@ -85,7 +85,7 @@ keeps the machine to the LAN and addresses typed on a device.
 
 | Container path | Purpose |
 | --- | --- |
-| `/data/tcode` | Tcode settings, threads, `traverse.json`, browser password and tokens, and the speech model voice input downloads (`speech/`, about 250 MB) |
+| `/data/tcode` | Tcode settings, threads, `traverse.json`, browser password and tokens, and the speech model voice input downloads (`speech/`: about 40 MB for TinyASR, 250 MB for SenseVoice Small) |
 | `/data/home` | The runtime user's `HOME`: all agent credential and configuration directories |
 | `/data/agents` | The global npm prefix per CPU architecture (`<arch>/npm`: npm agent CLIs and every other global npm install), links to Cursor's and Grok's current builds in `bin`, the npm cache |
 | `/data/bin` | User-supplied executables, including ACP agent commands, on `PATH` |
@@ -111,8 +111,9 @@ Use `docker compose exec --user tcode tcode bash` for a maintenance shell.
 
 Voice input in the browser sends the page's recording to the container, which
 recognizes it on the CPU: the image has no Vulkan loader, so no GPU is used.
-The model and the speech engine are downloaded from **Settings → Voice input**
-on first use. Browsers let only HTTPS pages record, so the browser needs to
+The model and its recognizer are downloaded from **Settings → Voice input**
+on first use; the language TinyASR recognizes is chosen there too and starts
+as the container's system language. Browsers let only HTTPS pages record, so the browser needs to
 reach the container over HTTPS through your own reverse proxy or tunnel.
 
 ## Choose agents

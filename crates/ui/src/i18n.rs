@@ -27,6 +27,13 @@ pub fn resolve_locale(override_locale: Option<&str>, system_locale: Option<&str>
     }
 }
 
+pub fn interface_language(preferences: &tcode_client::host::ClientPreferences) -> &'static str {
+    resolve_locale(
+        crate::device::language(preferences),
+        system_locale().as_deref(),
+    )
+}
+
 pub fn apply_locale(override_locale: Option<&str>) -> &'static str {
     let system_locale = system_locale();
     let locale = resolve_locale(override_locale, system_locale.as_deref());

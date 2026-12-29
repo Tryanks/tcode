@@ -11,7 +11,7 @@ mod network;
 mod providers;
 pub(crate) mod thread_behavior;
 mod usage;
-mod voice;
+pub(crate) mod voice;
 
 use std::rc::Rc;
 use tcode_protocol::SettingsPatch;

@@ -238,13 +238,22 @@ Platform prerequisites:
   first asked for, and on a machine without them the Preview says why it is
   unavailable.
 
-The speech engine (`crates/speech`) is transcribe.cpp. On Windows x64, Linux
-and macOS Tcode does not build it: a device downloads transcribe.cpp's own build
-together with the speech model, from the PyPI package or the GitHub release
-`crates/speech/src/package.rs` pins, and the recognizer process loads it.
-Android and Windows on Arm, for which transcribe.cpp publishes no build, compile
-it in through `transcribe-cpp-sys`, which builds its C++ with CMake; on Windows
-on Arm, MSVC builds it only with `TRANSCRIBE_CMAKE_ARGS=-DGGML_NATIVE=ON` set.
+Voice input recognizes speech with one of two models a device downloads.
+TinyASR, the default where its recognizer is built (macOS arm64, Windows and
+Linux on x64 and arm64), runs in `tcode-tinyasr`, a separate program in
+`crates/tinyasr-recognizer`: it links the GPL-3.0-or-later `tinyasr` crate, so
+it is licensed GPL-3.0-or-later, is not a workspace member, is never linked
+into Tcode, and is built by the release workflow and attached to each release,
+whose signed manifest the device checks it against. Build it with
+`cargo build --release --manifest-path crates/tinyasr-recognizer/Cargo.toml`.
+SenseVoice Small, which a device that downloaded it before keeps, runs in
+transcribe.cpp. On Windows x64, Linux and macOS Tcode does not build it: a
+device downloads transcribe.cpp's own build together with the speech model,
+from the PyPI package or the GitHub release `crates/speech/src/package.rs`
+pins, and the recognizer process loads it. Android and Windows on Arm, for which
+transcribe.cpp publishes no build, compile it in through `transcribe-cpp-sys`,
+which builds its C++ with CMake; on Windows on Arm, MSVC builds it only with
+`TRANSCRIBE_CMAKE_ARGS=-DGGML_NATIVE=ON` set.
 
 Provider CLIs are resolved from `PATH` (`claude`, `codex`, `pi`, `opencode`,
 `cursor-agent`, `grok`, `agy`) and can be overridden in **Settings → Harnesses**.
@@ -426,9 +435,12 @@ crates/ui                the one GPUI shell every client opens via `run_shell`;
                          owns localization (crates/ui/src/i18n.rs) and presentation
 crates/app/src/main.rs   desktop binary and composition root (default `cargo run`)
 crates/headless          headless host binary
-crates/speech            on-device speech recognition: the speech model and engine
+crates/speech            on-device speech recognition: the speech models and engines
                          a device downloads, the recognizer process and microphone
                          capture
+crates/tinyasr-recognizer
+                         tcode-tinyasr, the GPL TinyASR recognizer a device
+                         downloads; its own workspace, never linked into Tcode
 crates/ios, crates/android, crates/web
                          platform bootstrap only: a ClientHost and a call into
                          `tcode_ui::run_shell`

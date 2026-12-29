@@ -973,6 +973,7 @@ impl tcode_client::speech::SpeechModel for AbsentModel {
             },
             size: 1,
             error: None,
+            choice: None,
         })
     }
     fn changes(&self) -> async_channel::Receiver<()> {
@@ -984,6 +985,7 @@ impl tcode_client::speech::SpeechModel for AbsentModel {
     }
     fn cancel_download(&self) {}
     fn delete(&self) {}
+    fn choose(&self, _: tcode_protocol::SpeechModelKind, _: &str) {}
 }
 
 #[gpui::test]

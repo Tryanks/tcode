@@ -43,6 +43,7 @@ pub(super) enum Readiness {
     Usable,
     Absent {
         model: Arc<dyn SpeechModel>,
+        name: String,
         size: u64,
     },
     Downloading,
@@ -138,6 +139,7 @@ impl SpeechState {
             SpeechModelState::Ready => Readiness::Usable,
             SpeechModelState::Absent => Readiness::Absent {
                 model: model.clone(),
+                name: crate::settings_page::voice::model_name(&status),
                 size: status.size,
             },
             SpeechModelState::Downloading { .. } => Readiness::Downloading,

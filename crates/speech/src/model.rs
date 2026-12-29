@@ -2,10 +2,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use tcode_client::speech::SpeechModel;
-use tcode_protocol::{SpeechModelState, SpeechModelStatus};
+use tcode_protocol::{SpeechChoice, SpeechModelKind, SpeechModelState, SpeechModelStatus};
 
 #[cfg(not(linked_engine))]
 use crate::package::{self, PACKAGE};
+use crate::tinyasr;
 
 struct Published {
     repository: &'static str,
@@ -31,24 +32,41 @@ const SPEECH_DETECTOR: Published = Published {
 };
 const FILES: [Published; 2] = [SPEECH_DETECTOR, RECOGNIZER];
 const SIZE: u64 = RECOGNIZER.size + SPEECH_DETECTOR.size;
-const HOSTS: [&str; 2] = ["https://huggingface.co", "https://hf-mirror.com"];
+pub(crate) const HOSTS: [&str; 2] = ["https://huggingface.co", "https://hf-mirror.com"];
 
 #[derive(Clone)]
 pub struct ModelFiles {
     pub(crate) dir: PathBuf,
 }
 
+#[derive(Clone)]
+struct Choice {
+    model: SpeechModelKind,
+    language: String,
+    saved: bool,
+    models: Vec<SpeechModelKind>,
+}
+
+pub(crate) enum Engine {
+    SenseVoice,
+    TinyAsr {
+        recognizer: PathBuf,
+        files: [PathBuf; 2],
+        language: String,
+    },
+}
+
 impl ModelFiles {
-    fn model(&self) -> PathBuf {
+    fn sense_voice(&self) -> PathBuf {
         self.dir.join("sense-voice-small")
     }
 
     pub(crate) fn recognizer(&self) -> PathBuf {
-        self.model().join(RECOGNIZER.name)
+        self.sense_voice().join(RECOGNIZER.name)
     }
 
     pub(crate) fn speech_detector(&self) -> PathBuf {
-        self.model().join(SPEECH_DETECTOR.name)
+        self.sense_voice().join(SPEECH_DETECTOR.name)
     }
 
     #[cfg(not(linked_engine))]
@@ -56,10 +74,78 @@ impl ModelFiles {
         self.dir.join("engine")
     }
 
-    fn look(&self) -> (SpeechModelState, u64) {
+    fn tinyasr(&self) -> tinyasr::Files {
+        tinyasr::Files::new(self.dir.join("tinyasr"))
+    }
+
+    fn choice_file(&self) -> PathBuf {
+        self.dir.join("choice.json")
+    }
+
+    fn models() -> Vec<SpeechModelKind> {
+        #[cfg(linked_engine)]
+        let sense_voice = true;
+        #[cfg(not(linked_engine))]
+        let sense_voice = PACKAGE.is_some();
+        [
+            (tinyasr::RECOGNIZER.is_some(), SpeechModelKind::TinyAsr),
+            (sense_voice, SpeechModelKind::SenseVoiceSmall),
+        ]
+        .into_iter()
+        .filter_map(|(runs, model)| runs.then_some(model))
+        .collect()
+    }
+
+    fn choice(&self, language: &str) -> Option<Choice> {
+        let models = Self::models();
+        let saved = std::fs::read(self.choice_file())
+            .ok()
+            .and_then(|saved| serde_json::from_slice::<serde_json::Value>(&saved).ok());
+        let saved_model = saved
+            .as_ref()
+            .and_then(|saved| serde_json::from_value(saved["model"].clone()).ok())
+            .filter(|model| models.contains(model));
+        let downloaded = (self.sense_voice().exists()
+            && models.contains(&SpeechModelKind::SenseVoiceSmall))
+        .then_some(SpeechModelKind::SenseVoiceSmall);
+        let model = saved_model.or(downloaded).or(models.first().copied())?;
+        let saved_language = saved
+            .as_ref()
+            .and_then(|saved| saved["language"].as_str())
+            .filter(|language| tinyasr::knows(language));
+        Some(Choice {
+            model,
+            language: saved_language.unwrap_or(language).to_owned(),
+            saved: saved_model.is_some() && saved_language.is_some(),
+            models,
+        })
+    }
+
+    fn save(&self, model: SpeechModelKind, language: &str) -> Result<(), String> {
+        let unwritable = |error| format!("could not write {}: {error}", self.dir.display());
+        std::fs::create_dir_all(&self.dir).map_err(unwritable)?;
+        let choice = serde_json::json!({ "model": model, "language": language });
+        std::fs::write(self.choice_file(), choice.to_string()).map_err(unwritable)
+    }
+
+    fn look(&self, choice: Option<&Choice>) -> (SpeechModelState, u64) {
+        match choice {
+            None => (SpeechModelState::Unsupported, 0),
+            Some(choice) if choice.model == SpeechModelKind::TinyAsr => {
+                let files = self.tinyasr();
+                match files.installed(&choice.language) {
+                    true => (SpeechModelState::Ready, files.on_disk()),
+                    false => (SpeechModelState::Absent, files.missing(&choice.language)),
+                }
+            }
+            Some(_) => self.look_sense_voice(),
+        }
+    }
+
+    fn look_sense_voice(&self) -> (SpeechModelState, u64) {
         let missing: u64 = FILES
             .iter()
-            .filter(|file| !self.model().join(file.name).exists())
+            .filter(|file| !self.sense_voice().join(file.name).exists())
             .map(|file| file.size)
             .sum();
         #[cfg(not(linked_engine))]
@@ -84,6 +170,35 @@ impl ModelFiles {
             missing => (SpeechModelState::Absent, missing),
         }
     }
+
+    fn remove(&self, model: SpeechModelKind) -> std::io::Result<()> {
+        let gone = |removed: std::io::Result<()>| match removed {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        };
+        match model {
+            SpeechModelKind::TinyAsr => gone(std::fs::remove_dir_all(self.tinyasr().dir())),
+            SpeechModelKind::SenseVoiceSmall => {
+                gone(std::fs::remove_dir_all(self.sense_voice()))?;
+                #[cfg(not(linked_engine))]
+                gone(std::fs::remove_dir_all(self.engine()))?;
+                Ok(())
+            }
+        }
+    }
+
+    fn remove_partial(&self, model: SpeechModelKind) {
+        match model {
+            SpeechModelKind::TinyAsr => self.tinyasr().remove_partial(),
+            SpeechModelKind::SenseVoiceSmall => {
+                let _ = self.remove(model);
+                for archive in ["engine.zip", "engine.tar.gz"] {
+                    let _ = std::fs::remove_file(self.dir.join(archive));
+                }
+                let _ = std::fs::remove_dir_all(self.dir.join("engine.part"));
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -91,11 +206,13 @@ pub struct ModelStore(Arc<Shared>);
 
 struct Shared {
     files: ModelFiles,
+    language: &'static str,
     held: Mutex<Held>,
     watchers: Mutex<Vec<async_channel::Sender<()>>>,
 }
 
 struct Held {
+    choice: Option<Choice>,
     state: SpeechModelState,
     size: u64,
     error: Option<String>,
@@ -103,25 +220,47 @@ struct Held {
 }
 
 impl ModelStore {
-    pub fn new(data_dir: &Path) -> Self {
+    pub fn new(data_dir: &Path, interface_language: &str) -> Self {
         let files = ModelFiles {
             dir: data_dir.join("speech"),
         };
-        let (state, size) = files.look();
+        let language = tinyasr::language_for(interface_language);
+        let choice = files.choice(language);
+        let (state, size) = files.look(choice.as_ref());
         Self(Arc::new(Shared {
             held: Mutex::new(Held {
+                choice,
                 state,
                 size,
                 error: None,
                 download: None,
             }),
             files,
+            language,
             watchers: Mutex::default(),
         }))
     }
 
     pub(crate) fn files(&self) -> &ModelFiles {
         &self.0.files
+    }
+
+    pub(crate) fn engine(&self) -> Engine {
+        let held = self.0.held();
+        match &held.choice {
+            Some(choice) if choice.model == SpeechModelKind::TinyAsr => {
+                let files = self.0.files.tinyasr();
+                match files.command(&choice.language) {
+                    Some((recognizer, files)) => Engine::TinyAsr {
+                        recognizer,
+                        files,
+                        language: choice.language.clone(),
+                    },
+                    None => Engine::SenseVoice,
+                }
+            }
+            _ => Engine::SenseVoice,
+        }
     }
 }
 
@@ -132,6 +271,11 @@ impl SpeechModel for ModelStore {
             state: held.state,
             size: held.size,
             error: held.error.clone(),
+            choice: held.choice.as_ref().map(|choice| SpeechChoice {
+                model: choice.model,
+                language: choice.language.clone(),
+                models: choice.models.clone(),
+            }),
         })
     }
 
@@ -161,19 +305,41 @@ impl SpeechModel for ModelStore {
     fn cancel_download(&self) {
         self.0.change(|held| {
             if held.download.take().is_some() {
-                let _ = std::fs::remove_dir_all(&self.0.files.dir);
-                (held.state, held.size) = self.0.files.look();
+                if let Some(choice) = &held.choice {
+                    self.0.files.remove_partial(choice.model);
+                }
+                self.0.look(held);
             }
         });
     }
 
     fn delete(&self) {
         self.0.change(|held| {
-            if held.state == SpeechModelState::Ready {
-                let deleted = std::fs::remove_dir_all(&self.0.files.dir);
+            if held.state == SpeechModelState::Ready
+                && let Some(choice) = &held.choice
+            {
+                let deleted = self.0.files.remove(choice.model);
                 held.error = deleted.err().map(|error| error.to_string());
-                (held.state, held.size) = self.0.files.look();
+                self.0.look(held);
             }
+        });
+    }
+
+    fn choose(&self, model: SpeechModelKind, language: &str) {
+        self.0.change(|held| {
+            if !ModelFiles::models().contains(&model) || !tinyasr::knows(language) {
+                held.error = Some(format!(
+                    "this machine cannot recognize {language} with {model:?}"
+                ));
+                return;
+            }
+            if let Some(choice) = &held.choice
+                && held.download.take().is_some()
+            {
+                self.0.files.remove_partial(choice.model);
+            }
+            held.error = self.0.files.save(model, language).err();
+            self.0.look(held);
         });
     }
 }
@@ -181,6 +347,11 @@ impl SpeechModel for ModelStore {
 impl Shared {
     fn held(&self) -> MutexGuard<'_, Held> {
         self.held.lock().unwrap()
+    }
+
+    fn look(&self, held: &mut Held) {
+        held.choice = self.files.choice(self.language);
+        (held.state, held.size) = self.files.look(held.choice.as_ref());
     }
 
     fn change<T>(&self, change: impl FnOnce(&mut Held) -> T) -> T {
@@ -199,15 +370,52 @@ impl Shared {
         self.change(|held| {
             if held.wants(download) {
                 held.download = None;
-                (held.state, held.size) = self.files.look();
+                self.look(held);
                 held.error = fetched.err();
             }
         });
     }
 
     fn fetch(&self, download: &Arc<()>) -> Result<(), String> {
+        let Some(choice) = self.held().choice.clone() else {
+            return Ok(());
+        };
+        if !choice.saved {
+            self.files.save(choice.model, &choice.language)?;
+        }
+        let keep = |keep: &dyn Fn() -> std::io::Result<()>| {
+            let held = self.held();
+            match held.wants(download) {
+                true => keep().map_err(|error| {
+                    format!("could not write {}: {error}", self.files.dir.display())
+                }),
+                false => Ok(()),
+            }
+        };
+        match choice.model {
+            SpeechModelKind::TinyAsr => self.files.tinyasr().fetch(
+                &choice.language,
+                |more| {
+                    self.change(|held| {
+                        if held.wants(download) {
+                            held.size += more;
+                        }
+                    })
+                },
+                |done| self.progress(download, done),
+                keep,
+            ),
+            SpeechModelKind::SenseVoiceSmall => self.fetch_sense_voice(download, keep),
+        }
+    }
+
+    fn fetch_sense_voice(
+        &self,
+        download: &Arc<()>,
+        keep: impl Fn(&dyn Fn() -> std::io::Result<()>) -> Result<(), String>,
+    ) -> Result<(), String> {
         let unwritable = |error| format!("could not write {}: {error}", self.files.dir.display());
-        let model = self.files.model();
+        let model = self.files.sense_voice();
         std::fs::create_dir_all(&model).map_err(unwritable)?;
         let mut before = 0;
         for file in FILES {
@@ -222,10 +430,7 @@ impl Shared {
                 });
                 let progress = |done| self.progress(download, before + done);
                 tcode_services::download::fetch(&urls, file.size, file.sha256, &part, progress)?;
-                let held = self.held();
-                if held.wants(download) {
-                    std::fs::rename(&part, &to).map_err(unwritable)?;
-                }
+                keep(&|| std::fs::rename(&part, &to))?;
                 before += file.size;
             }
         }
@@ -236,13 +441,12 @@ impl Shared {
             let progress = |done| self.progress(download, before + done);
             let unpacked = package.fetch(&self.files.dir, progress)?;
             let engine = self.files.engine();
-            let held = self.held();
-            if held.wants(download) {
+            keep(&|| {
                 if engine.exists() {
-                    std::fs::remove_dir_all(&engine).map_err(unwritable)?;
+                    std::fs::remove_dir_all(&engine)?;
                 }
-                std::fs::rename(&unpacked, &engine).map_err(unwritable)?;
-            }
+                std::fs::rename(&unpacked, &engine)
+            })?;
         }
         Ok(())
     }
@@ -273,5 +477,41 @@ impl Held {
         self.download
             .as_ref()
             .is_some_and(|wanted| Arc::ptr_eq(wanted, download))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(tinyasr_recognizer)]
+    fn chosen(data_dir: &Path) -> Option<SpeechChoice> {
+        ModelStore::new(data_dir, "zh-CN").status()?.choice
+    }
+
+    #[cfg(tinyasr_recognizer)]
+    #[test]
+    fn a_device_that_downloaded_sense_voice_keeps_it_and_any_other_starts_on_tinyasr() {
+        let root = std::env::temp_dir().join(format!("tcode-speech-choice-{}", std::process::id()));
+        let (fresh, upgraded) = (root.join("fresh"), root.join("upgraded"));
+        std::fs::create_dir_all(upgraded.join("speech/sense-voice-small")).unwrap();
+
+        let fresh = chosen(&fresh).unwrap();
+        assert_eq!(
+            (fresh.model, fresh.language.as_str()),
+            (SpeechModelKind::TinyAsr, "zh-Hans")
+        );
+        assert_eq!(
+            chosen(&upgraded).unwrap().model,
+            SpeechModelKind::SenseVoiceSmall
+        );
+
+        ModelStore::new(&upgraded, "en").choose(SpeechModelKind::TinyAsr, "ja");
+        let switched = chosen(&upgraded).unwrap();
+        assert_eq!(
+            (switched.model, switched.language.as_str()),
+            (SpeechModelKind::TinyAsr, "ja")
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 }

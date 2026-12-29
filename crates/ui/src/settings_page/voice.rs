@@ -1,11 +1,31 @@
 use super::*;
 use crate::widgets::progress::Progress;
-use tcode_client::speech::{ModelSpeech, Unavailable};
-use tcode_protocol::{SpeechModelState, SpeechModelStatus};
+use tcode_client::speech::{LANGUAGES, ModelSpeech, Unavailable};
+use tcode_protocol::{SpeechChoice, SpeechModelKind, SpeechModelState, SpeechModelStatus};
 
 crate::tr_scope!("settings.voice.");
 
-const LICENSE: &str = "https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE";
+const SENSE_VOICE_LICENSE: &str = "https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE";
+const TINYASR_LICENSE: &str = "https://huggingface.co/TelegramMessenger/TinyASR/blob/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/LICENSE";
+
+fn language_name(code: &str) -> &str {
+    LANGUAGES
+        .iter()
+        .find(|(known, _)| *known == code)
+        .map_or(code, |(_, name)| name)
+}
+
+pub(crate) fn model_name(status: &SpeechModelStatus) -> String {
+    match &status.choice {
+        Some(choice) if choice.model == SpeechModelKind::TinyAsr => {
+            ts!(
+                "model.tinyasr_in",
+                language = language_name(&choice.language)
+            )
+        }
+        _ => ts!("model.name"),
+    }
+}
 
 impl SettingsPage {
     pub(super) fn render_voice(
@@ -35,7 +55,7 @@ impl SettingsPage {
             .model
             .status()
             .filter(|status| uses_model || status.state != SpeechModelState::Absent)
-            .map(|status| self.speech_model_group(&speech, status, window, cx));
+            .map(|status| self.speech_model_group(&speech, status, uses_model, window, cx));
         kids!(
             v_flex().gap(crate::material::section_gap(cx)),
             ..hearing,
@@ -123,13 +143,25 @@ impl SettingsPage {
         &self,
         speech: &ModelSpeech,
         status: SpeechModelStatus,
+        uses_model: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let compact = self.window_state.read(cx).compact;
         let size = crate::thread_export::format_size(status.size);
+        let tinyasr = status
+            .choice
+            .as_ref()
+            .filter(|choice| choice.model == SpeechModelKind::TinyAsr);
         let description = match status.state {
-            SpeechModelState::Absent => t!("model.absent", size = size),
+            SpeechModelState::Absent => match tinyasr {
+                Some(choice) => t!(
+                    "model.tinyasr_absent",
+                    language = language_name(&choice.language),
+                    size = size
+                ),
+                None => t!("model.absent", size = size),
+            },
             SpeechModelState::Downloading { done } => t!(
                 "model.downloading",
                 done = crate::thread_export::format_size(done),
@@ -167,7 +199,7 @@ impl SettingsPage {
         };
         let row = self.flip_row("speech-model", cx);
         let labels = crate::settings_rows::row_labels(
-            t!("model.name"),
+            model_name(&status),
             Some(description.into()),
             None,
             row.compact(),
@@ -207,12 +239,23 @@ impl SettingsPage {
                         .child(t!("model.failed", error = shown.value.clone())),
                 )
             });
+        let choices = status
+            .choice
+            .as_ref()
+            .filter(|_| uses_model)
+            .map(|choice| self.speech_choice_rows(speech, choice, cx))
+            .unwrap_or_default();
         let card = kids!(
             crate::material::group(cx),
+            ..choices,
             row.render(layout),
             ..progress,
             ..error
         );
+        let (attribution, license) = match tinyasr {
+            Some(_) => (t!("model.tinyasr_attribution"), TINYASR_LICENSE),
+            None => (t!("model.attribution"), SENSE_VOICE_LICENSE),
+        };
         let place = if cfg!(target_family = "wasm") {
             let machine = crate::machines::host_title(&self.store, cx);
             t!("on_machine", machine = machine)
@@ -234,13 +277,86 @@ impl SettingsPage {
                     .pl(px(crate::material::CARD_INSET))
                     .pt(cx.theme().tokens.spacing.sm)
                     .text_secondary(compact, cx),
-                fade_text(t!("model.attribution")),
+                fade_text(attribution),
                 crate::settings_rows::external_link(
                     "speech-model-license",
                     t!("model.license").into(),
-                    LICENSE.into(),
+                    license.into(),
                 )
             )
         )
+    }
+
+    fn speech_choice_rows(
+        &self,
+        speech: &ModelSpeech,
+        choice: &SpeechChoice,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut rows = Vec::new();
+        let name = |model: SpeechModelKind| match model {
+            SpeechModelKind::TinyAsr => t!("model.tinyasr_name"),
+            SpeechModelKind::SenseVoiceSmall => t!("model.name"),
+        };
+        if choice.models.len() > 1 {
+            let options = choice
+                .models
+                .iter()
+                .map(|&model| SelectRowOption {
+                    value: model,
+                    id: match model {
+                        SpeechModelKind::TinyAsr => "speech-model-tinyasr",
+                        SpeechModelKind::SenseVoiceSmall => "speech-model-sense-voice",
+                    }
+                    .into(),
+                    label: name(model).into(),
+                    description: Some(
+                        match model {
+                            SpeechModelKind::TinyAsr => {
+                                t!("model.tinyasr_description", count = LANGUAGES.len())
+                            }
+                            SpeechModelKind::SenseVoiceSmall => t!("model.sense_voice_description"),
+                        }
+                        .into(),
+                    ),
+                    selected: model == choice.model,
+                })
+                .collect();
+            let (model, language) = (speech.model.clone(), choice.language.clone());
+            rows.push(
+                crate::settings_rows::SelectRow::new(
+                    "speech-model-choice",
+                    t!("model.choice"),
+                    name(choice.model),
+                    options,
+                    move |chosen, _, _| model.choose(chosen, &language),
+                )
+                .menu_width(300.)
+                .render_with(self.flip_row("speech-model-choice", cx), cx),
+            );
+        }
+        if choice.model == SpeechModelKind::TinyAsr {
+            let options = LANGUAGES
+                .iter()
+                .map(|&(code, label)| SelectRowOption {
+                    value: code,
+                    id: ss!("speech-language-{code}"),
+                    label: label.into(),
+                    description: None,
+                    selected: code == choice.language,
+                })
+                .collect();
+            let model = speech.model.clone();
+            let row = crate::settings_rows::SelectRow::new(
+                "speech-language",
+                t!("model.language"),
+                language_name(&choice.language).to_owned(),
+                options,
+                move |language, _, _| model.choose(SpeechModelKind::TinyAsr, language),
+            )
+            .render_with(self.flip_row("speech-language", cx), cx);
+            rows.push(row);
+        }
+        rows
     }
 }

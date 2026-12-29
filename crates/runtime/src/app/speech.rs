@@ -40,6 +40,7 @@ impl AppState {
                 state: SpeechModelState::Unsupported,
                 size: 0,
                 error: None,
+                choice: None,
             })
     }
 

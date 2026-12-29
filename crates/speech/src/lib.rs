@@ -7,6 +7,7 @@ mod model;
 mod package;
 #[cfg(target_os = "android")]
 mod thread;
+mod tinyasr;
 #[cfg(not(target_os = "android"))]
 mod worker;
 

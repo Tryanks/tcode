@@ -115,6 +115,20 @@ pub fn fetch(
     Ok(())
 }
 
+pub fn gunzip(archive: &Path, to: &Path) -> Result<(), String> {
+    let failed = |error: std::io::Error| {
+        format!(
+            "could not unpack {} into {}: {error}",
+            archive.display(),
+            to.display()
+        )
+    };
+    let file = std::fs::File::open(archive).map_err(failed)?;
+    let mut unpacked = std::fs::File::create(to).map_err(failed)?;
+    std::io::copy(&mut flate2::read::GzDecoder::new(file), &mut unpacked).map_err(failed)?;
+    unpacked.sync_all().map_err(failed)
+}
+
 pub fn unpack(archive: &Path, dir: &str, to: &Path) -> Result<(), String> {
     let failed = |error: &dyn std::fmt::Display| {
         format!(

@@ -10,7 +10,8 @@ use tcode_client::speech::{SpeechError, Transcriber, Transcription, from_pcm, to
 use tcode_protocol::DictationUpdate;
 
 use crate::engine::{self, Heard};
-use crate::model::{ModelFiles, ModelStore};
+use crate::model::{Engine, ModelFiles, ModelStore};
+use crate::tinyasr;
 
 pub const COMMAND: &str = "speech-worker";
 const ON_CPU: &str = "cpu";
@@ -35,12 +36,28 @@ impl Transcriber for WorkerTranscriber {
         updates: Sender<DictationUpdate>,
     ) -> Result<Box<dyn Transcription>, SpeechError> {
         let unstartable = |error: std::io::Error| SpeechError::Recognizer(error.to_string());
-        let mut command =
-            tcode_services::process::async_command(std::env::current_exe().map_err(unstartable)?);
-        command.arg(COMMAND).arg(&self.model.files().dir);
-        if self.gpu_failed.load(Ordering::Relaxed) {
-            command.arg(ON_CPU);
-        }
+        let engine = self.model.engine();
+        let mut command = match &engine {
+            Engine::SenseVoice => {
+                let mut command = tcode_services::process::async_command(
+                    std::env::current_exe().map_err(unstartable)?,
+                );
+                command.arg(COMMAND).arg(&self.model.files().dir);
+                if self.gpu_failed.load(Ordering::Relaxed) {
+                    command.arg(ON_CPU);
+                }
+                command
+            }
+            Engine::TinyAsr {
+                recognizer,
+                files,
+                language,
+            } => {
+                let mut command = tcode_services::process::async_command(recognizer);
+                command.args(files).arg(language);
+                command
+            }
+        };
         let child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -48,9 +65,15 @@ impl Transcriber for WorkerTranscriber {
             .spawn()
             .map_err(unstartable)?;
         let (audio, heard) = async_channel::unbounded();
+        let working = match engine {
+            Engine::SenseVoice => {
+                smol::spawn(attend(child, heard, updates, self.gpu_failed.clone()))
+            }
+            Engine::TinyAsr { .. } => smol::spawn(attend_tinyasr(child, heard, updates)),
+        };
         Ok(Box::new(Recording {
             audio: Some(audio),
-            _working: smol::spawn(attend(child, heard, updates, self.gpu_failed.clone())),
+            _working: working,
         }))
     }
 }
@@ -72,24 +95,27 @@ impl Transcription for Recording {
     }
 }
 
+async fn speak(stdin: Option<smol::process::ChildStdin>, heard: Receiver<Vec<f32>>) -> bool {
+    if let Some(mut stdin) = stdin {
+        while let Ok(samples) = heard.recv().await {
+            if stdin.write_all(&to_pcm(&samples)).await.is_err() {
+                break;
+            }
+        }
+    }
+    std::future::pending().await
+}
+
 async fn attend(
     mut child: smol::process::Child,
     heard: Receiver<Vec<f32>>,
     updates: Sender<DictationUpdate>,
     gpu_failed: Arc<AtomicBool>,
 ) {
-    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+    let Some(stdout) = child.stdout.take() else {
         return;
     };
-    let speaking = async move {
-        while let Ok(samples) = heard.recv().await {
-            if stdin.write_all(&to_pcm(&samples)).await.is_err() {
-                break;
-            }
-        }
-        drop(stdin);
-        std::future::pending().await
-    };
+    let speaking = speak(child.stdin.take(), heard);
     let reporting = async {
         let mut lines = BufReader::new(stdout).lines();
         while let Some(Ok(line)) = lines.next().await {
@@ -117,6 +143,40 @@ async fn attend(
             "the recognizer stopped ({ended}); it will run without the GPU from now on"
         )));
     }
+}
+
+async fn attend_tinyasr(
+    mut child: smol::process::Child,
+    heard: Receiver<Vec<f32>>,
+    updates: Sender<DictationUpdate>,
+) {
+    let Some(stdout) = child.stdout.take() else {
+        return;
+    };
+    let speaking = speak(child.stdin.take(), heard);
+    let reporting = async {
+        let mut lines = BufReader::new(stdout).lines();
+        let mut heard = tinyasr::Heard::default();
+        while let Some(Ok(line)) = lines.next().await {
+            if let Some(update) = heard.line(&line) {
+                let failed = matches!(update, DictationUpdate::Failed(_));
+                let _ = updates.try_send(update);
+                if failed {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+    if smol::future::or(speaking, reporting).await {
+        return;
+    }
+    let update = match child.status().await {
+        Ok(status) if status.success() => DictationUpdate::Finished,
+        Ok(status) => DictationUpdate::Failed(format!("the recognizer stopped ({status})")),
+        Err(error) => DictationUpdate::Failed(format!("the recognizer stopped ({error})")),
+    };
+    let _ = updates.try_send(update);
 }
 
 pub fn run() {

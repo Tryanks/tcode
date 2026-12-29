@@ -3,8 +3,8 @@ use std::sync::Mutex;
 
 use async_channel::Sender;
 use tcode_protocol::{
-    Command, DictationUpdate, EventEnvelope, ProtocolError, ServerEvent, SpeechModelStatus,
-    Subscription, Topic,
+    Command, DictationUpdate, EventEnvelope, ProtocolError, ServerEvent, SpeechModelKind,
+    SpeechModelStatus, Subscription, Topic,
 };
 
 use super::{SAMPLE_RATE, SpeechError, SpeechModel, Transcriber, Transcription, to_pcm};
@@ -91,6 +91,13 @@ impl SpeechModel for HostSpeech {
 
     fn delete(&self) {
         report(self.0.dispatch(Command::DeleteSpeechModel));
+    }
+
+    fn choose(&self, model: SpeechModelKind, language: &str) {
+        report(self.0.dispatch(Command::ChooseSpeechModel {
+            model,
+            language: language.to_owned(),
+        }));
     }
 }
 

@@ -13,6 +13,7 @@ impl SpeechModel for Model {
             state: SpeechModelState::Ready,
             size: 1,
             error: None,
+            choice: None,
         })
     }
     fn changes(&self) -> async_channel::Receiver<()> {
@@ -21,6 +22,7 @@ impl SpeechModel for Model {
     fn download(&self) {}
     fn cancel_download(&self) {}
     fn delete(&self) {}
+    fn choose(&self, _: tcode_protocol::SpeechModelKind, _: &str) {}
 }
 
 struct Counting(async_channel::Sender<usize>);

@@ -10,8 +10,12 @@ use crate::ThreadTranscriber as LocalTranscriber;
 #[cfg(not(target_os = "android"))]
 use crate::WorkerTranscriber as LocalTranscriber;
 
-pub fn model_speech(data_dir: &Path, microphone: impl Microphone + 'static) -> ModelSpeech {
-    let model = crate::ModelStore::new(data_dir);
+pub fn model_speech(
+    data_dir: &Path,
+    interface_language: &str,
+    microphone: impl Microphone + 'static,
+) -> ModelSpeech {
+    let model = crate::ModelStore::new(data_dir, interface_language);
     ModelSpeech {
         recognizer: Rc::new(MicrophoneRecognizer::new(
             Rc::new(microphone),

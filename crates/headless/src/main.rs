@@ -167,7 +167,10 @@ fn serve_command(args: &[String]) -> Result<(), String> {
         println!("Agent scopes: {slice}");
     }
     let machines = tcode_client::machines::MachineLink::new();
-    let speech_model = tcode_speech::ModelStore::new(&remote_data_dir);
+    let speech_model = tcode_speech::ModelStore::new(
+        &remote_data_dir,
+        &sys_locale::get_locale().unwrap_or_default(),
+    );
     let mut services = HostServices {
         background_startup_probes: true,
         ai_title_generation: true,

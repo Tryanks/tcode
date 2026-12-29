@@ -891,8 +891,11 @@ fn main() {
     let data_dir =
         tcode_services::store::data_dir().unwrap_or_else(|error| exit_with_startup_failure(error));
     tcode_ui::set_client_data_dir(data_dir.clone());
+    let client = NativeClientHost::new(data_dir.clone(), machine_name());
+    let interface_language =
+        tcode_ui::interface_language(&client.load_preferences().unwrap_or_default());
     let native_client = Rc::new(
-        NativeClientHost::new(data_dir.clone(), machine_name())
+        client
             .with_editor_opener(|path| {
                 tcode_services::desktop::open_in_zed(path).map_err(|error| {
                     if error.kind() == std::io::ErrorKind::NotFound {
@@ -905,6 +908,7 @@ fn main() {
             .with_machine_editor(editor::ZedRemote::new(data_dir.clone()))
             .with_model_speech(tcode_speech::model_speech(
                 &data_dir,
+                interface_language,
                 tcode_speech::DeviceMicrophone,
             ))
             .with_voice_recorder(tcode_client::speech::MicrophoneRecorder::new(

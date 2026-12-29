@@ -106,7 +106,7 @@ impl Recognizer<'_> {
     }
 }
 
-fn written(before: Option<char>, text: &str) -> String {
+pub(crate) fn written(before: Option<char>, text: &str) -> String {
     let mut written = String::new();
     let mut last = before;
     for word in text.split_whitespace() {

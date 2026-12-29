@@ -1,4 +1,5 @@
 /target
+/crates/tinyasr-recognizer/target
 .idea/
 
 # Generated native mobile host output.

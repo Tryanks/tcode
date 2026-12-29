@@ -238,7 +238,9 @@ impl Composer {
 
     fn dictate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.voice.state.read(cx).readiness() {
-            Readiness::Absent { model, size } => self.offer_speech_model(model, size, window, cx),
+            Readiness::Absent { model, name, size } => {
+                self.offer_speech_model(model, &name, size, window, cx)
+            }
             Readiness::Downloading => crate::shell::open_settings_section("voice", cx),
             Readiness::Usable => self.voice.state.update(cx, |state, cx| state.dictate(cx)),
             Readiness::Unusable(_) => {}
@@ -325,6 +327,7 @@ impl Composer {
     fn offer_speech_model(
         &self,
         model: std::sync::Arc<dyn SpeechModel>,
+        name: &str,
         size: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -334,11 +337,12 @@ impl Composer {
             let machine = crate::machines::host_title(&self.workspace_store, cx);
             tr!(
                 "composer.voice_model_offer_remote",
+                model = name,
                 size = size,
                 machine = machine
             )
         } else {
-            tr!("composer.voice_model_offer", size = size)
+            tr!("composer.voice_model_offer", model = name, size = size)
         };
         window.confirm_dialog(
             cx,

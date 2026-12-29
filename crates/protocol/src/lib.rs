@@ -58,10 +58,10 @@ pub use event::{
     ProviderUpdateRun, ProviderVersionStatus, ProvidersStatus, QueuedMessageStatus, QueuedPending,
     RewindBlocked, RewindStatus, RuntimeEffect, RuntimeError, RuntimeNotice, RuntimeNotification,
     RuntimeOperationId, RuntimeToast, Scope, ScopedProviderChoice, ServerEvent, SessionActivity,
-    SessionPage, SessionPlan, SessionStatus, SettledCursor, SettledScope, SpeechModelState,
-    SpeechModelStatus, StorageMigration, SubagentAsking, TcodeDiskUsage, TcodePluginStatus,
-    TcodeUpdateStatus, TerminalContextStatus, TerminalSplitStatus, TerminalStatus, ThreadWakes,
-    Topic, WorkflowRunStatus,
+    SessionPage, SessionPlan, SessionStatus, SettledCursor, SettledScope, SpeechChoice,
+    SpeechModelKind, SpeechModelState, SpeechModelStatus, StorageMigration, SubagentAsking,
+    TcodeDiskUsage, TcodePluginStatus, TcodeUpdateStatus, TerminalContextStatus,
+    TerminalSplitStatus, TerminalStatus, ThreadWakes, Topic, WorkflowRunStatus,
 };
 pub use query::{
     AgentAccess, AgentGrant, AgentScope, ControlActivityFilter, ControlActivityPage,

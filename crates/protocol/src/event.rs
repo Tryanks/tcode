@@ -75,7 +75,9 @@ crate::wire::wire_types! {
         DictationUpdated(DictationUpdate),
         Unreadable(crate::ProtocolError),
     }
-    pub struct SpeechModelStatus { pub state: SpeechModelState, pub size: u64, ? pub error: String }
+    pub struct SpeechModelStatus { pub state: SpeechModelState, pub size: u64, ? pub error: String, ? pub choice: SpeechChoice }
+    pub struct SpeechChoice { pub model: SpeechModelKind, pub language: String, pub models: Vec<SpeechModelKind> }
+    pub enum SpeechModelKind @copy @snake { TinyAsr, SenseVoiceSmall }
     pub enum SpeechModelState @copy @snake { Unsupported, Absent, Downloading { done: u64 }, Ready }
     pub enum DictationUpdate @tagged { Hypothesis(String), Phrase(String), Finished, Failed(String) }
     pub enum Scope @tagged @part { Full, Space { space_id: String, space_name: String, projects: Vec<Project>, providers: Vec<ScopedProviderChoice>, policy: crate::SpacePolicy } }
