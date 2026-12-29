@@ -106,7 +106,7 @@ param_types! {
     struct BatchResult @schema { target: String, outcome: Outcome, ? reason: String, ? side_effects: Vec<String> }
     enum ThreadState @copy @schema @snake { Active, Settled, Archived }
     /// Kinds of stored items a search may be limited to.
-    enum ItemKind @copy @schema @snake { UserMessage, AssistantMessage, Reasoning, Command, FileChange, ToolCall, Subagent, ImageRead, WebSearch, Steer, Other }
+    enum ItemKind @copy @schema @snake { UserMessage, AssistantMessage, Reasoning, #[serde(alias = "command_execution")] Command, FileChange, ToolCall, Subagent, ImageRead, WebSearch, Steer, Other }
     struct ListMachinesParams @default @schema {}
     struct ListProjectsParams @default @schema {}
     struct ListThreadsParams @default @schema {
@@ -127,7 +127,7 @@ param_types! {
         ? scope: ControlScope => SCOPE,
         ? thread_ids: Vec<String> => "Only these threads, whatever the scope.",
         ? kinds: Vec<ItemKind> => "subagent, image_read, web_search and other are one kind: naming any matches all four.",
-        ? limit: u32 => "Page size.",
+        ? limit: u32 => "Page size: default 20, at most 50.",
         ? cursor: String => "From the previous page.",
     }
     struct PositionRange @default @schema {
@@ -139,7 +139,7 @@ param_types! {
         Coarse,
         /// Coarse plus tools, files, commands and errors.
         Turns,
-        /// Turns plus segments inside long turns.
+        /// Long turns split into segments, which then hold the tools, files, commands and errors.
         Segments,
     }
     struct OutlineParams @default @schema {

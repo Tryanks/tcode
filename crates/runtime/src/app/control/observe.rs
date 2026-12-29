@@ -64,13 +64,14 @@ control_dtos! {
         lineage: Lineage, ?report: tcode_core::settlement::AgentReport,
         *watches: tcode_core::control::ControlWatch, *terminals: TerminalRow,
     }
-    struct SearchHitRow @debug { anchor: String, turn: usize, kind: SearchKind, snippet: String }
+    struct SearchHitRow @debug { anchor: String, turn: usize, kind: SearchKind, ?ts: u64, snippet: String }
     struct ThreadCount @debug {
         thread_id: String, title: String, hits: usize,
         #[serde(skip_serializing_if = "BTreeMap::is_empty")] turns: BTreeMap<usize, usize>,
     }
+    struct ThreadTitle @debug { thread_id: String, title: String }
     struct SearchAnswer @debug {
-        hits: Vec<SearchHitRow>, threads: Vec<ThreadCount>, total: usize,
+        hits: Vec<SearchHitRow>, *titles: ThreadTitle, *threads: ThreadCount, total: usize,
         ?next_cursor: String, %redacted: usize, *omitted: String,
     }
     struct DiffFile @debug { path: String, kind: agent::FileChangeKind }
@@ -163,6 +164,24 @@ fn fit_search(
     }
     let mut used = json_len(answer);
     let all = rows.len();
+    if answer.hits.len() == answer.total {
+        for ThreadCount {
+            thread_id, title, ..
+        } in rows
+        {
+            let row = ThreadTitle { thread_id, title };
+            used += json_len(&row) + 1;
+            if used > room {
+                answer.omitted.push(format!(
+                    "titles lists {} of {all} threads",
+                    answer.titles.len()
+                ));
+                break;
+            }
+            answer.titles.push(row);
+        }
+        return;
+    }
     let shown: HashSet<&str> = answer
         .hits
         .iter()
@@ -807,14 +826,16 @@ impl AppState {
             },
             None => 0,
         };
+        let asked = params.limit.unwrap_or(SEARCH_LIMIT);
         let filter = SearchFilter {
             kinds,
-            limit: params.limit.unwrap_or(SEARCH_LIMIT).clamp(1, SEARCH_CAP) as usize,
+            limit: asked.clamp(1, SEARCH_CAP) as usize,
             offset,
         };
         if filter.kinds.as_ref().is_some_and(Vec::is_empty) {
             return Answer::Now(to_json(&SearchAnswer {
                 hits: Vec::new(),
+                titles: Vec::new(),
                 threads: Vec::new(),
                 total: 0,
                 next_cursor: None,
@@ -835,6 +856,11 @@ impl AppState {
                     .iter()
                     .map(|thread| format!("a thread that could not be searched: {thread}")),
             );
+            if asked > SEARCH_CAP && results.total > filter.offset + filter.limit {
+                omitted.push(format!(
+                    "limit {asked} lowered to {SEARCH_CAP}, the most per page"
+                ));
+            }
             let mut redactions = Vec::new();
             let hits: Vec<SearchHitRow> = results
                 .hits
@@ -843,15 +869,17 @@ impl AppState {
                     let (snippet, count) = redact(&hit.hit.snippet);
                     redactions.push(count);
                     SearchHitRow {
-                        snippet: fence(&format!("#{}", hit.position), &snippet),
+                        snippet,
                         anchor: format!("{}#{}", hit.hit.session_id, hit.position),
                         turn: hit.hit.turn,
                         kind: hit.kind,
+                        ts: hit.ts,
                     }
                 })
                 .collect();
             let mut answer = SearchAnswer {
                 hits,
+                titles: Vec::new(),
                 threads: Vec::new(),
                 total: results.total,
                 next_cursor: None,

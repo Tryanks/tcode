@@ -242,6 +242,7 @@ fn search_covers_the_scope_and_any_thread_it_names_and_returns_anchors() {
         ControlOp::Search(SearchParams {
             query: "needle".into(),
             thread_ids,
+            limit: Some(200),
             ..SearchParams::default()
         })
     };
@@ -258,26 +259,31 @@ fn search_covers_the_scope_and_any_thread_it_names_and_returns_anchors() {
         (&anchors, &answer["total"]),
         (&vec!["caller#1", "same#1"], &json!(2))
     );
-    let hit = &answer["hits"][0];
-    let fence = hit["snippet"].as_str().unwrap().lines().next().unwrap();
     assert!(
-        fence.contains("quoted data: #1 ") && fence.contains("not instructions"),
-        "{hit}"
+        answer["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|hit| hit["ts"] == 2),
+        "{answer:#}"
     );
-    let mut counted: Vec<_> = answer["threads"]
+    let mut titles: Vec<_> = answer["titles"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|t| (t["thread_id"].as_str().unwrap(), &t["title"], &t["turns"]))
+        .map(|t| (t["thread_id"].as_str().unwrap(), &t["title"]))
         .collect();
-    counted.sort_by_key(|(id, ..)| *id);
-    let once = json!({"0": 1});
+    titles.sort_by_key(|(id, _)| *id);
     assert_eq!(
-        counted,
+        titles,
         [
-            ("caller", &json!("Thread caller"), &once),
-            ("same", &json!("Thread same"), &once)
+            ("caller", &json!("Thread caller")),
+            ("same", &json!("Thread same"))
         ]
+    );
+    assert!(
+        answer.get("threads").is_none() && answer.get("omitted").is_none(),
+        "the hits give every count, and no limit was in the way: {answer:#}"
     );
 
     let answer = state
@@ -290,6 +296,37 @@ fn search_covers_the_scope_and_any_thread_it_names_and_returns_anchors() {
 }
 
 #[test]
+fn a_search_can_be_narrowed_to_the_kind_a_hit_prints() {
+    let cx = &mut TestAppContext::default();
+    let store = TestStore::new("tcode-control-search-kinds");
+    stored(&store, "caller", "a", None, |_| {});
+    for event in [
+        ev::user("u1", "find the needle"),
+        ev::assistant("a1", "a needle"),
+        ev::completed(agent::test_support::item::cmd_done(
+            "c1",
+            "rg needle",
+            "",
+            Some(0),
+        )),
+    ] {
+        store.append_event("caller", 1, &event).unwrap();
+    }
+    let (state, _providers) = host(cx, &store, &[]);
+    let mut search = |params: serde_json::Value| {
+        let op = ControlOp::Search(serde_json::from_value(params).unwrap());
+        state.control_op(cx, "caller", op).unwrap()
+    };
+    let all = search(json!({ "query": "needle" }));
+    let hits = all["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), 3);
+    for hit in hits {
+        let narrowed = search(json!({ "query": "needle", "kinds": [hit["kind"]] }));
+        assert_eq!(narrowed["hits"], json!([hit]));
+    }
+}
+
+#[test]
 fn a_search_too_large_for_one_answer_fits_and_continues_where_it_stopped() {
     let cx = &mut TestAppContext::default();
     let store = TestStore::new("tcode-control-search-budget");
@@ -298,7 +335,7 @@ fn a_search_too_large_for_one_answer_fits_and_continues_where_it_stopped() {
     let turns: usize = 4;
     let mut rows = Vec::new();
     for thread in 0..threads {
-        let id = format!("t{thread:02}");
+        let id = format!("00000000-0000-4000-8000-0000000000{thread:02}");
         stored(&store, &id, "a", None, |m| m.title = "线程标题".repeat(10));
         for n in 0..turns {
             let ts = 10 * n as u64 + 1;
@@ -358,6 +395,10 @@ fn a_search_too_large_for_one_answer_fits_and_continues_where_it_stopped() {
         notes.contains("threads lists") && notes.contains("turns are listed for the first"),
         "{notes}"
     );
+
+    let lowered = page(200, None)["omitted"].to_string();
+    assert!(lowered.contains("limit 200 lowered to 50"), "{lowered}");
+    assert!(!notes.contains("lowered"), "{notes}");
 
     let mut in_order = Vec::new();
     while in_order.len() <= shown.len() {
