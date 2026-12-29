@@ -83,6 +83,7 @@ crate::serde_types! {
 
     pub struct PlanTemplate @eq {
         id: String,
+        ? name: String,
         lead: String,
         members: Vec<RoleTemplate>,
     }

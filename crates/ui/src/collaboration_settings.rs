@@ -105,6 +105,7 @@ fn plan_name(plan: &PlanTemplate) -> String {
     match plan.id.as_str() {
         "general" => ts!("templates.general"),
         "parallel-review" => ts!("templates.parallel_review"),
+        _ if !plan.name.trim().is_empty() => plan.name.clone(),
         _ => plan.id.clone(),
     }
 }
@@ -1737,7 +1738,13 @@ mod tests {
         cx.update(|_, cx| cx.set_reduce_motion(true));
         resize(cx, 1200., 1200.);
         click(cx, "collaboration-new");
-        let templates = Templates::bundled();
+        let mut templates = Templates::bundled();
+        templates.plans.push(PlanTemplate {
+            id: "docs".into(),
+            name: "Documentation review".into(),
+            lead: "Check the docs.".into(),
+            members: Vec::new(),
+        });
         for (id, query) in host.queries() {
             if matches!(query, Query::CollaborationTemplates) {
                 host.reply_query(
@@ -1756,6 +1763,16 @@ mod tests {
             .expect("saved a blank team");
         assert!(blank.lead_mandate.is_empty());
         assert!(blank.members.is_empty());
+
+        click(cx, "collaboration-from-template");
+        click(cx, "collaboration-plan-docs");
+        click(cx, "collaboration-lead-pick");
+        click(cx, "settings-model-option-0");
+        click(cx, "collaboration-save");
+        let [docs]: [Collaboration; 1] = saved_collaborations(&host)
+            .try_into()
+            .expect("saved a team from a repository template");
+        assert_eq!(docs.name, "Documentation review");
 
         let plan = templates
             .plans

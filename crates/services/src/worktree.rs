@@ -375,8 +375,80 @@ pub struct ChildWorktree {
 
 impl ChildWorktree {
     pub fn release(&self, users: &HashSet<PathBuf>) -> Result<(), WorktreeError> {
+        let root = &self.info.root_project_path;
+        if self
+            .path
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            && registered_worktree(root, &self.path)?.is_none()
+        {
+            return Ok(());
+        }
         self.check(users)?;
-        remove_registered(&self.info.root_project_path, &self.path, false)
+        let head = wt_git(&self.path, &["rev-parse", "HEAD"])?;
+        let link = std::fs::read(self.path.join(".git")).map_err(io_error)?;
+        if let Err(error) = remove_registered(root, &self.path, false) {
+            if registered_worktree(root, &self.path)?.is_some() {
+                return Err(error);
+            }
+            if self.path.try_exists().map_err(io_error)? {
+                self.recover_partial_removal(head.trim(), &link)
+                    .map_err(|e| WorktreeError(format!("{error}. Cannot restore checkout: {e}")))?;
+                return Err(error);
+            }
+        }
+        delete_branch_without_own_commits(root, &self.info.branch);
+        Ok(())
+    }
+
+    fn recover_partial_removal(&self, head: &str, link: &[u8]) -> Result<(), WorktreeError> {
+        let root = &self.info.root_project_path;
+        let path = &self.path;
+        self.dedicated_path(&common_git_dir(root)?)?;
+        let marker = path.join(".git");
+        match marker.symlink_metadata() {
+            Ok(m) if m.is_file() && std::fs::read(&marker).map_err(io_error)? == link => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return Err(WorktreeError("the checkout changed during removal".into())),
+        }
+        let temporary = path.with_file_name(uuid::Uuid::new_v4().to_string());
+        wt_git(
+            root,
+            &[
+                "worktree",
+                "add",
+                "--detach",
+                "--no-checkout",
+                &temporary.to_string_lossy(),
+                head,
+            ],
+        )?;
+        let generated = temporary.join(".git");
+        if let Err(error) = std::fs::rename(&generated, &marker) {
+            std::fs::remove_file(&generated).map_err(io_error)?;
+            std::fs::remove_dir(&temporary).map_err(io_error)?;
+            remove_registered(root, &temporary, false)?;
+            return Err(path_err("restore", &marker, error));
+        }
+        std::fs::remove_dir(&temporary).map_err(io_error)?;
+        repair(root, std::slice::from_ref(path))?;
+        wt_git(path, &["read-tree", "HEAD"])?;
+        wt_git(path, &["checkout-index", "--all", "--quiet"])
+            .map(drop)
+            .or_else(|_| check_release_files(path))
+    }
+
+    fn dedicated_path(&self, common: &Path) -> Result<PathBuf, WorktreeError> {
+        let expected = worktrees_root(&self.data_dir.canonicalize().map_err(io_error)?)
+            .join(worktree_bucket(common))
+            .join(path_safe(&self.id));
+        if !self.path.is_absolute()
+            || !self.path.symlink_metadata().map_err(io_error)?.is_dir()
+            || self.path.canonicalize().map_err(io_error)? != expected
+        {
+            return Err(WorktreeError("not this child's dedicated worktree".into()));
+        }
+        Ok(expected)
     }
 
     pub fn check(&self, users: &HashSet<PathBuf>) -> Result<(), WorktreeError> {
@@ -387,13 +459,8 @@ impl ChildWorktree {
             .canonicalize()
             .map_err(|e| path_err("resolve", root, e))?;
         let common = common_git_dir(&root)?;
-        let expected = worktrees_root(&self.data_dir.canonicalize().map_err(io_error)?)
-            .join(worktree_bucket(&common))
-            .join(path_safe(&self.id));
-        if !worktree.is_absolute()
-            || !worktree.symlink_metadata().map_err(io_error)?.is_dir()
-            || worktree.canonicalize().map_err(io_error)? != expected
-            || root == expected
+        let expected = self.dedicated_path(&common)?;
+        if root == expected
             || !expected
                 .join(".git")
                 .symlink_metadata()
@@ -459,7 +526,7 @@ impl ChildWorktree {
         {
             return Err(WorktreeError("no local branch retains HEAD".into()));
         }
-        check_release_files(&root, worktree)?;
+        check_release_files(worktree)?;
         for path in users {
             let resolved = match path.canonicalize() {
                 Ok(resolved) => resolved,
@@ -476,7 +543,7 @@ impl ChildWorktree {
     }
 }
 
-fn check_release_files(root: &Path, worktree: &Path) -> Result<(), WorktreeError> {
+fn check_release_files(worktree: &Path) -> Result<(), WorktreeError> {
     if wt_git(worktree, &["ls-files", "-v", "-z"])?
         .split_terminator('\0')
         .any(|entry| !entry.starts_with("H "))
@@ -491,7 +558,6 @@ fn check_release_files(root: &Path, worktree: &Path) -> Result<(), WorktreeError
             "--porcelain",
             "-z",
             "--untracked-files=all",
-            "--ignored",
             "--ignore-submodules=none",
         ])
         .output()
@@ -503,30 +569,10 @@ fn check_release_files(root: &Path, worktree: &Path) -> Result<(), WorktreeError
             String::from_utf8_lossy(&status.stderr).trim()
         )));
     }
-    let status = std::str::from_utf8(&status.stdout)
-        .map_err(|error| WorktreeError(format!("cannot read a worktree path: {error}")))?;
-    if status.is_empty() {
-        return Ok(());
-    }
-    let seeds: HashSet<_> = worktree_include_files(root)?.into_iter().collect();
-    for entry in status.split_terminator('\0') {
-        let Some(path) = entry.strip_prefix("!! ") else {
-            return Err(WorktreeError(format!(
-                "uncommitted worktree changes: {entry:?}"
-            )));
-        };
-        let source = root.join(path);
-        let copy = worktree.join(path);
-        if !seeds.contains(path)
-            || !source.symlink_metadata().map_err(io_error)?.is_file()
-            || !copy.symlink_metadata().map_err(io_error)?.is_file()
-            || std::fs::read(&source).map_err(io_error)?
-                != std::fs::read(&copy).map_err(io_error)?
-        {
-            return Err(WorktreeError(format!(
-                "ignored file is not an unchanged .worktreeinclude copy: {path:?}"
-            )));
-        }
+    if !status.stdout.is_empty() {
+        return Err(WorktreeError(
+            "the worktree has uncommitted changes or untracked files".into(),
+        ));
     }
     Ok(())
 }
@@ -1044,34 +1090,91 @@ mod tests {
     }
 
     #[test]
-    fn release_rechecks_edits_and_ignored_files_and_leaves_commits_on_the_child_branch() {
+    fn release_blocks_local_changes_but_removes_ignored_output_and_keeps_unique_commits() {
         let (temp, root) = scratch_repo("tcode-release-edits");
-        commit_file(&root, ".gitignore", ".env*\n", "ignore local files");
-        std::fs::write(root.join(".worktreeinclude"), ".env*\n").unwrap();
-        std::fs::write(root.join(".env"), "seed\n").unwrap();
+        commit_file(
+            &root,
+            ".gitignore",
+            "target/\n.env*\n",
+            "ignore builds and local files",
+        );
         run(&root, &["config", "status.showUntrackedFiles", "no"]);
         let child = provision_for_test(&root, "dev", &temp);
         commit_file(&child.path, "change", "work\n", "child change");
         let checkout = child_checkout(&root, &child, &temp);
+        std::fs::create_dir(child.path.join("target")).unwrap();
+        std::fs::write(child.path.join("target/out"), "build").unwrap();
+        std::fs::write(child.path.join(".env.local"), "ignored").unwrap();
         checkout.check(&HashSet::new()).unwrap();
 
-        for file in ["tracked.txt", "new.txt", ".env.new", ".env"] {
-            let path = child.path.join(file);
-            std::fs::write(&path, "local edit\n").unwrap();
-            assert!(checkout.release(&HashSet::new()).is_err(), "removed {file}");
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), "local edit\n");
-            match file {
-                "tracked.txt" => run(&child.path, &["restore", file]),
-                ".env" => std::fs::copy(root.join(file), path).map(drop).unwrap(),
-                _ => std::fs::remove_file(path).unwrap(),
-            }
-        }
+        let tracked = child.path.join("tracked.txt");
+        std::fs::write(&tracked, "local edit\n").unwrap();
+        assert!(checkout.release(&HashSet::new()).is_err());
+        assert_eq!(std::fs::read_to_string(&tracked).unwrap(), "local edit\n");
+        run(&child.path, &["restore", "tracked.txt"]);
+        let untracked = child.path.join("new.txt");
+        std::fs::write(&untracked, "pending").unwrap();
+        assert!(checkout.release(&HashSet::new()).is_err());
+        assert_eq!(std::fs::read_to_string(&untracked).unwrap(), "pending");
+        std::fs::remove_file(untracked).unwrap();
         checkout.release(&HashSet::new()).unwrap();
         assert!(!child.path.exists());
         assert_eq!(
             run_git(&root, &["show", "tcode/dev:change"]).unwrap(),
             "work\n"
         );
+        let _ = std::fs::remove_dir_all(temp);
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn release_can_retry_when_git_left_a_busy_file_behind() {
+        let (temp, root) = scratch_repo("tcode-release-busy");
+        commit_file(&root, ".gitignore", "build/\n", "ignore build");
+        let child = provision_for_test(&root, "busy", &temp);
+        let checkout = child_checkout(&root, &child, &temp);
+        let build = child.path.join("build");
+        std::fs::create_dir(&build).unwrap();
+        let file = build.join("out");
+        std::fs::write(&file, "in use").unwrap();
+        #[cfg(unix)]
+        let permissions = {
+            use std::os::unix::fs::PermissionsExt;
+            let original = build.metadata().unwrap().permissions();
+            std::fs::set_permissions(&build, std::fs::Permissions::from_mode(0o555)).unwrap();
+            if std::fs::write(build.join("probe"), "").is_ok() {
+                std::fs::set_permissions(&build, original).unwrap();
+                std::fs::remove_dir_all(temp).unwrap();
+                return;
+            }
+            original
+        };
+        #[cfg(windows)]
+        let handle = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::File::options()
+                .read(true)
+                .share_mode(1 | 2)
+                .open(&file)
+                .unwrap()
+        };
+        checkout.check(&HashSet::new()).unwrap();
+        assert!(checkout.release(&HashSet::new()).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "in use");
+        #[cfg(unix)]
+        std::fs::set_permissions(&build, permissions).unwrap();
+        #[cfg(windows)]
+        drop(handle);
+        checkout.check(&HashSet::new()).unwrap();
+        let late = child.path.join("tracked.txt");
+        std::fs::write(&late, "late edit").unwrap();
+        assert!(checkout.release(&HashSet::new()).is_err());
+        assert_eq!(std::fs::read_to_string(&late).unwrap(), "late edit");
+        run(&child.path, &["restore", "tracked.txt"]);
+        checkout.release(&HashSet::new()).unwrap();
+        assert!(!child.path.exists());
+        assert!(!has_branch(&root, &child.branch));
+        checkout.release(&HashSet::new()).unwrap();
         let _ = std::fs::remove_dir_all(temp);
     }
 
@@ -1106,7 +1209,8 @@ mod tests {
         run(&child.path, &["branch", "retained"]);
         checkout.release(&HashSet::new()).unwrap();
         assert!(!child.path.exists());
-        assert!(has_branch(&root, &child.branch));
+        assert!(has_branch(&root, "retained"));
+        assert!(!has_branch(&root, &child.branch));
         let _ = std::fs::remove_dir_all(temp);
     }
 

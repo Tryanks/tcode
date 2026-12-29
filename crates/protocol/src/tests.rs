@@ -82,6 +82,7 @@ fn collaboration_templates_from_an_older_host_have_only_role_suggestions() {
         .plans
         .push(tcode_core::collaboration::PlanTemplate {
             id: "general".into(),
+            name: String::new(),
             lead: String::new(),
             members: vec![],
         });

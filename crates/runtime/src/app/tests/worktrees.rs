@@ -240,17 +240,48 @@ fn a_lead_can_release_its_subagents_idle_worktree_without_losing_the_conversatio
         state.read(|s| s.find_meta(&child_id).unwrap().cwd),
         expected_path
     );
+    std::fs::remove_file(&pending).unwrap();
+
+    let reply =
+        McpClient::connect_server(&lead.options, agent::McpRegistration::SERVER_NAME_CONTROL)
+            .call_async(
+                "git",
+                serde_json::json!({"thread_id":child_id, "op":"release_worktree"}),
+            );
+    while state.read(|s| s.find_meta(&child_id).unwrap().cwd == expected_path) {
+        if let Some(early) = cx.wait_for_host(reply.recv()) {
+            panic!("release returned before switching directories: {early:?}");
+        }
+    }
+    std::fs::write(&pending, "late edit").unwrap();
+    let blocked = parse_mcp_reply(&cx.run_until_recv(&reply)).unwrap();
+    assert_eq!(blocked["outcome"], "failed", "{blocked}");
+    let saved_child = || {
+        test_store
+            .load_index()
+            .unwrap()
+            .into_iter()
+            .find(|m| m.id == child_id)
+            .unwrap()
+    };
+    let retained = saved_child();
+    assert_eq!(retained.cwd, root);
+    assert!(retained.worktree.is_none());
+    assert!(
+        retained
+            .other_worktrees
+            .iter()
+            .any(|owned| owned.path == expected_path)
+    );
+    assert_eq!(release(cx)["outcome"], "failed");
+    assert_eq!(std::fs::read_to_string(&pending).unwrap(), "late edit");
     std::fs::remove_file(pending).unwrap();
     let released = release(cx);
     assert_eq!(released["outcome"], "applied", "{released}");
     assert!(!expected_path.exists());
-    let saved = test_store
-        .load_index()
-        .unwrap()
-        .into_iter()
-        .find(|m| m.id == child_id)
-        .unwrap();
+    let saved = saved_child();
     assert!(saved.worktree.is_none());
+    assert!(saved.other_worktrees.is_empty());
     assert_eq!(saved.cwd, root);
     let history = Timeline::fold_events(test_store.read_events(&child_id).unwrap());
     assert!(history.entries.iter().any(|entry| matches!(
