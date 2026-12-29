@@ -36,6 +36,12 @@ impl SessionsSidebar {
         on_manage_hosts(ManageHosts) |this, _a, _w, cx| {
             this.window_state.update(cx, |s, cx| s.go(Destination::Hosts, cx));
         };
+        on_select_scope(SelectScope) |this, a, w, cx| {
+            scope_rows::request(crate::remote::HostRequest::Scope(a.0.clone()), w, cx);
+        };
+        on_select_machine(SelectMachine) |this, a, w, cx| {
+            scope_rows::request(crate::remote::HostRequest::Machine(Some(a.0.clone())), w, cx);
+        };
         on_copy_id(ThreadCopyId) |this, a, _w, cx| {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(a.0.session_id.clone()));
         };

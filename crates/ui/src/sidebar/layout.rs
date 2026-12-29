@@ -3,14 +3,16 @@ use super::*;
 impl SessionsSidebar {
     pub(super) fn render_grouped_layout(
         &mut self,
-        lead: &Entity<WorkspaceStore>,
         lists: ThreadLists,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (gpui::AnyElement, gpui::AnyElement) {
         let mut rows = self.grouped_rows_folding(&lists, cx);
+        let hosts = self.hosts.len();
         if lists.iter().all(|lists| lists.groups.is_empty()) {
-            let hint = if self.full_scope(cx) {
+            let hint = if self.shown_hosts().is_empty() {
+                tr!("remote.path.offline")
+            } else if self.full_scope(cx) {
                 tr!("sidebar.empty")
             } else {
                 tr!("member.empty_description")
@@ -19,10 +21,10 @@ impl SessionsSidebar {
         }
         let all: Vec<(u64, f32)> = rows
             .iter()
-            .map(|(row, factor)| (presence::row_key(row.key(&lists)), *factor))
+            .map(|(row, factor)| (presence::row_key(row.key(&lists, hosts)), *factor))
             .collect();
         rows.retain(|(_, factor)| *factor >= 0.);
-        let keys = rows.iter().map(|(row, _)| row.key(&lists));
+        let keys = rows.iter().map(|(row, _)| row.key(&lists, hosts));
         let drawn = self.grouped_drawn.clone();
         self.grouped_presence.update(
             &all,
@@ -44,7 +46,12 @@ impl SessionsSidebar {
         self.grouped_presence
             .settle(&self.grouped_list_state, window, cx);
         let (rows, folds) = rows.into_iter().unzip();
-        let frame = Rc::new(GroupedFrame { rows, folds, lists });
+        let frame = Rc::new(GroupedFrame {
+            rows,
+            folds,
+            lists,
+            hosts,
+        });
         self.grouped_drawn = frame.clone();
         let flip = self.grouped_flip.clone();
         let thread_list = list(
@@ -54,7 +61,7 @@ impl SessionsSidebar {
                     return crate::empty();
                 };
                 let factor = frame.folds.get(index).copied().unwrap_or(1.);
-                let name = row.key(&frame.lists);
+                let name = row.key(&frame.lists, frame.hosts);
                 let fold_id = ss!("grouped-fold-{}-{}", name.0, name.1);
                 let folded = this.fold_row(fold_id, factor, window, cx, |this, window, cx| {
                     this.render_grouped_row(index, row, &frame.lists, window, cx)
@@ -92,7 +99,7 @@ impl SessionsSidebar {
             ))
         .into_any_element();
         (
-            self.render_projects_header(lead, cx).into_any_element(),
+            self.render_projects_header(cx).into_any_element(),
             thread_list,
         )
     }
@@ -103,7 +110,7 @@ impl SessionsSidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (gpui::AnyElement, gpui::AnyElement) {
-        let scope = self.project_filter.clone();
+        let scope = self.project_scope().cloned();
         let ThreadRows {
             pinned,
             active,
@@ -131,9 +138,11 @@ impl SessionsSidebar {
         let mut folds = vec![1.; visible.len()];
         if pinned.is_empty() && active.is_empty() && settled_count == 0 {
             let no_threads = lists.iter().all(|lists| lists.flat.is_empty());
-            let hint = if !self.full_scope(cx) && no_threads {
+            let hint = if self.shown_hosts().is_empty() {
+                tr!("remote.path.offline")
+            } else if !self.full_scope(cx) && no_threads {
                 if self
-                    .hosts
+                    .shown_hosts()
                     .iter()
                     .all(|host| host.store.read(cx).projects().is_empty())
                 {

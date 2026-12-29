@@ -976,3 +976,69 @@ fn the_restore_prompt_does_not_offer_a_thread_the_host_promised_to_continue_itse
         .collect();
     assert_eq!(restored, [["unpromised".to_owned()]]);
 }
+
+#[gpui::test]
+fn the_phone_home_title_chooses_the_scope_and_opens_the_machines_page(cx: &mut TestAppContext) {
+    use crate::scope::{ChoiceKind, ScopeChoice, ScopeView};
+    use tcode_client::host::WorkspaceScope;
+    let _g = locale();
+    let (shell, host, cx) = mount_mobile(cx);
+    host.send([
+        ev_index(Vec::new(), Vec::new()),
+        ev_settings(Default::default()),
+    ]);
+    settle(cx);
+    let choices: Vec<_> = ["home", "work"]
+        .into_iter()
+        .map(|id| ScopeChoice {
+            scope: WorkspaceScope::Group {
+                group_id: id.into(),
+            },
+            kind: ChoiceKind::Group,
+            title: id.into(),
+            machines: 2,
+        })
+        .collect();
+    let offer = |choices: &[ScopeChoice], cx: &mut VisualTestContext| {
+        shell.update(cx, |shell, cx| {
+            shell.sidebar.update(cx, |sidebar, cx| {
+                let view = ScopeView {
+                    choices: choices.to_vec(),
+                    selected: choices[0].scope.clone(),
+                    strip: Vec::new(),
+                    machine: None,
+                    visible: vec![HostKey::Local],
+                };
+                sidebar.set_scope_view(view, cx)
+            })
+        });
+        settle(cx);
+    };
+    offer(&choices[..1], cx);
+    assert!(bound("compact-machines", cx) && !bound("sidebar-scope", cx));
+    offer(&choices, cx);
+    assert!(!bound("compact-machines", cx) && bound("sidebar-scope", cx));
+
+    let requests = Rc::<RefCell<Vec<crate::remote::HostRequest>>>::default();
+    let seen = requests.clone();
+    cx.update(|_, cx| {
+        cx.set_global(crate::remote::ClientAttachment::new(
+            Rc::new(crate::test_client::TestHost::default()),
+            true,
+            move |request, _, _| seen.borrow_mut().push(request),
+        ))
+    });
+    tap(bounds("sidebar-scope", cx).center(), cx);
+    settle(cx);
+    tap(bounds("menu-item-2", cx).center(), cx);
+    assert_eq!(
+        *requests.borrow(),
+        [crate::remote::HostRequest::Scope(choices[1].scope.clone())]
+    );
+    settle(cx);
+    tap(bounds("sidebar-scope", cx).center(), cx);
+    settle(cx);
+    tap(bounds("menu-item-4", cx).center(), cx);
+    settle(cx);
+    assert!(bound("hosts-page", cx));
+}

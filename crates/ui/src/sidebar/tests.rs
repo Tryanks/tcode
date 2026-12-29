@@ -1,3 +1,4 @@
+use crate::remote::HostRequest;
 use crate::sidebar::row::{RowStatus, StatusKind};
 use crate::test_client::{
     LiveHost, LocalHostDriver, ScratchDir, ScriptedHost, hosting_state, session_activity,
@@ -1956,4 +1957,246 @@ fn a_host_going_down_leaves_the_other_hosts_rows_and_scroll(cx: &mut TestAppCont
 
     a.shutdown(cx);
     b.shutdown(cx);
+}
+
+fn strip_entry(key: &str, title: &str) -> crate::scope::StripEntry {
+    crate::scope::StripEntry {
+        key: HostKey::Remote(key.into()),
+        title: title.to_owned().into(),
+        icon: None,
+        this_machine: false,
+    }
+}
+
+fn group_view(
+    strip: Vec<crate::scope::StripEntry>,
+    machine: Option<&str>,
+) -> crate::scope::ScopeView {
+    use crate::scope::{ChoiceKind, ScopeChoice, ScopeView};
+    use tcode_client::host::WorkspaceScope;
+    let group = |id: &str, machines| ScopeChoice {
+        scope: WorkspaceScope::Group {
+            group_id: id.into(),
+        },
+        kind: ChoiceKind::Group,
+        title: id.to_owned().into(),
+        machines,
+    };
+    let machine = machine.map(|id| HostKey::Remote(id.into()));
+    ScopeView {
+        choices: vec![group("home", strip.len()), group("work", 2)],
+        selected: group("home", 0).scope,
+        visible: match &machine {
+            Some(machine) => vec![machine.clone()],
+            None => strip.iter().map(|entry| entry.key.clone()).collect(),
+        },
+        machine,
+        strip,
+    }
+}
+
+fn record_requests(cx: &mut TestAppContext) -> Rc<std::cell::RefCell<Vec<HostRequest>>> {
+    let requests = Rc::<std::cell::RefCell<Vec<HostRequest>>>::default();
+    let recorded = requests.clone();
+    cx.update(|cx| {
+        cx.set_global(crate::remote::ClientAttachment::new(
+            Rc::new(crate::test_client::TestHost::default()),
+            true,
+            move |request, _, _| recorded.borrow_mut().push(request),
+        ))
+    });
+    requests
+}
+
+#[gpui::test]
+fn one_machine_lists_only_its_threads_and_the_others_keep_their_state(cx: &mut TestAppContext) {
+    let _locale = english_locale(cx);
+    let (sidebar, _, a, b, cx) = sidebar_over_two_hosts(
+        cx,
+        SidebarLayout::Flat,
+        &[("a1", 300)],
+        &[("b1", 200), ("b2", 100)],
+        800.,
+    );
+    let show = |machine: Option<&str>, cx: &mut VisualTestContext| {
+        let strip = vec![
+            strip_entry("host-a", "Atlas"),
+            strip_entry("host-b", "Birch"),
+        ];
+        sidebar.update(cx, |sidebar, cx| {
+            sidebar.set_scope_view(group_view(strip, machine), cx)
+        });
+        draw_settled(cx);
+    };
+    let listed =
+        |cx: &mut VisualTestContext| sidebar.update(cx, |sidebar, cx| sidebar.navigation_ids(cx));
+    show(None, cx);
+    assert_eq!(listed(cx), ["a1", "b1", "b2"]);
+    assert!(cx.debug_bounds("flat-host-host-b/b1").is_some());
+
+    let project = a
+        .store
+        .read_with(cx, |store, _| store.projects()[0].id.clone());
+    let filter = FilterProject(Some(ProjectKey {
+        host: HostKey::Remote("host-a".into()),
+        project_id: project,
+    }));
+    cx.update(|window, cx| {
+        sidebar.update(cx, |sidebar, cx| {
+            sidebar.on_filter_project(&filter, window, cx)
+        })
+    });
+    draw_settled(cx);
+    assert_eq!(listed(cx), ["a1"]);
+
+    show(Some("host-b"), cx);
+    assert_eq!(listed(cx), ["b1", "b2"]);
+    assert!(cx.debug_bounds("sidebar-thread-host-b/b1").is_some());
+    assert!(cx.debug_bounds("sidebar-thread-host-a/a1").is_none());
+    assert!(cx.debug_bounds("flat-host-host-b/b1").is_none());
+
+    show(None, cx);
+    assert_eq!(listed(cx), ["a1"], "the project filter is still host A's");
+
+    cx.update(|_, cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
+    for compact in [false, true] {
+        let heading = |id: &str| -> &'static str {
+            format!(
+                "{}-{id}",
+                if compact {
+                    "compact-host"
+                } else {
+                    "host-heading"
+                }
+            )
+            .leak()
+        };
+        switch_compact(
+            &sidebar.read_with(cx, |sidebar, _| sidebar.window_state.clone()),
+            &sidebar,
+            compact,
+            false,
+            cx,
+        );
+        show(None, cx);
+        assert!(cx.debug_bounds(heading("host-a")).is_some());
+        assert!(cx.debug_bounds(heading("host-b")).is_some());
+        show(Some("host-b"), cx);
+        assert!(cx.debug_bounds(heading("host-b")).is_none());
+        assert_eq!(listed(cx), ["b1", "b2"], "compact={compact}");
+    }
+
+    a.shutdown(cx);
+    b.shutdown(cx);
+}
+
+#[gpui::test]
+fn a_waiting_thread_marks_its_machine_while_another_is_listed(cx: &mut TestAppContext) {
+    cx.update(crate::test_client::init);
+    let _locale = english_locale(cx);
+    let hosts = ["host-a", "host-b"].map(|id| ScriptedHost::remote(id, id, cx));
+    for (host, waiting) in hosts.iter().zip([false, true]) {
+        let project = proj("project", false);
+        let activity = tcode_protocol::SessionActivity {
+            waiting_for_approval: waiting,
+            ..session_activity()
+        };
+        host.push(
+            Topic::Index,
+            ServerEvent::IndexSnapshot(IndexSnapshot {
+                sessions: vec![thread_meta("thread", &project.id, 100, None)],
+                projects: vec![project],
+                summary: IndexSummary {
+                    activity: HashMap::from([("thread".into(), activity)]),
+                    ..Default::default()
+                },
+            }),
+        );
+    }
+    let requests = record_requests(cx);
+    let window_state = cx.new(|_| WindowState::default());
+    let stores = hosts.iter().map(|host| host.store.clone()).collect();
+    let (sidebar, cx) = sidebar_root(stores, &window_state, cx);
+    resize(cx, 255., 700.);
+    let strip = vec![
+        strip_entry("host-a", "Atlas"),
+        strip_entry("host-b", "Birch"),
+    ];
+    sidebar.update(cx, |sidebar, cx| {
+        sidebar.set_scope_view(group_view(strip, Some("host-a")), cx)
+    });
+    draw_settled(cx);
+    assert!(cx.debug_bounds("sidebar-strip-host-b-asks").is_some());
+    assert!(cx.debug_bounds("sidebar-strip-all-asks").is_some());
+    assert!(cx.debug_bounds("sidebar-strip-host-a-asks").is_none());
+
+    click(cx, "sidebar-strip-host-b");
+    click(cx, "sidebar-strip-all");
+    click(cx, "sidebar-scope");
+    draw_settled(cx);
+    click(cx, "menu-item-2");
+    assert_eq!(
+        *requests.borrow(),
+        [
+            HostRequest::Machine(Some(HostKey::Remote("host-b".into()))),
+            HostRequest::Machine(None),
+            HostRequest::Scope(tcode_client::host::WorkspaceScope::Group {
+                group_id: "work".into()
+            }),
+        ]
+    );
+}
+
+#[gpui::test]
+fn a_selected_machine_stays_in_sight_when_the_strip_overflows(cx: &mut TestAppContext) {
+    cx.update(crate::test_client::init);
+    let _locale = english_locale(cx);
+    let host = ScriptedHost::remote("m0", "m0", cx);
+    host.seed_index(vec![], vec![]);
+    let requests = record_requests(cx);
+    let window_state = cx.new(|_| WindowState::default());
+    let (sidebar, cx) = sidebar_root(vec![host.store.clone()], &window_state, cx);
+    resize(cx, 220., 700.);
+    let strip: Vec<_> = (0..14)
+        .map(|index| strip_entry(&format!("m{index}"), &format!("Machine {index}")))
+        .collect();
+    let show = |machine: Option<&str>, cx: &mut VisualTestContext| {
+        sidebar.update(cx, |sidebar, cx| {
+            sidebar.set_scope_view(group_view(strip.clone(), machine), cx)
+        });
+        draw_settled(cx);
+    };
+    show(None, cx);
+    assert!(cx.debug_bounds("sidebar-strip-m13").is_none());
+    show(Some("m13"), cx);
+    let cell = cx.debug_bounds("sidebar-strip-m13").expect("m13 is drawn");
+    let more = cx
+        .debug_bounds("sidebar-strip-more")
+        .expect("the rest are in a menu");
+    assert!(cell.right() < more.left() && more.right() <= px(220.));
+    click(cx, "sidebar-strip-more");
+    draw_settled(cx);
+    click(cx, "menu-item-0");
+    let picked = requests.borrow().first().cloned();
+    let Some(HostRequest::Machine(Some(HostKey::Remote(picked)))) = picked else {
+        panic!("the menu asks for a machine: {picked:?}");
+    };
+    assert!(
+        cx.debug_bounds(format!("sidebar-strip-{picked}").leak())
+            .is_none(),
+        "the menu holds the machines the strip does not draw"
+    );
+
+    show(None, cx);
+    window_state.update(cx, |state, cx| state.set_compact(true, cx));
+    resize_phone(cx);
+    draw_settled(cx);
+    let last = |cx: &mut VisualTestContext| cx.debug_bounds("sidebar-strip-m13").unwrap();
+    assert!(
+        last(cx).left() > px(393.),
+        "the last machine starts out of sight"
+    );
+    show(Some("m13"), cx);
+    draw_settled(cx);
+    assert!(last(cx).right() < px(393.));
 }
