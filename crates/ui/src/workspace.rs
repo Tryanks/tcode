@@ -95,41 +95,6 @@ pub(crate) fn collapsed(workspace: &WorkspacePreference, host_id: &str) -> bool 
         .any(|listed| listed.host_id == host_id && listed.collapsed)
 }
 
-pub(crate) fn shift(
-    workspace: &mut WorkspacePreference,
-    members: &[HostKey],
-    host: &HostKey,
-    earlier: bool,
-) {
-    let Some(at) = members.iter().position(|member| member == host) else {
-        return;
-    };
-    let to = if earlier {
-        at.checked_sub(1)
-    } else {
-        Some(at + 1).filter(|to| *to < members.len())
-    };
-    let Some(to) = to else {
-        return;
-    };
-    let mut order = members.to_vec();
-    order.swap(at, to);
-    let mut kept: Vec<WorkspaceHost> = workspace
-        .hosts
-        .iter()
-        .filter(|listed| !order.iter().any(|key| key.name() == listed.host_id))
-        .cloned()
-        .collect();
-    for key in order {
-        let collapsed = collapsed(workspace, key.name());
-        kept.push(WorkspaceHost {
-            host_id: key.name().to_owned(),
-            collapsed,
-        });
-    }
-    workspace.hosts = kept;
-}
-
 pub(crate) fn set_collapsed(workspace: &mut WorkspacePreference, host: &HostKey, collapsed: bool) {
     match workspace
         .hosts

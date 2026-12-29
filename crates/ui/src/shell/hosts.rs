@@ -523,21 +523,6 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn move_host(&mut self, host: &HostKey, earlier: bool, cx: &mut Context<Self>) {
-        let order: Vec<HostKey> = self
-            .linked_targets(cx)
-            .iter()
-            .map(AttachmentTarget::key)
-            .collect();
-        self.arrange_workspace(
-            |workspace| crate::workspace::shift(workspace, &order, host, earlier),
-            cx,
-        );
-        self.order_links(cx);
-        self.sync_hosts(cx);
-        cx.notify();
-    }
-
     pub(super) fn close_link(
         &mut self,
         host: &HostKey,

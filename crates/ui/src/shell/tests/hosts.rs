@@ -406,6 +406,12 @@ fn saved_machines_open_and_close_with_the_list_and_leave_the_scope_alone(cx: &mu
     assert_eq!(store_on(&shell, "solo", cx), solo);
 }
 
+fn click_on_machines(shell: &Entity<AppShell>, row: &'static str, cx: &mut VisualTestContext) {
+    ws_upd(shell, cx, |s, cx| s.go(Destination::Hosts, cx));
+    settle(cx);
+    click_settle(row, cx);
+}
+
 #[gpui::test]
 fn a_scope_and_its_machine_filter_the_list_and_disconnect_nothing(cx: &mut TestAppContext) {
     let _g = locale();
@@ -429,10 +435,10 @@ fn a_scope_and_its_machine_filter_the_list_and_disconnect_nothing(cx: &mut TestA
     let all = ["host-a", "host-b", "host-c"].map(remote);
     assert_eq!(view(&shell, cx).visible, all);
 
-    ask(HostRequest::Scope(group_scope("other")), cx);
+    click_on_machines(&shell, "host-group-other", cx);
     assert_eq!(view(&shell, cx).visible, [remote("host-c")]);
-    ask(HostRequest::Scope(group_scope("group")), cx);
-    ask(HostRequest::Machine(Some(remote("host-b"))), cx);
+    click_on_machines(&shell, "host-host-b-in-group", cx);
+    assert!(!bound("host-host-b-in-group", cx), "the page is left");
     assert_eq!(view(&shell, cx).visible, [remote("host-b")]);
     assert_eq!(linked(&shell, cx), all);
     assert_eq!(store_of(&shell, cx), a);
@@ -505,13 +511,19 @@ fn a_machine_hidden_here_is_not_linked_until_it_is_shown_again(cx: &mut TestAppC
     .unwrap();
     let (shell, _hosts, _client, cx) = mount_workspace(cx, two_hosts(), preferences, 1200.);
     assert_eq!(linked(&shell, cx), [remote("host-a")]);
-    let hide = |hidden| HostRequest::Hide {
-        host_id: "host-b".into(),
-        hidden,
+    let toggle = |cx: &mut VisualTestContext| {
+        click_on_machines(&shell, "host-menu-host-b-group", cx);
+        let item = (0..8)
+            .map(|index| &*format!("menu-item-{index}").leak())
+            .filter(|item| bound(item, cx))
+            .last()
+            .expect("the machine's menu");
+        click_settle(item, cx);
     };
-    ask(hide(false), cx);
+    toggle(cx);
+    assert_eq!(linked(&shell, cx), ["host-a", "host-b"].map(remote));
     assert_eq!(view(&shell, cx).visible, ["host-a", "host-b"].map(remote));
-    ask(hide(true), cx);
+    toggle(cx);
     assert_eq!(linked(&shell, cx), [remote("host-a")]);
     assert_eq!(view(&shell, cx).visible, [remote("host-a")]);
 }
