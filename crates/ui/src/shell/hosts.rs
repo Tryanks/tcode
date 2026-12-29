@@ -793,7 +793,6 @@ impl AppShell {
                 column,
                 links,
                 sidebar,
-                route: self.window_state.read(cx).route(),
                 destination: self.destination(cx),
             });
         }
@@ -1118,7 +1117,6 @@ impl AppShell {
             window_seen: None,
             zoom: Default::default(),
             layout_swap: Default::default(),
-            routes: Default::default(),
             thread_body: Default::default(),
             thread_body_shown: None,
             leads: Vec::new(),

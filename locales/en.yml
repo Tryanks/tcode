@@ -704,6 +704,7 @@ migration:
   quitting: "Stopping. Nothing is lost; the upgrade continues the next time Tcode starts."
   failed: "The upgrade could not finish: %{reason}"
 settings:
+  close: "Close Settings"
   threads_section: "THREADS"
   settling_section: "SETTLING"
   panels_section: "PANELS"

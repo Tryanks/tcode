@@ -704,6 +704,7 @@ migration:
   quitting: "正在停止。数据不会丢失，下次启动 Tcode 时会继续升级。"
   failed: "升级未能完成：%{reason}"
 settings:
+  close: "关闭设置"
   threads_section: "线程"
   settling_section: "收尾"
   panels_section: "面板"

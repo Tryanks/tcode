@@ -137,19 +137,13 @@ impl PairForm {
         true
     }
 
-    pub fn clear(&mut self, window: &mut Window, cx: &mut App) {
-        self.empty(window, cx);
-        self.invitation
-            .update(cx, |state, cx| state.focus(window, cx));
-    }
-
     pub fn leave(&mut self, window: &mut Window, cx: &mut App) {
         if !self.busy {
-            self.empty(window, cx);
+            self.clear(window, cx);
         }
     }
 
-    fn empty(&mut self, window: &mut Window, cx: &mut App) {
+    pub fn clear(&mut self, window: &mut Window, cx: &mut App) {
         self.error = None;
         self.attempted = None;
         self.unreachable = None;

@@ -170,6 +170,7 @@ pub struct WindowState {
     pub compact: bool,
     pub(crate) glass_available: bool,
     history: Vec<Destination>,
+    pub(crate) page_dialog: Option<crate::overlay::PageDialog<Route>>,
     pub palette_open: bool,
     palette_leaving: bool,
     pub(crate) palette_mode: PaletteMode,
@@ -184,6 +185,7 @@ impl Default for WindowState {
             compact: false,
             glass_available: false,
             history: vec![Destination::Threads],
+            page_dialog: None,
             palette_open: false,
             palette_leaving: false,
             palette_mode: PaletteMode::Commands,
@@ -235,6 +237,7 @@ impl WindowState {
         if self.compact == compact {
             return false;
         }
+        self.page_dialog = None;
         self.compact = compact;
         cx.notify();
         true
@@ -344,6 +347,7 @@ impl WindowState {
     }
 
     pub fn leave_workspace(&mut self, cx: &mut Context<Self>) {
+        self.page_dialog = None;
         self.history.retain(|destination| {
             matches!(
                 destination,

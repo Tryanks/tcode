@@ -777,7 +777,6 @@ impl ChatView {
         let hosts_caption = self.edges.right
             && window_caption::hosts_caption_for_state(
                 window_caption::CaptionSurface::Chat,
-                self.window_state.read(cx).route(),
                 drawer.right_panel_open,
                 drawer.right_tab,
             );

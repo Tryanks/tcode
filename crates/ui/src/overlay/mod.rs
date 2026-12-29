@@ -17,7 +17,8 @@ use gpui::{
 };
 
 use crate::theme::ActiveTheme as _;
-use dialog::ActiveDialog;
+pub(crate) use dialog::PageDialog;
+use dialog::{ActiveDialog, DialogFocus};
 use notification::NotificationList;
 
 #[derive(Clone, Default)]
@@ -103,19 +104,7 @@ impl Overlays {
     fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(dialog) = self.dialogs.iter_mut().rev().find(|dialog| !dialog.closing) {
             dialog.closing = true;
-            if dialog.focus_handle.contains_focused(window, cx) {
-                match dialog
-                    .previous_focus_handle
-                    .as_ref()
-                    .and_then(|focus| focus.upgrade())
-                {
-                    Some(previous) => previous.focus(window, cx),
-                    None => {
-                        window.blur(cx);
-                        crate::shell::return_keyboard(window, cx);
-                    }
-                }
-            }
+            dialog.focus.restore(window, cx);
             cx.notify();
         }
     }
@@ -125,12 +114,12 @@ impl Overlays {
             .dialogs
             .iter()
             .find(|dialog| !dialog.closing)
-            .and_then(|dialog| dialog.previous_focus_handle.clone())
+            .and_then(|dialog| dialog.focus.previous.clone())
             .and_then(|focus| focus.upgrade());
         let focused = self
             .dialogs
             .iter()
-            .any(|dialog| dialog.focus_handle.contains_focused(window, cx));
+            .any(|dialog| dialog.focus.handle.contains_focused(window, cx));
         for dialog in &mut self.dialogs {
             dialog.closing = true;
         }
@@ -197,7 +186,7 @@ impl Render for Overlays {
                 div().id(("tcode-dialog-slot", active.id)).child(
                     (active.builder)(Dialog::new(cx), window, cx)
                         .layer(active.layer, topmost == Some(index))
-                        .focus_handle(active.focus_handle.clone())
+                        .focus_handle(active.focus.handle.clone())
                         .presence(presence),
                 )
             })
@@ -226,6 +215,7 @@ impl Render for Overlays {
             toasts.child(self.notifications.clone()).into_any_element()
         } else {
             gpui::deferred(toasts.child(place.part("toasts", self.notifications.clone())))
+                .with_priority(gpui_base::POPUP_PRIORITY - 1)
                 .into_any_element()
         };
         let root = crate::kids!(div()
@@ -317,9 +307,7 @@ impl OverlayExt for Window {
         F: Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
     {
         Overlays::update(self, cx, move |host, window, cx| {
-            let focus_handle = cx.focus_handle();
-            let previous_focus_handle = window.focused(cx).map(|focus| focus.downgrade());
-            focus_handle.focus(window, cx);
+            let focus = DialogFocus::take(window, cx);
             let id = host.next_dialog_id;
             host.next_dialog_id += 1;
             let layer = host.open_dialogs();
@@ -327,8 +315,7 @@ impl OverlayExt for Window {
                 id,
                 closing: false,
                 layer,
-                focus_handle,
-                previous_focus_handle,
+                focus,
                 builder: Rc::new(build),
             });
             cx.notify();

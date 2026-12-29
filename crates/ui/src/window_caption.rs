@@ -2,8 +2,6 @@ use crate::ui_prelude::*;
 use gpui::WindowControlArea;
 use tcode_core::ui::RightTab;
 
-use crate::window_state::Route;
-
 pub(crate) const CAPTION_STRIP_HEIGHT: f32 = 52.;
 const CAPTION_BUTTON_WIDTH: f32 = 46.;
 pub(crate) const CAPTION_CLUSTER_WIDTH: f32 = CAPTION_BUTTON_WIDTH * 3.;
@@ -33,8 +31,6 @@ pub(crate) enum CaptionSurface {
     Chat,
     RightPanel,
     Preview,
-    Settings,
-    Hosts,
 }
 
 pub(crate) fn compact_hosts_caption() -> bool {
@@ -43,18 +39,17 @@ pub(crate) fn compact_hosts_caption() -> bool {
 
 pub(crate) fn hosts_caption_for_state(
     surface: CaptionSurface,
-    route: Route,
     right_panel_open: bool,
     right_tab: RightTab,
 ) -> bool {
     CLIENT_DECORATED
         && surface
-            == match route {
-                Route::Settings => CaptionSurface::Settings,
-                Route::Hosts => CaptionSurface::Hosts,
-                Route::Chat if !right_panel_open => CaptionSurface::Chat,
-                Route::Chat if right_tab == RightTab::Preview => CaptionSurface::Preview,
-                Route::Chat => CaptionSurface::RightPanel,
+            == if !right_panel_open {
+                CaptionSurface::Chat
+            } else if right_tab == RightTab::Preview {
+                CaptionSurface::Preview
+            } else {
+                CaptionSurface::RightPanel
             }
 }
 
@@ -98,17 +93,6 @@ pub(crate) fn drag_region<E: InteractiveElement>(el: E) -> E {
     } else {
         el
     }
-}
-
-pub(crate) fn below_caption(close: impl IntoElement, cx: &App) -> gpui::Div {
-    let spacing = &cx.theme().tokens.spacing;
-    div()
-        .flex()
-        .justify_end()
-        .w_full()
-        .pt(spacing.md)
-        .pr(spacing.sm)
-        .child(close)
 }
 
 pub(crate) fn caption_controls(window: &Window, cx: &App) -> impl IntoElement {

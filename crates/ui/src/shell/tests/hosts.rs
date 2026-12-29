@@ -1477,7 +1477,7 @@ fn a_local_host_that_does_not_start_is_shown_and_retried(cx: &mut TestAppContext
     };
     let open_machines = |cx: &mut VisualTestContext| {
         ws_upd(&shell, cx, |s, cx| s.go(Destination::Hosts, cx));
-        draw(cx);
+        settle(cx);
     };
 
     open_machines(cx);
@@ -1507,7 +1507,6 @@ fn a_local_host_that_does_not_start_is_shown_and_retried(cx: &mut TestAppContext
         .expect("the local host opens");
     crate::store::tests::seed_full_scope(&store, &local_incoming, Vec::new(), cx);
     open_machines(cx);
-    settle(cx);
     assert!(!bound("hosts-local-failure", cx));
 }
 
