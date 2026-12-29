@@ -980,7 +980,7 @@ impl AppState {
         match self.steer_message(target_id, message, cx) {
             Ok(()) => {
                 if self.settings.background_commands_on_steer {
-                    self.background_awaited_commands(target_id);
+                    self.background_awaited_calls(target_id);
                 }
             }
             Err(message) => {
@@ -1297,34 +1297,39 @@ impl AppState {
         Ok(())
     }
 
-    pub(super) fn background_command_under_steer(&mut self, session_id: &str, item: &ThreadItem) {
-        let started_command = item.parent_item_id.is_none()
-            && matches!(
-                item.content,
-                ItemContent::CommandExecution {
-                    status: agent::ItemStatus::InProgress,
-                    ..
-                }
-            );
-        let movable = self.resident(session_id).is_some_and(|active| {
-            !active.pending_steers.is_empty()
-                && active
-                    .meta
-                    .provider
-                    .caps()
-                    .background
-                    .is_some_and(|control| control.move_running)
-        });
-        if started_command
-            && movable
+    pub(super) fn background_call_under_steer(&mut self, session_id: &str, item: &ThreadItem) {
+        let steer_unread = self
+            .resident(session_id)
+            .is_some_and(|active| !active.pending_steers.is_empty());
+        if steer_unread
             && self.settings.background_commands_on_steer
-            && let Err(error) = self.move_to_background(session_id, item.id.clone())
+            && item.parent_item_id.is_none()
+            && holds_back_a_steer(&item.content)
         {
-            log::warn!("steer: could not move a running command to the background: {error:?}");
+            self.background_calls(session_id, vec![item.id.clone()]);
         }
     }
 
-    fn background_awaited_commands(&mut self, session_id: &str) {
+    fn background_awaited_calls(&mut self, session_id: &str) {
+        let Some(records) = self.event_records.get(session_id) else {
+            return;
+        };
+        let timeline = records.fold();
+        let running = timeline.turns.len().saturating_sub(1);
+        let awaited = timeline
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.turn == running
+                    && !entry.background
+                    && matches!(&entry.content, EntryContent::Item(content) if holds_back_a_steer(content))
+            })
+            .map(|entry| entry.id.clone())
+            .collect();
+        self.background_calls(session_id, awaited);
+    }
+
+    fn background_calls(&mut self, session_id: &str, item_ids: Vec<String>) {
         let movable = self.resident(session_id).is_some_and(|active| {
             active
                 .meta
@@ -1336,30 +1341,9 @@ impl AppState {
         if !movable {
             return;
         }
-        let Some(records) = self.event_records.get(session_id) else {
-            return;
-        };
-        let timeline = records.fold();
-        let running = timeline.turns.len().saturating_sub(1);
-        let awaited: Vec<String> = timeline
-            .entries
-            .iter()
-            .filter(|entry| {
-                entry.turn == running
-                    && !entry.background
-                    && matches!(
-                        &entry.content,
-                        EntryContent::Item(ItemContent::CommandExecution {
-                            status: agent::ItemStatus::InProgress,
-                            ..
-                        })
-                    )
-            })
-            .map(|entry| entry.id.clone())
-            .collect();
-        for item_id in awaited {
+        for item_id in item_ids {
             if let Err(error) = self.move_to_background(session_id, item_id) {
-                log::warn!("steer: could not move a running command to the background: {error:?}");
+                log::warn!("steer: could not move a running call to the background: {error:?}");
             }
         }
     }
@@ -1574,4 +1558,11 @@ impl AppState {
 
 fn provider_command_error(error: impl std::fmt::Display) -> tcode_protocol::ProtocolError {
     tcode_protocol::ProtocolError::new("provider_unavailable", error.to_string())
+}
+
+fn holds_back_a_steer(content: &ItemContent) -> bool {
+    matches!(
+        content,
+        ItemContent::CommandExecution { .. } | ItemContent::Subagent { .. }
+    ) && content.status() == Some(agent::ItemStatus::InProgress)
 }
