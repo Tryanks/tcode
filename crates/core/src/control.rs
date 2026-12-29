@@ -6,11 +6,36 @@ use std::collections::BTreeSet;
 pub use agent::ControlAction;
 
 crate::serde_types! {
+    pub enum Reach @eq @snake {
+        Every,
+        Groups(Vec<String>),
+    }
+
     /// Which projects a listing or a search covers. `Project` is the calling thread's own.
     pub enum ControlScope @eq @schema @snake {
         Project,
         Projects(Vec<String>),
         Host,
+    }
+}
+
+impl Reach {
+    pub fn limit(&self) -> Option<Vec<String>> {
+        match self {
+            Self::Every => None,
+            Self::Groups(groups) => Some(groups.clone()),
+        }
+    }
+
+    pub fn within(&self, shared: &[String]) -> Self {
+        Self::Groups(match self {
+            Self::Every => shared.to_vec(),
+            Self::Groups(groups) => groups
+                .iter()
+                .filter(|group| shared.contains(group))
+                .cloned()
+                .collect(),
+        })
     }
 }
 
@@ -211,6 +236,7 @@ crate::serde_types! {
         ? report_taken_unsent: bool,
         ? turn: Option<TurnRef>,
         ? heard: Vec<String>,
+        ? reach: Option<Reach>,
     }
 
     pub struct RemoteDispatch @eq {
@@ -218,6 +244,7 @@ crate::serde_types! {
         request_id: String,
         title: String,
         sent_at: u64,
+        ? reach: Option<Reach>,
     }
 
     pub struct TurnRef @eq {
@@ -231,6 +258,7 @@ crate::serde_types! {
         to_thread: String,
         from_thread: String,
         item: OwedItem,
+        ? reach: Option<Reach>,
     }
 
     pub enum OwedItem @eq @tag("type") {
@@ -309,6 +337,7 @@ crate::serde_types! {
         events: BTreeSet<WatchEvent>,
         /// The message its firing sends, until `machine` has it.
         ? fired: Option<String>,
+        ? group: Option<String>,
     }
 
     pub enum WatchEvent @copy @eq @ord @hash @schema @snake {
@@ -329,6 +358,7 @@ crate::serde_types! {
         /// The space whose member's turn asked for it: what it wakes runs under
         /// that space's policy.
         ? space: Option<String>,
+        ? reach: Option<Reach>,
         /// The machine of the group `thread_ids` are on, when it is not this one.
         ? machine: Option<String>,
     }

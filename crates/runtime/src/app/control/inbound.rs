@@ -1,7 +1,9 @@
 use super::*;
+use crate::app::UpdateAsker;
+use crate::app::machines::MachinePeer;
 use control_mcp::ThreadOp;
 use control_mcp::params::RunOp;
-use tcode_client::machines::MACHINE_REFUSES;
+use tcode_client::machines::{MACHINE_REFUSES, MachineStanding};
 use tcode_protocol::{Inbound, MachineRoles};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -67,8 +69,8 @@ fn refused(
     let reason = match roles.effective_inbound() {
         Inbound::All => return None,
         level if allows(level) => return None,
-        Inbound::Off if roles.invisible => "this machine is invisible to the group and takes no \
-                                            requests from other machines' threads"
+        Inbound::Off if roles.invisible => "this machine accepts nothing from the group that \
+                                            request came through"
             .to_owned(),
         Inbound::Off => {
             "Inbound is off on this machine: it takes no requests from other machines' threads"
@@ -88,15 +90,19 @@ fn refused(
 }
 
 impl AppState {
-    fn machine_roles(&self) -> MachineRoles {
+    pub(in crate::app) fn standing(&self) -> MachineStanding {
         self.machine_link()
-            .map(|link| link.standing().roles)
+            .map(|link| link.standing())
             .unwrap_or_default()
+    }
+
+    fn roles_towards(&self, peer: &MachinePeer) -> MachineRoles {
+        self.standing().roles_in(peer.group.as_deref(), &peer.id)
     }
 
     pub(in crate::app) fn inbound_refusal(
         &self,
-        machine: &str,
+        peer: &MachinePeer,
         op: &ControlOp,
     ) -> Option<ProtocolError> {
         let name = op.tool_name();
@@ -111,7 +117,7 @@ impl AppState {
             Inbound::Dispatch => dispatched(op),
             _ => false,
         };
-        if let Some(reason) = refused(self.machine_roles(), allows, &format!("`{name}`")) {
+        if let Some(reason) = refused(self.roles_towards(peer), allows, &format!("`{name}`")) {
             return Some(ProtocolError::new(MACHINE_REFUSES, reason));
         }
         if op.answers_per_target() {
@@ -119,42 +125,42 @@ impl AppState {
         }
         op.target_thread_ids().into_iter().find_map(|target| {
             let meta = self.find_meta(target)?;
-            (!self.inbound_reaches(machine, &meta)).then(|| {
+            (!self.inbound_reaches(peer, &meta)).then(|| {
                 ProtocolError::new(
                     MACHINE_REFUSES,
-                    format!("thread {target}: {}", self.inbound_target_refusal()),
+                    format!("thread {target}: {}", self.inbound_target_refusal(peer)),
                 )
             })
         })
     }
 
-    pub(in crate::app) fn inbound_reaches(&self, machine: &str, target: &SessionMeta) -> bool {
-        match self.machine_roles().effective_inbound() {
+    pub(in crate::app) fn inbound_reaches(&self, peer: &MachinePeer, target: &SessionMeta) -> bool {
+        match self.roles_towards(peer).effective_inbound() {
             Inbound::Off => false,
             Inbound::ReadOnly | Inbound::All => true,
-            Inbound::Dispatch => started_by_machine(target, machine),
+            Inbound::Dispatch => started_by_machine(target, &peer.id),
         }
     }
 
     pub(super) fn reaches_threads_on(&self, caller: &Caller, machine: &str) -> bool {
         caller.machine.as_ref().is_none_or(|remote| {
             remote.peer.id == machine
-                || self.machine_roles().effective_inbound() != Inbound::Dispatch
+                || self.roles_towards(&remote.peer).effective_inbound() != Inbound::Dispatch
         })
     }
 
-    pub(super) fn inbound_target_refusal(&self) -> String {
-        refused(self.machine_roles(), |_| false, "other threads").unwrap_or_default()
+    pub(super) fn inbound_target_refusal(&self, peer: &MachinePeer) -> String {
+        refused(self.roles_towards(peer), |_| false, "other threads").unwrap_or_default()
     }
 
     pub(super) fn inbound_run_refusal(&self, caller: &Caller, op: &RunOp) -> Option<String> {
-        caller.machine.as_ref()?;
+        let remote = caller.machine.as_ref()?;
         let what = match run_effect(op) {
             Effect::Create => "forking, which starts a thread",
             _ => "this change",
         };
         let allows = |level| level == Inbound::Dispatch && dispatched_run(op);
-        refused(self.machine_roles(), allows, what)
+        refused(self.roles_towards(&remote.peer), allows, what)
             .map(|reason| format!("{MACHINE_REFUSES}: {reason}"))
     }
 
@@ -164,14 +170,14 @@ impl AppState {
         op: &ThreadOp,
         target: &SessionMeta,
     ) -> Option<String> {
-        caller.machine.as_ref()?;
+        let remote = caller.machine.as_ref()?;
         let allows = |level| {
             level == Inbound::Dispatch
                 && matches!(op, ThreadOp::Settle)
                 && self.own_subagent(caller, target)
         };
         refused(
-            self.machine_roles(),
+            self.roles_towards(&remote.peer),
             allows,
             "changes beyond settling your own subagent",
         )
@@ -186,54 +192,65 @@ impl AppState {
         let host = cx.clone();
         HostCx::spawn_detached(cx, async move {
             while let Ok(standing) = changes.recv().await {
-                host.enqueue(move |state, cx| state.machine_standing_changed(standing.roles, cx));
+                host.enqueue(move |state, cx| state.machine_standing_changed(&standing, cx));
             }
         });
     }
 
-    fn machine_standing_changed(&mut self, roles: MachineRoles, cx: &mut HostCx) {
+    fn machine_standing_changed(&mut self, standing: &MachineStanding, cx: &mut HostCx) {
         self.refresh_control_access();
-        self.end_watches_beyond(roles.effective_inbound(), cx);
-        if !roles.remote_updates() {
-            self.drop_remote_update_intent();
-        }
+        self.end_watches_beyond(standing, cx);
+        self.drop_refused_update(standing);
     }
 
     pub(in crate::app) fn end_watches_beyond_inbound(&mut self, cx: &mut HostCx) {
-        self.end_watches_beyond(self.machine_roles().effective_inbound(), cx);
+        self.end_watches_beyond(&self.standing(), cx);
     }
 
-    fn end_watches_beyond(&mut self, inbound: Inbound, cx: &mut HostCx) {
+    fn end_watches_beyond(&mut self, standing: &MachineStanding, cx: &mut HostCx) {
+        let shares_group = |machine: &String| {
+            standing
+                .groups
+                .iter()
+                .any(|group| group.machines.contains(machine))
+        };
         self.end_remote_watches(
-            |target, watch| match inbound {
-                Inbound::Off | Inbound::ReadOnly => false,
-                Inbound::Dispatch => started_by_machine(target, &watch.machine),
-                Inbound::All => true,
+            |target, watch| {
+                let roles = standing.roles_in(watch.group.as_deref(), &watch.machine);
+                !shares_group(&watch.machine)
+                    || match roles.effective_inbound() {
+                        Inbound::Off | Inbound::ReadOnly => false,
+                        Inbound::Dispatch => started_by_machine(target, &watch.machine),
+                        Inbound::All => true,
+                    }
             },
             cx,
         );
     }
 
-    pub(crate) fn remote_update_refusal(&self) -> Option<&'static str> {
-        let roles = self.machine_roles();
-        if roles.invisible {
-            Some(
-                "This machine is invisible to the group, so it takes no updates from elsewhere; \
-                 it updates only from its own interface.",
-            )
-        } else if roles.view_only {
-            Some(
-                "Other devices may only view this machine, so it takes no updates from \
-                 elsewhere; it updates only from its own interface.",
-            )
-        } else if !roles.accept_updates {
-            Some(
-                "\"Can be updated from elsewhere\" is off on this machine; it updates only from its \
-                 own interface.",
-            )
-        } else {
-            None
-        }
+    pub(crate) fn remote_update_refusal(&self, asker: &UpdateAsker) -> Option<&'static str> {
+        update_refusal(asker.roles(&self.standing()))
+    }
+}
+
+pub(in crate::app) fn update_refusal(roles: MachineRoles) -> Option<&'static str> {
+    if roles.remote_updates() {
+        None
+    } else if roles.invisible {
+        Some(
+            "This machine accepts nothing from where this was asked; it updates only from its \
+             own interface.",
+        )
+    } else if roles.view_only {
+        Some(
+            "Other devices may only view this machine, so it takes no updates from \
+             elsewhere; it updates only from its own interface.",
+        )
+    } else {
+        Some(
+            "This machine takes no updates from where this was asked; it updates only from its \
+             own interface.",
+        )
     }
 }
 

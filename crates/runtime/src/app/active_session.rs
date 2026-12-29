@@ -8,6 +8,7 @@ pub struct QueuedMessage {
     pub(super) delivery_key: Option<String>,
     pub author: Option<Author>,
     pub(super) space: Option<String>,
+    pub(super) reach: Option<Reach>,
     pub(super) space_held: bool,
     pub origin: MessageOrigin,
     pub text: String,
@@ -148,6 +149,7 @@ pub struct ActiveSession {
     pub(super) delivery_in_flight: Option<u64>,
     pub(super) pending_steers: Vec<PendingSteer>,
     pub(super) turn_space: Option<String>,
+    pub(super) turn_reach: Option<Reach>,
     pub(super) turn_policy: Option<tcode_protocol::SpacePolicy>,
     pub(super) turn_in_flight: bool,
     pub(super) turn_woken_by_control: bool,
@@ -176,6 +178,7 @@ pub(super) struct PendingSteer {
     pub(super) attachments: Vec<Attachment>,
     pub(super) author: Option<Author>,
     pub(super) space: Option<String>,
+    pub(super) reach: Option<Reach>,
     pub(super) origin: Option<MessageOrigin>,
     pub(super) reports: Vec<ReportHandover>,
     pub(super) kind: QueuedMessageKind,
@@ -191,6 +194,7 @@ impl PendingSteer {
             attachments: message.attachments,
             author: message.author,
             space: message.space,
+            reach: message.reach,
             origin: Some(message.origin),
             reports: message.reports,
             kind: message.kind,
@@ -235,7 +239,7 @@ impl ActiveSession {
                 queue_held queue_mark continuing hand_over executor_at_work open_requests live_model live_option_selections collaboration_brief
                 live_collaboration_brief confirmed_option_selections confirmed_model
                 settings_apply_in_flight settings_refused preparing_worktree queue next_queue_id
-                delivery_in_flight pending_steers turn_space turn_policy turn_in_flight
+                delivery_in_flight pending_steers turn_space turn_reach turn_policy turn_in_flight
                 turn_woken_by_control models_waited models_lost continued_after_models_lost interrupt_requested interrupt_requested_at requested_command side_questions
                 background_task_count background idle_since provider_options terminal_workspace standby _pump
             ]
@@ -791,6 +795,7 @@ impl ActiveSession {
         );
         message.author = steer.author;
         message.space = steer.space;
+        message.reach = steer.reach;
         message.reports = steer.reports;
         message.delivery_key = steer.delivery_key;
         message.envelope = steer.envelope;
@@ -889,6 +894,7 @@ impl ActiveSession {
         let mut message = self.new_message(origin, text, Vec::new(), kind);
         message.author = cx.author.clone();
         message.space = cx.space.clone();
+        message.reach = cx.reach.clone();
         message.delivery_key = cx.delivery_key.clone();
         message.envelope = Envelope::from_host(cx);
         message
@@ -912,6 +918,7 @@ impl ActiveSession {
         message.delivery_key = cx.delivery_key.clone();
         message.author = cx.author.clone();
         message.space = cx.space.clone();
+        message.reach = cx.reach.clone();
         message
     }
 
@@ -920,6 +927,7 @@ impl ActiveSession {
             m.delivery_key = cx.delivery_key.clone();
             m.author = cx.author.clone();
             m.space = cx.space.clone();
+            m.reach = cx.reach.clone();
             m.origin = cx.origin.unwrap_or(m.origin);
         }
     }
@@ -928,12 +936,15 @@ impl ActiveSession {
         &mut self,
         default_window: Option<u64>,
         origin: MessageOrigin,
-        space: Option<String>,
+        cx: &HostCx,
     ) {
         if let Some(m) = self.stamp_last(default_window) {
             m.origin = origin;
-            if space.is_some() {
-                m.space = space;
+            if cx.space.is_some() {
+                m.space = cx.space.clone();
+            }
+            if cx.reach.is_some() {
+                m.reach = cx.reach.clone();
             }
         }
     }
@@ -942,6 +953,7 @@ impl ActiveSession {
         &mut self,
         text: String,
         space: Option<&str>,
+        reach: Option<&Reach>,
     ) -> u64 {
         self.idle_since = None;
         let delivery_in_flight = self.delivery_in_flight;
@@ -951,6 +963,7 @@ impl ActiveSession {
                 && Some(message.id) != delivery_in_flight
                 && callback_class(&message.text) == class
                 && (class != CallbackClass::Terminal || message.space.as_deref() == space)
+                && message.reach.as_ref() == reach
         }) {
             pending.text.push_str("\n\n");
             pending.text.push_str(&text);
@@ -995,6 +1008,7 @@ impl ActiveSession {
             delivery_key: None,
             author: None,
             space: None,
+            reach: None,
             space_held: false,
             origin,
             id,
@@ -1077,6 +1091,7 @@ impl ActiveSession {
             MessageOrigin::Human => send.space,
             MessageOrigin::Agent | MessageOrigin::Server => send.space.or(self.turn_space.take()),
         };
+        self.enter_reach(send.reach);
         Ok(true)
     }
 

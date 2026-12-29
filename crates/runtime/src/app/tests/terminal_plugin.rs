@@ -1160,6 +1160,7 @@ fn a_command_left_by_an_unclean_stop_is_told_as_unexpected() {
         meta.terminal_runs = vec![tcode_core::project::TerminalRun {
             terminal_id: 1_766_563_201,
             space: None,
+            reach: None,
             label: None,
         }];
     });

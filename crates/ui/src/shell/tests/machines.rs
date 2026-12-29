@@ -53,6 +53,7 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
         report_taken_unsent: false,
         turn: None,
         heard: Vec::new(),
+        reach: None,
     }];
     hosts[&key_a].host.send([ev_index(vec![lead], Vec::new())]);
     let at_rest = |execution| {
@@ -163,6 +164,7 @@ fn a_remote_childs_approval_is_answered_on_the_leads_card_unless_its_machine_onl
             report_taken_unsent: false,
             turn: None,
             heard: Vec::new(),
+            reach: None,
         }];
         hosts[&key_a].host.send([ev_index(vec![lead], Vec::new())]);
         let mut summary = tcode_protocol::IndexSummary::default();

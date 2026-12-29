@@ -55,6 +55,7 @@ pub fn meta(id: &str, provider: ProviderKind, project_id: Option<&str>) -> Sessi
         cut_off: None,
         continued_on_restart: false,
         turn_space: None,
+        turn_reach: None,
         expectation: None,
         follow_up: None,
         parked_at: None,

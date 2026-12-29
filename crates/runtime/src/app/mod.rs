@@ -20,6 +20,7 @@ use crate::terminal::{
     TerminalContext, TerminalProjection, TerminalRegistry, TerminalSplit, TerminalWorkspace,
 };
 use tcode_core::acp::{AcpAgentPatch, InstalledAcpAgent as InstalledAgent};
+use tcode_core::control::Reach;
 use tcode_core::git::{GitAction, GitStatus, build_commit_prompt};
 use tcode_core::project::{
     PendingRelay, Project, SessionMeta, SettledOverride, TitleOrigin, WorktreeInfo,
@@ -233,6 +234,7 @@ enum TerminalSpawnAction {
     Model {
         run: Option<tcode_plugins::terminal::ModelRun>,
         space: Option<String>,
+        reach: Reach,
         reply: async_channel::Sender<Result<String, String>>,
     },
 }
@@ -270,6 +272,7 @@ mod providers;
 mod pull_request_stacks;
 mod pull_request_watch;
 mod pull_requests;
+mod reach;
 mod revisioned;
 mod rewind;
 mod self_update;
@@ -311,6 +314,7 @@ use providers::{
     provider_secret_names, session_options,
 };
 pub use revisioned::{Revisioned, RevisionedMap};
+pub(crate) use self_update::UpdateAsker;
 pub use self_update::{Binary, SelfUpdateHost, update_way};
 pub use session_index::SessionIndex;
 pub use sessions::ResidentSessions;

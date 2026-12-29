@@ -7,6 +7,7 @@ use std::{
 use agent::{OptionSelection, ProviderKind, ResumeCursor};
 use serde::Deserialize;
 
+use crate::control::Reach;
 use crate::settings::{ProjectSort, Settings, acp_color_key};
 use crate::settlement::AgentReport;
 
@@ -169,6 +170,7 @@ crate::serde_types! {
         ? cut_off: Option<CutOff>,
         ? continued_on_restart: bool,
         ? turn_space: Option<String>,
+        ? turn_reach: Option<Reach>,
         ? expectation: Option<ChildExpectation>,
         ? follow_up: Option<crate::control::FollowUp>,
         ? parked_at: Option<u64>,
@@ -189,6 +191,7 @@ crate::serde_types! {
     pub struct TerminalRun @eq {
         terminal_id: u64,
         ? space: Option<String>,
+        ? reach: Option<Reach>,
         ? label: Option<String>,
     }
 
@@ -416,10 +419,21 @@ impl SessionMeta {
                 draft_text worktree other_worktrees resume_cursor pending_relay pending_fork fork_origin
                 moved_from handoff_due session_transfer_from imported_from option_selections
                 acp_agent_id collaboration_id dual guide_for parent_session_id native_subagent workflow_run
-                cancelled_at cut_off continued_on_restart turn_space expectation follow_up parked_at
+                cancelled_at cut_off continued_on_restart turn_space turn_reach expectation follow_up parked_at
                 self_settle finished started_by control_watches remote_parent remote_children remote_watches remote_dispatches lived_on terminal_runs
             ]
         }
+    }
+}
+
+impl SessionMeta {
+    pub fn each_reach(&mut self, change: impl FnMut(&mut Option<Reach>)) {
+        std::iter::once(&mut self.turn_reach)
+            .chain(self.terminal_runs.iter_mut().map(|run| &mut run.reach))
+            .chain(self.control_watches.iter_mut().map(|w| &mut w.reach))
+            .chain(self.remote_children.iter_mut().map(|c| &mut c.reach))
+            .chain(self.remote_dispatches.iter_mut().map(|d| &mut d.reach))
+            .for_each(change);
     }
 }
 
@@ -780,16 +794,19 @@ mod tests {
                 TerminalRun {
                     terminal_id: 1_766_563_201,
                     space: None,
+                    reach: None,
                     label: None,
                 },
                 TerminalRun {
                     terminal_id: 1_766_563_202,
                     space: Some("guests".into()),
+                    reach: None,
                     label: None,
                 },
                 TerminalRun {
                     terminal_id: 1_766_563_203,
                     space: None,
+                    reach: None,
                     label: Some("CI on #7".into()),
                 },
             ]

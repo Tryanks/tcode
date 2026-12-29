@@ -348,11 +348,17 @@ impl AppState {
                 }
                 let terminal_id = match pending {
                     None => None,
-                    Some(TerminalSpawnAction::Model { run, space, reply }) => {
+                    Some(TerminalSpawnAction::Model {
+                        run,
+                        space,
+                        reach,
+                        reply,
+                    }) => {
                         let id = state.model_terminal_spawned(
                             &session_id,
                             run,
                             space,
+                            reach,
                             result,
                             reply,
                             cx,
