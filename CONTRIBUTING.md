@@ -517,7 +517,9 @@ the folded pull request list. The notes are words only, and that file is all a
 release adds to the repository. A pull request that adds only that file is
 merged without waiting for its checks, on a `main` whose own checks passed.
 Pushing a tag by hand still starts a release; it fails in its first step when
-the tag carries no notes, which only a prerelease may go without. The
+the tag carries no notes, which only a prerelease may go without. Started by
+hand on a branch with no tag given, the Release workflow builds, signs and
+packages that branch as a trial and publishes nothing. The
 [`release` skill](.agents/skills/release/SKILL.md) has the steps and says how
 the notes are chosen and written.
 
@@ -528,6 +530,7 @@ macOS app and DMG when all six `MACOS_*` secrets are configured, publishes
 unsigned builds when none are, and fails naming the missing ones when the set is
 partial. The credentials must come from the maintainer's Apple Developer
 account; the secret names, how to obtain each value and how to verify a signed
-build are documented in the workflow next to the signing step. Windows builds
+build are documented in
+[`package-macos.sh`](.github/scripts/package-macos.sh). Windows builds
 ship unsigned. The Android APK is a release build signed with Gradle's debug
 keystore until a release key exists.
