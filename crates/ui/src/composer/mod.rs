@@ -189,7 +189,6 @@ pub struct Composer {
     trigger_text_len: usize,
     menu_highlight: usize,
     menu_rows_seen: Rc<std::cell::RefCell<std::collections::HashMap<u64, MenuRow>>>,
-    menu_last_key: Option<String>,
     menu_dismissed: bool,
     workspace: Option<(PathBuf, Result<WorkspaceListing, String>)>,
     workspace_loading: bool,
@@ -455,7 +454,6 @@ impl Composer {
             trigger_text_len: 0,
             menu_highlight: 0,
             menu_rows_seen: Rc::default(),
-            menu_last_key: None,
             menu_dismissed: false,
             workspace: None,
             workspace_loading: false,
@@ -644,7 +642,6 @@ impl Composer {
         });
         self.draft_has_text = draft_has_text(&self.input, cx);
         self.active_trigger = None;
-        self.menu_last_key = None;
         self.menu_dismissed = false;
     }
 

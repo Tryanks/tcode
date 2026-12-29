@@ -758,11 +758,13 @@ fn command_cache_is_kept_per_native_home_and_acp_agent() {
         name: "review".into(),
         description: Some("Review the current changes".into()),
         kind: ProviderCommandKind::Command,
+        inline: true,
     }];
     let acp = vec![ProviderCommand {
         name: "browser".into(),
         description: None,
         kind: ProviderCommandKind::Skill,
+        inline: false,
     }];
     let default_home = CommandsCacheKey::Native {
         provider: ProviderKind::ClaudeCode,
@@ -775,6 +777,14 @@ fn command_cache_is_kept_per_native_home_and_acp_agent() {
     let agent = CommandsCacheKey::Acp {
         agent_id: "vendor/agent".into(),
     };
+    std::fs::write(
+        store.commands_path(&default_home),
+        r#"[{"name":"review","description":"Review the current changes","kind":"command"}]"#,
+    )
+    .unwrap();
+    let old = store.load_commands(&default_home);
+    assert_eq!(old[0].name, "review");
+    assert!(!old[0].inline);
     store.save_commands(&default_home, &native).unwrap();
     store.save_commands(&agent, &acp).unwrap();
 

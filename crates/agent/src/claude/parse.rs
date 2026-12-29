@@ -229,24 +229,24 @@ pub(super) fn map_usage(usage: &Value, model_usage: Option<&Value>) -> TokenUsag
 }
 
 pub(super) fn parse_provider_commands(init: &Value) -> Vec<ProviderCommand> {
-    let mut out = Vec::new();
-    let mut push = |field: &str, kind: ProviderCommandKind| {
-        if let Some(names) = init.get(field).and_then(Value::as_array) {
-            for name in names.iter().filter_map(Value::as_str) {
-                let name = name.trim();
-                if !name.is_empty() {
-                    out.push(ProviderCommand {
-                        name: name.to_owned(),
-                        description: None,
-                        kind,
-                    });
-                }
-            }
-        }
+    let names = |field: &str| {
+        init.arr_slice(field)
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
     };
-    push("slash_commands", ProviderCommandKind::Command);
-    push("skills", ProviderCommandKind::Skill);
-    out
+    let skills: HashSet<_> = names("skills").collect();
+    names("slash_commands")
+        .map(|name| (name, ProviderCommandKind::Command))
+        .chain(names("skills").map(|name| (name, ProviderCommandKind::Skill)))
+        .map(|(name, kind)| ProviderCommand {
+            name: name.to_owned(),
+            description: None,
+            kind,
+            inline: skills.contains(name),
+        })
+        .collect()
 }
 
 pub(super) fn pushed_provider_commands(
@@ -281,12 +281,14 @@ pub(super) fn pushed_provider_commands(
                 name: skill.clone(),
                 description: description.clone(),
                 kind: ProviderCommandKind::Skill,
+                inline: true,
             });
         }
         commands.push(ProviderCommand {
             name: name.to_owned(),
             description,
             kind: ProviderCommandKind::Command,
+            inline: skill.is_some(),
         });
     }
     commands.extend(pushed_skills);

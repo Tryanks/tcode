@@ -13,6 +13,7 @@ process = [
     "dep:imara-diff",
     "dep:toml",
     "dep:turso",
+    "dep:unicode-width",
     "dep:sha2",
     "dep:smol",
     "dep:ureq",
@@ -39,6 +40,7 @@ smol = { version = "2", optional = true }
 toml = { version = "1.1", optional = true }
 # The version the store in `tcode-services` pins: one Turso in the build.
 turso = { version = "=0.8.4", default-features = false, optional = true }
+unicode-width = { version = "0.2", optional = true }
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip", "socks-proxy"], optional = true }
 url = { version = "2", optional = true }
 uuid = { version = "1", features = ["v4"], optional = true }

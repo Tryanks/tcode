@@ -796,6 +796,10 @@ fn tool_error_summary(
     })
 }
 
+pub(crate) fn inline_command(command: &acp::AvailableCommand) -> bool {
+    !matches!(command.name.as_str(), "compact" | "usage" | "swarm")
+}
+
 impl Dialect for Antigravity {
     fn name(&self) -> &str {
         "Antigravity"

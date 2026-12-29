@@ -70,7 +70,7 @@ pub(super) struct ReportHandover {
 pub(super) use tcode_core::session::QueuedMessageKind;
 
 impl QueuedMessage {
-    pub(super) fn wire_text(&self, provider_commands: &[ProviderCommand]) -> String {
+    pub(super) fn wire_text(&self, active: &ActiveSession) -> String {
         let text = if let Some(missed) = &self.missed_work {
             missed.prompt(&self.text)
         } else if let Some(transcript) = &self.relay_transcript {
@@ -78,31 +78,11 @@ impl QueuedMessage {
         } else {
             self.text.clone()
         };
-        native_skill_invocation(text, provider_commands)
+        active
+            .meta
+            .provider
+            .native_skill_invocation(text, &active.provider_commands)
     }
-}
-
-pub(super) fn native_skill_invocation(
-    text: String,
-    provider_commands: &[ProviderCommand],
-) -> String {
-    let Some(rest) = text.strip_prefix('$') else {
-        return text;
-    };
-    let name_len = rest.find(char::is_whitespace).unwrap_or(rest.len());
-    let name = &rest[..name_len];
-    let listed = |kind: ProviderCommandKind| {
-        provider_commands
-            .iter()
-            .any(|command| command.kind == kind && command.name == name)
-    };
-    if name.is_empty()
-        || !listed(ProviderCommandKind::Skill)
-        || !listed(ProviderCommandKind::Command)
-    {
-        return text;
-    }
-    format!("/{rest}")
 }
 
 pub(super) fn unix_secs(time: SystemTime) -> Option<u64> {
@@ -1078,7 +1058,7 @@ impl ActiveSession {
                 .map_err(|_| ())?;
             self.live_cwd = self.meta.cwd.clone();
         }
-        let text = send.wire_text(&self.provider_commands);
+        let text = send.wire_text(self);
         commands
             .try_send(SessionCommand::SendTurn {
                 delivery_id: send.id,

@@ -1731,8 +1731,31 @@ pub fn fold_attachments<'a>(
 }
 
 crate::wire::wire_types! {
-    pub struct ProviderCommand @eq { name: String, description: Option<String>, kind: ProviderCommandKind }
+    pub struct ProviderCommand @eq {
+        name: String, description: Option<String>, kind: ProviderCommandKind, ! inline: bool,
+    }
     pub enum ProviderCommandKind @copy @eq @snake { Command, Skill }
+}
+
+impl ProviderKind {
+    pub fn native_skill_invocation(self, text: String, commands: &[ProviderCommand]) -> String {
+        let Some(rest) = text.strip_prefix('$') else {
+            return text;
+        };
+        let (name, args) = rest.split_at(rest.find(char::is_whitespace).unwrap_or(rest.len()));
+        let listed = |kind| commands.iter().any(|c| c.kind == kind && c.name == name);
+        if name.is_empty() || !listed(ProviderCommandKind::Skill) {
+            return text;
+        }
+        match self {
+            Self::ClaudeCode if listed(ProviderCommandKind::Command) => format!("/{rest}"),
+            Self::Pi if !args.is_empty() && !args.starts_with(' ') => {
+                format!("/skill:{name} {args}")
+            }
+            Self::Pi => format!("/skill:{rest}"),
+            _ => text,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

@@ -660,30 +660,41 @@ fn a_running_harness_options_are_what_it_reported_or_what_was_sent() {
 
 #[test]
 fn skill_mentions_use_the_providers_native_invocation() {
+    use agent::ProviderCommandKind::{Command, Skill};
+    let send = |provider, commands: &[ProviderCommand], text: &str| {
+        let cx = &mut TestAppContext::default();
+        let (_store, state, _providers, played) =
+            played_thread(cx, "skill-mentions", "thread", provider);
+        played.play([AgentEvent::ProviderCommands {
+            commands: commands.to_vec(),
+        }]);
+        state.send(cx, "thread", text);
+        played.play([completed_turn("turn")]);
+        played.next_turn(cx).1
+    };
     let command = |name: &str, kind| ProviderCommand {
         name: name.into(),
         description: None,
         kind,
+        inline: true,
     };
-    let claude = [
-        command("review", ProviderCommandKind::Command),
-        command("review", ProviderCommandKind::Skill),
-    ];
-    let codex = [command("review", ProviderCommandKind::Skill)];
+    let both = [command("review", Command), command("review", Skill)];
+    let skills = [command("review", Skill)];
     assert_eq!(
-        native_skill_invocation("$review the diff".into(), &claude),
+        send(ProviderKind::ClaudeCode, &both, "$review the diff"),
         "/review the diff"
     );
+    assert_eq!(send(ProviderKind::ClaudeCode, &both, "$review"), "/review");
     assert_eq!(
-        native_skill_invocation("$review".into(), &claude),
-        "/review"
+        send(ProviderKind::Codex, &skills, "$review the diff"),
+        "$review the diff"
     );
     assert_eq!(
-        native_skill_invocation("$review the diff".into(), &codex),
+        send(ProviderKind::OpenCode, &both, "$review the diff"),
         "$review the diff"
     );
     for text in ["$HOME is set", "please $review", "$"] {
-        assert_eq!(native_skill_invocation(text.into(), &claude), text);
+        assert_eq!(send(ProviderKind::ClaudeCode, &both, text), text);
     }
 }
 

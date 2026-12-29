@@ -17,10 +17,6 @@ pub struct ComposerTrigger {
     pub range: Range<usize>,
 }
 
-fn is_ws(b: u8) -> bool {
-    matches!(b, b' ' | b'\n' | b'\t' | b'\r')
-}
-
 pub fn detect_composer_trigger(
     text: &str,
     cursor: usize,
@@ -28,33 +24,14 @@ pub fn detect_composer_trigger(
 ) -> Option<ComposerTrigger> {
     let prefix = &text[..cursor];
 
-    if let Some(rest) = prefix.strip_prefix('/') {
-        if !rest.bytes().any(is_ws) {
-            if rest.contains('/') {
-                return None;
-            }
-            if rest.eq_ignore_ascii_case("model") {
-                return Some(ComposerTrigger {
-                    kind: TriggerKind::SlashModel,
-                    query: String::new(),
-                    range: 0..cursor,
-                });
-            }
-            return Some(ComposerTrigger {
-                kind: TriggerKind::SlashCommand,
-                query: rest.to_string(),
-                range: 0..cursor,
-            });
-        }
-        if let Some(after) = prefix.strip_prefix("/model")
-            && after.starts_with(|c: char| c.is_whitespace())
-        {
-            return Some(ComposerTrigger {
-                kind: TriggerKind::SlashModel,
-                query: after.trim().to_string(),
-                range: 0..cursor,
-            });
-        }
+    if let Some(after) = prefix.strip_prefix("/model")
+        && after.starts_with(char::is_whitespace)
+    {
+        return Some(ComposerTrigger {
+            kind: TriggerKind::SlashModel,
+            query: after.trim().to_string(),
+            range: 0..cursor,
+        });
     }
 
     if mentions
@@ -70,27 +47,20 @@ pub fn detect_composer_trigger(
         .max()
         .unwrap_or(0);
 
-    let bytes = text.as_bytes();
-    let mut token_start = cursor;
-    while token_start > floor && !is_ws(bytes[token_start - 1]) {
-        token_start -= 1;
-    }
-    let token = &text[token_start..cursor];
-    if let Some(query) = token.strip_prefix('$') {
-        return Some(ComposerTrigger {
-            kind: TriggerKind::Skill,
-            query: query.to_string(),
-            range: token_start..cursor,
-        });
-    }
-    if let Some(query) = token.strip_prefix('@') {
-        return Some(ComposerTrigger {
-            kind: TriggerKind::Path,
-            query: query.to_string(),
-            range: token_start..cursor,
-        });
-    }
-    None
+    let token = prefix[floor..].rsplit(char::is_whitespace).next()?;
+    let start = cursor - token.len();
+    let (kind, query) = match token.as_bytes().first()? {
+        b'/' if start == 0 && token.eq_ignore_ascii_case("/model") => (TriggerKind::SlashModel, ""),
+        b'/' if !token[1..].contains('/') => (TriggerKind::SlashCommand, &token[1..]),
+        b'$' => (TriggerKind::Skill, &token[1..]),
+        b'@' => (TriggerKind::Path, &token[1..]),
+        _ => return None,
+    };
+    Some(ComposerTrigger {
+        kind,
+        query: query.to_string(),
+        range: start..cursor,
+    })
 }
 
 #[cfg(test)]

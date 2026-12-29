@@ -427,8 +427,12 @@ fn plan_commands_and_usage_updates_map() {
     );
     let commands = extract_ev!(&evs[0], AgentEvent::ProviderCommands { commands } => commands);
     assert_eq!(
-        (commands[0].name.as_str(), commands[0].kind),
-        ("review", ProviderCommandKind::Command)
+        (
+            commands[0].name.as_str(),
+            commands[0].kind,
+            commands[0].inline
+        ),
+        ("review", ProviderCommandKind::Command, false)
     );
 
     let evs = apply_s(
@@ -439,6 +443,46 @@ fn plan_commands_and_usage_updates_map() {
     assert_eq!(
         (usage.used_tokens, usage.context_window),
         (Some(1200), Some(200_000))
+    );
+}
+
+#[test]
+fn native_acp_sessions_offer_only_their_inline_references() {
+    let inline = |provider, commands| {
+        let mut state = State::new(provider, PathBuf::new());
+        let events = apply(
+            &mut state,
+            json!({
+                "sessionUpdate":"available_commands_update", "availableCommands":commands
+            }),
+        );
+        let commands =
+            extract_ev!(&events[0], AgentEvent::ProviderCommands { commands } => commands);
+        commands
+            .iter()
+            .filter(|c| c.inline)
+            .map(|c| c.name.clone())
+            .collect::<Vec<_>>()
+    };
+    let cursor = json!([
+        {"name":"copy-request-id","description":"Copy the last request ID to clipboard"},
+        {"name":"check","description":"Check changes (project)"},
+        {"name":"review","description":"Review changes (project skill)"}
+    ]);
+    assert_eq!(inline(ProviderKind::Cursor, cursor.clone()), ["review"]);
+    assert!(inline(ProviderKind::Acp, cursor).is_empty());
+    let agy = json!([
+        {"name":"goal","description":"Run until done"},
+        {"name":"compact","description":"Compact the conversation"},
+        {"name":"schedule","description":"Schedule a task"},
+        {"name":"plan","description":"Plan a task"},
+        {"name":"swarm","description":"Run a swarm"},
+        {"name":"review","description":"Review changes"},
+        {"name":"usage","description":"Show token usage"}
+    ]);
+    assert_eq!(
+        inline(ProviderKind::Antigravity, agy),
+        ["goal", "schedule", "plan", "review"]
     );
 }
 

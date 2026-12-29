@@ -176,6 +176,17 @@ impl Cursor {
     }
 }
 
+pub(crate) fn inline_command(command: &acp::AvailableCommand) -> bool {
+    [
+        "(project skill)",
+        "(user skill)",
+        "(builtin skill)",
+        "(skill)",
+    ]
+    .iter()
+    .any(|scope| command.description.ends_with(scope))
+}
+
 impl Dialect for Cursor {
     fn name(&self) -> &str {
         "Cursor"

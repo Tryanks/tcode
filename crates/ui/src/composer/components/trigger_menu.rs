@@ -26,13 +26,9 @@ impl Composer {
             (state.value().to_string(), state.cursor())
         };
         let trigger = detect_composer_trigger(&text, cursor, &tcode_core::mention::mentions(&text));
-        let key = trigger
-            .as_ref()
-            .map(|t| format!("{:?}\u{1}{}", t.kind, t.query));
-        if key != self.menu_last_key {
+        if trigger != self.active_trigger {
             self.menu_highlight = 0;
             self.menu_dismissed = false;
-            self.menu_last_key = key;
         }
         if let Some(trigger) = trigger.as_ref().filter(|t| t.kind == TriggerKind::Path) {
             self.ensure_workspace(cx);
@@ -111,18 +107,17 @@ impl Composer {
             TriggerKind::Skill => {
                 let composer = self.composer_state(cx);
                 let commands = &composer.provider_commands;
-                let rows =
-                    filter_provider_commands(commands, ProviderCommandKind::Skill, &trigger.query)
-                        .into_iter()
-                        .map(|c| MenuRow {
-                            primary: format!("${}", c.name),
-                            secondary: c.description.clone().unwrap_or_default(),
-                            machine: None,
-                            icon: MenuIcon::Skill,
-                            accept: MenuAccept::InsertSkill(c.name.clone()),
-                            group: Some("composer.group_skills"),
-                        })
-                        .collect();
+                let rows = filter_provider_commands(commands, ProviderCommandKind::Skill, trigger)
+                    .into_iter()
+                    .map(|c| MenuRow {
+                        primary: format!("${}", c.name),
+                        secondary: c.description.clone().unwrap_or_default(),
+                        machine: None,
+                        icon: MenuIcon::Skill,
+                        accept: MenuAccept::InsertSkill(c.name.clone()),
+                        group: Some("composer.group_skills"),
+                    })
+                    .collect();
                 (rows, String::new(), false)
             }
             TriggerKind::SlashCommand | TriggerKind::SlashModel => {
@@ -131,9 +126,10 @@ impl Composer {
                     .workspace_store
                     .read(cx)
                     .harness_name_for(self.session_id.as_deref(), cx);
-                let compact_offered = compact_offered(&composer);
-                let goal_offered = goal_offered(&composer).is_some();
-                let side_questions_offered = side_questions_offered(&composer);
+                let leading = trigger.range.start == 0;
+                let compact_offered = leading && compact_offered(&composer);
+                let goal_offered = leading && goal_offered(&composer).is_some();
+                let side_questions_offered = leading && side_questions_offered(&composer);
                 let mut builtins: Vec<(&str, &str, MenuAccept)> = vec![
                     (
                         "model",
@@ -161,7 +157,7 @@ impl Composer {
                 }
                 let mut rows: Vec<MenuRow> = builtins
                     .into_iter()
-                    .filter(|(name, _, _)| fuzzy_score(&trigger.query, name).is_some())
+                    .filter(|(name, _, _)| leading && fuzzy_score(&trigger.query, name).is_some())
                     .map(|(name, desc, accept)| MenuRow {
                         primary: format!("/{name}"),
                         secondary: tr_s!(desc, provider = harness),
@@ -173,23 +169,19 @@ impl Composer {
                     .collect();
                 let commands = &composer.provider_commands;
                 rows.extend(
-                    filter_provider_commands(
-                        commands,
-                        ProviderCommandKind::Command,
-                        &trigger.query,
-                    )
-                    .into_iter()
-                    .filter(|c| !(compact_offered && c.name == "compact"))
-                    .filter(|c| !(goal_offered && c.name == "goal"))
-                    .filter(|c| !(side_questions_offered && c.name == "btw"))
-                    .map(|c| MenuRow {
-                        primary: format!("/{}", c.name),
-                        secondary: c.description.clone().unwrap_or_default(),
-                        machine: None,
-                        icon: MenuIcon::Command,
-                        accept: MenuAccept::InsertCommand(c.name.clone()),
-                        group: Some("composer.group_provider"),
-                    }),
+                    filter_provider_commands(commands, ProviderCommandKind::Command, trigger)
+                        .into_iter()
+                        .filter(|c| !(compact_offered && c.name == "compact"))
+                        .filter(|c| !(goal_offered && c.name == "goal"))
+                        .filter(|c| !(side_questions_offered && c.name == "btw"))
+                        .map(|c| MenuRow {
+                            primary: format!("/{}", c.name),
+                            secondary: c.description.clone().unwrap_or_default(),
+                            machine: None,
+                            icon: MenuIcon::Command,
+                            accept: MenuAccept::InsertCommand(c.name.clone()),
+                            group: Some("composer.group_provider"),
+                        }),
                 );
                 (rows, String::new(), false)
             }
@@ -977,7 +969,28 @@ mod tests {
         cwd: std::path::PathBuf,
         cx: &mut TestAppContext,
     ) -> (Entity<Composer>, LiveHost, &mut VisualTestContext) {
-        let mut live = LiveHost::new(cx, "trigger-menu-test", |_, _| {});
+        let mut live = LiveHost::new(cx, "trigger-menu-test", |store, _| {
+            let entry = |name: &str, kind, inline| agent::ProviderCommand {
+                name: name.into(),
+                description: None,
+                kind,
+                inline,
+            };
+            store
+                .save_commands(
+                    &tcode_services::store::CommandsCacheKey::Native {
+                        provider: ProviderKind::ClaudeCode,
+                        home: None,
+                    },
+                    &[
+                        entry("review", ProviderCommandKind::Command, true),
+                        entry("setup", ProviderCommandKind::Command, false),
+                        entry("review", ProviderCommandKind::Skill, true),
+                        entry("start", ProviderCommandKind::Skill, false),
+                    ],
+                )
+                .unwrap();
+        });
         let session_id = live.start_draft(cx, "trigger-menu", cwd);
         let store = live.store.clone();
         store.update(cx, |store, cx| store.show_alone(session_id.clone(), cx));
@@ -1004,12 +1017,36 @@ mod tests {
             ("/nosuchcommand", false),
             ("$HOME", false),
             ("/Users/me/notes.md", false),
+            ("/setup", true),
+            ("$start", true),
+            ("请 /setup", false),
+            ("请 $start", false),
+            ("请 /model", false),
+            ("请 /comp", false),
+            ("请 /later", false),
+            ("请 /Users/me", false),
+            ("https://review", false),
+            ("请 /rev", true),
+            ("请 $rev", true),
         ] {
             cx.simulate_keystrokes("secondary-a backspace");
             cx.simulate_input(text);
             cx.update(|window, cx| window.draw(cx).clear(cx));
             assert_eq!(cx.debug_bounds("menu-row-0").is_some(), visible, "{text:?}");
         }
+    }
+
+    #[gpui::test]
+    fn picking_an_inline_command_replaces_only_the_trigger(cx: &mut TestAppContext) {
+        let (composer, _host, cx) = composer_window(std::env::temp_dir(), cx);
+        cx.simulate_input("请检查\n内容");
+        cx.simulate_keystrokes("left left");
+        cx.simulate_input("/");
+        crate::test_frames::draw_settled(cx);
+        crate::test_frames::click(cx, "menu-row-0");
+        composer.read_with(cx, |composer, cx| {
+            assert_eq!(composer.input.read(cx).value(), "请检查\n/review 内容");
+        });
     }
 
     #[gpui::test]

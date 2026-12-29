@@ -760,7 +760,7 @@ fn init_and_pushed_command_lists_preserve_skills_and_ignore_duplicate_init() {
                 AgentEvent::ProviderCommands { commands } => Some(
                     commands
                         .iter()
-                        .map(|c| (c.name.clone(), c.description.clone(), c.kind))
+                        .map(|c| (c.name.clone(), c.description.clone(), c.kind, c.inline))
                         .collect::<Vec<_>>(),
                 ),
                 _ => None,
@@ -770,9 +770,9 @@ fn init_and_pushed_command_lists_preserve_skills_and_ignore_duplicate_init() {
     assert_eq!(
         cmds(&evs),
         [
-            ("plan".into(), None, ProviderCommandKind::Command),
-            ("dataviz".into(), None, ProviderCommandKind::Command),
-            ("dataviz".into(), None, ProviderCommandKind::Skill)
+            ("plan".into(), None, ProviderCommandKind::Command, false),
+            ("dataviz".into(), None, ProviderCommandKind::Command, true),
+            ("dataviz".into(), None, ProviderCommandKind::Skill, true)
         ]
     );
     let repeated = feed(
@@ -793,18 +793,21 @@ fn init_and_pushed_command_lists_preserve_skills_and_ignore_duplicate_init() {
             (
                 "plan".into(),
                 Some("Plan the work".into()),
-                ProviderCommandKind::Command
+                ProviderCommandKind::Command,
+                false
             ),
             (
                 "dataviz".into(),
                 Some("Draw a chart".into()),
-                ProviderCommandKind::Command
+                ProviderCommandKind::Command,
+                true
             ),
-            ("deploy".into(), None, ProviderCommandKind::Command),
+            ("deploy".into(), None, ProviderCommandKind::Command, false),
             (
                 "dataviz".into(),
                 Some("Draw a chart".into()),
-                ProviderCommandKind::Skill
+                ProviderCommandKind::Skill,
+                true
             )
         ]
     );

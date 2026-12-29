@@ -473,6 +473,7 @@ fn reopened_command_cache_seeds_a_draft_before_provider_start() {
         name: "review".into(),
         description: Some("Review changes".into()),
         kind: agent::ProviderCommandKind::Command,
+        inline: true,
     }];
     test_store
         .save_commands(
