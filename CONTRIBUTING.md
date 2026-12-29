@@ -172,8 +172,7 @@ is derived from it. **Process** is how to build, check and submit work.
     where its contract is still covered, or that none is. The one exception
     is a cause shown to lie in the test's own driver — a race in how the
     harness waits, not in the code under test: the driver is fixed, and the
-    pull request names the cause and shows it gone with a stress run on the
-    platform where the test failed.
+    pull request names the cause.
 
 11. **A feature is delivered whole, in one pull request.** Work is not
     planned in stages or carried out step by step. When a goal names ten
