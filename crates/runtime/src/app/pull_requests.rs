@@ -252,12 +252,15 @@ impl AppState {
                 .filter(|link| link.visible())
                 .map(|link| {
                     let snapshot = link.snapshot.as_ref();
+                    if let Some(finished) =
+                        snapshot.filter(|snapshot| snapshot.state != PullRequestState::Open)
+                    {
+                        return serde_json::json!({ "url": link.url, "state": finished.state });
+                    }
+                    let source = (link.source != PullRequestSource::Agent).then_some(link.source);
                     let mut row = serde_json::json!({
-                        "host": link.key.host,
-                        "repository": link.key.repository,
-                        "number": link.key.number,
                         "url": link.url,
-                        "source": link.source,
+                        "source": source,
                         "state": snapshot.map(|snapshot| snapshot.state),
                         "title": snapshot.map(|snapshot| &snapshot.title),
                         "headBranch": snapshot.map(|snapshot| &snapshot.head_branch),
@@ -285,6 +288,7 @@ impl AppState {
             Operation::Unwatch(target) => (target, None, false),
             Operation::List => unreachable!(),
         };
+        let passed = target.url.clone();
         let cwd = self.pull_request_project_cwd(&meta);
         let forge = self.pull_requests.forge.clone();
         let hosts = pull_request::host_names(&self.pull_request_hosts());
@@ -319,14 +323,25 @@ impl AppState {
                 .await;
             host.enqueue(move |state, cx| {
                 let result = target.and_then(|(key, url)| {
+                    let resolved = passed
+                        .is_none_or(|passed| !passed.trim().eq_ignore_ascii_case(&url))
+                        .then(|| url.clone());
+                    let named = |mut answer: serde_json::Value| {
+                        if let Some(url) = resolved {
+                            answer["url"] = url.into();
+                        }
+                        answer
+                    };
                     let Some(linking) = linking else {
-                        return state.watch_pull_request_from_agent(
-                            &request.session_id,
-                            key,
-                            url,
-                            watching,
-                            cx,
-                        );
+                        return state
+                            .watch_pull_request_from_agent(
+                                &request.session_id,
+                                key,
+                                url,
+                                watching,
+                                cx,
+                            )
+                            .map(named);
                     };
                     let linked = state
                         .find_meta(&request.session_id)
@@ -337,23 +352,17 @@ impl AppState {
                     if linking {
                         state.apply_pull_request_link(
                             &request.session_id,
-                            key.clone(),
-                            url.clone(),
+                            key,
+                            url,
                             PullRequestSource::Agent,
                             true,
                             cx,
                         )?;
+                        Ok(named(serde_json::json!({ "alreadyLinked": linked })))
                     } else {
                         state.unlink_pull_request(&request.session_id, &key, cx);
+                        Ok(named(serde_json::json!({ "wasLinked": linked })))
                     }
-                    Ok(serde_json::json!({
-                        "host": key.host,
-                        "repository": key.repository,
-                        "number": key.number,
-                        "url": url,
-                        "alreadyLinked": linking && linked,
-                        "wasLinked": !linking && linked,
-                    }))
                 });
                 let _ = request.reply.try_send(result);
             });

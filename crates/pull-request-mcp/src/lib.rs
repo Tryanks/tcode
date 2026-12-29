@@ -125,7 +125,7 @@ impl PullRequestTools {
         }
     }
     #[tool(
-        description = "Link every PR you create or work on to this thread, every stack layer included, immediately. Pass a URL or repository plus number. Linking again is safe."
+        description = "Link every PR you create or work on, stack layers included, immediately. Local to Tcode; writes nothing to the forge. Pass url or repository plus number."
     )]
     async fn link_pull_request(
         &self,
@@ -145,13 +145,13 @@ impl PullRequestTools {
         self.invoke(&ct, Operation::Unlink(target)).await
     }
     #[tool(
-        description = "List this thread's visible linked PRs, their source, last known state and stack position. This reads stored state without asking {hosts}."
+        description = "List this thread's linked PRs: last known state and stack position, or just url and state once finished. Read without asking {hosts}."
     )]
     async fn list_thread_pull_requests(&self, ct: CancellationToken) -> CallToolResult {
         self.invoke(&ct, Operation::List).await
     }
     #[tool(
-        description = "Watch an open PR for this thread, linking it if needed. Tcode wakes you when a check fails, the required checks pass, someone else comments or reviews, or the branch conflicts with its base, and once when the PR merges or closes, which ends the watch. Use this to monitor or babysit a PR instead of polling, sleeping or running a watcher. Only comments posted or edited after this call wake you, so handle the existing ones first, then end your turn. A wake is news, not a merge decision: check readiness yourself before merging. Before handing the work back to the user, call unwatch_pull_request. A subagent cannot watch: its parent thread owns the PR. Settlement or archive ends monitoring. If the user stops this thread or pauses its monitoring, its watches, including any started while paused, wait until the user resumes or the next turn starts, then catch up."
+        description = "Watch an open PR for this thread, linking it if needed. Tcode wakes you when a check fails, the required checks pass, someone else comments or reviews, or the branch conflicts with its base, and once when the PR merges or closes, which ends the watch. Use this to monitor or babysit a PR instead of polling, sleeping or running a watcher. Only comments posted or edited after this call wake you, so handle the existing ones first, then end your turn. A wake is news, not a merge decision: check readiness yourself before merging. Before handing the work back to the user, unwatch it. A subagent cannot watch: its parent thread owns the PR. Settlement or archive ends monitoring. If the user stops this thread or pauses its monitoring, its watches, including any started while paused, wait until the user resumes or the next turn starts, then catch up."
     )]
     async fn watch_pull_request(
         &self,
@@ -161,7 +161,7 @@ impl PullRequestTools {
         self.invoke(&ct, Operation::Watch(target)).await
     }
     #[tool(
-        description = "Stop watching a PR for this thread. It stays linked. Pass the URL, or repository plus number."
+        description = "Stop watching a PR this thread watches. It stays linked. Pass url or repository plus number."
     )]
     async fn unwatch_pull_request(
         &self,
@@ -194,9 +194,9 @@ pub fn tool_descriptions(hosts: &str) -> Vec<(String, String)> {
         })
         .collect()
 }
-pub const INSTRUCTIONS: &str = "Link every PR and every stack layer you create or work on immediately. \
-                 List and link missing PRs before finishing. Do not link background mentions. \
-                 Report linking failures.";
+pub const INSTRUCTIONS: &str = "Link every PR and stack layer you create or work on; links are local to Tcode, \
+                 not written to the forge. List only if unsure what is linked. Unwatch only a PR \
+                 you watched.";
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for PullRequestTools {

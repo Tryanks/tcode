@@ -1381,7 +1381,7 @@ fn pr_link(number: u64) -> tcode_core::pull_request::ThreadPullRequestLink {
             repository: "acme/api".into(),
             number,
         },
-        String::new(),
+        format!("https://github.com/acme/api/pull/{number}"),
         tcode_core::pull_request::PullRequestSource::Manual,
         None,
     )
