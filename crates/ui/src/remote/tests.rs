@@ -59,6 +59,7 @@ fn member(id: &str, hidden: Option<tcode_protocol::Hidden>) -> PairedHost {
             }),
             ..crate::test_client::host_group("home")
         }],
+        paired: false,
         ..paired_host(id, id)
     }
 }

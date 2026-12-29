@@ -13,6 +13,7 @@ pub(crate) struct Directory {
     local: Option<String>,
     local_groups: Vec<LocalGroup>,
     saved: Vec<PairedHost>,
+    refused: Vec<PairedHost>,
     stores: Vec<(HostKey, Entity<WorkspaceStore>)>,
     view: ScopeView,
 }
@@ -23,6 +24,7 @@ impl Directory {
             local: None,
             local_groups: Vec::new(),
             saved: Vec::new(),
+            refused: Vec::new(),
             stores: Vec::new(),
             view: ScopeView::empty(),
         };
@@ -39,7 +41,26 @@ impl Directory {
         }
         if let Ok(saved) = client.load_hosts() {
             self.saved = saved;
+            self.refused.retain(|host| self.saved.contains(host));
         }
+    }
+
+    pub(crate) fn refuse(&mut self, id: &str) -> bool {
+        let Some(host) = self.saved(id).filter(|host| host.paired).cloned() else {
+            return false;
+        };
+        self.refused.push(host);
+        true
+    }
+
+    pub(crate) fn readmit(&mut self, id: &str) -> bool {
+        let refused = self.refused(id);
+        self.refused.retain(|host| host.host_id != id);
+        refused
+    }
+
+    fn refused(&self, id: &str) -> bool {
+        self.refused.iter().any(|host| host.host_id == id)
     }
 
     pub(crate) fn device<'a>(
@@ -51,6 +72,7 @@ impl Directory {
     ) -> Device<'a> {
         Device {
             saved: &self.saved,
+            refused: &self.refused,
             preference,
             local,
             local_machine_id: self.local.as_deref(),
@@ -131,6 +153,7 @@ impl Directory {
     pub(crate) fn invisible(&self, id: &str, cx: &App) -> bool {
         self.local() != Some(id)
             && (self.saved(id).is_some_and(crate::workspace::closed)
+                || self.refused(id)
                 || self
                     .store_of(id)
                     .is_some_and(|store| store.read(cx).closed_to_devices()))

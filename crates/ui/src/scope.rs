@@ -230,7 +230,7 @@ impl<'a> Grouping<'a> {
         let direct = machines
             .iter()
             .copied()
-            .filter(|host| host.groups.is_empty() || joined(host).any(|group| group.direct))
+            .filter(|host| joined(host).next().is_none() || joined(host).any(|group| group.direct))
             .collect();
         Self {
             groups,
@@ -479,6 +479,7 @@ mod tests {
             };
             let device = Device {
                 saved: &machines,
+                refused: &[],
                 preference: Some(&preference),
                 local: case.local,
                 local_machine_id: Some("desk"),

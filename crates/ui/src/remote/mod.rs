@@ -859,6 +859,7 @@ impl RemotePanel {
             None => crate::workspace::closed(host),
         };
         claimed
+            || crate::machines::invisible(&host.host_id, cx)
             || self
                 .remote_store(&host.host_id, cx)
                 .is_some_and(|store| store.read(cx).closed_to_devices())
@@ -1250,7 +1251,7 @@ impl RemotePanel {
             Some(group) => ss!("host-{}-in-{group}", host.host_id),
             None => ss!("host-{}", host.host_id),
         };
-        let opens = !hidden && !closed && !needs_pairing;
+        let opens = !hidden && !needs_pairing && (!closed || host.paired);
         let (host_id, scope) = (host.host_id.clone(), group_id.map(str::to_owned));
         let muted = offline || hidden || closed;
         let tags = [

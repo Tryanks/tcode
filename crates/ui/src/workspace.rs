@@ -6,6 +6,7 @@ use crate::store::HostKey;
 
 pub(crate) struct Device<'a> {
     pub saved: &'a [PairedHost],
+    pub refused: &'a [PairedHost],
     pub preference: Option<&'a WorkspacePreference>,
     pub local: bool,
     pub local_machine_id: Option<&'a str>,
@@ -53,6 +54,7 @@ impl Device<'_> {
                         Some(host.host_id.as_str()) != self.local_machine_id
                             && !self.hidden(&host.host_id)
                             && !closed(host)
+                            && !self.refused.contains(host)
                     })
                     .map(remote),
             )
@@ -74,7 +76,10 @@ pub(crate) fn closed_towards(group: &HostGroup) -> bool {
 }
 
 pub(crate) fn closed(host: &PairedHost) -> bool {
-    host.space_id.is_none() && !host.groups.is_empty() && host.groups.iter().all(closed_towards)
+    !host.paired
+        && host.space_id.is_none()
+        && !host.groups.is_empty()
+        && host.groups.iter().all(closed_towards)
 }
 
 pub(crate) fn hidden(workspace: &WorkspacePreference, host_id: &str) -> bool {

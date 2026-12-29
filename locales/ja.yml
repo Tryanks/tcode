@@ -4209,8 +4209,8 @@ machines:
     machines_one: "1 台のマシン"
     machines: "%{count} 台のマシン"
   move:
-    machine_takes_no_projects: "「移されるプロジェクトを受け入れる」がオフです。そのマシンの「設定 → ホストグループ」でオンにしてください。"
-    machine_invisible: "接続を受け入れていません。そのマシンでのみ変更できます。"
+    machine_takes_no_projects: "移されるプロジェクトを受け入れていません。そのマシンの「設定 → リモート」で変更してください。"
+    machine_invisible: "接続を受け入れていません。そのマシンの「設定 → リモート」で変更してください。"
     menu_item: "マシンへ移動…"
     show_move: "移動を表示…"
     title: "「%{project}」をマシンへ移動"
@@ -4317,7 +4317,7 @@ machines:
     open_machine: "%{machine} を開く"
   access:
     mark: "閲覧のみ"
-    composer: "%{machine} はほかのデバイスに閲覧だけを許可しています。%{machine} 自身の「設定 → ホストグループ」で変更できます。"
+    composer: "%{machine} はほかのデバイスに閲覧だけを許可しています。%{machine} 自身の「設定 → リモート」で変更できます。"
   label:
     rename: "名前を変更"
     set: "ラベルを設定…"

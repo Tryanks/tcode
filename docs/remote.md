@@ -572,9 +572,10 @@ The dialog **Move “‹project›” to a machine** has these parts:
 - **Machines**: the group's other machines. One that accepts moved projects
   and is not invisible to the group is chosen by clicking it; the machine
   then says what stands in the way, under **Cannot move now**. The others are
-  listed and cannot be chosen, with the reason: **Accept projects moved here
-  is off on it. Turn it on in Settings → Machine group on that machine.** or
-  **It accepts nothing. Change that on that machine itself.**
+  listed and cannot be chosen, with the reason: **It does not
+  accept moved projects. Change that on that machine itself, in Settings →
+  Remote.** or **It accepts nothing. Change that on that machine itself, in
+  Settings → Remote.**
 - **Location**: the folder the project goes to, on the other machine. It is
   that machine's path (`~` is that machine's home), which must not exist yet
   or be empty, and must not be inside one of its projects. It starts as the
@@ -1159,7 +1160,10 @@ A native window keeps a link to this machine, on a desktop, and to every saved
 machine ([`Device::linked`](../crates/ui/src/workspace.rs)), except:
 
 - a machine hidden on this device;
-- a machine that is invisible to every group it is known through.
+- a machine known only through groups that is invisible to all of them;
+- a machine this device was paired with that answered that it accepts nothing.
+  It is asked again when what is saved about it changes, when it is chosen on
+  **Machines**, and at the next launch.
 
 The scope chooses which of them the thread list shows
 ([`ScopeView`](../crates/ui/src/scope.rs)): **All groups**, one group, or one

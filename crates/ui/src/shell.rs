@@ -1065,7 +1065,12 @@ pub(crate) fn request_host(request: HostRequest, window: &mut Window, cx: &mut A
             HostRequest::Open(target) => shell.open_host(target, window, cx),
             HostRequest::Paired(host) => shell.open_paired(*host, window, cx),
             HostRequest::Scope(scope) => shell.choose_scope(scope, cx),
-            HostRequest::Machine(machine) => shell.select_machine(machine, cx),
+            HostRequest::Machine(machine) => {
+                if let Some(host) = &machine {
+                    shell.ask_again(host, window, cx);
+                }
+                shell.select_machine(machine, cx)
+            }
             HostRequest::Hide { host_id, hidden } => shell.hide_host(&host_id, hidden, window, cx),
         });
     });

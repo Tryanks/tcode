@@ -4202,8 +4202,8 @@ machines:
     machines_one: "1 台主机"
     machines: "%{count} 台主机"
   move:
-    machine_takes_no_projects: "它已关闭“接受移入的项目”。请在那台主机的“设置 → 主机组”里开启。"
-    machine_invisible: "它不接受连接。只能在那台主机上更改。"
+    machine_takes_no_projects: "它不接受移入的项目。请在那台主机的“设置 → 远程连接”里更改。"
+    machine_invisible: "它不接受连接。请在那台主机的“设置 → 远程连接”里更改。"
     menu_item: "移到主机…"
     show_move: "查看迁移…"
     title: "把“%{project}”移到主机"
@@ -4310,7 +4310,7 @@ machines:
     open_machine: "打开 %{machine}"
   access:
     mark: "仅查看"
-    composer: "%{machine} 只允许其他设备查看。可在 %{machine} 自己的界面里，于“设置 → 主机组”中更改。"
+    composer: "%{machine} 只允许其他设备查看。可在 %{machine} 自己的界面里，于“设置 → 远程连接”中更改。"
   label:
     rename: "重命名"
     set: "设置标签…"

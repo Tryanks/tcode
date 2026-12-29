@@ -4209,8 +4209,8 @@ machines:
     machines_one: "1 machine"
     machines: "%{count} machines"
   move:
-    machine_takes_no_projects: "Accept projects moved here is off on it. Turn it on in Settings → Machine group on that machine."
-    machine_invisible: "It accepts nothing. Change that on that machine itself."
+    machine_takes_no_projects: "It does not accept moved projects. Change that on that machine itself, in Settings → Remote."
+    machine_invisible: "It accepts nothing. Change that on that machine itself, in Settings → Remote."
     menu_item: "Move to machine…"
     show_move: "Show move…"
     title: "Move “%{project}” to a machine"
@@ -4317,7 +4317,7 @@ machines:
     open_machine: "Open %{machine}"
   access:
     mark: "View only"
-    composer: "%{machine} only lets other devices view. Change it on %{machine} itself, in Settings → Machine group."
+    composer: "%{machine} only lets other devices view. Change it on %{machine} itself, in Settings → Remote."
   label:
     rename: "Rename"
     set: "Set label…"
