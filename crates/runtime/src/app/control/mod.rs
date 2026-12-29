@@ -954,6 +954,6 @@ fn git_action(op: &control_mcp::GitOp) -> Option<GitAction> {
         GitOp::Push => Some(GitAction::Push),
         GitOp::Pull => Some(GitAction::Pull),
         GitOp::PublishBranch => Some(GitAction::PublishBranch),
-        GitOp::CheckoutBranch { .. } | GitOp::MergeWorktree => None,
+        GitOp::CheckoutBranch { .. } | GitOp::MergeWorktree | GitOp::ReleaseWorktree => None,
     }
 }

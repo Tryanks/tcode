@@ -94,7 +94,6 @@ impl AppState {
         }
         Some(collaboration::brief(
             collaboration,
-            &self.collaboration_templates.lead,
             |model| self.model_names(model),
             |model| {
                 self.settings
@@ -232,7 +231,6 @@ impl AppState {
                         return Ok(());
                     }
                     state.collaboration_templates = templates;
-                    state.refresh_collaboration_briefs();
                     let written = cx.unblock(move || std::fs::write(&cache, text));
                     HostCx::spawn_detached(cx, async move {
                         if let Err(error) = written.await {

@@ -431,7 +431,10 @@ impl TestAppContext {
         }
     }
 
-    fn wait_for_host<T>(&mut self, other: impl std::future::Future<Output = T>) -> Option<T> {
+    pub(super) fn wait_for_host<T>(
+        &mut self,
+        other: impl std::future::Future<Output = T>,
+    ) -> Option<T> {
         let mailbox = self.mailbox_rx.clone();
         let outgoing = self.outgoing_rx.clone();
         let arrival = smol::block_on(smol::future::or(

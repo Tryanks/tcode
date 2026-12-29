@@ -130,6 +130,7 @@ pub(crate) fn action_label(key: &str) -> String {
         action::PR_RESOLVE => "control.action.pr_resolve",
         action::GIT_CHECKOUT => "control.action.git_checkout",
         action::GIT_MERGE_WORKTREE => "control.action.git_merge_worktree",
+        action::GIT_RELEASE_WORKTREE => "control.action.git_release_worktree",
         action::GIT_COMMIT => "control.action.git_commit",
         action::GIT_COMMIT_PUSH => "control.action.git_commit_push",
         action::GIT_PUSH => "control.action.git_push",

@@ -530,6 +530,7 @@ impl SessionsSidebar {
                         })
                         .flatten();
                     let reveal_model = model.clone();
+                    let sticky = model.clone();
                     this.compact_scroll.step(&this.compact_list_state, window, cx);
                     this.compact_presence
                         .settle(&this.compact_list_state, window, cx);
@@ -575,7 +576,7 @@ impl SessionsSidebar {
                                 .absolute()
                                 .size_full(),
                             )
-                        }), crate::scroll::page_viewport(
+                        }), crate::scroll::sticky_header("compact-settled-sticky", &this.compact_list_state, crate::scroll::page_viewport(
                             "compact-thread-bounce",
                             &this.compact_list_state,
                             list(
@@ -605,7 +606,17 @@ impl SessionsSidebar {
                                 }),
                             )
                             .size_full(),
-                        ), if !window.is_inspector_picking(cx) => thread_list_scrollbar(
+                        ), cx.processor(move |this, top: usize, window, cx| {
+                            let section = shelf_section(&sticky.rows, top, |row| {
+                                matches!(row, CompactListRow::Thread(_) | CompactListRow::More { .. })
+                            })?;
+                            let row = &sticky.rows[section.start];
+                            matches!(row, CompactListRow::Settled { shelf, .. } if this.expanded_settled.contains(shelf))
+                                .then(|| StickyHeader {
+                                    element: this.render_compact_row(row, window, cx),
+                                    section,
+                                })
+                        })), if !window.is_inspector_picking(cx) => thread_list_scrollbar(
                                 "compact-thread-scrollbar",
                                 &this.compact_list_state,
                                 COMPACT_THREAD_ROW_HEIGHT,

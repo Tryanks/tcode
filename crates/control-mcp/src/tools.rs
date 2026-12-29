@@ -119,8 +119,6 @@ impl ControlTools {
         self.run_on(ct, None, op).await
     }
 
-    /// Route one op, for `machine` or this one, through the broker. A call the
-    /// harness cancels drops its request, and the host stops working on it.
     async fn run_on(
         &self,
         ct: &CancellationToken,

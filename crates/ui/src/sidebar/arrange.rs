@@ -1128,6 +1128,8 @@ impl SessionsSidebar {
             })
             .collect();
         let rows = Rc::new(rows);
+        let projects = Rc::new(projects);
+        let (sticky, sticky_projects) = (rows.clone(), projects.clone());
         let flip = self.arrange_flip.clone();
         v_flex()
             .size_full()
@@ -1159,7 +1161,9 @@ impl SessionsSidebar {
                     .on_drag_move(cx.listener(|this, event: &DragMoveEvent<AnyDrag>, _, cx| {
                         this.drag_auto_scroll(event, cx)
                     }))
-                    .child(
+                    .child(crate::scroll::sticky_header(
+                        "arrange-settled-sticky",
+                        &self.arrange_list_state,
                         list(
                             self.arrange_list_state.clone(),
                             cx.processor(move |this, index: usize, window, cx| {
@@ -1178,7 +1182,23 @@ impl SessionsSidebar {
                             }),
                         )
                         .size_full(),
-                    ),
+                        cx.processor(move |this, top: usize, window, cx| {
+                            let section = shelf_section(&sticky, top, |row| {
+                                matches!(row, ArrangeRow::Thread(_))
+                            })?;
+                            let row = &sticky[section.start];
+                            (matches!(row, ArrangeRow::Settled(_)) && this.arrange_settled_expanded)
+                                .then(|| StickyHeader {
+                                    element: this.render_arrange_row(
+                                        row,
+                                        &sticky_projects,
+                                        window,
+                                        cx,
+                                    ),
+                                    section,
+                                })
+                        }),
+                    )),
             )
             .into_any_element()
     }
@@ -1256,6 +1276,13 @@ impl SessionsSidebar {
                 .cursor_pointer()
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.arrange_settled_expanded = !this.arrange_settled_expanded;
+                    if !this.arrange_settled_expanded {
+                        let header = this
+                            .arrange_row_keys
+                            .iter()
+                            .position(|key| key == "settled");
+                        keep_in_view(&this.arrange_list_state, header);
+                    }
                     cx.notify();
                 }))
                 .child(collapse_chevron(self.arrange_settled_fold, cx).text_color(color))

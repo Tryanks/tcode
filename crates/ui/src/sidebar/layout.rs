@@ -51,6 +51,7 @@ impl SessionsSidebar {
             hosts,
         });
         self.grouped_drawn = frame.clone();
+        let sticky = frame.clone();
         let flip = self.grouped_flip.clone();
         let thread_list = list(
             self.grouped_list_state.clone(),
@@ -86,10 +87,38 @@ impl SessionsSidebar {
         let thread_list = kids!(v_flex()
         .id("grouped-thread-list")
         .grow_min_h()
-        .relative(), crate::scroll::page_viewport(
-            "grouped-thread-bounce",
+        .relative(), crate::scroll::sticky_header(
+            "grouped-settled-sticky",
             &self.grouped_list_state,
-            thread_list,
+            crate::scroll::page_viewport(
+                "grouped-thread-bounce",
+                &self.grouped_list_state,
+                thread_list,
+            ),
+            cx.processor(move |this, top: usize, window, cx| {
+                let section = shelf_section(&sticky.rows, top, |row| {
+                    matches!(row, GroupedListRow::Thread(_) | GroupedListRow::SettledMore { .. })
+                })?;
+                let row = &sticky.rows[section.start];
+                let GroupedListRow::Settled { host, group, .. } = row else {
+                    return None;
+                };
+                let of = &sticky.lists[*host];
+                let shelf = Shelf::Project(ProjectKey {
+                    host: of.host.clone(),
+                    project_id: of.groups[*group].project.id.clone(),
+                });
+                this.expanded_settled.contains(&shelf).then(|| StickyHeader {
+                    element: this.render_grouped_row(
+                        section.start,
+                        row,
+                        &sticky.lists,
+                        window,
+                        cx,
+                    ),
+                    section,
+                })
+            }),
         ), if !window.is_inspector_picking(cx) => thread_list_scrollbar(
                 "grouped-thread-scrollbar",
                 &self.grouped_list_state,
@@ -243,6 +272,7 @@ impl SessionsSidebar {
             lists,
         });
         self.flat_drawn = frame.clone();
+        let sticky = frame.clone();
         let flip = self.flat_flip.clone();
         self.flat_scroll.step(&self.flat_list_state, window, cx);
         let thread_list = list(
@@ -282,10 +312,25 @@ impl SessionsSidebar {
                     this.drag_left_list(event, cx);
                     this.drag_auto_scroll(event, cx)
                 }),
-            ), crate::scroll::page_viewport(
-                "flat-thread-bounce",
+            ), crate::scroll::sticky_header(
+                "flat-settled-sticky",
                 &self.flat_list_state,
-                thread_list,
+                crate::scroll::page_viewport(
+                    "flat-thread-bounce",
+                    &self.flat_list_state,
+                    thread_list,
+                ),
+                cx.processor(move |this, top: usize, window, cx| {
+                    let section = shelf_section(&sticky.rows, top, |row| {
+                        matches!(row, FlatListRow::Thread(_) | FlatListRow::More(_))
+                    })?;
+                    (matches!(sticky.rows[section.start], FlatListRow::Settled)
+                        && this.expanded_settled.contains(&Shelf::Recent))
+                    .then(|| StickyHeader {
+                        element: this.render_flat_row(&sticky, section.start, window, cx),
+                        section,
+                    })
+                }),
             ), if !window.is_inspector_picking(cx) => thread_list_scrollbar(
                     "flat-thread-scrollbar",
                     &self.flat_list_state,

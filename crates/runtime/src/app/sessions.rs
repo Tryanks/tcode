@@ -587,8 +587,20 @@ impl AppState {
             ));
         }
 
-        let moved = move_meta(&mut meta, cwd);
         meta.project_id = Some(project.id.clone());
+        self.apply_session_move(meta, cwd, by_own_turn, cx);
+        Ok(())
+    }
+
+    pub(super) fn apply_session_move(
+        &mut self,
+        mut meta: SessionMeta,
+        cwd: PathBuf,
+        by_own_turn: bool,
+        cx: &mut HostCx,
+    ) {
+        let moved = move_meta(&mut meta, cwd);
+        let session_id = &meta.id;
         meta.updated_at = cx.clock().unix_secs();
         if !by_own_turn && moved.is_none() {
             self.detach_provider_to_idle(session_id, cx);
@@ -607,7 +619,6 @@ impl AppState {
             self.refresh_session_git_branch(meta.id.clone(), meta.cwd.clone(), cx);
             self.refresh_git_status(session_id, cx);
         }
-        Ok(())
     }
 
     pub(super) fn follow_native_move(
