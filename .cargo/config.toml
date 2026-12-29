@@ -6,6 +6,9 @@ rustflags = ["-C", "target-feature=+crt-static"]
 [target.aarch64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
 
+[alias]
+platform-tests = "nextest run -p tcode-services -p agent -p term -p computer-use-mcp -p tcode-traverse -p tcode-speech --tests"
+
 [env]
 MACOSX_DEPLOYMENT_TARGET = "27.0"
 IPHONEOS_DEPLOYMENT_TARGET = "27.0"
