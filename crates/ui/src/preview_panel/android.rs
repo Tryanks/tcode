@@ -1,7 +1,4 @@
-use super::{
-    ReplyTx,
-    events::{self, Event},
-};
+use super::events::{self, Event};
 use crate::ui_prelude::*;
 use futures::StreamExt as _;
 use gpui::{canvas, point};
@@ -68,21 +65,24 @@ impl RawWebView {
         self.browser.command("forward", "", [0; 4]);
         Ok(())
     }
-    pub(super) fn evaluate_json<T: 'static>(&self, script: &str, reply: ReplyTx, cx: &Context<T>) {
+    pub(super) fn evaluate_json<T: 'static>(
+        &self,
+        script: &str,
+        done: async_channel::Sender<Result<String, String>>,
+        cx: &Context<T>,
+    ) {
         let request = self.browser.request("evaluate", script);
         cx.spawn(async move |_, _| {
-            let result = futures::future::select(Box::pin(request), Box::pin(reply.closed())).await;
+            let result = futures::future::select(Box::pin(request), Box::pin(done.closed())).await;
             let result = match result {
-                futures::future::Either::Left((Ok(Reply::Json(raw)), _)) => Ok(
-                    tcode_protocol::PreviewResponse::Json(preview_mcp::page::parse_result(&raw)),
-                ),
+                futures::future::Either::Left((Ok(Reply::Json(raw)), _)) => Ok(raw),
                 futures::future::Either::Left((Err(error), _)) => Err(error),
                 futures::future::Either::Left((Ok(Reply::Png(_)), _)) => {
                     Err("preview returned an image for JavaScript".into())
                 }
                 futures::future::Either::Right(_) => return,
             };
-            let _ = reply.try_send(result);
+            let _ = done.try_send(result);
         })
         .detach();
     }

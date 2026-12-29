@@ -977,12 +977,13 @@ impl AppShell {
                         async_channel::Receiver<_>,
                     >::new()));
                 while let Ok(envelope) = requests.recv().await {
-                    let (request_id, session_id, request) = match envelope.event {
+                    let (request_id, session_id, request, part) = match envelope.event {
                         tcode_protocol::ServerEvent::PreviewRequest {
                             request_id,
                             session_id,
                             request,
-                        } => (request_id, session_id, request),
+                            part,
+                        } => (request_id, session_id, request, part.unwrap_or_default()),
                         tcode_protocol::ServerEvent::PreviewRequestCancelled { request_id } => {
                             if let Some(receiver) = waiting.borrow_mut().remove(&request_id) {
                                 receiver.close();
@@ -1002,7 +1003,7 @@ impl AppShell {
                         ));
                     } else if preview
                         .update_in(cx, |panel, window, cx| {
-                            panel.handle_op(session_id, request, reply, window, cx)
+                            panel.handle_op(session_id, request, part, reply, window, cx)
                         })
                         .is_err()
                     {

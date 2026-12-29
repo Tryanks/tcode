@@ -845,6 +845,7 @@ fn preview_requests_for_an_unviewed_thread_reach_the_panel(cx: &mut TestAppConte
                     request_id: 7,
                     session_id: "background".into(),
                     request: tcode_protocol::PreviewRequest::Status,
+                    part: None,
                 },
             ),
             cx,

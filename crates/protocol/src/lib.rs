@@ -16,7 +16,8 @@ mod preview;
 mod pull_request;
 mod query;
 pub use preview::{
-    DevServer, PreviewClient, PreviewRequest, PreviewResponse, PreviewSession, PreviewTab,
+    DevServer, PreviewClient, PreviewPart, PreviewRequest, PreviewResponse, PreviewSession,
+    PreviewTab,
 };
 pub use pull_request::{
     MAX_PULL_REQUEST_MEDIA_BYTES, PullRequestAction, PullRequestActionResult,

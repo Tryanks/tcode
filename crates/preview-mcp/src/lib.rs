@@ -22,6 +22,7 @@ pub use tcode_protocol::{PreviewRequest as PreviewOp, PreviewResponse as Preview
 pub struct BrokerRequest {
     pub session_id: String,
     pub op: PreviewOp,
+    pub part: Option<tcode_protocol::PreviewPart>,
     pub reply: async_channel::Sender<Result<PreviewReply, String>>,
 }
 

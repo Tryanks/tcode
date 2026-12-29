@@ -17,7 +17,8 @@ schemars = "1"
 log = "0.4"
 mcp-host = { path = "../mcp-host" }
 tcode-protocol = { path = "../protocol", default-features = false }
+tokio = { version = "1", features = ["time"] }
 tokio-util = "0.7"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt", "macros"] }
+tokio = { version = "1", features = ["rt", "macros", "test-util"] }

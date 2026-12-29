@@ -221,6 +221,7 @@ fn an_agent_preview_request_reaches_only_the_client_rendering_its_thread() {
         request_id,
         session_id: delivered,
         request,
+        ..
     } = pipe.next(|e| matches!(e, ServerEvent::PreviewRequest { .. }))
     else {
         unreachable!()
@@ -341,9 +342,7 @@ fn show_here_moves_rendering_and_the_page_with_it() {
     answer(&laptop, req, serde_json::json!({}));
     assert_eq!(
         answered.recv_blocking().unwrap().unwrap(),
-        preview_mcp::PreviewReply::Json(
-            serde_json::json!({ "userActedSinceSnapshot": false, "renderedOn": "Laptop" })
-        )
+        preview_mcp::PreviewReply::Json(serde_json::json!({ "renderedOn": "Laptop" }))
     );
     watch_session(&pipe.link, &session_id);
     let seen = pipe.next(|e| {
@@ -377,7 +376,11 @@ fn user_input_on_the_rendering_page_reaches_the_agent_until_it_snapshots() {
         ) else {
             panic!("status failed");
         };
-        assert_eq!(value["userActedSinceSnapshot"], expected, "{value}");
+        let mut told = serde_json::json!({"url": "http://localhost:5173/"});
+        if expected {
+            told["userActedSinceSnapshot"] = true.into();
+        }
+        assert_eq!(value, told);
     };
 
     laptop

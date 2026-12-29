@@ -93,6 +93,7 @@ impl AppState {
                 request_id,
                 session_id,
                 request: broker.op,
+                part: broker.part,
             },
         );
         let host = cx.clone();
@@ -140,11 +141,12 @@ impl AppState {
                     value.as_object_mut(),
                     self.previews.sessions.get(&pending.session_id),
                 ) {
-                    object.insert(
-                        "userActedSinceSnapshot".into(),
-                        session.user_acted_since_snapshot.into(),
-                    );
-                    if let Some(renderer) = &session.renderer {
+                    if session.user_acted_since_snapshot {
+                        object.insert("userActedSinceSnapshot".into(), true.into());
+                    }
+                    if let Some(renderer) = &session.renderer
+                        && !renderer.on_host
+                    {
                         object.insert("renderedOn".into(), renderer.name.clone().into());
                     }
                 }

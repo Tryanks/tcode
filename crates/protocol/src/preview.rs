@@ -3,7 +3,7 @@ crate::wire::wire_types! {
         Open { url: Option<String> },
         Navigate { url: String },
         Status,
-        Evaluate { js: String },
+        Evaluate { js: String, ? timeout_ms: u64 },
         Click { selector: Option<String>, r#ref: Option<String> },
         Type { selector: Option<String>, r#ref: Option<String>, text: String },
         Resize { width: Option<u32>, height: Option<u32> },
@@ -13,6 +13,7 @@ crate::wire::wire_types! {
         Snapshot,
         Screenshot { r#ref: Option<String>, full_page: bool },
     }
+    pub struct PreviewPart @default { ? pub r#ref: String, ? pub selector: String, ? pub from: u32 }
     pub enum PreviewResponse @part { Json(serde_json::Value), Image { mime: String, data_base64: String } }
     pub struct PreviewClient @hash { pub id: String, pub name: String, ! pub on_host: bool }
     pub struct PreviewTab { ? pub url: String, ? pub canvas: (u32, u32) }

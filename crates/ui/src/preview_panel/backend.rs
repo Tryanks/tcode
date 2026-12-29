@@ -8,10 +8,13 @@ use gpui::CursorStyle;
 crate::tr_scope!("preview.");
 #[cfg(not(target_os = "android"))]
 use gpui::{Bounds, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Point, canvas};
-use tcode_protocol::{PreviewRequest, PreviewResponse};
+use tcode_protocol::{PreviewPart, PreviewRequest, PreviewResponse};
 
+use super::events::Evaluation;
 use super::lifecycle::{Availability, BrowserLifecycle};
 use super::{PreviewPanel, ReplyTx, unavailable_message, visible_preview_key};
+
+const EVALUATE_TIMEOUT: Duration = Duration::from_secs(15);
 
 fn resize_drag_active(cx: &App) -> bool {
     matches!(
@@ -654,6 +657,7 @@ impl PreviewPanel {
         &mut self,
         session_id: String,
         op: PreviewRequest,
+        part: PreviewPart,
         reply: ReplyTx,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -694,21 +698,26 @@ impl PreviewPanel {
                     self.ensure_webview(&key, window, cx);
                     self.sync_visibility(cx);
                 }
-                self.loading_reply(&key, reply, cx);
+                self.loading_reply(&key, url.is_some(), reply, cx);
             }
             PreviewRequest::Navigate { url } => {
                 self.store.update(cx, |store, cx| {
                     store.open_tab_for(&session_id, tcode_core::ui::RightTab::Preview, cx);
                 });
                 self.navigate(&key, &url, window, cx);
-                self.loading_reply(&key, reply, cx);
+                self.loading_reply(&key, true, reply, cx);
             }
             PreviewRequest::Status => self.status(&key, reply, window, cx),
             PreviewRequest::Snapshot => {
-                self.agent_op(&key, "snapshot", serde_json::json!({}), reply, window, cx)
+                self.agent_op(&key, "snapshot", serde_json::json!(part), reply, window, cx)
             }
-            PreviewRequest::Evaluate { js: expr } => {
-                self.eval_json(&key, &preview_mcp::page::evaluate(&expr), reply, window, cx)
+            PreviewRequest::Evaluate { js, timeout_ms } => {
+                let timeout = timeout_ms.map_or(EVALUATE_TIMEOUT, Duration::from_millis);
+                let evaluation = Evaluation { js, timeout, reply };
+                let initial_url = self.store.read(cx).preview_url(&key);
+                self.lifecycle().update(cx, |lifecycle, cx| {
+                    lifecycle.evaluate_json(&key, initial_url.as_deref(), evaluation, window, cx);
+                });
             }
             PreviewRequest::Click { selector, r#ref } => self.agent_op(
                 &key,
@@ -734,34 +743,13 @@ impl PreviewPanel {
                 self.store.update(cx, |store, cx| {
                     store.open_tab_for(&session_id, tcode_core::ui::RightTab::Preview, cx);
                 });
-                let payload = match (width, height) {
-                    (Some(width), Some(height)) => {
-                        self.store.update(cx, |store, cx| {
-                            store.set_preview_canvas(&key, Some((width, height)), cx);
-                        });
-                        serde_json::json!({
-                            "ok": true,
-                            "mode": "fixed",
-                            "width": width,
-                            "height": height,
-                            "note": "fixed canvas is clamped to the panel if larger",
-                        })
-                    }
-                    _ => {
-                        self.store.update(cx, |store, cx| {
-                            store.set_preview_canvas(&key, None, cx);
-                        });
-                        serde_json::json!({
-                            "ok": true,
-                            "mode": "fill",
-                            "note": "preview fills the available panel",
-                        })
-                    }
-                };
+                self.store.update(cx, |store, cx| {
+                    store.set_preview_canvas(&key, width.zip(height), cx);
+                });
                 self.stage_hidden(&key, window, cx);
                 self.sync_visibility(cx);
                 cx.notify();
-                let _ = reply.try_send(Ok(PreviewResponse::Json(payload)));
+                let _ = reply.try_send(Ok(PreviewResponse::Json(serde_json::json!({}))));
             }
             PreviewRequest::Press {
                 key: pressed,
@@ -813,7 +801,13 @@ impl PreviewPanel {
         }
     }
 
-    fn loading_reply(&mut self, key: &str, reply: ReplyTx, cx: &mut Context<Self>) {
+    fn loading_reply(
+        &mut self,
+        key: &str,
+        requested: bool,
+        reply: ReplyTx,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(error) = self
             .lifecycle()
             .read(cx)
@@ -823,13 +817,25 @@ impl PreviewPanel {
             let _ = reply.try_send(Err(unavailable_message(&error)));
             return;
         }
-        let payload = serde_json::json!({
-            "ok": true,
-            "url": self.store.read(cx).preview_url(key),
-            "note": "the page is loading; the next preview call waits for it, and \
-                     preview_status reports load_error when it failed to load",
-        });
-        let _ = reply.try_send(Ok(PreviewResponse::Json(payload)));
+        let asked = self.store.read(cx).preview_url(key);
+        let lifecycle = self.lifecycle();
+        if lifecycle.read(cx).ready_view(key).is_none() {
+            let _ = reply.try_send(Ok(PreviewResponse::Json(
+                serde_json::json!({ "loading": true }),
+            )));
+            return;
+        }
+        let answered = lifecycle.update(cx, |lifecycle, cx| lifecycle.arrive(key, cx));
+        let requested = requested.then_some(asked).flatten();
+        let finish = move |object: &mut serde_json::Map<String, serde_json::Value>| {
+            let led = object.get("url").and_then(serde_json::Value::as_str);
+            if let (Some(requested), Some(led)) = (requested, led)
+                && requested.trim_end_matches('/') == led.trim_end_matches('/')
+            {
+                object.remove("url");
+            }
+        };
+        self.answer_with(key, answered, reply, finish, cx);
     }
 
     fn ready_or_reply(
@@ -871,9 +877,10 @@ impl PreviewPanel {
         if !self.ready_or_reply(key, &reply, window, cx) {
             return;
         }
-        let answered = self
-            .lifecycle()
-            .update(cx, |lifecycle, cx| lifecycle.call(key, method, args, cx));
+        let answered = self.lifecycle().update(cx, |lifecycle, cx| match method {
+            "click" | "type" | "press" => lifecycle.act(key, method, args, cx),
+            _ => lifecycle.call(key, method, args, cx),
+        });
         self.answer_with(key, answered, reply, |_| {}, cx);
     }
 
@@ -927,24 +934,19 @@ impl PreviewPanel {
             .store
             .read(cx)
             .preview_canvas(key)
-            .map(|(width, height)| {
-                serde_json::json!({
-                    "mode": "fixed",
-                    "width": width,
-                    "height": height,
-                })
-            })
-            .unwrap_or_else(|| serde_json::json!({ "mode": "fill" }));
+            .map(|(width, height)| serde_json::json!({ "width": width, "height": height }));
         let lifecycle = self.lifecycle();
         let load_error = lifecycle.read(cx).load_error(key, cx);
-        let summary = lifecycle.read(cx).page_summary(key);
+        let console = lifecycle.read(cx).console(key);
         #[cfg(target_os = "android")]
         let native_metadata = lifecycle
             .read(cx)
             .ready_view(key)
             .map(|view| view.read(cx).metadata());
         let finish = move |object: &mut serde_json::Map<String, serde_json::Value>| {
-            object.insert("canvas".into(), canvas);
+            if let Some(canvas) = canvas {
+                object.insert("canvas".into(), canvas);
+            }
             #[cfg(target_os = "android")]
             if let Some((url, title)) = native_metadata {
                 object.insert("url".into(), url.into());
@@ -953,8 +955,8 @@ impl PreviewPanel {
             if let Some(load_error) = load_error {
                 object.insert("load_error".into(), load_error.to_json());
             }
-            if let Some(serde_json::Value::Object(summary)) = summary {
-                object.extend(summary);
+            if let Some(console) = console {
+                object.insert("console".into(), console);
             }
         };
         let answered = if lifecycle.read(cx).page_settled(key) {
@@ -1017,20 +1019,6 @@ impl PreviewPanel {
         }
         #[cfg(target_os = "android")]
         let _ = (key, window, cx);
-    }
-
-    fn eval_json(
-        &mut self,
-        key: &str,
-        script: &str,
-        reply: ReplyTx,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let initial_url = self.store.read(cx).preview_url(key);
-        self.lifecycle().update(cx, |lifecycle, cx| {
-            lifecycle.evaluate_json(key, initial_url.as_deref(), script, reply, window, cx);
-        });
     }
 
     fn screenshot(
