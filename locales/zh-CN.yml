@@ -2264,9 +2264,6 @@ hosts:
     retry: "重试"
   invite:
     description: "在另一台设备的 Tcode 中扫描此二维码或粘贴链接，即可配对并连接。"
-    disabled: "远程连接未开启。"
-    pairing_off: "本机已关闭新设备配对。"
-    open_settings: "远程连接设置"
   pair:
     title: "添加主机"
     page_title: "添加主机"

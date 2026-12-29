@@ -163,14 +163,11 @@ impl HostMux {
     }
 
     pub fn observe(&self, principal: Principal) {
-        let _ = self
-            .inner
-            .ingress
-            .try_send(Ingress::Observe(Caller {
-                principal: serde_json::to_value(principal).unwrap(),
-                policy: AttachmentPolicy::LOCAL,
-                reach: Reach::Within(Vec::new()),
-            }));
+        let _ = self.inner.ingress.try_send(Ingress::Observe(Caller {
+            principal: serde_json::to_value(principal).unwrap(),
+            policy: AttachmentPolicy::LOCAL,
+            reach: Reach::Within(Vec::new()),
+        }));
     }
 
     pub fn attach(&self, principal: Principal, policy: AttachmentPolicy) -> Connection {
@@ -952,6 +949,45 @@ mod tests {
             }
         );
         assert!(two.from_host.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_request_reaches_only_the_groups_its_sender_shares_and_never_what_it_claims() {
+        let (mux, host_rx, _host_tx) = mux_setup();
+        let shared = Reach::Within(vec!["home".into(), "work".into()]);
+        for (reach, named, expected) in [
+            (Reach::Every, Some("home"), serde_json::json!(null)),
+            (shared.clone(), Some("work"), serde_json::json!(["work"])),
+            (
+                shared.clone(),
+                Some("other"),
+                serde_json::json!(["home", "work"]),
+            ),
+            (shared, None, serde_json::json!(["home", "work"])),
+            (
+                Reach::Within(Vec::new()),
+                Some("home"),
+                serde_json::json!([]),
+            ),
+            (Reach::Named, Some("home"), serde_json::json!(["home"])),
+        ] {
+            let client = mux.attach_within(
+                Principal::Full,
+                tcode_client::attachment::AttachmentPolicy::network(),
+                reach.clone(),
+            );
+            let line = serde_json::json!({
+                "id": 1, "group": named, "reach": ["forged"],
+                "payload": {"type": "query", "content": {"type": "ping"}}
+            });
+            client
+                .to_host
+                .send_blocking(encode_line(&line).unwrap())
+                .unwrap();
+            let forwarded = next_fwd(&host_rx);
+            assert_eq!(forwarded["reach"], expected, "{reach:?} {named:?}");
+            assert!(forwarded.get("group").is_none());
+        }
     }
 
     #[test]

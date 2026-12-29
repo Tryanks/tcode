@@ -1476,6 +1476,28 @@ mod tests {
     }
 
     #[test]
+    fn a_promoted_link_stays_a_group_and_keeps_its_title_past_a_member_that_drops_both() {
+        let mut ours = with_machines(&[A, B]);
+        ours.direct = true;
+        let mut theirs = ours.clone();
+        ours.promoted = true;
+        ours.set_title("Home".into(), A);
+        ours.set_icon(B, Some("🦊".into()), A);
+        assert!(theirs.is_direct());
+
+        let mut dropped = theirs.clone();
+        dropped.direct = false;
+        ours.merge(dropped, A);
+        assert!(theirs.merge(ours.clone(), B));
+        for state in [&ours, &theirs] {
+            assert!(!state.is_direct());
+            assert_eq!(state.display_name(), "Home");
+            assert_eq!(state.machine(B).unwrap().icon_text().as_deref(), Some("🦊"));
+        }
+        assert_eq!(ours, theirs);
+    }
+
+    #[test]
     fn where_a_device_came_from_converges() {
         let origin = with_machines(&[A, B]);
         let (mut on_a, mut on_b) = (origin.clone(), origin);

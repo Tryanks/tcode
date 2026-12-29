@@ -125,10 +125,15 @@ joins. Existing members keep access until the owner removes them, deletes the
 space or revokes their device. A removed member can join again with the old
 link if it remains enabled and valid.
 
-`traverse.json` is written as version 7, which holds a machine's **Inbound**
-setting and the part it plays for other devices (see
-[What a machine allows](#what-a-machine-allows)). Versions 3 to 6, written by
-earlier releases, are read as they are and turned into those settings once:
+`traverse.json` is written as version 8, which holds what a machine opens by
+default, every group it is in with the choice made for that group, and for
+each device whether it was paired with this machine or came through a group.
+Version 7 is converted once: its one group follows the machine's default,
+its devices keep the source they came from, and a desktop whose remote
+connection was off starts closed to everyone. If **Accept new devices** was
+off, the links of its spaces are turned off, so none comes back to life.
+
+Versions 3 to 6, written by earlier releases, are first turned into version 7:
 
 - A machine whose group's devices could operate it gets **Inbound** **All** if
   it accepted threads other machines start and **Let threads use
@@ -139,10 +144,8 @@ earlier releases, are read as they are and turned into those settings once:
 - A machine its group's devices could only view keeps that as **Other devices
   may only view**, with **Inbound** **Off** and no projects accepted. One
   they could not open becomes **Invisible to the group**.
-- Whether it accepts moved projects, updates from elsewhere and new devices
-  stays as it was. A device another member admits is now admitted on a
-  machine whose **Accept new devices** is off, which is also wider than
-  before.
+- Whether it accepts moved projects and updates from elsewhere stays as it
+  was.
 
 A `tcode-headless` built without `web` has neither a window nor a browser
 page, so nothing can turn **Other devices may only view** or **Invisible to
@@ -824,8 +827,8 @@ covers persistence, agent selection, login and `PUID`/`PGID` ownership.
    ```
 
    `pair` reads `invitation.json`, which `serve` keeps current in the data
-   directory: written whenever an invitation is minted, at startup or from a
-   paired device, and removed once it is used, expires, pairing is turned off
+   directory: written whenever an invitation for the machine is minted, at
+   startup or in the browser, and removed once it is used, expires, is revoked
    or `serve` stops. `pair` cannot mint one: when it reports no valid
    invitation, create one from the logged-in browser's **Settings → Remote →
    New invitation** or restart `serve`.
@@ -834,9 +837,6 @@ covers persistence, agent selection, login and `PUID`/`PGID` ownership.
    with their path, and removes devices: the native devices, then the
    browsers logged in to this machine. A native device's own **Settings →
    Remote** configures that device's hosting, not this machine's.
-   **Accept new devices** controls whether the machine accepts pairings; it
-   defaults to on and is saved in `traverse.json`. Turning it off discards the
-   current invitation and does not disconnect already paired devices.
 8. Open this machine from another device using the instructions below. To
    prepare projects with the local desktop UI, stop `tcode-headless` first and
    open the desktop app with the same data directory. Do not run two local Tcode

@@ -148,61 +148,27 @@ fn a_link_that_found_no_path_asks_for_the_address_and_retries_with_it(cx: &mut T
 
 #[cfg(feature = "remote-hosting")]
 #[gpui::test]
-fn the_hosts_page_offers_this_machines_invitation(cx: &mut TestAppContext) {
+fn the_hosts_page_makes_an_invitation_on_a_machine_that_was_never_reachable(
+    cx: &mut TestAppContext,
+) {
     use gpui::BorrowAppContext as _;
-    use tcode_core::settings::TraverseSetting;
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     cx.executor().allow_parking();
     let dir = ScratchDir::new("hosts-invitation");
     let root = dir.as_path().to_path_buf();
-    let (controller, _mux, _link, _rx, _tx) = crate::test_client::remote_controller(&root, None);
+    let (controller, _mux, _link, _rx, _tx) =
+        crate::test_client::remote_controller(&root, Some("Studio"));
+    assert!(!controller.is_hosting());
     cx.update(crate::test_client::init);
     cx.update(|cx| cx.set_global(controller));
     let client = Rc::new(tcode_traverse::NativeClientHost::new(root, "desk"));
     let (_panel, cx) = mount_hosts(client, true, 1024., cx);
-    let draw_tick = |cx: &mut gpui::VisualTestContext| {
-        for _ in 0..2 {
-            draw(cx);
-            cx.executor().advance_clock(crate::edge_back::SETTLE);
-        }
-    };
-    draw_tick(cx);
-    assert!(
-        cx.debug_bounds("hosts-remote-settings").is_some(),
-        "with hosting off, the page leads to the setting"
-    );
+    draw_settled(cx);
     assert!(cx.debug_bounds("remote-invitation").is_none());
 
-    cx.update(|_, cx| {
-        cx.update_global::<RemoteController, _>(|c, _| {
-            c.start_hosting(
-                &TraverseSetting {
-                    sources: Vec::new(),
-                },
-                "Studio".into(),
-            )
-            .unwrap()
-        });
-    });
-    draw_tick(cx);
-    assert!(
-        cx.debug_bounds("remote-invitation").is_some(),
-        "hosting and accepting devices, the invitation is on the page"
-    );
-    assert!(cx.debug_bounds("hosts-remote-settings").is_none());
-
-    cx.update(|_, cx| {
-        cx.update_global::<RemoteController, _>(|c, _| {
-            c.hosting(tcode_protocol::HostingAction::SetEnabled(false))
-                .unwrap();
-        });
-    });
-    draw_tick(cx);
-    assert!(cx.debug_bounds("remote-invitation").is_none());
-    assert!(
-        cx.debug_bounds("hosts-remote-settings").is_some(),
-        "with pairing off, the page leads to the setting"
-    );
+    crate::test_frames::click(cx, "remote-new-invitation");
+    draw_settled(cx);
+    assert!(cx.debug_bounds("remote-invitation").is_some());
 
     cx.update(|_, cx| cx.update_global::<RemoteController, _>(|c, _| c.stop_hosting()));
 }

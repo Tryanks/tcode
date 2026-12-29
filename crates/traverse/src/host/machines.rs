@@ -140,9 +140,11 @@ impl StreamTask {
                 Err(decode) => Err(ProtocolError::decode(decode.to_string())),
                 Ok(request) => {
                     let remote = self.connection.remote_id().to_string();
-                    let admitted =
-                        self.shared
-                            .admit_machine_request(&remote, group.as_deref(), request.kind());
+                    let admitted = self.shared.admit_machine_request(
+                        &remote,
+                        group.as_deref(),
+                        request.kind(),
+                    );
                     match admitted {
                         Ok(group) => bridge.ask(group, request).await,
                         Err(refused) => Err(refused),
@@ -215,7 +217,7 @@ impl Shared {
         machine_id: &str,
         request: UpdateRequest,
     ) -> io::Result<Result<UpdateReply, ProtocolError>> {
-        let peer = match self.member_peer(machine_id, None) {
+        let peer = match self.member_peer(machine_id, None, MachineRequestKind::Ping) {
             Ok((peer, _)) => peer,
             Err(refused) => return Ok(Err(refused)),
         };
@@ -232,18 +234,23 @@ impl Shared {
         &self,
         machine_id: &str,
         reach: Option<&[String]>,
+        kind: MachineRequestKind,
     ) -> Result<(GroupMachine, String), ProtocolError> {
         if machine_id == self.id {
             return Err(error(NOT_MEMBER, "that is this machine"));
         }
         let state = self.state.lock().unwrap();
         let identity = &state.identity;
-        let shared = reached(identity, reach).find_map(|group| {
-            let machine = group.state.machine(machine_id)?;
-            machine
-                .is_member()
-                .then(|| (machine.clone(), group.state.id.clone()))
-        });
+        let openness = |machine: &GroupMachine| match kind {
+            MachineRequestKind::Project => machine.accepts.is_none_or(|accepts| accepts.projects),
+            MachineRequestKind::Thread => machine.inbound != Some(Inbound::Off),
+            MachineRequestKind::Ping | MachineRequestKind::Reply => true,
+        };
+        let shared = reached(identity, reach)
+            .filter_map(|group| Some((group.state.machine(machine_id)?, &group.state.id)))
+            .filter(|(machine, _)| machine.is_member())
+            .min_by_key(|(machine, _)| (!openness(machine), std::cmp::Reverse(machine.inbound)))
+            .map(|(machine, group)| (machine.clone(), group.clone()));
         if let Some(shared) = shared {
             return Ok(shared);
         }
@@ -340,7 +347,7 @@ impl Shared {
         request: MachineRequest,
         reach: Option<&[String]>,
     ) -> io::Result<Result<MachineResponse, ProtocolError>> {
-        let (peer, group) = match self.member_peer(machine_id, reach) {
+        let (peer, group) = match self.member_peer(machine_id, reach, request.kind()) {
             Ok(shared) => shared,
             Err(refused) => return Ok(Err(refused)),
         };
@@ -395,9 +402,7 @@ impl Shared {
             let mut hinted = false;
             for group in &mut state.identity.groups {
                 let hints = hints.clone();
-                hinted |= group
-                    .state
-                    .learn_hints(&peer.id, hints.relay, hints.addrs);
+                hinted |= group.state.learn_hints(&peer.id, hints.relay, hints.addrs);
             }
             if hinted && let Err(error) = state.identity.save() {
                 log::warn!("could not record where {} was reached: {error}", peer.id);

@@ -759,7 +759,7 @@ impl Shared {
                 HostingState {
                     created_space_id: None,
                     spaces: Vec::new(),
-                    enabled: false,
+                    enabled: true,
                     expires_in_secs: 0,
                     host_id: auth.host_id.to_string(),
                     host_name: auth.host_name.clone(),

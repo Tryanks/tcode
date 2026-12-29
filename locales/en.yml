@@ -2271,9 +2271,6 @@ hosts:
     retry: "Retry"
   invite:
     description: "Scan this code in Tcode on another device, or paste the link there, to pair and connect."
-    disabled: "Remote access is off."
-    pairing_off: "This machine is not accepting new devices."
-    open_settings: "Remote settings"
   pair:
     title: "ADD A MACHINE"
     page_title: "Add a machine"

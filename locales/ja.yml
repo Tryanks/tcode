@@ -2271,9 +2271,6 @@ hosts:
     retry: "再試行"
   invite:
     description: "別のデバイスの Tcode でこのコードをスキャンするか、このリンクを貼り付けると、ペアリングして接続できます。"
-    disabled: "リモートアクセスはオフです。"
-    pairing_off: "このマシンは新しいデバイスを受け入れていません。"
-    open_settings: "リモート設定"
   pair:
     title: "ホストを追加"
     page_title: "ホストを追加"

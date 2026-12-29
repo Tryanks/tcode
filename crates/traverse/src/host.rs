@@ -49,8 +49,8 @@ mod tasks;
 use groups::{GROUP_DIAL_BUDGET, connection_hints, not_in_group, remove_device};
 use invitations::{HeardInvitation, IssuedInvitation, Redeems};
 use machines::MachineBridge;
-pub use network::{STATUS_COALESCE, StartFailure};
 use network::{Network, Running, invite_traverse, settle_loop};
+pub use network::{STATUS_COALESCE, StartFailure};
 use tasks::Tasks;
 
 fn local_device(data_dir: &std::path::Path) -> io::Result<Option<(EndpointId, DeviceClaim)>> {
@@ -800,14 +800,15 @@ impl Shared {
         action: HostingAction,
         origin: Origin,
     ) -> Result<Option<String>, ProtocolError> {
-        let failed = |error: io::Error| ProtocolError::new("group_update_failed", error.to_string());
+        let failed =
+            |error: io::Error| ProtocolError::new("group_update_failed", error.to_string());
         let begin = || self.begin().map_err(start_error);
         let (group, action) = match action {
             HostingAction::State => return Ok(None),
             HostingAction::Spaces(action) => {
-                return self.space_action(action).map_err(|error| {
-                    ProtocolError::new("space_update_failed", error.to_string())
-                });
+                return self
+                    .space_action(action)
+                    .map_err(|error| ProtocolError::new("space_update_failed", error.to_string()));
             }
             HostingAction::RevokeDevice(id) => {
                 return self
@@ -1176,10 +1177,7 @@ impl Shared {
             .collect()
     }
 
-    fn may_update(
-        &self,
-        remote: EndpointId,
-    ) -> Result<(Principal, Vec<String>), &'static str> {
+    fn may_update(&self, remote: EndpointId) -> Result<(Principal, Vec<String>), &'static str> {
         use tcode_protocol::UpdateReply;
         let id = remote.to_string();
         if let Some(machine_name) = self.member_machine(&id) {
@@ -1198,8 +1196,9 @@ impl Shared {
                 groups,
             ));
         }
-        let (Principal::Full, groups) =
-            self.principal(remote).map_err(|_| UpdateReply::NOT_ALLOWED)?
+        let (Principal::Full, groups) = self
+            .principal(remote)
+            .map_err(|_| UpdateReply::NOT_ALLOWED)?
         else {
             return Err(UpdateReply::NOT_ALLOWED);
         };
@@ -1964,10 +1963,10 @@ impl StreamTask {
         let mut send = wire::LineWriter::new(send);
         let mut reader = wire::LineStream::new(reader);
         let full = matches!(principal, Principal::Full);
-        let attachment = self
-            .shared
-            .mux
-            .attach_within(principal, self.policy, Reach::Within(groups));
+        let attachment =
+            self.shared
+                .mux
+                .attach_within(principal, self.policy, Reach::Within(groups));
         let scope = self.connection.remote_id().to_string();
         let (outbound, outbound_rx) = async_channel::unbounded::<String>();
         let origin = Origin::Device(self.connection.remote_id());
@@ -2033,7 +2032,7 @@ impl StreamTask {
                             let state = self.shared.hosting(HostingAction::State, origin);
                             let mut last = state.as_ref().ok().cloned();
                             let reply = tcode_protocol::encode_line(&hosting_reply(id, state))
-                            .map_err(|error| io::Error::other(error.message))?;
+                                .map_err(|error| io::Error::other(error.message))?;
                             let outbound = outbound.clone();
                             let shared = self.shared.clone();
                             _following = Some(Following(
@@ -2276,7 +2275,16 @@ mod tests {
         let src_url = Url::from_file_path(&manifest_path).unwrap();
         let source = src_url.to_string();
         let host = start_test("Late", &dir, vec![ManifestSource::Custom(src_url)]);
-        assert_eq!(host.shared.network().unwrap().endpoint.address_lookup().unwrap().len(), 0);
+        assert_eq!(
+            host.shared
+                .network()
+                .unwrap()
+                .endpoint
+                .address_lookup()
+                .unwrap()
+                .len(),
+            0
+        );
         let [status] = <[_; 1]>::try_from(host.hosting(HostingAction::State).unwrap().traverse)
             .expect("one source");
         assert_eq!(
@@ -2327,7 +2335,16 @@ mod tests {
             urls,
             ["https://a.test/", "https://b.test/", "https://shared.test/"]
         );
-        assert_eq!(host.shared.network().unwrap().endpoint.address_lookup().unwrap().len(), 4);
+        assert_eq!(
+            host.shared
+                .network()
+                .unwrap()
+                .endpoint
+                .address_lookup()
+                .unwrap()
+                .len(),
+            4
+        );
         host.shutdown();
         let _ = std::fs::remove_dir_all(dir);
     }

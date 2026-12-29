@@ -332,7 +332,9 @@ impl Spaces {
                 let run = cx.background_spawn(async move {
                     let mut result = Err(String::new());
                     for action in actions {
-                        result = handle.hosting(action).map_err(super::hosting::hosting_failure);
+                        result = handle
+                            .hosting(action)
+                            .map_err(super::hosting::hosting_failure);
                         if result.is_err() {
                             break;
                         }
@@ -2170,20 +2172,24 @@ mod tests {
                 .hosting_events()
                 .unwrap()
         });
-        let set_pairing = |enabled, cx: &mut TestAppContext| {
+        let set_open = |open: bool, cx: &mut TestAppContext| {
             cx.update(|cx| {
                 cx.global::<crate::remote::RemoteController>()
-                    .hosting(HostingAction::SetEnabled(enabled))
+                    .hosting(HostingAction::SetAccess(tcode_protocol::MachineRoles {
+                        invisible: !open,
+                        ..tcode_protocol::MachineRoles::fresh()
+                    }))
                     .unwrap();
             })
         };
-        set_pairing(false, cx);
-        let late = smol::block_on(events.recv()).unwrap();
-        assert!(!late.enabled);
-        set_pairing(true, cx);
+        let open = |state: &HostingState| state.roles.is_some_and(|roles| !roles.invisible);
+        set_open(true, cx);
+        while !open(&smol::block_on(events.recv()).unwrap()) {}
+        set_open(false, cx);
 
         cx.run_until_parked();
-        assert!(spaces.read_with(cx, |spaces, _| spaces.accepting()));
+        let roles = spaces.read_with(cx, |spaces, _| spaces.roles());
+        assert!(roles.is_some_and(|(roles, _)| roles.invisible));
         cx.update(|cx| {
             cx.update_global::<crate::remote::RemoteController, _>(|controller, _| {
                 controller.stop_hosting()
@@ -2203,6 +2209,11 @@ mod tests {
         std::fs::create_dir_all(&member_dir).unwrap();
         let (controller, _mux, link, _rx, _tx) =
             crate::test_client::remote_controller(&root, Some("Studio"));
+        controller
+            .hosting(HostingAction::SetAccess(
+                tcode_protocol::MachineRoles::fresh(),
+            ))
+            .unwrap();
         let created = controller
             .hosting(HostingAction::Spaces(SpaceAction::Create {
                 name: "Design".into(),

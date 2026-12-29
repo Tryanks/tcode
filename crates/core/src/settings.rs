@@ -1323,7 +1323,6 @@ mod tests {
                 .unwrap();
         assert!(!legacy.auto_settle_on_merge);
         assert!(!legacy.continue_on_restart);
-        assert!(!legacy.remote_hosting_enabled);
         assert!(legacy.profiles.is_empty());
         assert!(!legacy.computer_use.enabled);
         assert!(legacy.browser.enabled);
@@ -1692,12 +1691,9 @@ mod tests {
 
     #[test]
     fn hosting_settings_from_the_http_listener_builds_migrate_to_official_traverse() {
-        let mut legacy: Settings = serde_json::from_str(
-            r#"{"remote_hosting_enabled":true,"remote_port":47421,"remote_host_name":"Studio"}"#,
-        )
-        .unwrap();
+        let mut legacy: Settings =
+            serde_json::from_str(r#"{"remote_port":47421,"remote_host_name":"Studio"}"#).unwrap();
         legacy.migrate_legacy();
-        assert!(legacy.remote_hosting_enabled);
         assert_eq!(
             serde_json::to_value(&legacy.traverse).unwrap(),
             serde_json::json!({"sources": [{"kind": "official", "enabled": true}]})

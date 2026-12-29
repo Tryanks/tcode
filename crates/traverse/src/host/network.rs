@@ -136,10 +136,7 @@ async fn watch_addr(
     }
 }
 
-pub(super) async fn settle_loop(
-    shared: std::sync::Weak<Shared>,
-    wake: Arc<tokio::sync::Notify>,
-) {
+pub(super) async fn settle_loop(shared: std::sync::Weak<Shared>, wake: Arc<tokio::sync::Notify>) {
     loop {
         wake.notified().await;
         let Some(shared) = shared.upgrade() else {
@@ -152,10 +149,7 @@ pub(super) async fn settle_loop(
 }
 
 impl Network {
-    async fn start(
-        shared: &Arc<Shared>,
-        traverse: &[ManifestSource],
-    ) -> io::Result<Running> {
+    async fn start(shared: &Arc<Shared>, traverse: &[ManifestSource]) -> io::Result<Running> {
         let secret_key = shared.state.lock().unwrap().identity.secret_key().clone();
         let loaders: Vec<ManifestLoader> = traverse
             .iter()
@@ -345,9 +339,8 @@ impl Shared {
         let endpoint = network.as_ref().map(|network| &network.endpoint);
         EndpointAddrSnapshot {
             id: self.id.clone(),
-            relay: endpoint.and_then(|endpoint| {
-                endpoint.addr().relay_urls().next().map(ToString::to_string)
-            }),
+            relay: endpoint
+                .and_then(|endpoint| endpoint.addr().relay_urls().next().map(ToString::to_string)),
             port: endpoint
                 .and_then(bound_port)
                 .or(self.bind_port)

@@ -368,7 +368,11 @@ impl Shared {
                 }
             }
             GroupAction::Admit(device) => {
-                if !group.state.device(&device).is_some_and(|row| row.is_member()) {
+                if !group
+                    .state
+                    .device(&device)
+                    .is_some_and(|row| row.is_member())
+                {
                     return Err(missing("group device"));
                 }
                 group.declined.retain(|declined| declined.id != device);
@@ -451,7 +455,11 @@ impl Shared {
         })
     }
 
-    fn invitation_of(&self, link: &str, address: Option<&str>) -> io::Result<(PairInvite, Vec<String>)> {
+    fn invitation_of(
+        &self,
+        link: &str,
+        address: Option<&str>,
+    ) -> io::Result<(PairInvite, Vec<String>)> {
         let invite = parse_pair_url(link)
             .filter(|invite| invite.space.is_none())
             .ok_or_else(|| invalid("not the invitation of a machine"))?;
@@ -704,7 +712,12 @@ impl Shared {
         }
         let machine = &peer.machine;
         let answered = network
-            .dial_group(&machine.id, machine.relay.as_deref(), &machine.addrs, &lines)
+            .dial_group(
+                &machine.id,
+                machine.relay.as_deref(),
+                &machine.addrs,
+                &lines,
+            )
             .await;
         let (replies, hints) = match answered {
             Ok(answered) => answered,
@@ -743,7 +756,12 @@ impl Shared {
         }
     }
 
-    async fn push_removal(self: Arc<Self>, network: Arc<Network>, group: String, peer: GroupMachine) {
+    async fn push_removal(
+        self: Arc<Self>,
+        network: Arc<Network>,
+        group: String,
+        peer: GroupMachine,
+    ) {
         let told = {
             let state = self.state.lock().unwrap();
             state.identity.group(&group).and_then(|group| {

@@ -62,7 +62,7 @@ fn invitations_are_single_use_five_wrong_secrets_invalidate_and_unpaired_devices
     let host = start_host(silent.mux.clone(), &host_dir, None);
     let (phone, other) = (device(&phone_dir, "phone"), device(&other_dir, "other"));
 
-    let minted = host.new_invitation();
+    let minted = host.new_invitation().unwrap();
     let invite = &minted.invite;
     let wrong = PairInvite {
         secret: "AAAAAAAAAAAAAAAAAAAAAA".into(),
@@ -78,8 +78,8 @@ fn invitations_are_single_use_five_wrong_secrets_invalidate_and_unpaired_devices
     );
     assert!(host.devices().is_empty() && host.invitation().is_none());
 
-    let old = host.new_invitation();
-    let minted = host.new_invitation();
+    let old = host.new_invitation().unwrap();
+    let minted = host.new_invitation().unwrap();
     assert_ne!(old.invite.secret, minted.invite.secret);
     assert_eq!(
         pair(&old.invite, &phone),
@@ -87,7 +87,7 @@ fn invitations_are_single_use_five_wrong_secrets_invalidate_and_unpaired_devices
         "new invitation replaces old"
     );
     assert_eq!(
-        host.invitation().map(|(a, _)| a.invite),
+        host.invitation().map(|issued| issued.invite),
         Some(minted.invite.clone())
     );
     let paired = pair(&minted.invite, &phone).unwrap();
@@ -118,16 +118,11 @@ fn invitations_are_single_use_five_wrong_secrets_invalidate_and_unpaired_devices
     wait_rejected(&stranger, ConnectionFailure::AuthenticationRejected);
     stranger.to_host.close();
 
+    let minted = host.new_invitation().unwrap();
     while_blocked(&host_dir, || {
-        assert!(
-            matches!(host.hosting(HostingAction::SetEnabled(false)), Err(tcode_protocol::ProtocolError { code, .. }) if code == "pairing_update_failed")
-        );
-        assert!(host.pairing_enabled());
+        assert_eq!(pair(&minted.invite, &other), Err(PairError::Busy));
     });
-
-    host.hosting(HostingAction::SetEnabled(false)).unwrap();
-    let minted = host.new_invitation();
-    assert_eq!(pair(&minted.invite, &other), Err(PairError::Disabled));
+    assert_eq!(host.devices().len(), 1);
     host.shutdown();
 }
 
@@ -137,7 +132,8 @@ fn an_invitation_that_finds_no_path_pairs_at_a_typed_address() {
     let silent = silent_host();
     let host = start_host(silent.mux.clone(), &host_dir, None);
     let phone = offline_device(&phone_dir, "phone");
-    let link = tcode_client::pairing::parse_pair_url(&host.new_invitation().url()).unwrap();
+    let link =
+        tcode_client::pairing::parse_pair_url(&host.new_invitation().unwrap().url()).unwrap();
 
     let started = Instant::now();
     let failure = tcode_traverse::pair_blocking(&link, None, &phone).unwrap_err();
@@ -174,9 +170,9 @@ fn invitation_changes_are_reported_in_order() {
     let phone = device(&phone_dir, "phone");
     let events = host.invitation_events();
 
-    let first = host.new_invitation();
+    let first = host.new_invitation().unwrap();
     assert_eq!(events.recv_blocking().unwrap(), Some(first));
-    let second = host.new_invitation();
+    let second = host.new_invitation().unwrap();
     assert_eq!(events.recv_blocking().unwrap(), Some(second.clone()));
     let wrong = PairInvite {
         secret: "AAAAAAAAAAAAAAAAAAAAAA".into(),
@@ -193,25 +189,14 @@ fn invitation_changes_are_reported_in_order() {
         None,
         "five wrong secrets burn it"
     );
-    let third = host.new_invitation();
+    let third = host.new_invitation().unwrap();
     assert_eq!(events.recv_blocking().unwrap(), Some(third.clone()));
     pair(&third.invite, &phone).unwrap();
     assert_eq!(events.recv_blocking().unwrap(), None, "used");
-    host.hosting(HostingAction::SetEnabled(false)).unwrap();
-    assert!(events.try_recv().is_err(), "nothing to withdraw");
-    let late = host.invitation_events();
-    host.hosting(HostingAction::SetEnabled(true)).unwrap();
-    let fourth = events.recv_blocking().unwrap();
-    assert!(fourth.is_some());
-    assert_eq!(late.recv_blocking().unwrap(), fourth);
-    host.hosting(HostingAction::SetEnabled(false)).unwrap();
-    assert_eq!(
-        (
-            events.recv_blocking().unwrap(),
-            late.recv_blocking().unwrap()
-        ),
-        (None, None)
-    );
+    let fourth = host.new_invitation().unwrap();
+    assert_eq!(events.recv_blocking().unwrap(), Some(fourth));
+    host.hosting(HostingAction::RevokeInvitation).unwrap();
+    assert_eq!(events.recv_blocking().unwrap(), None, "revoked");
     assert!(events.try_recv().is_err());
     host.shutdown();
 }
@@ -265,7 +250,7 @@ fn device_relays_follow_the_traverse_instances_of_its_machines() {
         wait_relays(&phone, want);
     };
 
-    let minted = off_host.new_invitation();
+    let minted = off_host.new_invitation().unwrap();
     assert_eq!(
         minted.invite.traverse,
         [tcode_client::pairing::TRAVERSE_OFF]
@@ -276,12 +261,12 @@ fn device_relays_follow_the_traverse_instances_of_its_machines() {
 
     let invite = PairInvite {
         traverse: Vec::new(),
-        ..official_host.new_invitation().invite
+        ..official_host.new_invitation().unwrap().invite
     };
     let official = pair(&invite, &phone).unwrap();
     assert!(official.traverse.is_empty());
     wait_relays(&phone, &["https://official.relay.test/"]);
-    let mut custom = pair(&custom_host.new_invitation().invite, &phone).unwrap();
+    let mut custom = pair(&custom_host.new_invitation().unwrap().invite, &phone).unwrap();
     custom.traverse = vec![custom_base.to_string()];
     save_wait(
         &[off.clone(), official, custom],
@@ -294,7 +279,7 @@ fn device_relays_follow_the_traverse_instances_of_its_machines() {
             tcode_client::pairing::TRAVERSE_OFFICIAL.into(),
             custom_base.to_string(),
         ],
-        ..official_host.new_invitation().invite
+        ..official_host.new_invitation().unwrap().invite
     };
     let both = pair(&invite, &phone).unwrap();
     save_wait(
@@ -306,7 +291,7 @@ fn device_relays_follow_the_traverse_instances_of_its_machines() {
     let wrong = PairInvite {
         traverse: Vec::new(),
         secret: "AAAAAAAAAAAAAAAAAAAAAA".into(),
-        ..official_host.new_invitation().invite
+        ..official_host.new_invitation().unwrap().invite
     };
     assert_eq!(pair(&wrong, &phone), Err(PairError::Invalid));
     wait_relays(&phone, &[]);
@@ -326,14 +311,14 @@ fn an_unreachable_self_hosted_instance_still_lets_the_lan_pair_and_connect() {
             host_name: "Test Host".into(),
             data_dir: host_dir.0.clone(),
             traverse: vec![ManifestSource::Custom(dead.clone())],
-            pairing_enabled: true,
+            open_by_default: true,
             bind_port: None,
         },
     )
     .expect("hosting starts without the manifest");
     assert!(host.addr().relay.is_none());
     let phone = device(&dev_dir, "phone");
-    let minted = host.new_invitation();
+    let minted = host.new_invitation().unwrap();
     let paired = pair(&minted.invite, &phone).unwrap();
     assert_eq!(paired.traverse, [dead.to_string()]);
     let client = connect_sync(&paired, &phone);
@@ -361,7 +346,7 @@ fn a_parked_link_closes_the_endpoint_and_the_return_delivers_what_was_written_me
     let phone = device(&dev_dir, "phone");
     let paired = PairedHost {
         traverse: Vec::new(),
-        ..pair(&host.new_invitation().invite, &phone).unwrap()
+        ..pair(&host.new_invitation().unwrap().invite, &phone).unwrap()
     };
     tcode_traverse::hosts::save_hosts(&dev_dir.0, std::slice::from_ref(&paired)).unwrap();
     phone.hosts_changed();
@@ -401,8 +386,8 @@ fn two_devices_route_acks_broadcast_events_and_scope_keys() {
     let host = start_host(mux.clone(), &host_dir, None);
     let (dev_a, dev_b) = (device(&dir_a, "A"), device(&dir_b, "B"));
     let (host_a, host_b) = (
-        pair(&host.new_invitation().invite, &dev_a).unwrap(),
-        pair(&host.new_invitation().invite, &dev_b).unwrap(),
+        pair(&host.new_invitation().unwrap().invite, &dev_a).unwrap(),
+        pair(&host.new_invitation().unwrap().invite, &dev_b).unwrap(),
     );
     let (client_a, client_b) = (connect_sync(&host_a, &dev_a), connect_sync(&host_b, &dev_b));
     client_a
@@ -483,7 +468,7 @@ fn hosting_followers_hear_of_a_change_made_elsewhere() {
     while !next(&window).unwrap().spaces.iter().any(|s| s.id == design) {}
 
     let phone = device(&dev_dir, "phone");
-    let paired = pair(&host.new_invitation().invite, &phone).unwrap();
+    let paired = pair(&host.new_invitation().unwrap().invite, &phone).unwrap();
     let client = connect_sync(&paired, &phone);
     client
         .to_host
@@ -531,7 +516,7 @@ fn revocation_closes_the_live_connection_and_rejects_reconnects() {
     let (runtime, mux) = running_host(&host_dir);
     let host = start_host(mux.clone(), &host_dir, None);
     let phone = device(&dev_dir, "phone");
-    let paired = pair(&host.new_invitation().invite, &phone).unwrap();
+    let paired = pair(&host.new_invitation().unwrap().invite, &phone).unwrap();
     let client = connect_sync(&paired, &phone);
     client
         .to_host
@@ -541,11 +526,10 @@ fn revocation_closes_the_live_connection_and_rejects_reconnects() {
     assert!(host.devices()[0].live.is_some());
 
     while_blocked(&host_dir, || {
-        let err = host.revoke(&phone.endpoint_id().to_string()).unwrap_err();
-        assert!(matches!(
-            host.hosting(HostingAction::RevokeDevice(phone.endpoint_id().to_string())),
-            Err(tcode_protocol::ProtocolError { code, message }) if code == "revoke_failed" && message.contains(&err.to_string())
-        ));
+        let refused = host
+            .hosting(HostingAction::RevokeDevice(phone.endpoint_id().to_string()))
+            .unwrap_err();
+        assert_eq!(refused.code, "revoke_failed");
         assert!(host.devices().len() == 1 && host.devices()[0].live.is_some());
         client
             .to_host
@@ -556,7 +540,8 @@ fn revocation_closes_the_live_connection_and_rejects_reconnects() {
         again.to_host.close();
     });
 
-    host.revoke(&phone.endpoint_id().to_string()).unwrap();
+    host.hosting(HostingAction::RevokeDevice(phone.endpoint_id().to_string()))
+        .unwrap();
     wait_rejected(&client, ConnectionFailure::AuthenticationRejected);
     assert!(host.devices().is_empty());
     client.to_host.close();
@@ -568,15 +553,14 @@ fn revocation_closes_the_live_connection_and_rejects_reconnects() {
 }
 
 #[test]
-fn a_restarted_machine_keeps_its_key_devices_and_pairing_switch_and_tells_its_new_version() {
+fn a_restarted_machine_keeps_its_key_and_devices_and_tells_its_new_version() {
     let (host_dir, dev_dir) = (dir("restart-host"), dir("restart-phone"));
     let silent = silent_host();
     let host = start_host(silent.mux.clone(), &host_dir, None);
     let phone = device(&dev_dir, "phone");
     phone.set_details("phone".into(), Some("Android 15".into()));
-    let paired = pair(&host.new_invitation().invite, &phone).unwrap();
+    let paired = pair(&host.new_invitation().unwrap().invite, &phone).unwrap();
     let client = connect_sync(&paired, &phone);
-    host.hosting(HostingAction::SetEnabled(false)).unwrap();
     host.shutdown();
     wait_state(&client, |s| {
         matches!(
@@ -595,19 +579,15 @@ fn a_restarted_machine_keeps_its_key_devices_and_pairing_switch_and_tells_its_ne
             host_name: "Renamed".into(),
             data_dir: host_dir.0.clone(),
             traverse: Vec::new(),
-            pairing_enabled: true,
+            open_by_default: true,
             bind_port: None,
         },
     )
     .unwrap();
     let state = restarted.hosting(HostingAction::State).unwrap();
     assert_eq!(
-        (
-            state.host_id.as_str(),
-            state.host_name.as_str(),
-            state.enabled
-        ),
-        (paired.host_id.as_str(), "Renamed", false)
+        (state.host_id.as_str(), state.host_name.as_str()),
+        (paired.host_id.as_str(), "Renamed")
     );
     let devs: Vec<_> = state
         .devices
@@ -724,9 +704,10 @@ fn bump_principal(
     space: Option<(&str, &str)>,
     projects: Option<Vec<&str>>,
 ) {
-    let rev = tcode_traverse::identity::HostIdentity::load_or_create(&host_dir.0, "Test Host")
-        .unwrap()
-        .policy_revision;
+    let rev =
+        tcode_traverse::identity::HostIdentity::load_or_create(&host_dir.0, "Test Host", true)
+            .unwrap()
+            .policy_revision;
     if let Principal::Space {
         policy_revision,
         space_id,
@@ -758,7 +739,7 @@ fn space_links_scope_members_survive_link_changes_and_revoke_until_repaired() {
     let silent = silent_host();
     let (host_rx, host_tx) = &silent.channels;
     let host = start_host(silent.mux.clone(), &host_dir, None);
-    host.new_invitation();
+    host.new_invitation().unwrap();
     let created = space_act(
         &host,
         SpaceAction::Create {
@@ -794,7 +775,7 @@ fn space_links_scope_members_survive_link_changes_and_revoke_until_repaired() {
         (paired.space_id.as_deref(), paired.space_name.as_deref()),
         (Some(id.as_str()), Some("Shared"))
     );
-    let persisted = HostIdentity::load_or_create(&host_dir.0, "Test Host").unwrap();
+    let persisted = HostIdentity::load_or_create(&host_dir.0, "Test Host", true).unwrap();
     assert_eq!(
         persisted.devices[0].access,
         DeviceGrant::Spaces(vec![id.clone()])
@@ -888,10 +869,30 @@ fn space_links_scope_members_survive_link_changes_and_revoke_until_repaired() {
         },
     )
     .unwrap();
-    host.hosting(HostingAction::SetEnabled(false)).unwrap();
-    assert_eq!(pair(&invite, &other), Err(PairError::Disabled));
-    host.hosting(HostingAction::SetEnabled(true)).unwrap();
-    let one_shot = host.new_invitation();
+    let access = |invisible| {
+        host.hosting(HostingAction::SetAccess(tcode_protocol::MachineRoles {
+            invisible,
+            ..tcode_protocol::MachineRoles::fresh()
+        }))
+        .unwrap();
+    };
+    access(true);
+    assert!(space_link_url(&host, &id).is_none());
+    assert_eq!(pair(&invite, &other), Err(PairError::SpaceUnavailable));
+    wait_state(&client, |s| {
+        matches!(
+            s,
+            ConnectionState::Reconnecting {
+                reason: Some(ConnectionFailure::AccessClosed),
+                ..
+            }
+        )
+    });
+    access(false);
+    client.to_host.wake(Wake::Reconnect);
+    wait_state(&client, |s| is_direct(s, false));
+    bump_principal(&host_dir, &mut principal, None, None);
+    let one_shot = host.new_invitation().unwrap();
     let wrong = PairInvite {
         secret: "AAAAAAAAAAAAAAAAAAAAAA".into(),
         ..invite.clone()
@@ -904,7 +905,7 @@ fn space_links_scope_members_survive_link_changes_and_revoke_until_repaired() {
         assert_eq!(
             (
                 host.devices().len(),
-                HostIdentity::load_or_create(&host_dir.0, "Test Host")
+                HostIdentity::load_or_create(&host_dir.0, "Test Host", true)
                     .unwrap()
                     .spaces[0]
                     .link_failures
@@ -917,7 +918,7 @@ fn space_links_scope_members_survive_link_changes_and_revoke_until_repaired() {
     }
     assert!(spaces(&host)[0].link_dead && space_link_url(&host, &id).is_none());
     assert_eq!(
-        HostIdentity::load_or_create(&host_dir.0, "Test Host")
+        HostIdentity::load_or_create(&host_dir.0, "Test Host", true)
             .unwrap()
             .spaces[0]
             .link_failures,
@@ -1090,20 +1091,19 @@ fn legacy_devices_migrate_to_full_and_v3_missing_or_invalid_access_fails_closed(
     let key = iroh::SecretKey::generate();
     let key_hex: String = key.to_bytes().iter().map(|b| format!("{b:02x}")).collect();
     let legacy = format!(
-        r#"{{"v":2,"host_name":"Test Host","secret_key":"{key_hex}","devices":[{{"id":"{}","name":"Legacy","platform":"Android","created_unix":42}}],"pairing_enabled":false}}"#,
+        r#"{{"v":2,"host_name":"Test Host","secret_key":"{key_hex}","devices":[{{"id":"{}","name":"Legacy","platform":"Android","created_unix":42}}]}}"#,
         iroh::SecretKey::generate().public()
     );
     std::fs::write(dir.0.join(HOST_FILE), legacy).unwrap();
-    let id = HostIdentity::load_or_create(&dir.0, "Test Host").unwrap();
+    let id = HostIdentity::load_or_create(&dir.0, "Test Host", true).unwrap();
     assert_eq!(
         (
             id.endpoint_id(),
             id.devices[0].access.clone(),
             id.spaces.is_empty(),
-            id.pairing_enabled,
             id.policy_revision
         ),
-        (key.public(), DeviceGrant::Full, true, false, 0)
+        (key.public(), DeviceGrant::Full, true, 0)
     );
     let mut persisted: Value =
         serde_json::from_slice(&std::fs::read(dir.0.join(HOST_FILE)).unwrap()).unwrap();
@@ -1115,13 +1115,13 @@ fn legacy_devices_migrate_to_full_and_v3_missing_or_invalid_access_fails_closed(
         serde_json::to_vec(&older_v3).unwrap(),
     )
     .unwrap();
-    let v3 = HostIdentity::load_or_create(&dir.0, "Test Host").unwrap();
-    assert!(v3.policy_revision == 0 && v3.group.is_none());
+    let v3 = HostIdentity::load_or_create(&dir.0, "Test Host", true).unwrap();
+    assert!(v3.policy_revision == 0 && v3.groups.is_empty());
     let mut spaced = persisted.clone();
     spaced["spaces"] = json!([{"id":"s","name":"Shared","created_unix":1,"project_ids":["p"],"secret":"AAAAAAAAAAAAAAAAAAAAAA","link_enabled":true,"link_failures":0}]);
     std::fs::write(dir.0.join(HOST_FILE), serde_json::to_vec(&spaced).unwrap()).unwrap();
     assert_eq!(
-        HostIdentity::load_or_create(&dir.0, "Test Host")
+        HostIdentity::load_or_create(&dir.0, "Test Host", true)
             .unwrap()
             .spaces[0]
             .policy,
@@ -1141,7 +1141,7 @@ fn legacy_devices_migrate_to_full_and_v3_missing_or_invalid_access_fails_closed(
         }
         let bytes = serde_json::to_vec(&invalid).unwrap();
         std::fs::write(dir.0.join(HOST_FILE), &bytes).unwrap();
-        assert!(HostIdentity::load_or_create(&dir.0, "Test Host").is_err());
+        assert!(HostIdentity::load_or_create(&dir.0, "Test Host", true).is_err());
         assert_eq!(std::fs::read(dir.0.join(HOST_FILE)).unwrap(), bytes);
     }
 }
@@ -1160,7 +1160,10 @@ fn originals_preserve_control_progress_bytes_and_cancelled_admission() {
     let (runtime, mux, session_id, _) = original_fixture::recorded_host(&host_dir.0, &bytes);
     let host = start_host(mux.clone(), &host_dir, None);
     let dev = device(&dev_dir, "Original phone");
-    let client = connect_sync(&pair(&host.new_invitation().invite, &dev).unwrap(), &dev);
+    let client = connect_sync(
+        &pair(&host.new_invitation().unwrap().invite, &dev).unwrap(),
+        &dev,
+    );
     let link = HostLink::new_remote(client.to_host, client.from_host, client.originals);
     tcode_traverse::block_on(async {
         let pump = tcode_traverse::runtime().spawn({

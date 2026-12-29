@@ -751,6 +751,8 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use tcode_protocol::GroupAccess;
+
     use super::*;
 
     const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -758,7 +760,12 @@ mod tests {
     const PHONE: &str = "1111111111111111111111111111111111111111111111111111111111111111";
     const TABLET: &str = "2222222222222222222222222222222222222222222222222222222222222222";
 
-    fn load(tag: &str, file: serde_json::Value, settings: Option<&str>) -> HostIdentity {
+    fn load(
+        tag: &str,
+        file: serde_json::Value,
+        settings: Option<&str>,
+        open_by_default: bool,
+    ) -> HostIdentity {
         let dir = std::env::temp_dir().join(format!(
             "tcode-identity-{tag}-{}-{}",
             std::process::id(),
@@ -772,10 +779,10 @@ mod tests {
         if let Some(settings) = settings {
             fs::write(dir.join("settings.json"), settings).unwrap();
         }
-        let identity = HostIdentity::load_or_create(&dir, "Desk").unwrap();
+        let identity = HostIdentity::load_or_create(&dir, "Desk", open_by_default).unwrap();
         let written: serde_json::Value =
             serde_json::from_slice(&fs::read(dir.join(HOST_FILE)).unwrap()).unwrap();
-        assert_eq!(written["v"], 7);
+        assert_eq!(written["v"], 8);
         let _ = fs::remove_dir_all(dir);
         identity
     }
@@ -832,11 +839,10 @@ mod tests {
                 "in-group-operate",
                 file(
                     6,
-                    serde_json::json!({"group": group(), "accept_projects": true, "accept_updates": false, "pairing_enabled": false}),
+                    serde_json::json!({"group": group(), "accept_projects": true, "accept_updates": false}),
                 ),
                 None,
                 roles(Inbound::All, true, false, false, false),
-                false,
             ),
             (
                 "in-group-control-off",
@@ -846,7 +852,6 @@ mod tests {
                 ),
                 no_control,
                 roles(Inbound::Off, true, false, true, false),
-                true,
             ),
             (
                 "in-group-threads-off",
@@ -856,7 +861,6 @@ mod tests {
                 ),
                 None,
                 roles(Inbound::Off, false, false, true, false),
-                true,
             ),
             (
                 "in-group-view",
@@ -866,7 +870,6 @@ mod tests {
                 ),
                 None,
                 roles(Inbound::Off, false, true, true, false),
-                true,
             ),
             (
                 "in-group-none",
@@ -876,21 +879,18 @@ mod tests {
                 ),
                 None,
                 roles(Inbound::Off, false, false, false, true),
-                true,
             ),
             (
                 "alone-operate",
                 file(5, serde_json::json!({"accept_projects": true})),
                 None,
                 roles(Inbound::All, true, false, true, false),
-                true,
             ),
             (
                 "alone-operate-control-off",
                 file(6, serde_json::json!({})),
                 no_control,
                 roles(Inbound::Off, false, false, true, false),
-                true,
             ),
             (
                 "alone-view",
@@ -900,21 +900,18 @@ mod tests {
                 ),
                 None,
                 roles(Inbound::Off, false, false, true, false),
-                true,
             ),
             (
                 "alone-none",
                 file(6, serde_json::json!({"device_access": "none"})),
                 None,
                 roles(Inbound::Off, false, false, true, false),
-                true,
             ),
             (
                 "version-3",
-                file(3, serde_json::json!({"pairing_enabled": false})),
+                file(3, serde_json::json!({})),
                 None,
                 roles(Inbound::All, false, false, true, false),
-                false,
             ),
             (
                 "version-2",
@@ -924,31 +921,95 @@ mod tests {
                 }),
                 None,
                 roles(Inbound::All, false, false, true, false),
-                true,
             ),
         ];
-        for (tag, older, settings, expected, invites) in cases {
-            let identity = load(tag, older, settings);
+        for (tag, older, settings, expected) in cases {
+            let identity = load(tag, older, settings, true);
             assert_eq!(identity.roles, expected, "{tag}");
-            assert_eq!(identity.pairing_enabled, invites, "{tag}");
         }
     }
 
     #[test]
-    fn a_fresh_machine_starts_open_to_its_group() {
-        let dir = std::env::temp_dir().join(format!(
-            "tcode-identity-fresh-{}-{}",
-            std::process::id(),
-            now_unix()
-        ));
-        let identity = HostIdentity::load_or_create(&dir, "Desk").unwrap();
-        assert_eq!(identity.roles, MachineRoles::fresh());
+    fn a_fresh_machine_starts_closed_unless_it_is_there_to_be_reached() {
+        for (tag, open_by_default) in [("desktop", false), ("headless", true)] {
+            let dir = std::env::temp_dir().join(format!(
+                "tcode-identity-fresh-{tag}-{}-{}",
+                std::process::id(),
+                now_unix()
+            ));
+            let identity = HostIdentity::load_or_create(&dir, "Desk", open_by_default).unwrap();
+            assert_eq!(
+                identity.roles,
+                roles(Inbound::All, true, false, true, !open_by_default),
+                "{tag}"
+            );
+            assert!(identity.groups.is_empty());
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn a_single_group_file_keeps_its_group_its_devices_sources_and_what_was_closed() {
+        let this = parse_secret_key(&"11".repeat(32))
+            .unwrap()
+            .public()
+            .to_string();
+        let member = |id: &str, brought_by: &str| {
+            serde_json::json!({
+                "id": id, "name": "Device", "brought_by": brought_by,
+                "entry": {"state": "member", "counter": 1, "by": A, "changed_unix": 1},
+                "admission": {"by": A}
+            })
+        };
+        let device = |id: &str| serde_json::json!({"id": id, "name": "Device", "created_unix": 1, "access": {"type": "full"}});
+        let single = |pairing: bool| {
+            let mut home = group();
+            home["devices"] = serde_json::json!([member(PHONE, &this), member(TABLET, A)]);
+            file(
+                7,
+                serde_json::json!({
+                    "devices": [device(PHONE), device(TABLET), device(C)],
+                    "spaces": [{
+                        "id": "s", "name": "Shared", "created_unix": 1, "project_ids": [],
+                        "secret": "x", "link_enabled": true, "link_failures": 0
+                    }],
+                    "pairing_enabled": pairing,
+                    "group": home,
+                    "roles": {
+                        "inbound": "read_only", "listed": false, "accept_projects": true,
+                        "view_only": false, "accept_updates": false, "invisible": false
+                    }
+                }),
+            )
+        };
+        let hosting = Some(r#"{"remote_hosting_enabled":true}"#);
+
+        let open = load("v7-open", single(true), hosting, false);
         assert_eq!(
-            identity.roles,
-            roles(Inbound::All, true, false, true, false)
+            open.roles,
+            roles(Inbound::ReadOnly, true, false, false, false)
         );
-        assert!(identity.pairing_enabled);
-        let _ = fs::remove_dir_all(dir);
+        let [home] = &open.groups[..] else {
+            panic!("one group: {:?}", open.groups);
+        };
+        assert_eq!(home.access, GroupAccess::default());
+        let sources: Vec<_> = open
+            .devices
+            .iter()
+            .map(|device| (device.id.as_str(), device.paired, device.groups.len()))
+            .collect();
+        assert_eq!(
+            sources,
+            [(PHONE, true, 1), (TABLET, false, 1), (C, true, 0)]
+        );
+        assert!(open.spaces[0].link_enabled);
+
+        let closed = load("v7-closed", single(false), None, false);
+        assert!(closed.roles.invisible, "remote connection was off");
+        assert!(
+            !closed.spaces[0].link_enabled,
+            "a link the pairing switch had stopped stays stopped"
+        );
     }
 
     #[test]
@@ -973,8 +1034,8 @@ mod tests {
                 }
             }),
         );
-        let mut identity = load("roster", older, None);
-        let group = identity.group.as_ref().unwrap();
+        let mut identity = load("roster", older, None, true);
+        let group = &identity.groups[0];
         assert!(group.state.is_member_machine(A));
         assert!(!group.state.is_member_machine(C));
         assert_eq!(group.state.machine(C).unwrap().standing.removals[A], 4);
@@ -988,15 +1049,15 @@ mod tests {
             "the tablet was admitted here after all"
         );
 
-        identity.apply_group(None);
+        identity.apply_groups(None);
         assert!(!identity.devices.iter().any(|device| device.id == PHONE));
-        let group = identity.group.as_mut().unwrap();
+        let group = &mut identity.groups[0];
         group.state.admit_device(PHONE, "Phone", None, C, None);
-        identity.apply_group(None);
+        identity.apply_groups(None);
         assert!(
             identity.devices.iter().any(|device| device.id == PHONE),
             "a new pairing of a declined device is admitted"
         );
-        assert!(identity.group.as_ref().unwrap().declined.is_empty());
+        assert!(identity.groups[0].declined.is_empty());
     }
 }

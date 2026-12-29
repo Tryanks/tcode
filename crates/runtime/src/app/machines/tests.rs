@@ -836,14 +836,7 @@ fn a_report_reaches_its_lead_after_the_project_moves_to_a_third_machine() {
     let mut pair = pair("third");
     let box_dir = super::real_group::TestDir::new("third-box");
     let mut boxed = site(&box_dir, "Box");
-    let invitation = pair
-        .desk
-        .machine
-        .endpoint
-        .as_ref()
-        .unwrap()
-        .new_invitation()
-        .url();
+    let invitation = pair.desk.machine.group_invitation();
     boxed.machine.group(tcode_protocol::GroupAction::Join {
         link: invitation,
         address: Some("127.0.0.1".into()),
@@ -953,14 +946,7 @@ fn a_third_machine_cannot_act_on_a_subagent_another_machine_started() {
     begin_turn(&pair.laptop.harness, "child-1");
     let other_dir = super::real_group::TestDir::new("third-op-other");
     let other = super::real_group::Machine::start(&other_dir.0, "Other");
-    let invitation = pair
-        .desk
-        .machine
-        .endpoint
-        .as_ref()
-        .unwrap()
-        .new_invitation()
-        .url();
+    let invitation = pair.desk.machine.group_invitation();
     other.group(GroupAction::Join {
         link: invitation,
         address: Some("127.0.0.1".into()),
