@@ -2189,6 +2189,7 @@ git:
 dialog:
   ok: "OK"
 toast:
+  clear_all: "すべて消去"
   show_details: "詳細を表示"
   hide_details: "詳細を隠す"
   copy_error: "エラーをコピー"

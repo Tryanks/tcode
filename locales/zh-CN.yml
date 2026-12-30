@@ -2182,6 +2182,7 @@ git:
 dialog:
   ok: "确定"
 toast:
+  clear_all: "全部清除"
   show_details: "展开详情"
   hide_details: "收起详情"
   copy_error: "复制错误"

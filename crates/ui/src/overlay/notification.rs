@@ -496,6 +496,65 @@ impl NotificationList {
         cx.notify();
     }
 
+    fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for id in self.manager.dismiss_all(cx.background_executor().now()) {
+            if let Some(note) = self.manager.get(&id) {
+                note.update(cx, |note, cx| {
+                    note.transition_status = ToastTransitionStatus::Ending;
+                    cx.notify();
+                });
+            }
+        }
+        if self.focus_handle.contains_focused(window, cx) {
+            window.blur(cx);
+            crate::shell::return_keyboard(window, cx);
+        }
+        self.tick(window, cx);
+        cx.notify();
+    }
+
+    fn clear_button(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let several = self
+            .manager
+            .iter()
+            .filter(|(_, _, status)| *status != ToastTransitionStatus::Ending)
+            .nth(1)
+            .is_some();
+        let presence = crate::motion::appear(
+            "clear-notifications-presence",
+            several && self.stack_state.is_expanded(),
+            window,
+            cx,
+        );
+        presence.should_render().then(|| {
+            h_flex()
+                .justify_end()
+                .text_body(false, cx)
+                .opacity(presence.progress)
+                .child(
+                    crate::material::raised(div())
+                        .occlude()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().popover)
+                        .shadow_lg()
+                        .child(
+                            Button::new("clear-notifications")
+                                .dbg("clear-notifications")
+                                .ghost_sm()
+                                .rounded(px(12.))
+                                .label(tr!("toast.clear_all"))
+                                .click(cx, |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.clear(window, cx);
+                                }),
+                        ),
+                )
+                .into_any_element()
+        })
+    }
+
     fn advance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let changes = self.manager.advance(
             cx.background_executor().now(),
@@ -588,6 +647,7 @@ impl Render for NotificationList {
                 )
                 .into_any_element();
         }
+        let clear = self.clear_button(window, cx);
         let items = self
             .manager
             .visible(5)
@@ -596,7 +656,10 @@ impl Render for NotificationList {
         items
             .into_iter()
             .fold(
-                ToastStack::new("notification-list", self.stack_state.clone()),
+                ToastStack::new("notification-list", self.stack_state.clone())
+                    .when_some(clear, |stack, clear| {
+                        stack.item("clear-notifications-item", clear)
+                    }),
                 |stack, (id, note)| stack.item(format!("{id:?}"), note),
             )
             .focus_handle(self.focus_handle.clone())
