@@ -268,13 +268,24 @@ automation and the network (`cargo platform-tests`, an alias in
 [`.cargo/config.toml`](.cargo/config.toml)). The crates above them run on
 GPUI's test platform, which is the same on each system, so their tests run on
 Linux alone; a test there that is compiled only for Windows or macOS is not
-run by CI. Run the same checks locally:
+run by CI. The Linux job's commands:
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo nextest run --workspace --locked   # or: cargo test --workspace --locked
 ```
+
+Work reaches `main` only through a pull request, and CI checks every push to
+one, so the workspace-wide Clippy and test runs are CI's: do not run them
+locally before a push. Locally, run `cargo fmt --all --check` and, for the
+crates the change touches, Clippy and the tests
+(`cargo clippy -p <crate> --all-targets --locked -- -D warnings`,
+`cargo nextest run -p <crate> --locked`, narrowed by a test name or `-E`
+while one test is the question). A workspace-wide command is run locally
+only to reproduce a failure CI reported, or for a test CI does not run. Push
+when a round of fixes is complete: a push to a pull request cancels the CI
+run before it and starts every job again.
 
 Clippy also enforces the process boundaries in [`clippy.toml`](clippy.toml):
 child processes go through the `process` helpers in `services` and `agent`,
@@ -311,7 +322,9 @@ look different there: a colour or theme-token change in the other theme
 narrow width (resize the window). `cargo run -p tcode-ui --example phone` opens
 the shared shell at phone geometry without a device, for a change to what only
 the phone shell shows. Reuse the running instance instead of relaunching, and
-stop once the changed surface has been seen in the states it affects.
+stop once the changed surface has been seen in the states it affects. When
+something there is wrong, look at the rest of what the change affects before
+editing again, so that one rebuild answers for all of it.
 
 ### Verifying real behaviour
 
