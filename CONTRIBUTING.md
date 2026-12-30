@@ -268,7 +268,7 @@ automation and the network (`cargo platform-tests`, an alias in
 [`.cargo/config.toml`](.cargo/config.toml)). The crates above them run on
 GPUI's test platform, which is the same on each system, so their tests run on
 Linux alone; a test there that is compiled only for Windows or macOS is not
-run by CI. The same checks, run locally:
+run by CI. The Linux job's commands:
 
 ```sh
 cargo fmt --all --check
@@ -276,14 +276,16 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo nextest run --workspace --locked   # or: cargo test --workspace --locked
 ```
 
-Run them once, on the tree you are about to push. While a change is still
-being written, run the tests of the crates it touches
-(`cargo nextest run -p <crate>`, narrowed by a test name or `-E` where one
-test is the question). A tree that is merged, rebased or cherry-picked into
-another before it is pushed — one commit of a series, a branch one agent
-hands to another — is checked where it lands, after all of it has landed, and
-not at each step. Push when a round of fixes is complete: a push to a pull
-request cancels the CI run before it and starts every job again.
+Work reaches `main` only through a pull request, and CI checks every push to
+one, so the workspace-wide Clippy and test runs are CI's: do not run them
+locally before a push. Locally, run `cargo fmt --all --check` and, for the
+crates the change touches, Clippy and the tests
+(`cargo clippy -p <crate> --all-targets --locked -- -D warnings`,
+`cargo nextest run -p <crate> --locked`, narrowed by a test name or `-E`
+while one test is the question). A workspace-wide command is run locally
+only to reproduce a failure CI reported, or for a test CI does not run. Push
+when a round of fixes is complete: a push to a pull request cancels the CI
+run before it and starts every job again.
 
 Clippy also enforces the process boundaries in [`clippy.toml`](clippy.toml):
 child processes go through the `process` helpers in `services` and `agent`,
