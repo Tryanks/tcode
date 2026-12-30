@@ -100,6 +100,8 @@ crate::wire::wire_types! {
         SetProjectIcon { project_id: String, png: Option<Vec<u8>> },
         CreateProject { root: PathBuf },
         CreateNewProject { name: String, ? parent: String },
+        CloneProject { url: String, name: String, ? parent: String },
+        CancelProjectClone { project_id: String },
         SetProjectRoot { project_id: String, root: PathBuf, move_files: bool },
         StartExternalImport { project_id: String, threads: Vec<ExternalThread> },
         ToggleProjectCollapsed { project_id: String },

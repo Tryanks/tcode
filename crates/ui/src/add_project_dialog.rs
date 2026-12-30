@@ -14,8 +14,8 @@ use crate::store::{TopicKind, WorkspaceStore, observe_store_topics};
 use crate::time::humanize_ago;
 use tcode_core::settings::ProjectStart;
 use tcode_protocol::{
-    CommandResponse, DirectoryListing, ExternalHistory, ExternalImportState, ExternalThread,
-    RecentDir, SourceTool,
+    BuildVersion, CommandResponse, DirectoryListing, ExternalHistory, ExternalImportState,
+    ExternalThread, ProjectCloneState, RecentDir, SourceTool,
 };
 
 crate::tr_scope!("sidebar.");
@@ -62,6 +62,11 @@ enum RecentState {
 
 #[derive(Clone)]
 enum Row {
+    Clone {
+        parent: String,
+        name: String,
+        in_new_dir: bool,
+    },
     Recent(RecentDir),
     Up(String),
     Folder {
@@ -78,6 +83,7 @@ enum Row {
 
 #[derive(Clone, PartialEq, Debug)]
 enum RowKey {
+    Clone,
     Recent(PathBuf),
     Up,
     Folder(String),
@@ -87,6 +93,7 @@ enum RowKey {
 impl Row {
     fn key(&self) -> RowKey {
         match self {
+            Row::Clone { .. } => RowKey::Clone,
             Row::Recent(recent) => RowKey::Recent(recent.path.clone()),
             Row::Up(_) => RowKey::Up,
             Row::Folder { name, .. } => RowKey::Folder(name.clone()),
@@ -116,6 +123,10 @@ enum Primary {
         parent: Option<String>,
         name: String,
     },
+    Clone {
+        parent: Option<String>,
+        name: String,
+    },
     Nothing,
 }
 
@@ -125,6 +136,8 @@ pub(super) struct AddProjectDialog {
     recent: RecentState,
     error: Option<String>,
     pending_created_project: Option<String>,
+    clone_parent: Option<String>,
+    starting_clone: bool,
     folders: FolderBrowser,
     highlight: Option<RowKey>,
     list_scroll: ScrollHandle,
@@ -133,6 +146,36 @@ pub(super) struct AddProjectDialog {
 
 pub(super) fn open(store: Entity<WorkspaceStore>, window: &mut Window, cx: &mut App) {
     let dialog = cx.new(|cx| AddProjectDialog::new(store, window, cx));
+    show(dialog, window, cx);
+}
+
+pub(super) fn open_clone(
+    store: Entity<WorkspaceStore>,
+    project_id: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(clone) = store.read(cx).project_clone(project_id).cloned() else {
+        return;
+    };
+    let dialog = cx.new(|cx| {
+        let mut dialog = AddProjectDialog::new(store, window, cx);
+        dialog.clone_parent = clone
+            .root
+            .parent()
+            .map(|parent| parent.to_string_lossy().into_owned());
+        dialog.pending_created_project = Some(clone.project_id);
+        dialog.path_input.update(cx, |input, cx| {
+            input.replace_all(clone.url, window, cx);
+        });
+        dialog.refresh_folders(cx);
+        dialog.follow_clone(window, cx);
+        dialog
+    });
+    show(dialog, window, cx);
+}
+
+fn show(dialog: Entity<AddProjectDialog>, window: &mut Window, cx: &mut App) {
     dialog.update(cx, |dialog, cx| dialog.scan(cx));
     window.open_entity_dialog(cx, dialog, |builder, dialog, _, cx| {
         let confirm = dialog.clone();
@@ -168,15 +211,17 @@ impl AddProjectDialog {
             cx.subscribe_in(
                 &store,
                 window,
-                |dialog, _, change: &crate::store::StoreChange, window, cx| {
-                    if change.topic == TopicKind::Index {
-                        dialog.open_created_project(window, cx);
-                    }
+                |dialog, _, change: &crate::store::StoreChange, window, cx| match change.topic {
+                    TopicKind::Index => dialog.open_created_project(window, cx),
+                    TopicKind::ProjectClones => dialog.follow_clone(window, cx),
+                    _ => {}
                 },
             ),
         ];
         let mut dialog = Self {
             pending_created_project: None,
+            clone_parent: None,
+            starting_clone: false,
             folders: FolderBrowser::default(),
             highlight: None,
             list_scroll: ScrollHandle::new(),
@@ -204,12 +249,38 @@ impl AddProjectDialog {
         format!("{}{trimmed}", with_separator(new_dir))
     }
 
+    fn clone_name(&self, cx: &App) -> Option<String> {
+        tcode_core::git::clone_folder_name(&self.typed(cx)).map(str::to_owned)
+    }
+
+    fn browsed(&self, cx: &App) -> (String, String) {
+        if self.clone_name(cx).is_some() {
+            let parent = self.clone_parent.clone().unwrap_or_else(|| {
+                let settings = self.store.read(cx).settings_ref();
+                settings.new_project_dir().to_owned()
+            });
+            return (parent, String::new());
+        }
+        browse_target(&self.path(cx), &self.start_directory(cx))
+    }
+
+    fn host_clones(&self, cx: &App) -> bool {
+        self.store
+            .read(cx)
+            .host_takes(BuildVersion::clones_projects)
+    }
+
     fn start_directory(&self, cx: &App) -> String {
         self.store
             .read(cx)
             .settings_ref()
             .project_start_dir()
             .to_owned()
+    }
+
+    fn folder_path(&self, parent: Option<&str>, name: &str, cx: &App) -> String {
+        let new_dir = self.store.read(cx).settings_ref().new_project_dir();
+        format!("{}{name}", with_separator(parent.unwrap_or(new_dir)))
     }
 
     fn is_new_project_dir(&self, directory: &str, cx: &App) -> bool {
@@ -219,7 +290,7 @@ impl AddProjectDialog {
 
     fn refresh_folders(&mut self, cx: &mut Context<Self>) {
         let typed = self.typed(cx);
-        let (directory, _) = browse_target(&self.path(cx), &self.start_directory(cx));
+        let (directory, _) = self.browsed(cx);
         if self.folders.requested.as_ref() == Some(&directory) {
             return;
         }
@@ -258,8 +329,14 @@ impl AddProjectDialog {
     fn enter_folder(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         self.error = None;
         self.highlight = None;
+        let cloning = self.clone_name(cx).is_some();
+        if cloning {
+            self.clone_parent = Some(path.clone());
+        }
         self.path_input.update(cx, |input, cx| {
-            input.replace_all(path, window, cx);
+            if !cloning {
+                input.replace_all(path, window, cx);
+            }
             input.focus(window, cx);
         });
         self.refresh_folders(cx);
@@ -281,8 +358,15 @@ impl AddProjectDialog {
 
     fn rows(&self, cx: &App) -> Rows {
         let typed = self.typed(cx);
-        let (directory, filter) = browse_target(&self.path(cx), &self.start_directory(cx));
+        let (directory, filter) = self.browsed(cx);
         let mut rows = Vec::new();
+        if let Some(name) = self.clone_name(cx).filter(|_| self.host_clones(cx)) {
+            rows.push(Row::Clone {
+                in_new_dir: self.is_new_project_dir(&directory, cx),
+                parent: directory.clone(),
+                name,
+            });
+        }
         let mut recents_from = None;
         if typed.trim().is_empty()
             && let RecentState::Ready(recent) = &self.recent
@@ -351,6 +435,9 @@ impl AddProjectDialog {
         {
             return Some(index);
         }
+        if matches!(rows.rows.first(), Some(Row::Clone { .. })) {
+            return Some(0);
+        }
         if rows.filter.trim().is_empty() {
             return None;
         }
@@ -377,6 +464,26 @@ impl AddProjectDialog {
                     name: name.clone(),
                 };
             }
+            Some(Row::Clone {
+                parent,
+                name,
+                in_new_dir,
+            }) => {
+                return Primary::Clone {
+                    parent: (!in_new_dir).then(|| parent.clone()),
+                    name: name.clone(),
+                };
+            }
+            Some(Row::Folder { target, .. }) if let Some(name) = self.clone_name(cx) => {
+                return if self.host_clones(cx) {
+                    Primary::Clone {
+                        parent: Some(target.clone()),
+                        name,
+                    }
+                } else {
+                    Primary::Nothing
+                };
+            }
             Some(Row::Folder {
                 target, project, ..
             }) => {
@@ -389,7 +496,7 @@ impl AddProjectDialog {
         }
         let typed = self.path(cx);
         let typed = typed.trim();
-        if typed.is_empty() {
+        if typed.is_empty() || self.clone_name(cx).is_some() {
             return Primary::Nothing;
         }
         let project = rows.filter.is_empty()
@@ -409,6 +516,9 @@ impl AddProjectDialog {
     }
 
     fn confirm(&mut self, secondary: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cloning(cx).is_some() {
+            return;
+        }
         let rows = self.rows(cx);
         let highlighted = self.highlighted(&rows);
         if !secondary {
@@ -430,6 +540,7 @@ impl AddProjectDialog {
             Primary::Add { root, .. } => self.create_draft(PathBuf::from(root), window, cx),
             Primary::Recent(recent) => self.choose_recent(recent, window, cx),
             Primary::Create { parent, name } => self.create_new_project(name, parent, window, cx),
+            Primary::Clone { parent, name } => self.start_clone(name, parent, window, cx),
             Primary::Nothing => {}
         }
     }
@@ -497,9 +608,10 @@ impl AddProjectDialog {
             return;
         };
         match rows.rows[index].clone() {
-            Row::Up(_) | Row::Folder { .. } | Row::Create { .. } if event.click_count() >= 2 => {}
+            Row::Up(_) | Row::Folder { .. } | Row::Create { .. } | Row::Clone { .. }
+                if event.click_count() >= 2 => {}
             Row::Up(target) | Row::Folder { target, .. } => self.enter_folder(target, window, cx),
-            Row::Create { .. } => {
+            Row::Create { .. } | Row::Clone { .. } => {
                 let primary = self.primary(&rows, Some(index), cx);
                 self.run(primary, window, cx);
             }
@@ -532,6 +644,101 @@ impl AddProjectDialog {
             .store
             .update(cx, |store, cx| store.create_new_project(name, parent, cx));
         self.open_when_created(create, window, cx);
+    }
+
+    fn start_clone(
+        &mut self,
+        name: String,
+        parent: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let url = self.typed(cx).trim().to_owned();
+        self.error = None;
+        self.starting_clone = true;
+        let start = self
+            .store
+            .update(cx, |store, cx| store.clone_project(url, name, parent, cx));
+        cx.spawn_in_then(window, start, move |dialog, response, window, cx| {
+            dialog.starting_clone = false;
+            match response {
+                Ok(CommandResponse::ProjectId(Some(id))) => {
+                    let listed = dialog.store.read(cx).project_clone(&id).is_some();
+                    dialog.pending_created_project = Some(id);
+                    if listed {
+                        dialog.follow_clone(window, cx);
+                    }
+                    dialog.open_created_project(window, cx);
+                }
+                Ok(_) => dialog.error = Some(ts!("create_project_no_response")),
+                Err(error) => dialog.error = Some(error.message),
+            }
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    fn cloning(&self, cx: &App) -> Option<(Option<PathBuf>, String)> {
+        if self.starting_clone {
+            return Some((None, String::new()));
+        }
+        let id = self.pending_created_project.as_ref()?;
+        let clone = self.store.read(cx).project_clone(id)?;
+        match &clone.state {
+            ProjectCloneState::Running { progress } => {
+                Some((Some(clone.root.clone()), progress.clone()))
+            }
+            ProjectCloneState::Failed { .. } => None,
+        }
+    }
+
+    fn follow_clone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        let Some(id) = self.pending_created_project.clone() else {
+            return;
+        };
+        let store = self.store.read(cx);
+        match store.project_clone(&id).map(|clone| clone.state.clone()) {
+            Some(ProjectCloneState::Running { .. }) => return,
+            Some(ProjectCloneState::Failed { message }) => {
+                self.error = Some(message);
+                self.stop_clone(cx);
+            }
+            None if store.project_root(&id).is_some() => return,
+            None => {}
+        }
+        self.pending_created_project = None;
+        self.folders.requested = None;
+        self.refresh_folders(cx);
+        self.path_input
+            .update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    fn stop_clone(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.pending_created_project.clone() {
+            self.store
+                .update(cx, |store, cx| store.cancel_project_clone(id, cx))
+                .detach();
+        }
+    }
+
+    fn render_cloning(&self, progress: String, height: Pixels, cx: &App) -> AnyElement {
+        kids!(
+            v_flex()
+                .id("add-project-cloning")
+                .w_full()
+                .h(height)
+                .justify_center()
+                .gap_3(),
+            Progress::new("add-project-clone-progress").loading(true),
+            div()
+                .dbg("add-project-clone-line")
+                .min_h(px(ROW_HEIGHT))
+                .text_code(cx)
+                .child(progress),
+            crate::typography::secondary(t!("clone_keeps_running"), false, cx)
+        )
+        .into_any_element()
     }
 
     fn open_when_created(
@@ -682,6 +889,17 @@ impl AddProjectDialog {
                         false,
                     )
                 }
+                Row::Clone { parent, name, .. } => (
+                    IconName::Plus,
+                    fade_box(ts!(
+                        "clone_row",
+                        path = trim_trailing_separators(parent).to_owned(),
+                        name = name.clone()
+                    ))
+                    .into_any_element(),
+                    None,
+                    true,
+                ),
                 Row::Up(_) => (
                     IconName::CornerLeftUp,
                     div().child("..").into_any_element(),
@@ -727,6 +945,7 @@ impl AddProjectDialog {
             crate::material::menu_item_frame(false, fill, cx)
                 .id(("add-project-row", index))
                 .debug_selector(move || match selector {
+                    RowKey::Clone => "add-project-clone".to_owned(),
                     RowKey::Recent(path) => format!("add-project-recent-{}", path.display()),
                     RowKey::Up => "add-project-up".to_owned(),
                     RowKey::Folder(name) => format!("add-project-folder-{name}"),
@@ -781,7 +1000,9 @@ impl Render for AddProjectDialog {
         if rows.folders_from == rows.rows.len() {
             children.push(caption(ts!("folders"), Some(rows.directory.clone()), cx));
         }
-        let note = if rows.new_folder_missing {
+        let note = if self.clone_name(cx).is_some() && !self.host_clones(cx) {
+            Some((ts!("clone_needs_update"), true))
+        } else if rows.new_folder_missing {
             Some((ts!("new_folder_missing"), false))
         } else if let Some(error) = &rows.error {
             Some((ts!("folders_failed", reason = error.clone()), true))
@@ -814,6 +1035,14 @@ impl Render for AddProjectDialog {
             || (typed.trim().is_empty() && matches!(self.recent, RecentState::Loading));
         let list_height =
             fit_viewport(LIST_HEIGHT, window.viewport_size().height - px(LIST_CHROME));
+        if let Some((_, progress)) = self.cloning(cx) {
+            return kids!(
+                v_flex().id("add-project").gap_2(),
+                Input::new(&self.path_input).w_full().disabled(true),
+                self.render_cloning(progress, list_height, cx)
+            )
+            .into_any_element();
+        }
         let path_hint = host.as_ref().map(|host| ts!("host_path_hint", host = host));
         let modifier = if cfg!(target_os = "macos") {
             "⌘"
@@ -849,6 +1078,7 @@ impl Render for AddProjectDialog {
             false,
             cx,
         ))
+        .into_any_element()
     }
 }
 
@@ -1009,8 +1239,38 @@ impl Render for ImportProgress {
     }
 }
 
-fn render_add_footer(dialog: &Entity<AddProjectDialog>, cx: &App) -> impl IntoElement {
+fn render_add_footer(dialog: &Entity<AddProjectDialog>, cx: &App) -> gpui::Div {
+    let footer = |summary: String, actions: DialogActions| {
+        kids!(
+            h_flex().w_full().gap_3().items_center(),
+            div()
+                .min_w_0()
+                .flex_1()
+                .text_secondary(false, cx)
+                .overflow_hidden()
+                .child(fade_text(summary)),
+            actions
+        )
+    };
     let this = dialog.read(cx);
+    if let Some((root, _)) = this.cloning(cx) {
+        let stop = dialog.clone();
+        let summary = root.as_ref().map_or_else(
+            || ts!("cloning"),
+            |root| ts!("summary_cloning", path = root.display()),
+        );
+        return footer(
+            summary,
+            DialogActions::cancel_primary(
+                "add-project-close",
+                t!("clone_close"),
+                Button::new_dbg("add-project-stop-clone")
+                    .label(t!("clone_stop"))
+                    .disabled(root.is_none())
+                    .on_click(update_win_cb!(stop => |dialog, _, cx| dialog.stop_clone(cx))),
+            ),
+        );
+    }
     let rows = this.rows(cx);
     let highlighted = this.highlighted(&rows);
     let primary = this.primary(&rows, highlighted, cx);
@@ -1048,27 +1308,24 @@ fn render_add_footer(dialog: &Entity<AddProjectDialog>, cx: &App) -> impl IntoEl
         Primary::Create { parent, name } => (
             ts!(
                 "summary_create",
-                path = format!(
-                    "{}{name}",
-                    with_separator(parent.as_deref().unwrap_or_else(|| {
-                        this.store.read(cx).settings_ref().new_project_dir()
-                    }))
-                )
+                path = this.folder_path(parent.as_deref(), name, cx)
             ),
             t!("action_create").into(),
+            true,
+        ),
+        Primary::Clone { parent, name } => (
+            ts!(
+                "summary_clone",
+                path = this.folder_path(parent.as_deref(), name, cx)
+            ),
+            t!("action_clone").into(),
             true,
         ),
         Primary::Nothing => (ts!("summary_empty"), t!("action_add").into(), false),
     };
     let go = dialog.clone();
-    kids!(
-        h_flex().w_full().gap_3().items_center(),
-        div()
-            .min_w_0()
-            .flex_1()
-            .text_secondary(false, cx)
-            .overflow_hidden()
-            .child(fade_text(summary)),
+    footer(
+        summary,
         DialogActions::cancel_primary(
             "add-project-cancel",
             t!("cancel"),
@@ -1082,7 +1339,7 @@ fn render_add_footer(dialog: &Entity<AddProjectDialog>, cx: &App) -> impl IntoEl
                     let primary = dialog.primary(&rows, highlighted, cx);
                     dialog.run(primary, window, cx);
                 })),
-        )
+        ),
     )
 }
 
@@ -1411,6 +1668,108 @@ mod tests {
             [Command::StartDraft {
                 project_id: "app".into(),
                 cwd: "/host/home/src/app".into()
+            }]
+        );
+    }
+
+    fn push_clones(
+        host: &Host,
+        clones: Vec<tcode_protocol::ProjectClone>,
+        cx: &mut VisualTestContext,
+    ) {
+        host.scripted.push(
+            Topic::ProjectClones,
+            ServerEvent::ProjectClonesReplaced(clones),
+        );
+        host.sync(cx);
+    }
+
+    fn app_clone(state: ProjectCloneState) -> tcode_protocol::ProjectClone {
+        tcode_protocol::ProjectClone {
+            project_id: "app".into(),
+            url: "git@github.com:team/app.git".into(),
+            root: "/host/home/work/app".into(),
+            state,
+        }
+    }
+
+    #[gpui::test]
+    fn a_git_address_is_cloned_into_the_folder_chosen_below_it(cx: &mut TestAppContext) {
+        let (host, cx) = Host::open(cx);
+        host.list_home(&["work"], cx);
+        type_text(cx, "git@github.com:team/app.git");
+        let id = host.listing_of("~/TcodeProjects");
+        host.list(id, "/host/home/TcodeProjects", &["work"], cx);
+        assert!(shown(cx, "add-project-clone"));
+        press(cx, "down enter");
+        let id = host.listing_of("/host/home/");
+        host.list(id, HOME, &["work"], cx);
+        press(cx, "down down enter");
+        let id = host.listing_of("/host/home/work/");
+        host.list(id, "/host/home/work", &[], cx);
+        press(cx, "enter");
+        let commands = host.commands();
+        let [(id, command)] = commands.as_slice() else {
+            panic!("expected one command: {commands:?}");
+        };
+        assert_eq!(
+            *command,
+            Command::CloneProject {
+                url: "git@github.com:team/app.git".into(),
+                name: "app".into(),
+                parent: Some("/host/home/work/".into()),
+            }
+        );
+
+        let running = app_clone(ProjectCloneState::Running {
+            progress: "Receiving objects:  45% (9/20)".into(),
+        });
+        push_clones(&host, vec![running], cx);
+        host.scripted
+            .ack(*id, Ok(CommandResponse::ProjectId(Some("app".into()))));
+        host.sync(cx);
+        assert!(shown(cx, "add-project-clone-line"));
+        host.scripted.push(
+            Topic::Index,
+            ServerEvent::IndexUpsertProject(tcode_core::project::Project {
+                id: "app".into(),
+                ..tcode_core::project::Project::from_root(PathBuf::from("/host/home/work/app"))
+            }),
+        );
+        push_clones(&host, Vec::new(), cx);
+        assert!(host.just_commands().contains(&Command::StartDraft {
+            project_id: "app".into(),
+            cwd: "/host/home/work/app".into(),
+        }));
+    }
+
+    #[gpui::test]
+    fn a_failed_clone_opens_with_its_address_ready_to_try_again(cx: &mut TestAppContext) {
+        let (host, cx) = Host::open(cx);
+        press(cx, "escape");
+        let failed = app_clone(ProjectCloneState::Failed {
+            message: "fatal: repository not found".into(),
+        });
+        push_clones(&host, vec![failed], cx);
+        host.commands();
+        let store = host.scripted.store.clone();
+        cx.update(|window, cx| open_clone(store, "app", window, cx));
+        host.sync(cx);
+        assert_eq!(
+            host.just_commands(),
+            [Command::CancelProjectClone {
+                project_id: "app".into()
+            }]
+        );
+        push_clones(&host, Vec::new(), cx);
+        cx.simulate_keystrokes("tab");
+        press(cx, "enter");
+        assert_eq!(
+            host.just_commands(),
+            [Command::CloneProject {
+                url: "git@github.com:team/app.git".into(),
+                name: "app".into(),
+                parent: Some("/host/home/work".into()),
             }]
         );
     }

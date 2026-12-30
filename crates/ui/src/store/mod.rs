@@ -156,6 +156,7 @@ pub enum TopicKind {
     StorageMigration,
     DiskUsage,
     ProjectMoves,
+    ProjectClones,
     Speech,
 }
 
@@ -182,6 +183,7 @@ impl From<&Topic> for TopicKind {
             Topic::StorageMigration => Self::StorageMigration,
             Topic::DiskUsage => Self::DiskUsage,
             Topic::ProjectMoves => Self::ProjectMoves,
+            Topic::ProjectClones => Self::ProjectClones,
             Topic::SpeechModel | Topic::Dictation { .. } => Self::Speech,
         }
     }
@@ -311,6 +313,7 @@ pub struct WorkspaceStore {
     disk_usage: DiskUsageState,
     disk_usage_holds: TopicHold,
     project_moves: moves::ProjectMoves,
+    project_clones: Vec<tcode_protocol::ProjectClone>,
     group_label: Option<String>,
     connection_state: ConnectionState,
     closed_to_devices: bool,
@@ -516,6 +519,7 @@ impl WorkspaceStore {
             disk_usage: DiskUsageState::default(),
             disk_usage_holds: TopicHold::default(),
             project_moves: Default::default(),
+            project_clones: Vec::new(),
             group_label: None,
             removed_session: None,
             settings_replica: Settings::default(),
@@ -762,6 +766,7 @@ impl WorkspaceStore {
                         | Topic::Terminal { .. }
                         | Topic::DiskUsage
                         | Topic::ExternalImport { .. }
+                        | Topic::ProjectClones
                 ) {
                     let _ = self.host.unsubscribe(subscription);
                 }
@@ -811,6 +816,7 @@ impl WorkspaceStore {
             self.providers_replica = Default::default();
             self.scoped_providers.clear();
             self.forget_project_moves();
+            self.project_clones.clear();
         }
         self.baseline_topics.insert(Topic::Scope);
         self.scope = next;
@@ -835,6 +841,9 @@ impl WorkspaceStore {
                     });
                 }
                 self.follow_project_moves();
+                if !view_only && self.host_takes(tcode_protocol::BuildVersion::clones_projects) {
+                    let _ = self.host.subscribe(Subscription::new(Topic::ProjectClones));
+                }
                 if crate::preview_backend() && !view_only {
                     self.offer_preview();
                 }
@@ -2102,6 +2111,16 @@ impl WorkspaceStore {
                 project_id: project_id.to_string(),
             }));
         self.import_statuses.remove(project_id);
+    }
+
+    pub(crate) fn project_clones(&self) -> &[tcode_protocol::ProjectClone] {
+        &self.project_clones
+    }
+
+    pub(crate) fn project_clone(&self, project_id: &str) -> Option<&tcode_protocol::ProjectClone> {
+        self.project_clones
+            .iter()
+            .find(|clone| clone.project_id == project_id)
     }
 
     pub fn external_import_status(&self, project_id: &str) -> Option<&ExternalImportStatus> {

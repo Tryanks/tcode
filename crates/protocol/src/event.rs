@@ -29,7 +29,7 @@ crate::wire::wire_types! {
         CommandOutput { session_id: String, item_id: String, cols: u16 },
         Preview { client: crate::PreviewClient }, PreviewSession { session_id: String },
         DevServers { session_id: String }, ExternalImport { project_id: String },
-        Hosting, StorageMigration, DiskUsage, ProjectMoves,
+        Hosting, StorageMigration, DiskUsage, ProjectMoves, ProjectClones,
         SpeechModel, Dictation { dictation_id: String },
     }
     pub struct EventEnvelope @part { ? pub request_id: u64, pub topic: Topic, pub event: ServerEvent }
@@ -71,6 +71,7 @@ crate::wire::wire_types! {
         StorageMigrationReplaced(Option<StorageMigration>),
         DiskUsageReplaced(DiskUsageState),
         ProjectMovesReplaced(crate::ProjectMovesState),
+        ProjectClonesReplaced(Vec<ProjectClone>),
         SpeechModelReplaced(SpeechModelStatus),
         DictationUpdated(DictationUpdate),
         Unreadable(crate::ProtocolError),
@@ -81,6 +82,8 @@ crate::wire::wire_types! {
     pub enum Scope @tagged @part { Full, Space { space_id: String, space_name: String, projects: Vec<Project>, providers: Vec<ScopedProviderChoice>, policy: crate::SpacePolicy } }
     pub struct ScopedProviderChoice @part { pub provider: ProviderKind, pub profile_id: Option<String>, pub name: String, pub models: Vec<agent::ModelSpec> }
     pub struct ExternalImportStatus { pub run_id: u64, pub state: ExternalImportState }
+    pub struct ProjectClone { pub project_id: String, pub url: String, pub root: PathBuf, pub state: ProjectCloneState }
+    pub enum ProjectCloneState @tagged { Running { progress: String }, Failed { message: String } }
     pub struct StorageMigration { pub moved: u64, pub total: u64, pub waiting_for_space: bool }
     pub struct DiskUsageState @default { pub last: Option<DiskUsage>, pub measuring: bool }
     pub struct DiskUsage { pub measured_at: u64, pub tcode: TcodeDiskUsage, pub providers: Vec<ProviderDiskUsage> }

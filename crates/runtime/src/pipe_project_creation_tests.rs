@@ -1,6 +1,7 @@
 use super::tests::PipeHost;
 use super::*;
 use agent::test_support::TempDir;
+use tcode_protocol::ProjectCloneState;
 use tcode_protocol::test_support::{cmd, status_topic};
 use tcode_services::user_files::UserDirectories;
 
@@ -87,6 +88,101 @@ fn create_new_project_creates_and_registers_a_host_directory() {
         parent: Some("~/Given/".into()),
     });
     assert!(root.join("home/Given/chosen").is_dir());
+    pipe.shutdown();
+}
+
+fn next_clones(
+    pipe: &PipeHost,
+    wanted: impl Fn(&[tcode_protocol::ProjectClone]) -> bool,
+) -> Vec<tcode_protocol::ProjectClone> {
+    let ServerEvent::ProjectClonesReplaced(clones) =
+        pipe.next(|e| matches!(e, ServerEvent::ProjectClonesReplaced(clones) if wanted(clones)))
+    else {
+        unreachable!()
+    };
+    clones
+}
+
+fn clone_into_work(url: String) -> Command {
+    Command::CloneProject {
+        url,
+        name: "app".into(),
+        parent: Some("~/Work".into()),
+    }
+}
+
+#[test]
+fn a_clone_becomes_a_project_only_when_git_succeeds() {
+    let pipe = fixture(true);
+    let source = pipe.dir.path().join("source");
+    let url = format!(
+        "file:///{}",
+        source
+            .to_string_lossy()
+            .replace('\\', "/")
+            .trim_start_matches('/')
+    );
+    let root = pipe.dir.path().join("home/Work/app");
+    pipe.sub(Topic::Index);
+    pipe.sub(Topic::ProjectClones);
+    let clone = || match pipe.cmd(clone_into_work(url.clone())) {
+        CommandResponse::ProjectId(Some(id)) => id,
+        other => panic!("expected project id, got {other:?}"),
+    };
+    let fail = |id: String| {
+        let failed = next_clones(
+            &pipe,
+            |clones| matches!(clones, [clone] if matches!(clone.state, ProjectCloneState::Failed { .. })),
+        );
+        let ProjectCloneState::Failed { message } = &failed[0].state else {
+            unreachable!()
+        };
+        assert!(message.contains("fatal: "), "git's own words: {message}");
+        pipe.cmd(Command::CancelProjectClone { project_id: id });
+        next_clones(&pipe, |clones| clones.is_empty());
+    };
+
+    fail(clone());
+    assert!(!root.exists(), "a failed clone leaves no folder");
+
+    std::fs::create_dir_all(&source).unwrap();
+    tcode_services::git::run_git(&source, &["init"]).unwrap();
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("mine.txt"), "mine").unwrap();
+    fail(clone());
+    assert_eq!(std::fs::read(root.join("mine.txt")).unwrap(), b"mine");
+
+    std::fs::remove_dir_all(&root).unwrap();
+    let id = clone();
+    let ServerEvent::IndexUpsertProject(project) =
+        pipe.next(|e| matches!(e, ServerEvent::IndexUpsertProject(_)))
+    else {
+        unreachable!()
+    };
+    assert_eq!((&project.id, &project.root), (&id, &root));
+    assert!(root.join(".git").is_dir());
+    next_clones(&pipe, |clones| clones.is_empty());
+    pipe.shutdown();
+}
+
+#[test]
+fn stopping_a_clone_ends_git_and_removes_what_it_wrote() {
+    let pipe = fixture(true);
+    let silent = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = silent.local_addr().unwrap().port();
+    pipe.sub(Topic::ProjectClones);
+    let CommandResponse::ProjectId(Some(project_id)) =
+        pipe.cmd(clone_into_work(format!("git://127.0.0.1:{port}/app")))
+    else {
+        panic!("expected project id");
+    };
+    let _connection = silent.accept().unwrap();
+    next_clones(&pipe, |clones| clones.len() == 1);
+    let root = pipe.dir.path().join("home/Work/app");
+    assert!(root.is_dir());
+    pipe.cmd(Command::CancelProjectClone { project_id });
+    next_clones(&pipe, |clones| clones.is_empty());
+    assert!(!root.exists());
     pipe.shutdown();
 }
 

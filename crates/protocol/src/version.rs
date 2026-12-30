@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 48;
+pub const PROTOCOL_VERSION: u32 = 49;
 pub const MIN_PROTOCOL_VERSION: u32 = 40;
 
 pub fn app_version() -> &'static str {
@@ -123,6 +123,10 @@ impl BuildVersion {
 
     pub fn suggests_prompts(&self) -> bool {
         self.protocol_version >= 48
+    }
+
+    pub fn clones_projects(&self) -> bool {
+        self.protocol_version >= 49
     }
 
     pub fn continues_on_restart(&self) -> bool {

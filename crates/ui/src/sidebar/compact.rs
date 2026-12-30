@@ -1,4 +1,5 @@
 use super::*;
+use tcode_protocol::ProjectCloneState;
 
 impl SessionsSidebar {
     pub(super) fn compact_model(
@@ -449,6 +450,72 @@ impl SessionsSidebar {
         .render(v_flex().w_full())
     }
 
+    pub(super) fn project_clone_rows(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let compact = self.compact(cx);
+        let clones: Vec<(SharedString, (HostKey, tcode_protocol::ProjectClone))> = self
+            .shown_hosts()
+            .into_iter()
+            .flat_map(|host| {
+                let clones = host.store.read(cx).project_clones();
+                clones.iter().map(|clone| {
+                    let id = self.name(&host.key, &clone.project_id).into_owned();
+                    (id.into(), (host.key.clone(), clone.clone()))
+                })
+            })
+            .collect();
+        crate::motion::keyed(
+            "project-clone-rows",
+            clones,
+            window,
+            cx,
+            move |id, (host, clone), _, cx| {
+                let name = tcode_core::project::project_name_from_root(&clone.root);
+                let (line, failed) = match &clone.state {
+                    ProjectCloneState::Running { progress } if !progress.is_empty() => {
+                        (progress.clone(), false)
+                    }
+                    ProjectCloneState::Running { .. } => {
+                        (tr!("sidebar.cloning").into_owned(), false)
+                    }
+                    ProjectCloneState::Failed { .. } => {
+                        (tr!("sidebar.clone_failed").into_owned(), true)
+                    }
+                };
+                let (host, project_id) = (host.clone(), clone.project_id.clone());
+                kids!(
+                    crate::material::panel_row(
+                        ss!("project-clone-{id}"),
+                        format!("{name}, {line}").into(),
+                        compact,
+                        cx,
+                    )
+                    .dbg("project-clone-row")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(store) = this.store_of(&host) {
+                            crate::add_project_dialog::open_clone(store, &project_id, window, cx);
+                        }
+                    })),
+                    crate::muted_icon(IconName::Folder, cx),
+                    kids!(
+                        v_flex().grow_min().gap_xs(cx),
+                        crate::typography::body(fade_text(name), compact, cx),
+                        div()
+                            .text_secondary(compact, cx)
+                            .when(failed, |line| line.text_color(cx.theme().danger_foreground))
+                            .overflow_hidden()
+                            .child(fade_text(line))
+                    )
+                )
+                .into_any_element()
+            },
+        )
+        .render(v_flex().w_full())
+    }
+
     pub(super) fn render_compact_row(
         &mut self,
         row: &CompactListRow,
@@ -645,7 +712,7 @@ impl SessionsSidebar {
                     cx,
                 ), div()
                         .dbg("compact-layout-toggle")
-                        .child(self.render_layout_toggle(layout, cx))), if !self.threads_loading(cx) => self.pending_thread_rows(window, cx), body)
+                        .child(self.render_layout_toggle(layout, cx))), if !self.threads_loading(cx) => self.pending_thread_rows(window, cx), self.project_clone_rows(window, cx), body)
         .into_any_element()
     }
 

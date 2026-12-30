@@ -186,6 +186,12 @@ impl UserDirectories {
     }
 
     pub fn new_project_root(&self, parent: &str, name: &str) -> std::io::Result<PathBuf> {
+        let root = self.project_folder(parent, name)?;
+        create_directory(&root)?;
+        Ok(root)
+    }
+
+    pub fn project_folder(&self, parent: &str, name: &str) -> std::io::Result<PathBuf> {
         let name = name.trim();
         if name.is_empty()
             || name.contains(['/', '\\'])
@@ -199,9 +205,7 @@ impl UserDirectories {
                 "Project name must be a non-empty single directory name without / or \\.",
             ));
         }
-        let root = self.resolve_host_path(Path::new(parent.trim()))?.join(name);
-        create_directory(&root)?;
-        Ok(root)
+        Ok(self.resolve_host_path(Path::new(parent.trim()))?.join(name))
     }
 
     pub fn scratch_root(&self) -> std::io::Result<PathBuf> {

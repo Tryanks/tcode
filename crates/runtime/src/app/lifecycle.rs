@@ -572,6 +572,7 @@ impl AppState {
             self.forget_all_terminal_runs(cx);
         }
         self.stop_storage_pass();
+        self.stop_project_clones();
         self.stop_pull_request_workers();
         for id in self
             .mcp

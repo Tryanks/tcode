@@ -696,6 +696,8 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
         unit SetProjectIcon { project_id png } => if let Err(error) = app.set_project_icon(&project_id, png, cx) { return CommandOutcome::Immediate(Err(io_protocol_error(error))); };
         resp CreateProject { root } => match app.create_project(root, cx) { Ok(project_id) => CommandResponse::ProjectId(Some(project_id)), Err(error) => return CommandOutcome::Immediate(Err(error)) };
         pend CreateNewProject { name parent } => { let task = app.create_new_project(name, parent, cx); cx.spawn_background(async move { task.await.map(|id| CommandResponse::ProjectId(Some(id))) }) };
+        resp CloneProject { url name parent } => match app.clone_project(url, name, parent, cx) { Ok(project_id) => CommandResponse::ProjectId(Some(project_id)), Err(error) => return CommandOutcome::Immediate(Err(error)) };
+        unit CancelProjectClone { project_id } => app.cancel_project_clone(&project_id, cx);
         pend_unit SetProjectRoot { project_id root move_files } => app.set_project_root(&project_id, root, move_files, cx);
         pend StartScratchDraft => { let task = app.start_scratch_draft(cx); cx.spawn_background(async move { task.await.map(|id| CommandResponse::SessionId(Some(id))) }) };
         resp StartExternalImport { project_id threads } => match app.start_external_import(&project_id, threads, cx) { Ok(started) => CommandResponse::ExternalImportStarted(started), Err(error) => return CommandOutcome::Immediate(Err(error)) };

@@ -429,6 +429,98 @@ pub fn run_git(cwd: &Path, args: &[&str]) -> Result<String, String> {
     run_git_os(cwd, args)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum CloneOutcome {
+    Cloned,
+    Stopped,
+    Failed(String),
+}
+
+#[derive(Default)]
+struct GitScreen {
+    lines: Vec<String>,
+    current: Vec<u8>,
+}
+
+impl GitScreen {
+    fn hear(&mut self, bytes: &[u8]) -> Option<String> {
+        let mut latest = None;
+        for &byte in bytes {
+            if !matches!(byte, b'\r' | b'\n') {
+                self.current.push(byte);
+                continue;
+            }
+            let line = self.take_line();
+            if line.is_empty() {
+                continue;
+            }
+            if byte == b'\n' {
+                self.lines.push(line.clone());
+            }
+            latest = Some(line);
+        }
+        latest
+    }
+
+    fn take_line(&mut self) -> String {
+        let line = std::mem::take(&mut self.current);
+        String::from_utf8_lossy(&line).trim().to_owned()
+    }
+
+    fn text(mut self) -> String {
+        let last = self.take_line();
+        self.lines
+            .extend(Some(last).filter(|line| !line.is_empty()));
+        self.lines.join("\n")
+    }
+}
+
+pub fn clone_repository(
+    url: &str,
+    root: &Path,
+    stop: &smol::channel::Receiver<()>,
+    mut progress: impl FnMut(String),
+) -> CloneOutcome {
+    let failed = |error: std::io::Error| CloneOutcome::Failed(error.to_string());
+    let parent = root.parent().unwrap_or(root);
+    if let Err(error) = std::fs::create_dir_all(parent) {
+        return failed(error);
+    }
+    let created = match std::fs::create_dir(root) {
+        Ok(()) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,
+        Err(error) => return failed(error),
+    };
+    let mut command = git_command(parent);
+    command
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("SSH_ASKPASS_REQUIRE", "force")
+        .args(["clone", "--progress", "--", url])
+        .arg(root);
+    let mut screen = GitScreen::default();
+    let run = smol::block_on(agent::tree_stderr(command, stop, |bytes| {
+        if let Some(line) = screen.hear(bytes) {
+            progress(line);
+        }
+    }));
+    let outcome = match run {
+        Ok(Some(status)) if status.success() => CloneOutcome::Cloned,
+        Ok(Some(status)) => CloneOutcome::Failed(match screen.text() {
+            text if text.is_empty() => format!("git clone: {status}"),
+            text => text,
+        }),
+        Ok(None) => CloneOutcome::Stopped,
+        Err(error) => failed(error),
+    };
+    if created
+        && outcome != CloneOutcome::Cloned
+        && let Err(error) = std::fs::remove_dir_all(root)
+    {
+        log::warn!("could not remove {}: {error}", root.display());
+    }
+    outcome
+}
+
 pub(crate) fn is_git_repo(cwd: &Path) -> Result<bool, String> {
     let args = ["rev-parse", "--is-inside-work-tree"];
     let out = git_command(cwd)

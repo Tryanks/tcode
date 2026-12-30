@@ -1223,6 +1223,7 @@ impl SessionsSidebar {
                                     | TopicKind::Settings
                                     | TopicKind::SessionStatus
                                     | TopicKind::ProjectMoves
+                                    | TopicKind::ProjectClones
                             ) {
                                 this.compact_model_dirty = true;
                                 cx.notify();
@@ -1594,6 +1595,7 @@ impl Render for SessionsSidebar {
                     kids!(
                         v_flex().grow_min_h(),
                         this.pending_thread_rows(window, cx),
+                        this.project_clone_rows(window, cx),
                         thread_list
                     )
                     .into_any_element()

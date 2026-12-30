@@ -1281,6 +1281,7 @@ impl AppState {
             }
             Topic::DiskUsage => ServerEvent::DiskUsageReplaced(self.disk_usage.clone()),
             Topic::ProjectMoves => ServerEvent::ProjectMovesReplaced(self.project_moves_snapshot()),
+            Topic::ProjectClones => ServerEvent::ProjectClonesReplaced(self.project_clones()),
             Topic::ExternalImport { project_id } => ServerEvent::ExternalImportStatusReplaced {
                 project_id: project_id.clone(),
                 status: self.external_imports.get(project_id).cloned(),
