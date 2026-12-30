@@ -1245,15 +1245,27 @@ mod tests {
         client
     }
 
-    fn flood(host_tx: &async_channel::Sender<String>, topic: &serde_json::Value) {
+    fn flood(
+        mux: &HostMux,
+        host_rx: &HostRx,
+        host_tx: &async_channel::Sender<String>,
+        topic: &serde_json::Value,
+    ) {
         let event = serde_json::json!({"type": "event", "content": {
             "topic": topic,
             "event": {"type": "index_remove_session", "content": {"session_id": "gone"}},
         }});
         let line = encode_line(&event).unwrap();
+        let other = net(mux, Principal::Full);
+        let others = ask_ping(&other, host_rx, 1);
         for _ in 0..2048 {
             host_tx.send_blocking(line.clone()).unwrap();
         }
+        answer(host_tx, others, tcode_protocol::QueryResponse::Pong);
+        assert!(matches!(
+            recv_msg(&other),
+            tcode_protocol::HostMessage::QueryResult { result: Ok(_), .. }
+        ));
     }
 
     #[test]
@@ -1267,7 +1279,7 @@ mod tests {
             tcode_client::attachment::RESUBSCRIBE_SINCE,
             &topic,
         );
-        flood(&host_tx, &topic);
+        flood(&mux, &host_rx, &host_tx, &topic);
         let mut events = 0;
         while recv_msg(&client) != tcode_protocol::HostMessage::Resubscribe {
             events += 1;
@@ -1303,7 +1315,7 @@ mod tests {
             tcode_client::attachment::RESUBSCRIBE_SINCE - 1,
             &topic,
         );
-        flood(&host_tx, &topic);
+        flood(&mux, &host_rx, &host_tx, &topic);
         while let Ok(line) = client.from_host.recv_blocking() {
             assert!(matches!(
                 tcode_protocol::decode_host_line(&line),
@@ -1353,10 +1365,12 @@ mod tests {
     #[test]
     fn replies_past_what_the_machine_holds_for_a_device_fail_only_themselves() {
         let (mux, host_rx, host_tx) = mux_setup();
-        let client = net(&mux, Principal::Full);
+        let (client, other) = (net(&mux, Principal::Full), net(&mux, Principal::Full));
         let asked = (1..=5)
             .map(|id| ask_ping(&client, &host_rx, id))
             .collect::<Vec<_>>();
+        let last = ask_ping(&client, &host_rx, 6);
+        let others = ask_ping(&other, &host_rx, 1);
         for routed in asked {
             answer(
                 &host_tx,
@@ -1364,8 +1378,12 @@ mod tests {
                 tcode_protocol::QueryResponse::FileBytes(vec![0; 7 * 1024 * 1024]),
             );
         }
-        let routed = ask_ping(&client, &host_rx, 6);
-        answer(&host_tx, routed, tcode_protocol::QueryResponse::Pong);
+        answer(&host_tx, last, tcode_protocol::QueryResponse::Pong);
+        answer(&host_tx, others, tcode_protocol::QueryResponse::Pong);
+        assert!(matches!(
+            recv_msg(&other),
+            tcode_protocol::HostMessage::QueryResult { result: Ok(_), .. }
+        ));
         let mut refused = 0;
         for expected in 1..=6 {
             let tcode_protocol::HostMessage::QueryResult { id, result } = recv_msg(&client) else {
