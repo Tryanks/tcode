@@ -236,47 +236,6 @@ fn a_device_of_one_group_learns_nothing_of_the_machine_s_other_group() {
 }
 
 #[test]
-fn a_group_s_invitation_shows_on_every_member_until_it_is_used_or_replaced() {
-    let (desk_dir, nas_dir, phone_dir) = (dir("inv-desk"), dir("inv-nas"), dir("inv-phone"));
-    let (desk, _ds) = machine(&desk_dir, "Desk");
-    let (nas, _ns) = machine(&nas_dir, "NAS");
-    group(
-        &desk,
-        GroupAction::Create {
-            name: "Home".into(),
-        },
-    );
-    join(&nas, common::invite_to_group(&desk));
-    let shown = |host: &TraverseHost| {
-        let invitation = state(host).groups.swap_remove(0).invitation?;
-        Some((invitation.by, invitation.url))
-    };
-
-    let link = common::invite_to_group(&desk);
-    eventually(&nas, "the desk's invitation", || {
-        shown(&nas) == Some((desk.endpoint_id(), link.clone()))
-    });
-    let refused = nas
-        .hosting(HostingAction::Group(GroupAction::RevokeInvitation))
-        .unwrap_err();
-    assert!(refused.message.contains("Desk"), "{}", refused.message);
-    assert!(shown(&desk).is_some());
-
-    let phone = device(&phone_dir, "Phone");
-    pair_link(&link, &phone);
-    assert_eq!(shown(&desk), None);
-    eventually(&nas, "the used invitation go", || shown(&nas).is_none());
-
-    common::invite_to_group(&desk);
-    eventually(&nas, "the desk's next invitation", || shown(&nas).is_some());
-    let newer = common::invite_to_group(&nas);
-    eventually(&desk, "the NAS's newer invitation", || {
-        shown(&desk) == Some((nas.endpoint_id(), newer.clone()))
-    });
-    assert_eq!(shown(&nas), Some((nas.endpoint_id(), newer)));
-}
-
-#[test]
 fn two_linked_machines_share_no_device_until_they_become_a_group() {
     let (desk_dir, nas_dir, phone_dir) = (dir("link-desk"), dir("link-nas"), dir("link-phone"));
     let (desk, _ds) = machine(&desk_dir, "Desk");

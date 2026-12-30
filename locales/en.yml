@@ -1209,6 +1209,8 @@ providers:
     search: "Search plugins"
     no_available: "No plugins available from the added marketplaces."
     no_matches: "No plugins match the search."
+    show_more: "Show more"
+    browse_failed: "Could not load the plugins"
     command_source: "Installing runs a command declared by the marketplace; you will be asked to accept it first."
     none_declared: "none"
     action:

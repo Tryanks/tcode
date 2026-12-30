@@ -1202,6 +1202,8 @@ providers:
     search: "搜索插件"
     no_available: "已添加的插件市场中没有可安装的插件。"
     no_matches: "没有匹配的插件。"
+    show_more: "显示更多"
+    browse_failed: "无法加载插件"
     command_source: "安装会运行插件市场声明的命令；运行前会请你确认。"
     none_declared: "无"
     action:

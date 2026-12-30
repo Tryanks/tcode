@@ -315,10 +315,9 @@ impl PluginsSettingsPanel {
                             }
                             cx.notify();
                         })),
-                    div()
+                    fade_box(entry.name.clone())
                         .text_body(self.touch, cx)
-                        .font_medium()
-                        .child(fade_text(entry.name.clone())),
+                        .font_medium(),
                     source_chip(entry, cx),
                     Icon::new(if expanded {
                         IconName::ChevronDown
