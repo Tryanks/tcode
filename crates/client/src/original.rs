@@ -99,8 +99,16 @@ impl OriginalReader for BackendReader {
     }
 }
 
+pub const DECLINED: &str = "transfer_declined";
+
+pub struct TransferQuestion {
+    pub len: u64,
+    pub answer: async_channel::Sender<bool>,
+}
+
 pub struct OriginalTransfer {
     opener: Arc<dyn OriginalOpener>,
+    questions: Option<async_channel::Sender<TransferQuestion>>,
     target: OriginalTarget,
     opened: Option<OpenedOriginal>,
     cancelled: bool,
@@ -109,9 +117,14 @@ pub struct OriginalTransfer {
 }
 
 impl OriginalTransfer {
-    pub(crate) fn new(opener: Arc<dyn OriginalOpener>, target: OriginalTarget) -> Self {
+    pub(crate) fn new(
+        opener: Arc<dyn OriginalOpener>,
+        questions: Option<async_channel::Sender<TransferQuestion>>,
+        target: OriginalTarget,
+    ) -> Self {
         Self {
             opener,
+            questions,
             target,
             opened: None,
             cancelled: false,
@@ -125,7 +138,24 @@ impl OriginalTransfer {
             return Err(error("original read cancelled"));
         }
         if self.opened.is_none() {
-            self.opened = Some(self.opener.open(self.target.clone()).await?);
+            let opened = self.opener.open(self.target.clone()).await?;
+            if let Some(questions) = self.questions.take() {
+                let (answer, answered) = async_channel::bounded(1);
+                let asked = questions
+                    .send(TransferQuestion {
+                        len: opened.metadata.len,
+                        answer,
+                    })
+                    .await;
+                if asked.is_err() || !answered.recv().await.unwrap_or(false) {
+                    self.cancelled = true;
+                    return Err(ProtocolError::new(
+                        DECLINED,
+                        "the transfer was not agreed to",
+                    ));
+                }
+            }
+            self.opened = Some(opened);
         }
         Ok(&self.opened.as_ref().unwrap().metadata)
     }
@@ -151,6 +181,11 @@ impl OriginalTransfer {
             bytes.extend_from_slice(&block);
         }
         Ok(bytes)
+    }
+
+    pub fn agreed(mut self) -> Self {
+        self.questions = None;
+        self
     }
 
     pub fn received(&self) -> u64 {

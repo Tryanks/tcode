@@ -1,27 +1,24 @@
 use tcode_protocol::{HostMessage, MAX_LINE_BYTES, QueryResponse, encode_line};
 
+pub const RESUBSCRIBE_SINCE: u32 = 48;
+
 #[derive(Clone, Copy, Debug)]
 pub struct AttachmentPolicy {
     pub read_budget: Option<u64>,
     pub bulk_stream: bool,
-    pub transfers: Option<TransferLimits>,
+    pub transfers: Option<usize>,
     pub queue: QueuePolicy,
     pub own_interface: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct TransferLimits {
-    pub total: usize,
-    pub per_device: usize,
-}
-
-#[derive(Clone, Copy, Debug)]
 pub enum QueuePolicy {
     Unbounded,
-    Disconnect {
+    Bounded {
         max_line_bytes: usize,
         max_queued_bytes: usize,
         max_queued_messages: usize,
+        resubscribes: bool,
     },
 }
 
@@ -43,14 +40,12 @@ impl AttachmentPolicy {
         Self {
             read_budget: Some((MAX_LINE_BYTES.saturating_sub(envelope) / 4 * 3) as u64),
             bulk_stream: true,
-            transfers: Some(TransferLimits {
-                total: 8,
-                per_device: 2,
-            }),
-            queue: QueuePolicy::Disconnect {
+            transfers: Some(8),
+            queue: QueuePolicy::Bounded {
                 max_line_bytes: MAX_LINE_BYTES,
                 max_queued_bytes: 2 * MAX_LINE_BYTES,
                 max_queued_messages: 1024,
+                resubscribes: false,
             },
             own_interface: false,
         }
@@ -63,9 +58,16 @@ impl AttachmentPolicy {
         }
     }
 
+    pub fn for_peer(mut self, protocol_version: u32) -> Self {
+        if let QueuePolicy::Bounded { resubscribes, .. } = &mut self.queue {
+            *resubscribes = protocol_version >= RESUBSCRIBE_SINCE;
+        }
+        self
+    }
+
     pub fn line_limit(self) -> Option<usize> {
         match self.queue {
-            QueuePolicy::Disconnect { max_line_bytes, .. } => Some(max_line_bytes),
+            QueuePolicy::Bounded { max_line_bytes, .. } => Some(max_line_bytes),
             QueuePolicy::Unbounded => None,
         }
     }

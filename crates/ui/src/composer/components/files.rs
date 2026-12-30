@@ -258,12 +258,12 @@ impl Attached {
                 self.start_new_upload(name, source, size, cx);
             }
             TransferVerdict::Reject => window.notify_error(
-                crate::attachments::transfer_rejected_message(link, &name, size, limit),
+                crate::attachments::transfer_rejected_message(&name, size, limit),
                 cx,
             ),
             TransferVerdict::Confirm => {
                 confirm_large_transfer(
-                    cx.entity(),
+                    link,
                     name.clone(),
                     size,
                     window,

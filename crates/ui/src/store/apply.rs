@@ -5,10 +5,14 @@ impl WorkspaceStore {
         let event = match envelope.event {
             ServerEvent::Runtime(event) => return cx.emit(event),
             ServerEvent::Unreadable(error) => {
-                let message = tr_s!(
-                    "errors.machine_is_newer",
-                    machine = self.remote_host_name().unwrap_or_default().to_owned()
-                );
+                let machine = self.remote_host_name().unwrap_or_default().to_owned();
+                if error.code == tcode_protocol::ProtocolError::EVENT_TOO_LARGE {
+                    cx.emit(RuntimeEvent::Error(tcode_protocol::RuntimeError::External(
+                        tr_s!("errors.event_too_large", machine = machine),
+                    )));
+                    return;
+                }
+                let message = tr_s!("errors.machine_is_newer", machine = machine);
                 if !std::mem::replace(&mut self.told_unreadable, true) {
                     cx.emit(RuntimeEvent::Error(tcode_protocol::RuntimeError::External(
                         message.clone(),

@@ -1204,10 +1204,10 @@ data directory for `--pair` and `--connect`.
    they leave it: no longer than 2048 pixels on either side, HEIC converted to
    JPEG, then stored in the thread's attachments directory on the machine.
    Over a LAN there is no further limit. Across the internet the device
-   applies **Attachment limit over the internet** from its own settings
+   applies **Transfer limit over the internet** from its own settings
    (2 MB unless changed): a larger image asks before going over a direct
-   path, and is refused over a relay, because a relay is shared with everyone
-   on the service and the connection's other messages would wait behind it.
+   path or through a relay. A relay whose manifest declares it `unmetered`
+   is not asked about; see [Traverse](#traverse).
 5. **Settings** is the full settings page, not a reduced copy. **Back** from a
    thread returns to the threads list; neither it nor opening **Machines**
    closes a connection. The app reopens on the thread it last showed, on that
@@ -1338,7 +1338,7 @@ mention of another machine's thread or project in the composer reads
 ### Device preferences
 
 Theme, language, whether the sidebar is collapsed, its layout, the device name
-and the internet attachment limit belong to this device, not to a machine, and
+and the internet transfer limit belong to this device, not to a machine, and
 stay the same whichever machines the window shows. A device that kept theme,
 language or the sidebar settings on a machine before they were the device's
 takes each one it has not set yet, once, from the first full-access machine it
@@ -1386,7 +1386,14 @@ sources settle and again whenever a manifest, home relay or lookup outcome
 changes.
 
 A Traverse instance describes itself with a JSON manifest: a list of relays
-(`url`, optional `quic_port` and `region`) and a list of pkarr lookup URLs.
+(`url`, optional `quic_port`, `region` and `unmetered`) and a list of pkarr
+lookup URLs. A relay's traffic is taken to be metered unless its entry says
+`"unmetered": true`: while a connection passes through a metered relay, the
+device asks before it sends an attachment or downloads a file, an image or a
+withheld record larger than its **Transfer limit over the internet**, and
+asks nothing on a direct path or an unmetered relay. The official manifest
+declares none of its relays unmetered. Everything else a connection carries
+passes without asking.
 Relay and pkarr URLs must be `https`. The machine builds its relay list from
 the manifest and publishes a signed record of where it can be reached to
 every pkarr URL in it; a device resolves the machine id through the same
@@ -1844,6 +1851,20 @@ again**; protocol mismatches stop with **Update the app**.
 - One machine holds at most 64 open streams per device connection, of which
   56 may be Preview tunnels or editor connections; a device that opens more is
   refused with **too many tunnels** until one closes.
+- One line of the protocol carries at most 16 MiB, and no line ends a
+  connection for being longer. A reply that would be longer fails its request
+  with `reply_too_large`; a session record that would be longer arrives as a
+  placeholder and is read on its own (see [History replay
+  limits](#history-replay-limits)); any other update that would be longer
+  arrives as a notice that it was too large to send. Files, images and
+  withheld records travel on streams of their own, eight at a time for the
+  whole machine, with no limit on their size.
+- A machine holds at most 32 MiB of replies and 32 MiB or 1024 lines of
+  updates for a device that is not reading them. A reply past that fails its
+  request with `replies_waiting`. Updates past that are given up and the
+  device subscribes again from where it had read to, on the same connection;
+  a device older than protocol 48 is disconnected instead and does the same
+  after it reconnects.
 - The Android arm64 APK is signed with the project's release key, so each
   release installs over the previous one. Android rejects an update signed with
   a different key: uninstall first when switching between a release and a

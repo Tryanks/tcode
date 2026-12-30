@@ -34,11 +34,13 @@ pub fn compose(config: &Config, base: &Url, updated_at: String) -> Manifest {
         url: base.clone(),
         quic_port: Some(quic_port),
         region: config.region.clone(),
+        unmetered: config.relay.unmetered,
     }];
     relays.extend(config.peers.iter().map(|peer| ManifestRelay {
         url: peer.url.clone(),
         quic_port: peer.quic_port,
         region: peer.region.clone(),
+        unmetered: peer.unmetered,
     }));
     Manifest {
         version: 1,
@@ -67,6 +69,7 @@ mod tests {
             url: Url::parse("https://relay-2.example.org/").unwrap(),
             quic_port: Some(7842),
             region: Some("us".into()),
+            unmetered: true,
         });
         let base = public_base(&config, "127.0.0.1:1".parse().unwrap());
         let manifest = compose(&config, &base, "2026-09-21T00:00:00Z".into());
@@ -77,7 +80,7 @@ mod tests {
                 "updatedAt": "2026-09-21T00:00:00Z",
                 "relays": [
                     { "url": "https://traverse.example.org/", "quic_port": 7842, "region": "eu" },
-                    { "url": "https://relay-2.example.org/", "quic_port": 7842, "region": "us" }
+                    { "url": "https://relay-2.example.org/", "quic_port": 7842, "region": "us", "unmetered": true }
                 ],
                 "pkarr": ["https://traverse.example.org/pkarr"]
             })

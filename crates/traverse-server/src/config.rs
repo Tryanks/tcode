@@ -53,6 +53,9 @@ quic_bind = "[::]:7842"
 # Per-connection limit on bytes received from a relay client; 0 disables.
 rx_bytes_per_second = 2_000_000
 rx_max_burst_bytes = 4_000_000
+# A device asks its user before a large transfer passes through a relay.
+# Set true when this relay's traffic costs nothing, and devices stop asking.
+unmetered = false
 
 [pkarr]
 # Per-IP token buckets for PUT and GET /pkarr/<key>.
@@ -150,6 +153,7 @@ pub struct RelayConfig {
     pub quic_bind: SocketAddr,
     pub rx_bytes_per_second: u32,
     pub rx_max_burst_bytes: u32,
+    pub unmetered: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -187,6 +191,8 @@ pub struct Peer {
     pub quic_port: Option<u16>,
     #[serde(default)]
     pub region: Option<String>,
+    #[serde(default)]
+    pub unmetered: bool,
 }
 
 fn default_data_dir() -> PathBuf {
@@ -222,6 +228,7 @@ impl Default for RelayConfig {
             quic_bind: SocketAddr::from((Ipv6Addr::UNSPECIFIED, 7842)),
             rx_bytes_per_second: 2_000_000,
             rx_max_burst_bytes: 4_000_000,
+            unmetered: false,
         }
     }
 }

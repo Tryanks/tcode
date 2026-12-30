@@ -409,6 +409,7 @@ fn a_remote_client_refuses_folders_and_files_over_the_link_ceiling(cx: &mut Test
         relay: (!direct).then(|| "https://relay.example.invalid".into()),
         lan,
         probing_direct: false,
+        unmetered: false,
     };
     for (path, attached) in [
         (None, false),
@@ -489,6 +490,7 @@ fn a_long_image_goes_whole_on_the_local_network_and_elsewhere_once_confirmed(
                     relay: (!lan).then(|| "https://relay.example.invalid".into()),
                     lan,
                     probing_direct: false,
+                    unmetered: false,
                 }),
             });
         let root = ScratchDir::new("composer-long-image");

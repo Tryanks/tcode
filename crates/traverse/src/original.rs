@@ -17,7 +17,6 @@ const BROKEN: u32 = 0x104;
 
 pub(crate) async fn serve(
     mux: &HostMux,
-    device: String,
     principal: Principal,
     target: OriginalTarget,
     policy: tcode_client::attachment::AttachmentPolicy,
@@ -31,7 +30,7 @@ pub(crate) async fn serve(
             _ => Err(io::Error::other("original cancelled")),
         },
         result = async {
-            let admitted = match mux.open_original(device, principal, target, policy).await {
+            let admitted = match mux.open_original(principal, target, policy).await {
                 Ok(source) => source,
                 Err(error) => {
                     wire::finish_line(&mut send, &OriginalReply::OriginalFailed { error }).await?;

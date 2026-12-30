@@ -533,9 +533,10 @@ where
     };
     ws_send_json(&mut websocket, &hello_ok).await?;
     let _live = Live::new(shared.clone(), device);
-    let connection = shared
-        .mux
-        .attach(tcode_protocol::Principal::Full, shared.policy);
+    let connection = shared.mux.attach(
+        tcode_protocol::Principal::Full,
+        shared.policy.for_peer(peer.protocol_version),
+    );
     let scope = auth::hex_hash(token.as_bytes());
     let relay = async {
         let mut unanswered_pings = 0_u8;
@@ -790,6 +791,7 @@ impl Shared {
                     relay: None,
                     lan: true,
                     probing_direct: false,
+                    unmetered: false,
                 }),
             }));
         Ok(state)

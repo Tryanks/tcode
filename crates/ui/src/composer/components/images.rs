@@ -181,7 +181,7 @@ fn fit_for_upload(mime: &str, bytes: Vec<u8>, shrinks: bool) -> image::ImageResu
 }
 
 pub(super) fn confirm_large_transfer(
-    attached: Entity<Attached>,
+    link: crate::attachments::TransferLink,
     name: String,
     size: u64,
     window: &mut Window,
@@ -189,6 +189,7 @@ pub(super) fn confirm_large_transfer(
     proceed: impl FnOnce(&mut Attached, &mut Window, &mut Context<Attached>) + 'static,
     release: impl FnOnce(&mut Attached, &mut Context<Attached>) + 'static,
 ) {
+    let attached = cx.entity();
     let outcome = Rc::new(RefCell::new(Some((proceed, release))));
     window.open_alert_dialog(cx, move |alert, _, _| {
         let confirmed = attached.clone();
@@ -205,11 +206,7 @@ pub(super) fn confirm_large_transfer(
         let on_cancel = release.clone();
         alert
             .title(tr!("attach.tunnel_title"))
-            .description(tr!(
-                "attach.tunnel_body",
-                name = name,
-                size = format_size(size)
-            ))
+            .description(crate::attachments::large_transfer_body(link, &name, size))
             .button_props(
                 DialogButtons::default()
                     .ok_text(tr!("attach.tunnel_confirm"))
@@ -406,7 +403,7 @@ impl Attached {
         let link = self.link(cx);
         let limit = crate::device::DevicePreferences::remote_attachment_limit_bytes(cx);
         (transfer_verdict(link, size, limit) == TransferVerdict::Reject)
-            .then(|| crate::attachments::transfer_rejected_message(link, name, size, limit).into())
+            .then(|| crate::attachments::transfer_rejected_message(name, size, limit).into())
     }
 
     fn admit_image(&mut self, upload: ImageUpload, window: &mut Window, cx: &mut Context<Self>) {
@@ -418,7 +415,7 @@ impl Attached {
         let size = upload.size.image().bytes.len() as u64;
         if self.image_verdict(size, cx) == TransferVerdict::Confirm {
             confirm_large_transfer(
-                cx.entity(),
+                self.link(cx),
                 upload.name.clone(),
                 size,
                 window,

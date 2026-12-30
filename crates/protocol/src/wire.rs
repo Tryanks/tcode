@@ -165,6 +165,7 @@ wire_types! {
         Ack { id: u64, result: Result<CommandResponse, ProtocolError> },
         QueryResult { id: u64, result: Result<QueryResponse, ProtocolError> },
         Event(EventEnvelope),
+        Resubscribe,
     }
     pub struct Subscription { ? pub known_index: String, pub topic: Topic, pub after: Option<u64> }
 }
@@ -189,6 +190,8 @@ impl ProtocolError {
     pub const UNREADABLE_REPLY: &str = "unreadable_reply";
     pub const PARTLY_UNREADABLE: &str = "partly_unreadable";
     pub const UNKNOWN_SESSION: &str = "unknown_session";
+    pub const EVENT_TOO_LARGE: &str = "event_too_large";
+    pub const REPLIES_WAITING: &str = "replies_waiting";
 
     pub fn is_from_a_version_gap(&self) -> bool {
         self.code == Self::UNSUPPORTED || self.code == Self::UNREADABLE_REPLY

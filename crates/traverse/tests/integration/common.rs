@@ -167,6 +167,7 @@ pub fn is_direct(state: &ConnectionState, connected: bool) -> bool {
             direct: true,
             relay: None,
             probing_direct: false,
+            unmetered: false,
             ..
         })
     )

@@ -74,6 +74,13 @@ works), set `tls.public_port = 443`.
 `updatedAt` is the config file's modification time. `[[peers]]` entries are
 appended to `relays`.
 
+A device asks its user before a large transfer passes through a relay, since
+the relay's operator may pay for its traffic. `[relay] unmetered = true` adds
+`"unmetered": true` to this instance's entry, and `unmetered = true` in a
+`[[peers]]` entry to that peer's, and devices stop asking for those relays.
+The declaration changes what devices ask; the instance itself counts no
+traffic and enforces no quota.
+
 ## pkarr store
 
 `PUT /pkarr/<z32 endpoint id>` stores a signed packet (signature verified,

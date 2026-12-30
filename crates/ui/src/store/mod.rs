@@ -590,6 +590,12 @@ impl WorkspaceStore {
                     cx.notify();
                 },
             ));
+            store.attachment_tasks.push(cx.spawn_recv(
+                host.transfer_questions(),
+                |store, question, cx| {
+                    crate::attachments::answer_download(store.attachment_link(), question, cx);
+                },
+            ));
         }
 
         store
@@ -1822,7 +1828,9 @@ impl WorkspaceStore {
                 path.map_or(TransferLink::Unknown, |path| match path.kind() {
                     tcode_protocol::PathKind::Lan => TransferLink::Lan,
                     tcode_protocol::PathKind::Tunnel => TransferLink::Tunnel,
-                    tcode_protocol::PathKind::Relay { .. } => TransferLink::Relay,
+                    tcode_protocol::PathKind::Relay { unmetered, .. } => {
+                        TransferLink::Relay { unmetered }
+                    }
                 })
             }
             _ => TransferLink::Unknown,

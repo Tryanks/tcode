@@ -50,7 +50,6 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     };
     let transfer = tokio::select! {
         transfer = shared.mux.open_original(
-            format!("browser:{device}"),
             Principal::Full,
             target,
             shared.policy,

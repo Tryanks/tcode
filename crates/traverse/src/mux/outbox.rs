@@ -9,14 +9,23 @@ use tcode_protocol::{EventEnvelope, HostMessage, ServerEvent, TerminalFrame, enc
 struct Line {
     text: String,
     replace: Option<String>,
+    event: bool,
 }
 
 #[derive(Default)]
 struct Pending {
     lines: VecDeque<Line>,
-    bytes: usize,
+    events: usize,
+    event_bytes: usize,
+    in_flight_event: Option<usize>,
+    reply_bytes: usize,
     closed: bool,
     terminals: HashMap<u64, Box<TerminalFrame>>,
+}
+
+pub(super) enum Behind {
+    Resubscribes,
+    Closed,
 }
 
 pub(super) struct Outbox {
@@ -47,7 +56,12 @@ impl Outbox {
                     if pending.closed {
                         return;
                     }
-                    pending.lines.pop_front()
+                    let line = pending.lines.pop_front();
+                    if let Some(line) = line.as_ref().filter(|line| line.event) {
+                        pending.events -= 1;
+                        pending.in_flight_event = Some(line.text.len());
+                    }
+                    line
                 };
                 let Some(line) = line else {
                     if awakened.recv().await.is_err() {
@@ -55,13 +69,15 @@ impl Outbox {
                     }
                     continue;
                 };
-                let bytes = line.text.len();
+                let (bytes, event) = (line.text.len(), line.event);
                 if output.send(line.text).await.is_err() {
                     return;
                 }
                 let mut pending = pending.lock().unwrap();
-                if !pending.closed {
-                    pending.bytes -= bytes;
+                if !event {
+                    pending.reply_bytes -= bytes;
+                } else if let Some(sent) = pending.in_flight_event.take() {
+                    pending.event_bytes -= sent;
                 }
             }
         };
@@ -72,10 +88,10 @@ impl Outbox {
         self.pending.lock().unwrap().terminals.remove(&terminal_id);
     }
 
-    pub(super) fn try_send_terminal(&self, mut envelope: EventEnvelope) -> Result<(), ()> {
+    pub(super) fn send_terminal(&self, mut envelope: EventEnvelope) -> Result<(), Behind> {
         let mut pending = self.pending.lock().unwrap();
         if pending.closed {
-            return Err(());
+            return Err(Behind::Closed);
         }
         let (terminal_id, ordered) = match &envelope.event {
             ServerEvent::TerminalFrame { terminal_id, frame } => {
@@ -108,50 +124,98 @@ impl Outbox {
             };
         }
         drop(pending);
-        self.try_send(encode_line(&HostMessage::Event(envelope)).unwrap(), replace)
+        self.send_event(encode_line(&HostMessage::Event(envelope)).unwrap(), replace)
     }
 
-    pub(super) fn try_send(&self, text: String, replace: Option<String>) -> Result<(), ()> {
+    pub(super) fn send_ack(&self, text: String) {
         let mut pending = self.pending.lock().unwrap();
         if pending.closed || self.input.is_closed() {
-            return Err(());
+            return;
+        }
+        pending.reply_bytes += text.len();
+        pending.lines.push_back(Line {
+            text,
+            replace: None,
+            event: false,
+        });
+        drop(pending);
+        let _ = self.wake.try_send(());
+    }
+
+    pub(super) fn has_room_for_reply(&self, bytes: usize) -> bool {
+        match self.queue {
+            QueuePolicy::Bounded {
+                max_queued_bytes, ..
+            } => self.pending.lock().unwrap().reply_bytes + bytes <= max_queued_bytes,
+            QueuePolicy::Unbounded => true,
+        }
+    }
+
+    pub(super) fn send_event(&self, text: String, replace: Option<String>) -> Result<(), Behind> {
+        let mut pending = self.pending.lock().unwrap();
+        if pending.closed || self.input.is_closed() {
+            return Err(Behind::Closed);
         }
         if let Some(key) = &replace {
-            let previous = pending
-                .lines
-                .iter()
-                .rposition(|line| line.replace.is_none() || line.replace.as_ref() == Some(key));
+            let previous = pending.lines.iter().rposition(|line| {
+                line.event && (line.replace.is_none() || line.replace.as_ref() == Some(key))
+            });
             if let Some(index) = previous
                 && pending.lines[index].replace.as_ref() == Some(key)
             {
                 let old = pending.lines.remove(index).unwrap();
-                pending.bytes -= old.text.len();
+                pending.events -= 1;
+                pending.event_bytes -= old.text.len();
             }
         }
-        if let QueuePolicy::Disconnect {
-            max_line_bytes,
+        if let QueuePolicy::Bounded {
             max_queued_bytes,
             max_queued_messages,
+            resubscribes,
+            ..
         } = self.queue
-            && (text.len() > max_line_bytes
-                || pending.bytes + text.len() > max_queued_bytes
-                || pending.lines.len() >= max_queued_messages)
+            && (pending.event_bytes + text.len() > max_queued_bytes
+                || pending.events >= max_queued_messages)
         {
-            let head: String = text.chars().take(120).collect();
             log::warn!(
-                "disconnecting a client that fell behind: a {} byte line with {} lines and {} bytes \
-                 already queued (limits {max_line_bytes} bytes a line, {max_queued_messages} \
-                 lines, {max_queued_bytes} bytes); the line began {head:?}",
-                text.len(),
-                pending.lines.len(),
-                pending.bytes,
+                "a client fell behind: {} events and {} bytes of them queued (limits \
+                 {max_queued_messages} events, {max_queued_bytes} bytes); {}",
+                pending.events,
+                pending.event_bytes,
+                if resubscribes {
+                    "it subscribes again"
+                } else {
+                    "disconnecting it"
+                },
             );
+            if !resubscribes {
+                drop(pending);
+                self.close();
+                return Err(Behind::Closed);
+            }
+            pending.lines.retain(|line| !line.event);
+            pending.terminals.clear();
+            pending.events = 0;
+            pending.event_bytes = 0;
+            pending.in_flight_event = None;
+            let text = encode_line(&HostMessage::Resubscribe).unwrap();
+            pending.reply_bytes += text.len();
+            pending.lines.push_back(Line {
+                text,
+                replace: None,
+                event: false,
+            });
             drop(pending);
-            self.close();
-            return Err(());
+            let _ = self.wake.try_send(());
+            return Err(Behind::Resubscribes);
         }
-        pending.bytes += text.len();
-        pending.lines.push_back(Line { text, replace });
+        pending.events += 1;
+        pending.event_bytes += text.len();
+        pending.lines.push_back(Line {
+            text,
+            replace,
+            event: true,
+        });
         drop(pending);
         let _ = self.wake.try_send(());
         Ok(())
@@ -162,7 +226,6 @@ impl Outbox {
         pending.closed = true;
         pending.lines.clear();
         pending.terminals.clear();
-        pending.bytes = 0;
         self.input.close();
         self.wake.close();
     }
