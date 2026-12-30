@@ -1122,11 +1122,10 @@ crates/web/build.sh
 cargo build -p tcode-headless --release --features web
 ```
 
-The script optionally uses `wasm-opt` if installed. Build the bundle before the
-`tcode-headless` binary: the `web` Cargo feature embeds `index.html`,
-`auth.mjs`, `tcode_web.js` and `tcode_web_bg.wasm` from `crates/web/dist`. It
-is a build option, not a `serve` flag. The resulting executable is
-`target/release/tcode-headless`.
+The script uses `wasm-opt` 110 or newer when available. With an older version
+it keeps the unoptimized bundle to preserve the WebAssembly table exports.
+Build the bundle first so the `web` Cargo feature can embed the files from
+`crates/web/dist` in `target/release/tcode-headless`.
 
 Without `web`, the browser listener answers static requests with 404 while
 native devices still pair and connect over Traverse. The browser runs the same
