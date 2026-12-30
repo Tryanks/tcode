@@ -71,6 +71,7 @@ fn a_provider_switch_awaiting_its_relay_survives_a_restart() {
         let cx = &mut TestAppContext::default();
         let (state, _providers) = played_host(cx, &test_store);
         state.open(cx, "switched");
+        cx.run_until(|state| !state.timeline_loads.contains_key("switched"));
         assert!(cx.seen().status("switched").side_questions);
         state
             .set_model(
@@ -89,6 +90,7 @@ fn a_provider_switch_awaiting_its_relay_survives_a_restart() {
     let cx = &mut TestAppContext::default();
     let (state, providers) = played_host(cx, &test_store);
     state.open(cx, "switched");
+    cx.run_until(|state| !state.timeline_loads.contains_key("switched"));
     assert_eq!(cx.seen().status("switched").relay_confirmation, relay);
     assert!(!cx.seen().status("switched").side_questions);
     state.cmd_ok(
