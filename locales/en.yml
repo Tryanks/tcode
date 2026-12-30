@@ -1826,6 +1826,8 @@ usage:
   limits: "Limits"
   hours: "24h"
   days: "%{count}d"
+  all: "All"
+  choose_host: "Choose the machine to show"
   models: "Models"
   projects: "Projects"
   time: "Time"

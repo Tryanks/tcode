@@ -1826,6 +1826,8 @@ usage:
   limits: "上限"
   hours: "24 時間"
   days: "%{count} 日"
+  all: "すべて"
+  choose_host: "表示するホストを選ぶ"
   models: "モデル別"
   projects: "プロジェクト別"
   time: "時間別"

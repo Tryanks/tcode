@@ -1,3 +1,4 @@
+use super::report::Sheet;
 use super::*;
 use chrono::TimeZone;
 use gpui::{Bounds, Hsla, Point};
@@ -35,51 +36,51 @@ struct Trend {
 
 impl UsagePage {
     pub(super) fn bucket_label(&self, at: u64, detailed: bool) -> String {
-        let format = match (self.period, detailed) {
-            (Period::Hours, true) => "%m/%d %H:%M",
-            (Period::Hours, false) => "%H:%M",
+        let start = Local.timestamp_millis_opt(at as i64).unwrap();
+        let format = match (self.period, self.step, detailed) {
+            (Period::Hours, _, true) => "%m/%d %H:%M",
+            (Period::Hours, _, false) => "%H:%M",
+            (Period::All, Step::Week, true) => {
+                let last = start + chrono::Days::new(6);
+                return format!("{} – {}", start.format("%Y/%m/%d"), last.format("%m/%d"));
+            }
+            (Period::All, Step::Day, true) => "%Y/%m/%d",
+            (Period::All, Step::Week | Step::Month, _) => "%Y/%m",
             _ => "%m/%d",
         };
-        Local
-            .timestamp_millis_opt(at as i64)
-            .unwrap()
-            .format(format)
-            .to_string()
+        start.format(format).to_string()
     }
 
-    pub(super) fn trend(&self, report: &UsageReport, narrow: bool, cx: &App) -> gpui::Div {
-        let boundaries = &self.history.boundaries;
+    pub(super) fn trend(&self, sheet: &Sheet, narrow: bool, cx: &App) -> gpui::Div {
+        let boundaries = sheet.boundaries;
         let totals: Vec<_> = boundaries
             .iter()
-            .zip(&report.buckets)
+            .zip(&sheet.buckets)
             .map(|(&at, row)| (self.bucket_label(at, true), self.view.display(row)))
             .collect();
         let Some(last) = totals.len().checked_sub(1) else {
             return div();
         };
-        let mut accounts = report.accounts.iter().collect::<Vec<_>>();
-        accounts.sort_by(|a, b| {
+        let mut lines = sheet.lines.iter().collect::<Vec<_>>();
+        lines.sort_by(|a, b| {
             self.view
-                .amount(&b.usage)
-                .total_cmp(&self.view.amount(&a.usage))
+                .amount(b.usage)
+                .total_cmp(&self.view.amount(a.usage))
         });
-        let store = self.store.read(cx);
-        let series: Vec<_> = accounts
+        let series: Vec<_> = lines
             .iter()
             .enumerate()
-            .map(|(rank, account)| Series {
-                name: store
-                    .provider_profile_display_name(&account.profile_id)
-                    .into(),
+            .map(|(rank, line)| Series {
+                name: line.name.clone(),
                 color: cx.theme().series(rank),
-                buckets: account.buckets.clone(),
+                buckets: line.buckets.to_vec(),
             })
             .collect();
         let ranking = v_flex().gap_1().children(
             series
                 .iter()
-                .zip(accounts)
-                .map(|(line, account)| line.row(self.view.display(&account.usage), narrow, cx)),
+                .zip(lines)
+                .map(|(series, line)| series.row(self.view.display(line.usage), narrow, cx)),
         );
         let summary = kids!(
             v_flex().gap_2(),
@@ -87,10 +88,10 @@ impl UsagePage {
                 .text_title(cx)
                 .text_size(px(30.))
                 .line_height(px(36.))
-                .child(self.view.display(&report.total)),
+                .child(self.view.display(&sheet.total)),
             div()
                 .text_caption(cx)
-                .child(ts!("sessions", count = report.total.sessions)),
+                .child(ts!("sessions", count = sheet.total.sessions)),
             ranking
         );
         let ticks = if narrow { 2 } else { 6 };
