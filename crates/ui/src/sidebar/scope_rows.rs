@@ -547,14 +547,11 @@ impl SessionsSidebar {
         let size = StripSize::new(compact);
         let radius = cx.theme().tokens.radius.sm;
         let theme = cx.theme();
-        let (fill, face) = match (selected, offline) {
-            (true, false) => (theme.list_active, theme.foreground),
-            (true, true) => (theme.list_active, theme.muted_foreground),
-            (false, false) => (theme.list_active.opacity(0.), theme.muted_foreground),
-            (false, true) => (
-                theme.list_active.opacity(0.),
-                theme.muted_foreground.opacity(0.5),
-            ),
+        let fill = theme.foreground.opacity(if selected { 0.12 } else { 0. });
+        let face = match (selected, offline) {
+            (true, false) => theme.foreground,
+            (true, true) | (false, false) => theme.muted_foreground,
+            (false, true) => theme.muted_foreground.opacity(0.5),
         };
         let fill = crate::motion::step((id.clone(), "fill"), fill, window, cx);
         let face = crate::motion::step((id.clone(), "face"), face, window, cx);
