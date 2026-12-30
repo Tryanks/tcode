@@ -362,9 +362,12 @@ impl Shared {
             },
         )
         .await?;
-        wire::finish_line(&mut send, &request).await?;
+        let sent = wire::finish_line(&mut send, &request).await;
         let mut reader = wire::reader(recv);
-        let reply: HostLine = wire::read_first(&mut reader, wire::MAX_LINE).await?;
+        let reply: HostLine = match wire::read_first(&mut reader, wire::MAX_LINE).await {
+            Ok(reply) => reply,
+            Err(unanswered) => return Err(sent.err().unwrap_or(unanswered)),
+        };
         Ok(match reply {
             HostLine::MachineReply { result, .. } => result,
             HostLine::HelloRejected { .. } | HostLine::Refused { .. } => Err(error(
