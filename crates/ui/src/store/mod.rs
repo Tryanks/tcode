@@ -2209,6 +2209,8 @@ impl WorkspaceStore {
             => Query::TestUpdateConnection => QueryResponse::UpdateConnectionVerified => (), "update connection";
         pub fn native_mcp_servers(profile_id: String) -> Task<Result<Vec<agent::NativeMcpServer>, String>>
             => Query::NativeMcpServers { profile_id } => QueryResponse::NativeMcpServers(servers) => servers, "MCP server";
+        pub fn browse_plugins(profile_ids: Vec<String>, cwd: Option<PathBuf>, search: String, marketplace: Option<String>, limit: u32) -> Task<Result<tcode_protocol::PluginPage, String>>
+            => Query::BrowsePlugins { profile_ids, cwd, search, marketplace, limit } => QueryResponse::Plugins(page) => page, "plugin";
         #[guard(Self::has_full_scope)]
         pub fn control_activity(limit: u32, filter: tcode_protocol::ControlActivityFilter) -> Task<Result<tcode_protocol::ControlActivityPage, String>>
             => Query::ControlActivity { limit, filter } => QueryResponse::ControlActivity(page) => page, "control activity";

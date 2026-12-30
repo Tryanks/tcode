@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 47;
+pub const PROTOCOL_VERSION: u32 = 48;
 pub const MIN_PROTOCOL_VERSION: u32 = 40;
 
 pub fn app_version() -> &'static str {

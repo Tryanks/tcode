@@ -1210,6 +1210,8 @@ providers:
     search: "プラグインを検索"
     no_available: "追加したマーケットプレイスに利用可能なプラグインはありません。"
     no_matches: "検索に一致するプラグインはありません。"
+    show_more: "さらに表示"
+    browse_failed: "プラグインを読み込めませんでした"
     command_source: "インストール時はマーケットプレイスが宣言したコマンドを実行します。実行前に承認を求められます。"
     none_declared: "なし"
     action:

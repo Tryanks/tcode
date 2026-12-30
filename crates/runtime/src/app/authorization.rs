@@ -385,7 +385,7 @@ impl AppState {
                     BeginUpload WriteUpload DiscardUpload
                 ];
                 deny_unit [ComputerUsePermissions CollaborationTemplates ScanExternalHistory TestUpdateConnection];
-                deny_fields [Hosting UsageReport ControlActivity NativeMcpServers ProjectMovePreview MovedThread BrowseDirectories];
+                deny_fields [Hosting UsageReport ControlActivity NativeMcpServers BrowsePlugins ProjectMovePreview MovedThread BrowseDirectories];
                 Query::Machine(_) | Query::UpdateTo(_) | Query::UpdateMachine { .. } => Err(refusal("query")),
                 Query::GenerateCommitMessage { session_id, .. } => { session(session_id)?; setup(session_id) }
                 Query::PullRequest { session_id, .. } => { git_remote()?; session(session_id) }
@@ -501,7 +501,7 @@ fn authorize_viewer(payload: &ClientPayload) -> Result<(), ProtocolError> {
                 ReadProjectIcon ReadFileBytes ReadFilePreview RenderThreadExport
                 SearchSessionContent ReadItemOutput ThreadAnchorTurn ThreadTurnMarks ThreadMessages
                 ReadItemImage ReadItemImagePreview SettledSessions FindSettledSessions
-                ThreadFamily UsageReport ControlActivity NativeMcpServers MovedThread PullRequest
+                ThreadFamily UsageReport ControlActivity NativeMcpServers BrowsePlugins MovedThread PullRequest
             ];
             du [ScanExternalHistory TestUpdateConnection];
             df [

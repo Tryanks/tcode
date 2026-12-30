@@ -5,8 +5,7 @@ pub(super) fn install_body(
     panel: &Entity<PluginsSettingsPanel>,
     kind: ProviderKind,
     accounts: &[Account],
-    name: &str,
-    marketplace: Option<&str>,
+    offer: &PluginOffer,
     compact: bool,
     cx: &mut App,
 ) -> AnyElement {
@@ -29,7 +28,7 @@ pub(super) fn install_body(
                 .filter(|account| chosen.contains(&account.id))
                 .peekable();
             ticked.peek().is_some()
-                && ticked.all(|account| install_scopes(account, &entry_id).contains(scope))
+                && ticked.all(|account| install_scopes(offer, &account.id).contains(scope))
         })
         .collect();
     let scope = if offered.contains(&scope) {
@@ -42,17 +41,16 @@ pub(super) fn install_body(
         .map(|project| project.name.clone())
         .unwrap_or_default();
     let account_rows = accounts.iter().map(|account| {
-        let scopes = install_scopes(account, &entry_id);
+        let scopes = install_scopes(offer, &account.id);
         let id = account.id.clone();
         let panel = panel.clone();
         let selector = format!("plugin-install-account-{}", account.id);
         let reason = scopes.is_empty().then(|| {
-            account
-                .user
+            offer
+                .entry
+                .source
+                .marketplace
                 .as_ref()
-                .and_then(|catalog| catalog.entries.iter().find(|entry| entry.id == entry_id))
-                .and_then(|entry| entry.source.marketplace.clone())
-                .or_else(|| marketplace.map(str::to_owned))
                 .map(|marketplace| {
                     ts!(
                         "no_marketplace",
@@ -175,7 +173,7 @@ pub(super) fn install_body(
         .gap_3(), if !compact => div()
                     .text_body(false, cx)
                     .font_medium()
-                    .child(t!("install_title", name = name)), kids!(v_flex()
+                    .child(t!("install_title", name = offer.entry.name)), kids!(v_flex()
                 .gap_1p5(), crate::typography::caption(t!("install_accounts"), cx), ..account_rows), ..scopes, if !commands.is_empty() => material::card(cx).w_full().gap_2().children(commands), kids!(h_flex()
                 .w_full()
                 .justify_end()

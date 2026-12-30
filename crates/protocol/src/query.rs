@@ -52,6 +52,7 @@ crate::wire::wire_types! {
         ControlActivity { limit: u32, filter: ControlActivityFilter },
         CollaborationTemplates,
         NativeMcpServers { profile_id: String },
+        BrowsePlugins { profile_ids: Vec<String>, cwd: Option<PathBuf>, search: String, marketplace: Option<String>, limit: u32 },
         PullRequest { session_id: String, key: tcode_core::pull_request::PullRequestKey, read: crate::PullRequestRead },
         Machine(crate::MachineRequest),
         ProjectMovePreview { project_id: String, machine: String },
@@ -90,12 +91,17 @@ crate::wire::wire_types! {
         ControlActivity(ControlActivityPage),
         CollaborationTemplates(tcode_core::collaboration::Templates),
         NativeMcpServers(Vec<agent::NativeMcpServer>),
+        Plugins(PluginPage),
         PullRequest { response: Box<crate::PullRequestReadResponse>, fresh_for: u64 },
         Machine(crate::MachineResponse),
         ProjectMovePreview(crate::ProjectMovePreview),
         MovedThread(Option<String>),
         Update(crate::UpdateReply),
     }
+    pub struct PluginPage @default { pub offers: Vec<PluginOffer>, pub matched: u32, pub total: u32, pub marketplaces: Vec<PluginMarketplaceCount> }
+    pub struct PluginOffer { pub entry: agent::ProviderPluginEntry, pub accounts: Vec<PluginOfferAccount> }
+    pub struct PluginOfferAccount { pub profile_id: String, pub installed: bool, pub installs: Vec<agent::PluginScope> }
+    pub struct PluginMarketplaceCount { pub name: String, pub count: u32 }
     pub struct MessageMark { pub number: usize, pub turn: usize, pub entry_id: String, pub ts: Option<u64>, pub text: String, pub attachments: usize }
     pub struct SessionContentHits @default { pub hits: Vec<SessionSearchHit>, pub truncated: bool, pub unreadable: Vec<String> }
     pub struct SessionSearchHit { pub session_id: String, pub session_title: String, pub entry_id: String, pub turn: usize, pub snippet: String }

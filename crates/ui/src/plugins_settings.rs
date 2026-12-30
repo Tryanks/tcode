@@ -7,11 +7,11 @@ use agent::{
     MarketplaceAction, PluginAction, PluginActionKind, PluginOp, PluginScope, PluginSourceKind,
     ProviderKind, ProviderPluginEntry, ProviderPluginMarketplace, Tri, UnmanagedPluginsKind,
 };
-use gpui::{Hsla, ScrollHandle, Subscription, point};
+use gpui::{Hsla, ScrollHandle, Subscription, Task, point};
 use gpui_base::StyledExt as _;
 use tcode_protocol::{
-    PluginCatalogState, PluginChallenge, PluginChallengeKind, PluginStaleReason,
-    ProviderPluginCatalog, RuntimeOperationId,
+    PluginCatalogState, PluginChallenge, PluginChallengeKind, PluginOffer, PluginPage,
+    PluginStaleReason, ProviderPluginCatalog, RuntimeOperationId,
 };
 
 use crate::material;
@@ -31,6 +31,7 @@ const MAX_COLUMNS: usize = 4;
 const CELL_WIDTH: f32 = 120.;
 const STACKED_BELOW: f32 = 1000.;
 const MENU_WIDTH: f32 = 28.;
+const BROWSE_PAGE: u32 = 50;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Page {
@@ -49,6 +50,23 @@ struct InstallDraft {
     entry_id: String,
     accounts: BTreeSet<String>,
     scope: PluginScope,
+}
+
+#[derive(Clone, PartialEq)]
+struct BrowseRequest {
+    accounts: Vec<Account>,
+    project: Option<PathBuf>,
+    search: String,
+    marketplace: Option<String>,
+    limit: u32,
+}
+
+#[derive(Default)]
+struct Browse {
+    marketplace: Option<String>,
+    asked: Option<BrowseRequest>,
+    answer: Option<Result<Rc<PluginPage>, String>>,
+    task: Option<Task<()>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -74,7 +92,7 @@ pub struct PluginsSettingsPanel {
     listed: HashSet<(String, Option<PathBuf>)>,
     expanded: HashSet<String>,
     search: Entity<InputState>,
-    marketplace_filter: Option<String>,
+    browse: Browse,
     install: Option<InstallDraft>,
     column: Option<String>,
     touch: bool,
@@ -87,7 +105,7 @@ pub struct PluginsSettingsPanel {
     _subscriptions: Vec<Subscription>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Account {
     id: String,
     name: String,
@@ -253,7 +271,7 @@ impl PluginsSettingsPanel {
             listed: HashSet::new(),
             expanded: HashSet::new(),
             search,
-            marketplace_filter: None,
+            browse: Browse::default(),
             install: None,
             column: None,
             touch: false,
@@ -270,6 +288,7 @@ impl PluginsSettingsPanel {
     pub fn hide(&mut self) {
         self.shown = false;
         self.listed.clear();
+        self.browse = Browse::default();
     }
 
     pub fn focus_profile(&mut self, profile_id: String, cx: &mut Context<Self>) {
@@ -671,10 +690,10 @@ impl PluginsSettingsPanel {
             .or_else(|| accounts.first().map(|account| account.id.clone()))
     }
 
-    fn begin_install(&mut self, entry_id: String, accounts: &[Account], cx: &mut Context<Self>) {
+    fn begin_install(&mut self, offer: &PluginOffer, accounts: &[Account], cx: &mut Context<Self>) {
         let installable: Vec<Account> = accounts
             .iter()
-            .filter(|account| !install_scopes(account, &entry_id).is_empty())
+            .filter(|account| !install_scopes(offer, &account.id).is_empty())
             .cloned()
             .collect();
         let first = self
@@ -683,12 +702,12 @@ impl PluginsSettingsPanel {
             .collect::<BTreeSet<_>>();
         let scope = first
             .iter()
-            .filter_map(|id| installable.iter().find(|account| account.id == *id))
-            .flat_map(|account| install_scopes(account, &entry_id))
+            .flat_map(|id| install_scopes(offer, id))
+            .copied()
             .next()
             .unwrap_or(PluginScope::User);
         self.install = Some(InstallDraft {
-            entry_id,
+            entry_id: offer.entry.id.clone(),
             accounts: first,
             scope,
         });
@@ -729,30 +748,18 @@ impl PluginsSettingsPanel {
         self.tab = Some(tab);
         self.page = page;
         self.install = None;
+        self.browse = Browse::default();
         self.page_scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
     }
 }
 
-fn install_scopes(account: &Account, entry_id: &str) -> Vec<PluginScope> {
-    let mut scopes = Vec::new();
-    for (project, catalog) in [(false, &account.user), (true, &account.project)] {
-        let Some(entry) = catalog
-            .as_ref()
-            .and_then(|catalog| catalog.entries.iter().find(|entry| entry.id == entry_id))
-        else {
-            continue;
-        };
-        for action in &entry.actions {
-            if let PluginAction::Install { scope } = action
-                && (*scope == PluginScope::User) != project
-                && !scopes.contains(scope)
-            {
-                scopes.push(*scope);
-            }
-        }
-    }
-    scopes
+fn install_scopes<'a>(offer: &'a PluginOffer, account_id: &str) -> &'a [PluginScope] {
+    offer
+        .accounts
+        .iter()
+        .find(|account| account.profile_id == account_id)
+        .map_or(&[], |account| &account.installs)
 }
 
 impl Render for PluginsSettingsPanel {

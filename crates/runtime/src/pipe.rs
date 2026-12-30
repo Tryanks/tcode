@@ -872,6 +872,7 @@ fn dispatch_query(
         ControlActivity { limit filter } => query_value(cx, Ok(QueryResponse::ControlActivity(app.control_activity(&filter, limit as usize))));
         CollaborationTemplates => query_value(cx, Ok(QueryResponse::CollaborationTemplates(app.collaboration_templates())));
         NativeMcpServers { profile_id } => { let servers = app.native_mcp_servers(profile_id, cx); cx.spawn_background(async move { servers.await.map(QueryResponse::NativeMcpServers).map_err(|message| ProtocolError::new("native_mcp_unreadable", message)) }) };
+        BrowsePlugins { profile_ids cwd search marketplace limit } => query_value(cx, Ok(QueryResponse::Plugins(app.browse_plugins(&profile_ids, cwd.as_ref(), &search, marketplace.as_deref(), limit as usize))));
         ProjectMovePreview { project_id machine } => { let task = app.project_move_preview(&project_id, &machine, cx); cx.spawn_background(async move { task.await.map(QueryResponse::ProjectMovePreview) }) };
         MovedThread { thread_id } => query_value(cx, Ok(QueryResponse::MovedThread(app.moved_thread_machine(&thread_id).map(str::to_owned))));
         ;

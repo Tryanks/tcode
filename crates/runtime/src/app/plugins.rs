@@ -2,11 +2,12 @@ use super::*;
 
 use agent::{
     MarketplaceAction, PluginAction, PluginActionKind, PluginContext, PluginListing, PluginOp,
-    PluginOpOutcome, PluginScope, list_plugins, run_plugin_op,
+    PluginOpOutcome, PluginScope, ProviderPluginEntry, list_plugins, run_plugin_op,
 };
 use tcode_protocol::{
-    Command, PluginCatalogState, PluginChallenge, PluginChallengeKind, PluginOperationTarget,
-    PluginStaleReason, ProviderPluginCatalog,
+    Command, PluginCatalogState, PluginChallenge, PluginChallengeKind, PluginMarketplaceCount,
+    PluginOffer, PluginOfferAccount, PluginOperationTarget, PluginPage, PluginStaleReason,
+    ProviderPluginCatalog,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -722,7 +723,119 @@ impl AppState {
         Ok(())
     }
 
+    pub(crate) fn browse_plugins(
+        &self,
+        profile_ids: &[String],
+        cwd: Option<&PathBuf>,
+        search: &str,
+        marketplace: Option<&str>,
+        limit: usize,
+    ) -> PluginPage {
+        let entries = |profile_id: &str, cwd: Option<&PathBuf>| {
+            self.plugin_catalogs
+                .get(&CatalogKey::new(profile_id, cwd))
+                .filter(|catalog| catalog.context_cwd.as_ref() == cwd)
+                .map_or(&[][..], |catalog| &catalog.listing.entries)
+        };
+        let mut seen = HashSet::new();
+        let available: Vec<&ProviderPluginEntry> = profile_ids
+            .iter()
+            .flat_map(|profile_id| entries(profile_id, None))
+            .filter(|entry| seen.insert(entry.id.as_str()))
+            .collect();
+        let mut marketplaces: Vec<PluginMarketplaceCount> = Vec::new();
+        for name in available
+            .iter()
+            .filter_map(|entry| entry.source.marketplace.as_ref())
+        {
+            match marketplaces.iter_mut().find(|known| known.name == *name) {
+                Some(known) => known.count += 1,
+                None => marketplaces.push(PluginMarketplaceCount {
+                    name: name.clone(),
+                    count: 1,
+                }),
+            }
+        }
+        let marketplace =
+            marketplace.filter(|name| marketplaces.iter().any(|known| known.name == *name));
+        let search = search.trim().to_lowercase();
+        let found = |text: &str| text.to_lowercase().contains(&search);
+        let matches: Vec<&ProviderPluginEntry> = available
+            .iter()
+            .copied()
+            .filter(|entry| {
+                (marketplace.is_none() || entry.source.marketplace.as_deref() == marketplace)
+                    && (search.is_empty()
+                        || found(&entry.name)
+                        || entry.description.as_deref().is_some_and(found))
+            })
+            .collect();
+        let mut offers: Vec<PluginOffer> = matches
+            .iter()
+            .take(limit)
+            .map(|entry| PluginOffer {
+                entry: (*entry).clone(),
+                accounts: profile_ids
+                    .iter()
+                    .map(|profile_id| PluginOfferAccount {
+                        profile_id: profile_id.clone(),
+                        installed: false,
+                        installs: Vec::new(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        let shown: HashMap<&str, usize> = matches
+            .iter()
+            .take(limit)
+            .enumerate()
+            .map(|(index, entry)| (entry.id.as_str(), index))
+            .collect();
+        for (column, profile_id) in profile_ids.iter().enumerate() {
+            for context in std::iter::once(None).chain(cwd.map(Some)) {
+                for entry in entries(profile_id, context) {
+                    let Some(&index) = shown.get(entry.id.as_str()) else {
+                        continue;
+                    };
+                    let account = &mut offers[index].accounts[column];
+                    account.installed |= context.is_none()
+                        && entry.installations.iter().any(|installation| {
+                            installation.scope == PluginScope::User && !installation.other_project
+                        });
+                    for action in &entry.actions {
+                        if let PluginAction::Install { scope } = action
+                            && (*scope == PluginScope::User) == context.is_none()
+                            && !account.installs.contains(scope)
+                        {
+                            account.installs.push(*scope);
+                        }
+                    }
+                }
+            }
+        }
+        PluginPage {
+            offers,
+            matched: matches.len() as u32,
+            total: available.len() as u32,
+            marketplaces,
+        }
+    }
+
     pub(crate) fn provider_plugin_catalogs(&self) -> Vec<ProviderPluginCatalog> {
+        let mut installed: HashMap<ProviderKind, HashSet<&str>> = HashMap::new();
+        for catalog in self.plugin_catalogs.values() {
+            installed
+                .entry(catalog.launch.provider)
+                .or_default()
+                .extend(
+                    catalog
+                        .listing
+                        .entries
+                        .iter()
+                        .filter(|entry| !entry.installations.is_empty())
+                        .map(|entry| entry.id.as_str()),
+                );
+        }
         let mut catalogs: Vec<ProviderPluginCatalog> = self
             .plugin_catalogs
             .iter()
@@ -737,6 +850,7 @@ impl AppState {
                     .listing
                     .entries
                     .iter()
+                    .filter(|entry| installed[&catalog.launch.provider].contains(entry.id.as_str()))
                     .map(|entry| {
                         let mut entry = entry.clone();
                         if let Some(notes) = catalog.notes.get(&entry.id) {
@@ -837,5 +951,139 @@ impl AppState {
                 project,
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::test_support::{TestAppContext, TestClientState, TestStore};
+    use agent::{PluginInstallation, PluginSource, PluginSourceKind};
+
+    fn entry(id: &str, installed: bool) -> ProviderPluginEntry {
+        let (name, marketplace) = id.split_once('@').unwrap();
+        ProviderPluginEntry {
+            id: id.into(),
+            name: name.into(),
+            description: Some(format!("Works with {name}")),
+            source: PluginSource {
+                marketplace: Some(marketplace.into()),
+                kind: PluginSourceKind::Git,
+            },
+            installations: installed
+                .then_some(PluginInstallation {
+                    scope: PluginScope::User,
+                    location: None,
+                    version: None,
+                    scope_enabled: Some(true),
+                    other_project: false,
+                })
+                .into_iter()
+                .collect(),
+            actions: if installed {
+                Vec::new()
+            } else {
+                vec![PluginAction::Install {
+                    scope: PluginScope::User,
+                }]
+            },
+            ..ProviderPluginEntry::default()
+        }
+    }
+
+    #[test]
+    fn a_marketplace_is_browsed_and_only_what_an_account_installed_is_pushed() {
+        let cx = &mut TestAppContext::default();
+        let store = TestStore::new("tcode-plugin-browse");
+        let mut settings = Settings::default();
+        settings.profiles.insert(
+            "work".into(),
+            tcode_core::settings::ProviderProfile {
+                kind: ProviderKind::ClaudeCode,
+                settings: Default::default(),
+            },
+        );
+        std::fs::create_dir_all(store.root()).unwrap();
+        tcode_services::settings::SettingsStore::new(store.root().clone())
+            .save(&settings)
+            .unwrap();
+        let state = cx.new_entity(TestClientState::new((*store).clone()));
+        let market = |installed: Option<&str>| -> Vec<ProviderPluginEntry> {
+            (0..200)
+                .map(|n| format!("tool-{n}@big"))
+                .chain(["alpha@small".to_string()])
+                .map(|id| entry(&id, installed == Some(id.as_str())))
+                .collect()
+        };
+        state.update(cx, |state, _| {
+            let host = &mut state.host;
+            for (profile_id, entries) in [
+                ("claude", market(Some("alpha@small"))),
+                ("work", market(None)),
+            ] {
+                let launch = host.plugin_launch(profile_id).unwrap();
+                host.plugin_catalogs.insert(
+                    CatalogKey::new(profile_id, None),
+                    PluginCatalog {
+                        context_cwd: None,
+                        launch,
+                        listing: PluginListing {
+                            entries,
+                            ..PluginListing::default()
+                        },
+                        state: PluginCatalogState::Fresh,
+                        listing_task: None,
+                        generation: 0,
+                        list_request: 0,
+                        operation: None,
+                        notes: HashMap::new(),
+                    },
+                );
+            }
+        });
+
+        let pushed: Vec<(String, Vec<String>)> = state
+            .read(|state| state.host.providers_status_snapshot())
+            .plugins
+            .into_iter()
+            .map(|catalog| {
+                (
+                    catalog.profile_id,
+                    catalog.entries.into_iter().map(|entry| entry.id).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            pushed,
+            [
+                ("claude".into(), vec!["alpha@small".to_string()]),
+                ("work".into(), vec!["alpha@small".to_string()]),
+            ]
+        );
+
+        let mut browse = |search: &str, marketplace: Option<&str>, limit| {
+            let query = tcode_protocol::Query::BrowsePlugins {
+                profile_ids: vec!["claude".into(), "work".into()],
+                cwd: None,
+                search: search.into(),
+                marketplace: marketplace.map(str::to_owned),
+                limit,
+            };
+            match state.query(cx, query) {
+                Ok(tcode_protocol::QueryResponse::Plugins(page)) => page,
+                other => panic!("expected plugins, got {other:?}"),
+            }
+        };
+        let all = browse("", None, 50);
+        assert_eq!((all.offers.len(), all.matched, all.total), (50, 201, 201));
+        let narrowed = browse("", Some("small"), 50);
+        assert_eq!((narrowed.matched, narrowed.total), (1, 201));
+        let accounts: Vec<(bool, usize)> = narrowed.offers[0]
+            .accounts
+            .iter()
+            .map(|account| (account.installed, account.installs.len()))
+            .collect();
+        assert_eq!(accounts, [(true, 0), (false, 1)]);
+        assert_eq!(browse("WITH TOOL-199", None, 50).matched, 1);
     }
 }

@@ -206,73 +206,45 @@ impl PluginsSettingsPanel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let accounts = self.accounts(kind, cx);
-        let query = self.search.read(cx).value().trim().to_lowercase();
-        let mut entries: Vec<ProviderPluginEntry> = Vec::new();
-        for account in &accounts {
-            for entry in account.user.iter().flat_map(|catalog| &catalog.entries) {
-                if !entries.iter().any(|known| known.id == entry.id) {
-                    entries.push(entry.clone());
-                }
-            }
-        }
-        let mut marketplaces: Vec<(String, usize)> = Vec::new();
-        for entry in &entries {
-            if let Some(marketplace) = &entry.source.marketplace {
-                match marketplaces
-                    .iter_mut()
-                    .find(|(name, _)| name == marketplace)
-                {
-                    Some((_, count)) => *count += 1,
-                    None => marketplaces.push((marketplace.clone(), 1)),
-                }
-            }
-        }
-        let total = entries.len();
+        self.sync_browse(&accounts, cx);
+        let page = match &self.browse.answer {
+            Some(Ok(page)) => page.clone(),
+            _ => Rc::default(),
+        };
         let filter = self
-            .marketplace_filter
+            .browse
+            .marketplace
             .clone()
-            .filter(|name| marketplaces.iter().any(|(known, _)| known == name));
-        let matches: Vec<ProviderPluginEntry> = entries
-            .into_iter()
-            .filter(|entry| filter.is_none() || entry.source.marketplace == filter)
-            .filter(|entry| {
-                query.is_empty()
-                    || entry.name.to_lowercase().contains(&query)
-                    || entry
-                        .description
-                        .as_deref()
-                        .is_some_and(|text| text.to_lowercase().contains(&query))
-            })
-            .collect();
-        let chips = std::iter::once((None, tr_s!("providers.plugins.all"), total))
+            .filter(|name| page.marketplaces.iter().any(|known| known.name == *name));
+        let chips = std::iter::once((None, tr_s!("providers.plugins.all"), page.total))
             .chain(
-                marketplaces
-                    .into_iter()
-                    .map(|(name, count)| (Some(name.clone()), name, count)),
+                page.marketplaces
+                    .iter()
+                    .map(|known| (Some(known.name.clone()), known.name.clone(), known.count)),
             )
             .map(|(name, label, count)| {
                 let id = format!("plugins-filter-{}", name.as_deref().unwrap_or("all"));
                 let selected = filter == name;
                 TabItem::new(SharedString::from(id), label)
-                    .count(count)
+                    .count(count as usize)
                     .selected(selected)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.marketplace_filter = name.clone();
+                        this.browse.marketplace = name.clone();
                         cx.notify();
                     }))
             })
             .collect::<Vec<_>>();
-        let listing = accounts.iter().any(|account| {
-            account
-                .user
-                .as_ref()
-                .is_none_or(|catalog| catalog.loading && catalog.entries.is_empty())
-        });
-        let body = if matches.is_empty() {
+        let listing = self.browse.answer.is_none()
+            || accounts
+                .iter()
+                .any(|account| account.user.as_ref().is_none_or(|catalog| catalog.loading));
+        let body = if let Some(Err(error)) = &self.browse.answer {
+            self.browse_failure(error.clone(), cx)
+        } else if page.offers.is_empty() {
             note_card(
-                if listing && total == 0 {
+                if listing && page.total == 0 {
                     tr!("providers.plugins.listing")
-                } else if total == 0 {
+                } else if page.total == 0 {
                     tr!("providers.plugins.no_available")
                 } else {
                     tr!("providers.plugins.no_matches")
@@ -281,12 +253,27 @@ impl PluginsSettingsPanel {
                 cx,
             )
         } else {
-            let rows: Vec<AnyElement> = matches
+            let rows: Vec<AnyElement> = page
+                .offers
                 .iter()
-                .map(|entry| self.browse_row(kind, &accounts, entry, compact, window, cx))
+                .map(|offer| self.browse_row(kind, &accounts, offer, compact, window, cx))
                 .collect();
             material::grouped(rows, cx).into_any_element()
         };
+        let more = (page.matched as usize > page.offers.len()).then(|| {
+            h_flex().w_full().justify_center().child(
+                Button::new_dbg("plugins-browse-more")
+                    .ghost_sm()
+                    .label(tr!("providers.plugins.show_more"))
+                    .disabled(self.browse.task.is_some())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(asked) = this.browse.asked.clone() {
+                            let limit = asked.limit + BROWSE_PAGE;
+                            this.ask_browse(BrowseRequest { limit, ..asked }, cx);
+                        }
+                    })),
+            )
+        });
         kids!(
             v_flex().w_full().gap_3(),
             self.back_bar(kind.display_name().to_string(), compact, cx),
@@ -296,32 +283,106 @@ impl PluginsSettingsPanel {
             ),
             Input::new(&self.search).placeholder(tr!("providers.plugins.search")),
             TabBar::new("plugins-filters").segmented().items(chips),
-            body
+            body,
+            ..more
         )
         .into_any_element()
+    }
+
+    fn sync_browse(&mut self, accounts: &[Account], cx: &mut Context<Self>) {
+        let mut request = BrowseRequest {
+            accounts: accounts.to_vec(),
+            project: self.project_root(cx),
+            search: self.search.read(cx).value().trim().to_string(),
+            marketplace: self.browse.marketplace.clone(),
+            limit: BROWSE_PAGE,
+        };
+        if let Some(asked) = &self.browse.asked {
+            if asked.search == request.search && asked.marketplace == request.marketplace {
+                request.limit = asked.limit;
+            }
+            if *asked == request {
+                return;
+            }
+        }
+        self.ask_browse(request, cx);
+    }
+
+    fn ask_browse(&mut self, request: BrowseRequest, cx: &mut Context<Self>) {
+        let profile_ids = request
+            .accounts
+            .iter()
+            .map(|account| account.id.clone())
+            .collect();
+        let BrowseRequest {
+            project,
+            search,
+            marketplace,
+            limit,
+            ..
+        } = request.clone();
+        self.browse.asked = Some(request);
+        let query = self.store.update(cx, |store, cx| {
+            store.browse_plugins(profile_ids, project, search, marketplace, limit, cx)
+        });
+        self.browse.task = Some(cx.spawn(async move |this, cx| {
+            let answer = query.await.map(Rc::new);
+            _ = this.update(cx, |this, cx| {
+                this.browse.answer = Some(answer);
+                this.browse.task = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn browse_failure(&self, error: String, cx: &mut Context<Self>) -> AnyElement {
+        material::notice(material::StatusTone::Danger, cx)
+            .dbg("plugins-browse-failed")
+            .child(kids!(
+                h_flex().w_full().items_start().gap_3(),
+                kids!(
+                    v_flex().grow_min().gap_1(),
+                    crate::typography::body(tr!("providers.plugins.browse_failed"), false, cx),
+                    crate::typography::meta_mono(verbatim(error, cx), false, cx)
+                ),
+                Button::new_dbg("plugins-browse-retry")
+                    .outline()
+                    .small()
+                    .label(tr!("providers.plugins.retry"))
+                    .disabled(self.browse.task.is_some())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(asked) = this.browse.asked.clone() {
+                            this.ask_browse(asked, cx);
+                        }
+                    }))
+            ))
+            .into_any_element()
     }
 
     pub(super) fn browse_row(
         &mut self,
         kind: ProviderKind,
         accounts: &[Account],
-        entry: &ProviderPluginEntry,
+        offer: &PluginOffer,
         compact: bool,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let entry = &offer.entry;
         let muted = cx.theme().muted_foreground;
         let installed_in: Vec<&Account> = accounts
             .iter()
             .filter(|account| {
-                account
-                    .entry(false, &entry.id)
-                    .is_some_and(|entry| installation(entry, PluginScope::User).is_some())
+                offer
+                    .accounts
+                    .iter()
+                    .any(|offered| offered.profile_id == account.id && offered.installed)
             })
             .collect();
         let installable = accounts
             .iter()
-            .any(|account| !install_scopes(account, &entry.id).is_empty());
+            .any(|account| !install_scopes(offer, &account.id).is_empty());
         let pending = accounts.iter().any(|account| account.pending(&entry.id));
         let row_id = format!("plugin-available-{}", entry.id);
         let install: Option<AnyElement> = installable.then(|| {
@@ -329,14 +390,15 @@ impl PluginsSettingsPanel {
                 .install
                 .as_ref()
                 .is_some_and(|draft| draft.entry_id == entry.id);
-            let entry_id = entry.id.clone();
+            let offer = Rc::new(offer.clone());
+            let drafted = offer.clone();
             let accounts_for = accounts.to_vec();
             let trigger = Button::new_dbg(ss!("plugin-install-open-{}", entry.id))
                 .outline()
                 .small()
                 .label(tr!("providers.plugins.install_more"))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.begin_install(entry_id.clone(), &accounts_for, cx)
+                    this.begin_install(&drafted, &accounts_for, cx)
                 }));
             let panel = cx.entity();
             let accounts = accounts.to_vec();
@@ -360,20 +422,9 @@ impl PluginsSettingsPanel {
             } else {
                 popover
             };
-            let (name, touch) = (entry.name.clone(), self.touch);
-            let marketplace = entry.source.marketplace.clone();
+            let touch = self.touch;
             popover
-                .content(move |_, _, cx| {
-                    install_body(
-                        &panel,
-                        kind,
-                        &accounts,
-                        &name,
-                        marketplace.as_deref(),
-                        touch,
-                        cx,
-                    )
-                })
+                .content(move |_, _, cx| install_body(&panel, kind, &accounts, &offer, touch, cx))
                 .into_any_element()
         });
         let badges = installed_in.iter().map(|account| {
@@ -395,10 +446,9 @@ impl PluginsSettingsPanel {
                             .w_full()
                             .flex_wrap()
                             .items_center()
-                            .gap_2(), div()
+                            .gap_2(), fade_box(entry.name.clone())
                                     .text_body(self.touch, cx)
-                                    .font_medium()
-                                    .child(fade_text(entry.name.clone())), source_chip(entry, cx), ..badges, if pending => Spinner::new().xsmall().color(muted)),
+                                    .font_medium(), source_chip(entry, cx), ..badges, if pending => Spinner::new().xsmall().color(muted)),
                     )
                     .when_some(entry.description.clone(), |col, description| {
                         col.child(crate::typography::secondary(description, self.touch, cx))

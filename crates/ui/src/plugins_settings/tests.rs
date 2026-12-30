@@ -1,7 +1,10 @@
 use agent::{PluginInstallation, PluginSource};
 use gpui::{TestAppContext, VisualTestContext};
 use tcode_core::settings::{ProviderProfile, ProviderSettings, Settings, SettingsPatch};
-use tcode_protocol::{Command, CommandResponse, ProvidersStatus, ServerEvent, Topic};
+use tcode_protocol::{
+    Command, CommandResponse, PluginMarketplaceCount, PluginOfferAccount, ProvidersStatus, Query,
+    QueryResponse, ServerEvent, Topic,
+};
 
 use super::*;
 use crate::settings_page::SettingsPage;
@@ -143,7 +146,6 @@ fn catalogs() -> Vec<ProviderPluginCatalog> {
             on,
         )
     };
-    let gamma = || entry("gamma@mkt", vec![PluginAction::Install { scope: USER }]);
     vec![
         catalog(
             "claude",
@@ -155,10 +157,9 @@ fn catalogs() -> Vec<ProviderPluginCatalog> {
                     USER,
                     true,
                 ),
-                gamma(),
             ],
         ),
-        catalog("user", None, vec![alpha(false), gamma()]),
+        catalog("user", None, vec![alpha(false)]),
         catalog(
             "claude",
             Some(ROOT),
@@ -349,6 +350,18 @@ fn an_install_runs_only_for_the_accounts_ticked(cx: &mut TestAppContext) {
     let (host, cx) = open_plugins(settings(), catalogs(), cx);
     take_commands(&host, cx);
     click("plugins-browse", cx);
+    let (id, browse) = browsed(&host, cx);
+    assert_eq!(
+        browse,
+        Query::BrowsePlugins {
+            profile_ids: vec!["claude".into(), "user".into()],
+            cwd: Some(ROOT.into()),
+            search: String::new(),
+            marketplace: None,
+            limit: 50,
+        }
+    );
+    answer_browse(&host, id, 1, cx);
     click("plugin-install-open-gamma@mkt", cx);
     draw_settled(cx);
     assert!(cx.debug_bounds("plugin-install-command-claude").is_some());
@@ -377,6 +390,88 @@ fn an_install_runs_only_for_the_accounts_ticked(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("plugin-install-command-user").is_some());
     click("plugin-install-confirm", cx);
     assert_eq!(installs(&host, cx), ["claude", "user"]);
+}
+
+fn browsed(host: &ScriptedHost, cx: &mut VisualTestContext) -> (u64, Query) {
+    cx.run_until_parked();
+    host.queries()
+        .into_iter()
+        .rfind(|(_, query)| matches!(query, Query::BrowsePlugins { .. }))
+        .expect("the page asked the host")
+}
+
+fn answer_browse(host: &ScriptedHost, id: u64, matched: u32, cx: &mut VisualTestContext) {
+    let offer = PluginOffer {
+        entry: entry("gamma@mkt", vec![PluginAction::Install { scope: USER }]),
+        accounts: ["claude", "user"]
+            .map(|profile_id| PluginOfferAccount {
+                profile_id: profile_id.into(),
+                installed: false,
+                installs: vec![USER],
+            })
+            .into(),
+    };
+    host.reply_query(
+        id,
+        Ok(QueryResponse::Plugins(PluginPage {
+            offers: vec![offer],
+            matched,
+            total: matched,
+            marketplaces: vec![PluginMarketplaceCount {
+                name: "mkt".into(),
+                count: matched,
+            }],
+        })),
+    );
+    cx.run_until_parked();
+    draw_settled(cx);
+}
+
+#[gpui::test]
+fn browsing_asks_the_host_for_more_and_for_each_marketplace(cx: &mut TestAppContext) {
+    let (host, cx) = open_plugins(settings(), catalogs(), cx);
+    let asked = |host: &ScriptedHost, cx: &mut VisualTestContext| {
+        let (id, query) = browsed(host, cx);
+        let Query::BrowsePlugins {
+            marketplace, limit, ..
+        } = query
+        else {
+            unreachable!();
+        };
+        (id, marketplace, limit)
+    };
+    click("plugins-browse", cx);
+    let (id, _, _) = asked(&host, cx);
+    answer_browse(&host, id, 120, cx);
+
+    click("plugins-browse-more", cx);
+    let (id, marketplace, limit) = asked(&host, cx);
+    assert_eq!((marketplace, limit), (None, 100));
+    answer_browse(&host, id, 120, cx);
+
+    click("plugins-filter-mkt", cx);
+    let (id, marketplace, limit) = asked(&host, cx);
+    assert_eq!((marketplace.as_deref(), limit), (Some("mkt"), 50));
+    answer_browse(&host, id, 1, cx);
+    assert!(cx.debug_bounds("plugins-browse-more").is_none());
+
+    let mut changed = catalogs();
+    changed[0].loading = true;
+    replicate(&host, changed, cx);
+    let (id, _, _) = asked(&host, cx);
+    host.reply_query(
+        id,
+        Err(tcode_protocol::ProtocolError::new("unsupported", "unknown")),
+    );
+    cx.run_until_parked();
+    draw(cx);
+    click("plugins-browse-retry", cx);
+    let (id, _, _) = asked(&host, cx);
+    answer_browse(&host, id, 1, cx);
+    assert!(
+        cx.debug_bounds("plugin-install-open-gamma@mkt").is_some(),
+        "the retry lists again"
+    );
 }
 
 #[gpui::test]
