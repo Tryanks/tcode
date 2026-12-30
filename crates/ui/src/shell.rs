@@ -952,14 +952,14 @@ impl AppShell {
     ) -> Option<Entity<crate::usage_page::UsagePage>> {
         let current = self.current_link(cx)?;
         let page = window.use_keyed_state("usage-page", cx, |_, cx| {
-            crate::usage_page::UsagePage::new(current.store.clone(), self.window_state.clone(), cx)
+            crate::usage_page::UsagePage::new(self.window_state.clone(), cx)
         });
         let hosts = self.links.iter().map(|link| link.store.clone()).collect();
         let request = self
             .window_state
             .update(cx, |state, _| state.pending_usage.take());
         page.update(cx, |page, cx| {
-            page.set_hosts(hosts, cx);
+            page.set_hosts(hosts, &current.store, cx);
             if let Some(request) = request {
                 page.show(request, cx);
             }

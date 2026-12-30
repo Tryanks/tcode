@@ -6,6 +6,8 @@ mod glance;
 mod limits;
 mod prices;
 mod report;
+#[cfg(test)]
+mod tests;
 
 pub(crate) use glance::UsageGlance;
 
@@ -15,10 +17,10 @@ use crate::store::{HostKey, TopicKind, WorkspaceStore, observe_store_topics};
 use crate::ui_prelude::*;
 use crate::widgets::tabs::{TabBar, TabItem};
 use crate::window_state::{UsageRequest, WindowState};
-use chrono::{DateTime, Local, TimeDelta, Timelike};
+use chrono::{DateTime, Datelike, Local, NaiveDate, TimeDelta, Timelike};
 use gpui::{ScrollHandle, Subscription, Task};
 use gpui_base::InteractiveElementExt as _;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use tcode_core::settings::UsagePrice;
 use tcode_protocol::{BuildVersion, UsageReport, UsageScan, UsageSourceStatus, UsageTotals};
 
@@ -42,6 +44,52 @@ enum Group {
 enum Period {
     Hours,
     Days(u32),
+    All,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Day,
+    Week,
+    Month,
+}
+
+const ALL_TIME_EDGES: u32 = 90;
+
+impl Step {
+    fn coarser(self) -> Option<Self> {
+        match self {
+            Self::Day => Some(Self::Week),
+            Self::Week => Some(Self::Month),
+            Self::Month => None,
+        }
+    }
+
+    fn all_time(self, today: NaiveDate) -> Vec<u64> {
+        let tomorrow = today.succ_opt().unwrap();
+        let edge = |n: u32| match self {
+            Self::Day => tomorrow - chrono::Days::new(u64::from(n)),
+            Self::Week => tomorrow - chrono::Days::new(7 * u64::from(n)),
+            Self::Month => {
+                today.with_day(1).unwrap() + chrono::Months::new(1) - chrono::Months::new(n)
+            }
+        };
+        std::iter::once(0)
+            .chain((0..ALL_TIME_EDGES).rev().map(|n| day_start(edge(n))))
+            .collect()
+    }
+}
+
+fn day_start(date: NaiveDate) -> u64 {
+    let midnight = date.and_time(chrono::NaiveTime::MIN);
+    (0..1440)
+        .find_map(|minute| {
+            (midnight + TimeDelta::minutes(minute))
+                .and_local_timezone(Local)
+                .earliest()
+        })
+        .expect("a local calendar day")
+        .timestamp_millis() as u64
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -58,7 +106,7 @@ enum Choices {
 }
 
 impl Period {
-    fn boundaries(self, now: DateTime<Local>) -> Vec<u64> {
+    fn boundaries(self, step: Step, now: DateTime<Local>) -> Vec<u64> {
         match self {
             Self::Hours => {
                 let end = now.timestamp() - i64::from(now.minute() * 60 + now.second()) + 3600;
@@ -71,20 +119,10 @@ impl Period {
                 let end = now.date_naive().succ_opt().unwrap();
                 (0..=days)
                     .rev()
-                    .map(|n| {
-                        let date = end - chrono::Days::new(u64::from(n));
-                        let midnight = date.and_time(chrono::NaiveTime::MIN);
-                        (0..1440)
-                            .find_map(|minute| {
-                                (midnight + TimeDelta::minutes(minute))
-                                    .and_local_timezone(Local)
-                                    .earliest()
-                            })
-                            .expect("a local calendar day")
-                            .timestamp_millis() as u64
-                    })
+                    .map(|n| day_start(end - chrono::Days::new(u64::from(n))))
                     .collect()
             }
+            Self::All => step.all_time(now.date_naive()),
         }
     }
 
@@ -92,6 +130,7 @@ impl Period {
         match self {
             Self::Hours => ts!("hours"),
             Self::Days(count) => ts!("days", count = count),
+            Self::All => ts!("all"),
         }
     }
 }
@@ -100,7 +139,6 @@ impl Period {
 struct History {
     scan: Option<UsageScan>,
     prices: BTreeMap<String, UsagePrice>,
-    boundaries: Vec<u64>,
     query: Option<Task<()>>,
     report: Option<Result<Box<UsageReport>, String>>,
 }
@@ -108,77 +146,123 @@ struct History {
 pub(crate) struct UsagePage {
     window_state: Entity<WindowState>,
     hosts: Vec<Entity<WorkspaceStore>>,
-    store: Entity<WorkspaceStore>,
-    _subscription: Subscription,
+    only: Option<HostKey>,
+    _hosts: Vec<Subscription>,
     _device: Subscription,
     motion: crate::motion::owned::Owned,
     period: Period,
+    step: Step,
+    boundaries: Vec<u64>,
     view: View,
     group: Group,
     scroll: ScrollHandle,
-    history: History,
-    refreshed_limits: bool,
+    histories: HashMap<HostKey, History>,
+    limits_read: HashSet<HostKey>,
 }
 
 impl UsagePage {
-    pub(crate) fn new(
-        store: Entity<WorkspaceStore>,
-        window_state: Entity<WindowState>,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub(crate) fn new(window_state: Entity<WindowState>, cx: &mut Context<Self>) -> Self {
         let last = DevicePreferences::usage_page(cx)
             .and_then(|last| serde_json::from_value::<LastShown>(last).ok())
             .unwrap_or(LastShown {
-                view: if window_state.read(cx).compact {
-                    View::Limits
-                } else {
-                    View::Tokens
-                },
+                view: View::Limits,
                 period: Period::Days(7),
             });
         let device = DevicePreferences::entity(cx);
         Self {
             window_state,
             hosts: Vec::new(),
+            only: None,
+            _hosts: Vec::new(),
             _device: cx.observe(&device, |_, _, cx| cx.notify()),
             motion: Default::default(),
-            _subscription: observe_store_topics(
-                &store,
-                &[
-                    TopicKind::Providers,
-                    TopicKind::Settings,
-                    TopicKind::Index,
-                    TopicKind::Scope,
-                ],
-                cx,
-            ),
-            store,
             period: last.period,
+            step: Step::Day,
+            boundaries: Vec::new(),
             view: last.view,
             group: Group::Models,
             scroll: ScrollHandle::new(),
-            history: History::default(),
-            refreshed_limits: false,
+            histories: HashMap::new(),
+            limits_read: HashSet::new(),
         }
     }
 
-    pub(crate) fn set_hosts(&mut self, hosts: Vec<Entity<WorkspaceStore>>, cx: &mut Context<Self>) {
-        if !hosts.contains(&self.store)
-            && let Some(first) = hosts.first()
-        {
-            self.switch_host(first.clone(), cx);
+    pub(crate) fn set_hosts(
+        &mut self,
+        mut hosts: Vec<Entity<WorkspaceStore>>,
+        current: &Entity<WorkspaceStore>,
+        cx: &mut Context<Self>,
+    ) {
+        hosts.sort_by_key(|store| store != current);
+        if self.hosts == hosts {
+            return;
         }
+        self._hosts = hosts
+            .iter()
+            .map(|store| {
+                observe_store_topics(
+                    store,
+                    &[
+                        TopicKind::Providers,
+                        TopicKind::Settings,
+                        TopicKind::Index,
+                        TopicKind::Scope,
+                    ],
+                    cx,
+                )
+            })
+            .collect();
         self.hosts = hosts;
+        if self.chosen(cx).is_none() {
+            self.only = None;
+        }
+        cx.notify();
+    }
+
+    fn chosen(&self, cx: &App) -> Option<&Entity<WorkspaceStore>> {
+        let only = self.only.as_ref()?;
+        self.hosts
+            .iter()
+            .find(|store| store.read(cx).host_key() == *only)
+    }
+
+    fn shown(&self, cx: &App) -> Vec<Entity<WorkspaceStore>> {
+        let hosts = match self.chosen(cx) {
+            Some(only) => std::slice::from_ref(only),
+            None => self.hosts.as_slice(),
+        };
+        hosts
+            .iter()
+            .filter(|store| {
+                let host = store.read(cx);
+                host.scope().is_full() && !crate::sidebar::host_down(host)
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn unreachable(&self, cx: &mut App) -> Vec<String> {
+        if self.only.is_some() {
+            return Vec::new();
+        }
+        self.hosts
+            .iter()
+            .filter_map(|store| {
+                let host = store.read(cx);
+                if !host.scope().is_full() || !crate::sidebar::host_down(host) {
+                    return None;
+                }
+                let state = crate::remote::connection_label(host, cx);
+                Some(format!(
+                    "{} · {state}",
+                    crate::machines::host_title(store, cx)
+                ))
+            })
+            .collect()
     }
 
     pub(crate) fn show(&mut self, request: UsageRequest, cx: &mut Context<Self>) {
-        if let Some(store) = self
-            .hosts
-            .iter()
-            .find(|store| store.read(cx).host_key() == request.host)
-        {
-            self.switch_host(store.clone(), cx);
-        }
+        self.choose_host(Some(request.host), cx);
         if request.limits {
             self.view = View::Limits;
         }
@@ -197,9 +281,8 @@ impl UsagePage {
             return;
         }
         self.period = period;
-        self.history.boundaries = period.boundaries(crate::time::now_local(cx));
-        self.history.report = None;
-        self.history.query = None;
+        self.step = Step::Day;
+        self.divide(cx);
         self.scroll.set_offset(Default::default());
         self.remember(cx);
         cx.notify();
@@ -216,78 +299,122 @@ impl UsagePage {
         }
     }
 
-    fn switch_host(&mut self, store: Entity<WorkspaceStore>, cx: &mut Context<Self>) {
-        if self.store == store {
+    fn choose_host(&mut self, host: Option<HostKey>, cx: &mut Context<Self>) {
+        if self.only == host {
             return;
         }
-        let mut page = Self::new(store, self.window_state.clone(), cx);
-        page.view = self.view;
-        page.group = self.group;
-        page.period = self.period;
-        page.hosts = std::mem::take(&mut self.hosts);
-        *self = page;
+        self.only = host;
+        if self.period == Period::All {
+            self.step = Step::Day;
+            self.divide(cx);
+        }
+        self.scroll.set_offset(Default::default());
         cx.notify();
     }
 
+    fn divide(&mut self, cx: &App) {
+        let boundaries = self
+            .period
+            .boundaries(self.step, crate::time::now_local(cx));
+        if boundaries == self.boundaries {
+            return;
+        }
+        self.boundaries = boundaries;
+        for history in self.histories.values_mut() {
+            history.report = None;
+            history.query = None;
+        }
+    }
+
     fn sync(&mut self, refresh: bool, cx: &mut Context<Self>) {
-        let store = self.store.read(cx);
-        if !store.has_full_scope() || crate::sidebar::host_down(store) {
-            self.history = History::default();
-            self.refreshed_limits = false;
-            return;
-        }
-        if self.view == View::Limits && !self.refreshed_limits && store.can_manage_host() {
-            self.refreshed_limits = true;
-            self.store
-                .update(cx, |store, _| store.refresh_provider_usage());
-        }
-        let store = self.store.read(cx);
-        if !store.host_takes(BuildVersion::takes_usage_reports) {
-            self.history = History::default();
-            return;
-        }
-        let history = &mut self.history;
-        let first = history.boundaries.is_empty();
-        let now = crate::time::now_local(cx);
-        let time_changed = history
-            .boundaries
-            .last()
-            .is_none_or(|end| now.timestamp_millis() as u64 >= *end);
-        let prices = &store.settings_ref().usage_prices_per_million_usd;
-        if history.query.is_some() {
-            return;
-        }
-        if history.report.is_some()
-            && !refresh
-            && !time_changed
-            && history.scan.as_ref() == store.usage_scan()
-            && history.prices == *prices
-        {
-            return;
-        }
-        history.scan = store.usage_scan().cloned();
-        history.prices.clone_from(prices);
-        if time_changed || refresh {
-            let boundaries = self.period.boundaries(now);
-            if boundaries != history.boundaries {
-                history.report = None;
-                history.boundaries = boundaries;
+        for store in &self.hosts {
+            let host = store.read(cx);
+            if !host.has_full_scope() || crate::sidebar::host_down(host) {
+                let key = host.host_key();
+                self.histories.remove(&key);
+                self.limits_read.remove(&key);
             }
         }
-        if (first || refresh) && store.can_manage_host() {
-            self.store.update(cx, |store, _| store.scan_usage());
+        let mut shown = self.shown(cx);
+        shown.retain(|store| store.read(cx).has_full_scope());
+        if self.view == View::Limits {
+            for store in shown {
+                let host = store.read(cx);
+                if host.can_manage_host() && self.limits_read.insert(host.host_key()) {
+                    store.update(cx, |store, _| store.refresh_provider_usage());
+                }
+            }
+            return;
         }
-        let query = self.store.update(cx, |store, cx| {
-            store.usage_report(history.boundaries.clone(), cx)
-        });
+        let now = crate::time::now_local(cx).timestamp_millis() as u64;
+        let ended = self.boundaries.last().is_none_or(|end| now >= *end);
+        if ended || refresh {
+            self.divide(cx);
+        }
+        for store in shown {
+            self.sync_history(&store, ended, refresh, cx);
+        }
+    }
+
+    fn sync_history(
+        &mut self,
+        store: &Entity<WorkspaceStore>,
+        ended: bool,
+        refresh: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let host = store.read(cx);
+        let key = host.host_key();
+        if !host.host_takes(BuildVersion::takes_usage_reports) {
+            self.histories.remove(&key);
+            return;
+        }
+        let first = !self.histories.contains_key(&key);
+        let history = self.histories.entry(key.clone()).or_default();
+        let prices = &host.settings_ref().usage_prices_per_million_usd;
+        let current = history.scan.as_ref() == host.usage_scan() && history.prices == *prices;
+        if history.query.is_some() || (history.report.is_some() && !refresh && !ended && current) {
+            return;
+        }
+        history.scan = host.usage_scan().cloned();
+        history.prices.clone_from(prices);
+        if (first || refresh) && host.can_manage_host() {
+            store.update(cx, |store, _| store.scan_usage());
+        }
+        let boundaries = self.boundaries.clone();
+        let query = store.update(cx, |store, cx| store.usage_report(boundaries, cx));
         history.query = Some(cx.spawn(async move |this, cx| {
             let report = query.await;
-            let _ = this.update(cx, |this, cx| {
-                this.history.report = Some(report);
-                this.history.query = None;
-                cx.notify();
-            });
+            let _ = this.update(cx, |this, cx| this.answered(&key, report, cx));
         }));
+    }
+
+    fn answered(
+        &mut self,
+        host: &HostKey,
+        report: Result<Box<UsageReport>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let reaches_back = self.period == Period::All
+            && report
+                .as_ref()
+                .is_ok_and(|report| report.buckets.first().is_some_and(report::used));
+        if reaches_back && let Some(step) = self.step.coarser() {
+            self.step = step;
+            self.divide(cx);
+        } else if let Some(history) = self.histories.get_mut(host) {
+            history.report = Some(report);
+            history.query = None;
+        }
+        cx.notify();
+    }
+
+    fn loading(&self, cx: &App) -> bool {
+        self.shown(cx).iter().any(|store| {
+            self.histories
+                .get(&store.read(cx).host_key())
+                .is_some_and(|history| history.query.is_some())
+        })
     }
 
     fn host_choice(&self, cx: &mut Context<Self>) -> Option<crate::widgets::Popover> {
@@ -298,40 +425,84 @@ impl UsagePage {
             .filter(|store| {
                 let host = store.read(cx);
                 host.scope().is_full()
-                    && (*store == &self.store || !crate::sidebar::host_down(host))
+                    && (self.only == Some(host.host_key()) || !crate::sidebar::host_down(host))
             })
+            .cloned()
             .collect::<Vec<_>>();
+        if hosts.len() < 2 {
+            return None;
+        }
+        let mut options = vec![SelectRowOption {
+            id: "usage-host-all".into(),
+            label: tr!("sidebar.scope_all_machines").into(),
+            description: None,
+            selected: self.only.is_none(),
+            value: None,
+        }];
+        options.extend(hosts.iter().map(|store| {
+            let host = store.read(cx).host_key();
+            SelectRowOption {
+                id: ss!("usage-host-{}", host.name()),
+                label: crate::machines::host_title(store, cx),
+                description: None,
+                selected: self.only.as_ref() == Some(&host),
+                value: Some(host),
+            }
+        }));
+        let label = options
+            .iter()
+            .find(|option| option.selected)
+            .map(|option| option.label.clone())
+            .unwrap_or_default();
+        let name = div().clip_min().child(fade_text(label));
+        let chevron = muted_icon(IconName::ChevronDown, cx);
+        let trigger = Button::new_dbg("usage-host").aria_label(t!("choose_host"));
+        let trigger = if compact {
+            trigger.text().xsmall().touch(true).child(kids!(
+                h_flex()
+                    .gap_1()
+                    .text_caption(cx)
+                    .max_w(px(COMPACT_HOST_WIDTH)),
+                name,
+                chevron
+            ))
+        } else {
+            trigger.ghost_outline_compact().child(kids!(
+                h_flex().gap_1().max_w(px(WIDE_HOST_WIDTH)),
+                name,
+                chevron
+            ))
+        };
         let page = cx.entity().downgrade();
-        (hosts.len() > 1).then(|| {
-            settings_rows::host_selector(
-                hosts,
-                &self.store,
-                crate::machines::host_title(&self.store, cx),
-                compact,
-                move |host, _, cx| {
-                    let _ = page.update(cx, |this, cx| {
-                        if let Some(store) =
-                            this.hosts.iter().find(|s| s.read(cx).host_key() == host)
-                        {
-                            this.switch_host(store.clone(), cx);
-                        }
-                    });
-                },
-                cx,
-            )
-        })
+        Some(settings_rows::select_menu(
+            trigger,
+            "usage-host-popover",
+            "usage-host-menu",
+            200.,
+            t!("choose_host").into(),
+            options,
+            compact,
+            move |host, _, cx| {
+                let _ = page.update(cx, |page, cx| page.choose_host(host, cx));
+            },
+            cx,
+        ))
     }
 
     pub(crate) fn nav_actions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let store = self.store.read(cx);
         let limits = self.view == View::Limits;
+        let shown = self.shown(cx);
         let loading = if limits {
-            account_profiles(store)
-                .iter()
-                .any(|profile| store.usage_checking(&profile.id))
+            shown.iter().any(|store| {
+                let host = store.read(cx);
+                account_profiles(host)
+                    .iter()
+                    .any(|profile| host.usage_checking(&profile.id))
+            })
         } else {
-            self.history.query.is_some()
+            self.loading(cx)
         };
+        let writable = shown.iter().any(|store| store.read(cx).can_manage_host());
         let refresh = crate::material::toolbar_icon_button(
             "usage-refresh",
             Icon::empty().path("icons/rotate-ccw.svg"),
@@ -339,11 +510,14 @@ impl UsagePage {
             true,
         )
         .loading(loading)
-        .disabled(limits && !store.can_manage_host())
+        .disabled(limits && !writable)
         .on_click(cx.listener(|this, _, _, cx| {
             if this.view == View::Limits {
-                this.store
-                    .update(cx, |store, _| store.refresh_provider_usage());
+                for store in this.shown(cx) {
+                    if store.read(cx).can_manage_host() {
+                        store.update(cx, |store, _| store.refresh_provider_usage());
+                    }
+                }
             } else {
                 this.sync(true, cx);
             }
@@ -357,18 +531,14 @@ impl UsagePage {
     }
 
     fn view_choice(&self, choices: Choices, cx: &mut Context<Self>) -> AnyElement {
-        let limits = (View::Limits, ts!("limits"));
-        let tokens = (View::Tokens, ts!("tokens"));
-        let cost = (View::Cost, ts!("cost"));
-        let views = if choices == Choices::TouchSegments {
-            [limits, tokens, cost]
-        } else {
-            [tokens, cost, limits]
-        };
         switch(
             "usage-view",
             self.view,
-            views,
+            [
+                (View::Limits, ts!("limits")),
+                (View::Tokens, ts!("tokens")),
+                (View::Cost, ts!("cost")),
+            ],
             choices,
             Self::choose_view,
             cx,
@@ -385,6 +555,7 @@ impl UsagePage {
                     Period::Days(7),
                     Period::Days(30),
                     Period::Days(90),
+                    Period::All,
                 ]
                 .map(|p| (p, p.label())),
                 choices,
@@ -412,13 +583,13 @@ impl UsagePage {
             h_flex().w_full().gap_2().items_center(),
             crate::material::bar_title(t!("title"), cx),
             ..self.host_choice(cx),
-            ..self.period_choice(choices, cx),
             self.view_choice(choices, cx),
+            ..self.period_choice(choices, cx),
             if self.view != View::Limits => Button::new("usage-refresh")
                 .ghost_sm()
                 .icon(Icon::empty().path("icons/rotate-ccw.svg"))
                 .tooltip(t!("refresh"))
-                .loading(self.history.query.is_some())
+                .loading(self.loading(cx))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.sync(true, cx);
                     cx.notify();
@@ -426,6 +597,9 @@ impl UsagePage {
         )
     }
 }
+
+const COMPACT_HOST_WIDTH: f32 = 104.;
+const WIDE_HOST_WIDTH: f32 = 160.;
 
 fn account_profiles(store: &WorkspaceStore) -> Vec<tcode_core::settings::ResolvedProfile> {
     store
@@ -513,15 +687,18 @@ impl Render for UsagePage {
             )
             .into_any_element()
         };
-        let store = self.store.read(cx);
-        let body = if !store.scope().is_full() {
-            v_flex().child(tr!("member.unavailable"))
-        } else if crate::sidebar::host_down(store) {
-            v_flex().child(crate::remote::connection_label(store, cx))
+        let body = if self.shown(cx).is_empty() {
+            let host = self.chosen(cx).or(self.hosts.first());
+            v_flex().children(host.map(|store| {
+                let host = store.read(cx);
+                if host.scope().is_full() {
+                    crate::remote::connection_label(host, cx)
+                } else {
+                    tr_s!("member.unavailable")
+                }
+            }))
         } else if self.view == View::Limits {
             self.limits(window, cx)
-        } else if !store.host_takes(BuildVersion::takes_usage_reports) {
-            v_flex().child(t!("upgrade"))
         } else {
             self.report(narrow, cx)
         };

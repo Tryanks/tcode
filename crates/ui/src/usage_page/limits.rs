@@ -3,7 +3,40 @@ use crate::time::humanize_ago;
 
 impl UsagePage {
     pub(super) fn limits(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
-        let store = self.store.read(cx);
+        let hosts = self.shown(cx);
+        let several = hosts.len() > 1;
+        let mut page = v_flex().w_full().gap(crate::material::section_gap(cx));
+        for store in &hosts {
+            page = page.child(self.host_limits(store, several, window, cx));
+        }
+        let compact = self.window_state.read(cx).compact;
+        let unreachable = self.unreachable(cx);
+        page.when(!unreachable.is_empty(), |page| {
+            page.child(
+                v_flex()
+                    .gap_1()
+                    .pl(px(crate::material::CARD_INSET))
+                    .text_secondary(compact, cx)
+                    .children(unreachable),
+            )
+        })
+    }
+
+    fn host_limits(
+        &self,
+        entity: &Entity<WorkspaceStore>,
+        several: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let title = if several {
+            crate::machines::host_title(entity, cx)
+        } else {
+            tr!("usage.section").into()
+        };
+        let store = entity.read(cx);
+        let host = store.host_key();
+        let host = host.name();
         let writable = store.can_manage_host();
         let profiles = account_profiles(store);
         let rows: Vec<(String, String, agent::ProviderKind, _, bool)> = profiles
@@ -30,18 +63,15 @@ impl UsagePage {
                 .flex_1()
                 .pl(px(crate::material::CARD_INSET))
                 .text_caption(cx)
-                .child(fade_text(tr!("usage.section"))),
+                .child(fade_text(title)),
         );
         let updated = updated_at.map(|updated_at| {
-            let ago = humanize_ago(
-                self.store
-                    .read(cx)
-                    .host_now_secs(cx)
-                    .saturating_sub(updated_at),
-            );
+            let ago = humanize_ago(entity.read(cx).host_now_secs(cx).saturating_sub(updated_at));
             tr_s!("usage.updated", when = ago)
         });
-        if let Some(updated) = crate::motion::shown("usage-updated", updated, window, cx) {
+        if let Some(updated) =
+            crate::motion::shown(ss!("usage-updated-{host}"), updated, window, cx)
+        {
             header = header.child(updated.fade(crate::typography::secondary(
                 fade_text(updated.value.clone()),
                 compact,
@@ -50,26 +80,34 @@ impl UsagePage {
         }
         header = header.when(!compact, |header| {
             header.child(
-                Button::new("refresh-usage")
+                Button::new(ss!("refresh-usage-{host}"))
                     .ghost_xs()
                     .loading(checking)
                     .disabled(!writable)
                     .icon(Icon::empty().path("icons/rotate-ccw.svg"))
                     .tooltip(tr!("usage.refresh"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.store
-                            .update(cx, |store, _cx| store.refresh_provider_usage());
-                    })),
+                    .on_click({
+                        let store = entity.clone();
+                        move |_, _, cx| store.update(cx, |store, _| store.refresh_provider_usage())
+                    }),
             )
         });
 
         let mut section = v_flex().w_full().child(header);
         if let Some(none) =
-            crate::motion::shown_if("usage-no-profiles", rows.is_empty(), window, cx)
+            crate::motion::shown_if(ss!("usage-no-profiles-{host}"), rows.is_empty(), window, cx)
         {
             section = section.child(div().w_full().pt_3().child(none.fade(
                 crate::material::grouped(
-                    vec![self.usage_note_row(tr_s!("usage.no_profiles"), None, cx)],
+                    vec![self.usage_note_row(
+                        if several {
+                            tr_s!("usage.no_data")
+                        } else {
+                            tr_s!("usage.no_profiles")
+                        },
+                        None,
+                        cx,
+                    )],
                     cx,
                 ),
             )));
@@ -78,7 +116,7 @@ impl UsagePage {
             .into_iter()
             .map(|row| (SharedString::from(row.0.clone()), row));
         let cards = crate::motion::keyed(
-            "usage-cards",
+            ss!("usage-cards-{host}"),
             cards,
             window,
             cx,
@@ -87,6 +125,7 @@ impl UsagePage {
                     .w_full()
                     .pt_3()
                     .child(self.usage_card(
+                        entity,
                         profile_id,
                         name,
                         *kind,
@@ -104,6 +143,7 @@ impl UsagePage {
     #[allow(clippy::too_many_arguments)]
     fn usage_card(
         &self,
+        store: &Entity<WorkspaceStore>,
         profile_id: &str,
         name: &str,
         kind: agent::ProviderKind,
@@ -112,14 +152,17 @@ impl UsagePage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let card_id = gpui::ElementId::from(ss!("usage-card-{profile_id}"));
+        let card_id = gpui::ElementId::from(ss!(
+            "usage-card-{}-{profile_id}",
+            store.read(cx).host_key().name()
+        ));
         let plan = crate::motion::shown(
             (card_id.clone(), "plan"),
             usage.and_then(|u| u.plan.clone()),
             window,
             cx,
         );
-        let header = self.usage_card_header(profile_id, name, kind, plan, cx);
+        let header = self.usage_card_header(store, profile_id, name, kind, plan, cx);
         let reported = usage.filter(|usage| {
             usage.error.is_some()
                 || !usage.windows.is_empty()
@@ -158,7 +201,7 @@ impl UsagePage {
                         )),
                         None => crate::empty(),
                     };
-                    let now = self.store.read(cx).host_now_secs(cx);
+                    let now = store.read(cx).host_now_secs(cx);
                     let windows = reported
                         .into_iter()
                         .flat_map(|usage| usage.windows.iter())
@@ -194,7 +237,7 @@ impl UsagePage {
                         .and_then(|usage| usage.resets.as_ref())
                         .map(|resets| {
                             crate::settings_rows::hairlined(
-                                self.usage_resets_row(profile_id, resets, checking, now, cx),
+                                self.usage_resets_row(store, profile_id, resets, checking, now, cx),
                                 cx,
                             )
                         });
@@ -231,6 +274,7 @@ impl UsagePage {
 
     fn usage_card_header(
         &self,
+        store: &Entity<WorkspaceStore>,
         profile_id: &str,
         name: &str,
         kind: agent::ProviderKind,
@@ -241,7 +285,7 @@ impl UsagePage {
         let compact = self.window_state.read(cx).compact;
         kids!(
             crate::material::group_row(cx).text_body(compact, cx),
-            crate::provider_card::profile_glyph(self.store.read(cx), kind, Some(profile_id),),
+            crate::provider_card::profile_glyph(store.read(cx), kind, Some(profile_id),),
             div().flex_1().child(fade_text(name.to_owned()))
         )
         .when_some(plan, |row, plan| {
@@ -320,8 +364,10 @@ impl UsagePage {
         .into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn usage_resets_row(
         &self,
+        store: &Entity<WorkspaceStore>,
         profile_id: &str,
         resets: &tcode_core::usage::UsageResets,
         checking: bool,
@@ -329,32 +375,36 @@ impl UsagePage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let compact = self.window_state.read(cx).compact;
-        let writable = self.store.read(cx).can_manage_host();
+        let writable = store.read(cx).can_manage_host();
         let profile_id = profile_id.to_owned();
+        let redeeming = store.clone();
         let redeem = (resets.redeemable && writable).then(|| {
-            Button::new(ss!("usage-redeem-reset-{profile_id}"))
-                .ghost_xs()
-                .label(tr!("usage.resets.use"))
-                .loading(checking)
-                .disabled(checking)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    let store = this.store.clone();
-                    let profile_id = profile_id.clone();
-                    window.confirm_dialog(
-                        cx,
-                        crate::overlay::ConfirmSpec::new(
-                            tr!("usage.resets.confirm_title"),
-                            tr!("usage.resets.confirm_body"),
-                            tr!("usage.resets.use"),
-                            move |_, cx| {
-                                store.update(cx, |store, _| {
-                                    store.redeem_usage_reset(profile_id.clone())
-                                });
-                                true
-                            },
-                        ),
-                    );
-                }))
+            Button::new(ss!(
+                "usage-redeem-reset-{}-{profile_id}",
+                store.read(cx).host_key().name()
+            ))
+            .ghost_xs()
+            .label(tr!("usage.resets.use"))
+            .loading(checking)
+            .disabled(checking)
+            .on_click(cx.listener(move |_, _, window, cx| {
+                let store = redeeming.clone();
+                let profile_id = profile_id.clone();
+                window.confirm_dialog(
+                    cx,
+                    crate::overlay::ConfirmSpec::new(
+                        tr!("usage.resets.confirm_title"),
+                        tr!("usage.resets.confirm_body"),
+                        tr!("usage.resets.use"),
+                        move |_, cx| {
+                            store.update(cx, |store, _| {
+                                store.redeem_usage_reset(profile_id.clone())
+                            });
+                            true
+                        },
+                    ),
+                );
+            }))
         });
         kids!(
             crate::material::group_row_stacked(cx),
