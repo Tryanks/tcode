@@ -268,13 +268,22 @@ automation and the network (`cargo platform-tests`, an alias in
 [`.cargo/config.toml`](.cargo/config.toml)). The crates above them run on
 GPUI's test platform, which is the same on each system, so their tests run on
 Linux alone; a test there that is compiled only for Windows or macOS is not
-run by CI. Run the same checks locally:
+run by CI. The same checks, run locally:
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo nextest run --workspace --locked   # or: cargo test --workspace --locked
 ```
+
+Run them once, on the tree you are about to push. While a change is still
+being written, run the tests of the crates it touches
+(`cargo nextest run -p <crate>`, narrowed by a test name or `-E` where one
+test is the question). A tree that is merged, rebased or cherry-picked into
+another before it is pushed — one commit of a series, a branch one agent
+hands to another — is checked where it lands, after all of it has landed, and
+not at each step. Push when a round of fixes is complete: a push to a pull
+request cancels the CI run before it and starts every job again.
 
 Clippy also enforces the process boundaries in [`clippy.toml`](clippy.toml):
 child processes go through the `process` helpers in `services` and `agent`,
@@ -311,7 +320,9 @@ look different there: a colour or theme-token change in the other theme
 narrow width (resize the window). `cargo run -p tcode-ui --example phone` opens
 the shared shell at phone geometry without a device, for a change to what only
 the phone shell shows. Reuse the running instance instead of relaunching, and
-stop once the changed surface has been seen in the states it affects.
+stop once the changed surface has been seen in the states it affects. When
+something there is wrong, look at the rest of what the change affects before
+editing again, so that one rebuild answers for all of it.
 
 ### Verifying real behaviour
 
