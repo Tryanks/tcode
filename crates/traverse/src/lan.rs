@@ -322,6 +322,45 @@ impl AddressLookup for LanLookup {
     }
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct Arrivals(tokio::sync::broadcast::Sender<EndpointAddr>);
+
+impl Arrivals {
+    pub(crate) fn new() -> Self {
+        Self(tokio::sync::broadcast::Sender::new(64))
+    }
+
+    pub(crate) fn subscribe(&self) -> tokio::sync::broadcast::Receiver<EndpointAddr> {
+        self.0.subscribe()
+    }
+
+    pub(crate) fn announcing<L: AddressLookup>(&self, lookup: L) -> Announcing<L> {
+        Announcing {
+            lookup,
+            arrivals: self.clone(),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Announcing<L> {
+    lookup: L,
+    arrivals: Arrivals,
+}
+
+impl<L: AddressLookup> AddressLookup for Announcing<L> {
+    fn resolve(&self, id: EndpointId) -> Option<Boxed<Result<Item, Error>>> {
+        let arrivals = self.arrivals.clone();
+        let found = self.lookup.resolve(id)?;
+        Some(Box::pin(futures_lite::StreamExt::map(found, move |item| {
+            if let Ok(item) = &item {
+                let _ = arrivals.0.send(item.to_endpoint_addr());
+            }
+            item
+        })))
+    }
+}
+
 struct Resolving {
     receiver: Pin<Box<async_channel::Receiver<Item>>>,
     _stop: Stop,
