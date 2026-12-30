@@ -600,6 +600,7 @@ impl ProviderKind {
             },
             ProviderKind::Antigravity => Caps {
                 supports_steering: true,
+                side_questions: true,
                 answers_background_in_own_turn: true,
                 supports_fork: true,
                 fork_at: true,

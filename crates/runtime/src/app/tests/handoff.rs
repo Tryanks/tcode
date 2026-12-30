@@ -71,6 +71,7 @@ fn a_provider_switch_awaiting_its_relay_survives_a_restart() {
         let cx = &mut TestAppContext::default();
         let (state, _providers) = played_host(cx, &test_store);
         state.open(cx, "switched");
+        assert!(cx.seen().status("switched").side_questions);
         state
             .set_model(
                 cx,
@@ -81,6 +82,7 @@ fn a_provider_switch_awaiting_its_relay_survives_a_restart() {
             )
             .unwrap();
         assert_eq!(cx.seen().status("switched").relay_confirmation, relay);
+        assert!(!cx.seen().status("switched").side_questions);
         cx.run_until_parked();
     }
 
@@ -88,6 +90,7 @@ fn a_provider_switch_awaiting_its_relay_survives_a_restart() {
     let (state, providers) = played_host(cx, &test_store);
     state.open(cx, "switched");
     assert_eq!(cx.seen().status("switched").relay_confirmation, relay);
+    assert!(!cx.seen().status("switched").side_questions);
     state.cmd_ok(
         cx,
         Command::ConfirmRelayAndSend {
@@ -98,7 +101,10 @@ fn a_provider_switch_awaiting_its_relay_survives_a_restart() {
     );
     let claude = providers.started(cx, 0);
     assert_eq!(claude.options.resume, None);
-    let text = claude.next_turn(cx).1;
+    let (delivery_id, text) = claude.next_turn(cx);
+    assert!(!cx.seen().status("switched").side_questions);
+    claude.play([AgentEvent::TurnAccepted { delivery_id }]);
+    cx.run_until_seen(|view| view.status("switched").side_questions);
     assert!(
         text.starts_with(tcode_core::relay::RELAY_PREAMBLE) && text.contains("hello"),
         "{text}"

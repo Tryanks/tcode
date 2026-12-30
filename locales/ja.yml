@@ -431,7 +431,7 @@ side_question:
   no_answer: "%{harness} から回答がありませんでした。"
   unanswered: "%{harness} は回答する前に停止しました。"
   failed: "質問できませんでした：%{reason}"
-  instructions: "ハーネス標準の指示を添えて送信：%{instructions}"
+  instructions: "質問と一緒に送信した指示：%{instructions}"
 quote:
   action: "引用"
   missing: "引用元が見つかりません"

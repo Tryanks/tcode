@@ -2679,6 +2679,18 @@ impl State {
         &self.cwd
     }
 
+    pub(crate) fn model_settings(&self) -> Vec<(acp::SessionConfigId, String)> {
+        [MODEL_OPTION_ID, EFFORT_OPTION_ID]
+            .into_iter()
+            .filter_map(|id| {
+                let OptionOrigin::Config(config_id) = self.options.origin(id)? else {
+                    return None;
+                };
+                Some((config_id, self.options.value(id)?.as_str()?.to_owned()))
+            })
+            .collect()
+    }
+
     pub(crate) fn loading(&self) -> bool {
         self.loading
     }

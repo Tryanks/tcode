@@ -1505,7 +1505,7 @@ impl AppState {
         let active = self
             .resident_mut(target_id)
             .ok_or_else(|| provider_command_error("The thread is not open."))?;
-        if !active.meta.provider.caps().side_questions {
+        if !active.can_ask_side_question() {
             return Err(provider_command_error(
                 "This thread cannot take a side question.",
             ));

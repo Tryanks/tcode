@@ -1015,9 +1015,7 @@ impl AppState {
             if active.cwd_changed_while_live() || active.profile_changed_while_live() {
                 return None;
             }
-            let whole = active.meta.moved_from.is_some()
-                || active.session_transfer_failed()
-                || active.meta.handoff_due;
+            let whole = active.needs_history_handoff();
             let from = if whole {
                 0
             } else {
