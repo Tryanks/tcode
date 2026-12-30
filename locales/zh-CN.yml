@@ -2230,6 +2230,8 @@ remote:
     connected: "已连接"
     reconnecting: "正在重新连接"
   needs_update: "需要更新"
+  show_qr: "显示二维码"
+  hide_qr: "隐藏二维码"
   access:
     title: "其他设备和主机可以连接"
     closed: "什么都不接受"

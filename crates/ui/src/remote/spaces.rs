@@ -1207,7 +1207,7 @@ mod section {
                 .label(t!("new"))
                 .on_click(cx.listener(|section, _, window, cx| section.create(window, cx)));
             flat_section(
-                t!("machines.section"),
+                tr!("hosts.shared_section"),
                 vec![new.into_any_element()],
                 vec![rows],
                 cx,

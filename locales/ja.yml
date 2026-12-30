@@ -2237,6 +2237,8 @@ remote:
     connected: "接続済み"
     reconnecting: "再接続中"
   needs_update: "更新が必要"
+  show_qr: "QR コードを表示"
+  hide_qr: "QR コードを非表示"
   access:
     title: "ほかのデバイスとホストからの接続を許可"
     closed: "何も受け付けない"

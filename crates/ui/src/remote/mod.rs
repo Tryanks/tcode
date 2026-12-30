@@ -387,6 +387,20 @@ fn secondary_line(text: impl Into<SharedString>, compact: bool, cx: &App) -> Any
         .into_any_element()
 }
 
+fn fact_lines(mut facts: Vec<String>, standing: Option<String>, compact: bool) -> Vec<String> {
+    let own_line = if compact {
+        standing
+    } else {
+        facts.extend(standing);
+        None
+    };
+    (!facts.is_empty())
+        .then(|| facts.join(" · "))
+        .into_iter()
+        .chain(own_line)
+        .collect()
+}
+
 fn submit_actions(
     dialog: crate::overlay::Dialog,
     id: &'static str,
@@ -974,15 +988,15 @@ impl RemotePanel {
         let standing = self
             .latest_tcode(cx)
             .and_then(|latest| updates::standing(version, &latest));
-        let version = std::iter::once(format!("Tcode {version}"))
-            .chain(standing)
-            .collect::<Vec<_>>()
-            .join(" · ");
         let lines = own
             .roles
             .map(roles_line)
             .into_iter()
-            .chain([version])
+            .chain(fact_lines(
+                vec![format!("Tcode {version}")],
+                standing,
+                compact,
+            ))
             .map(|line| secondary_line(line, compact, cx))
             .chain(failure)
             .collect();
@@ -1245,16 +1259,14 @@ impl RemotePanel {
                 version
                     .map(|version| version_label(&version.app_version, version.protocol_version)),
             )
-            .chain(
-                version
-                    .zip(latest.as_deref())
-                    .and_then(|(version, latest)| updates::standing(&version.app_version, latest)),
-            )
             .collect();
-        let mut lines = Vec::new();
-        if !facts.is_empty() {
-            lines.push(secondary_line(facts.join(" · "), compact, cx));
-        }
+        let standing = version
+            .zip(latest.as_deref())
+            .and_then(|(version, latest)| updates::standing(&version.app_version, latest));
+        let mut lines: Vec<_> = fact_lines(facts, standing, compact)
+            .into_iter()
+            .map(|line| secondary_line(line, compact, cx))
+            .collect();
         let offer = self.update_offer(host, latest.as_deref(), cx);
         let updates = self.updates.read(cx);
         let waiting = updates.waiting(&host.host_id);

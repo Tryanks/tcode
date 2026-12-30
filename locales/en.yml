@@ -2237,6 +2237,8 @@ remote:
     connected: "Connected"
     reconnecting: "Reconnecting"
   needs_update: "Needs update"
+  show_qr: "Show QR"
+  hide_qr: "Hide QR"
   access:
     title: "Other devices and machines can connect"
     closed: "Accepts nothing"
