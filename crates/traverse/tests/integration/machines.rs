@@ -61,7 +61,7 @@ async fn machine_stream(conn: &iroh::endpoint::Connection, req: &MachineRequest)
     let mut reader = wire::reader(recv);
     match wire::read_control_within::<HostLine>(&mut reader, wire::MAX_LINE)
         .await
-        .unwrap_or_else(|unanswered| panic!("{unanswered}; the request was sent: {sent:?}"))
+        .unwrap_or_else(|unread| panic!("{unread}; the request was sent: {sent:?}"))
     {
         HostLine::MachineReply { result, .. } => HostLine::MachineReply {
             result,

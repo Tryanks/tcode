@@ -518,6 +518,7 @@ impl ProviderKind {
             },
             ProviderKind::Pi => Caps {
                 supports_steering: true,
+                side_questions: true,
                 fork_at: true,
                 rewind: Some(RewindControl {
                     modes: REWIND_CONVERSATION,
