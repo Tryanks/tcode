@@ -291,10 +291,12 @@ impl AppState {
                             if resident.permission_changed_while_starting() {
                                 resident.send_permission();
                             }
-                        }
-                        if let Some(resident) = state.resident_mut(&session_id) {
-                            for question in std::mem::take(&mut resident.side_questions) {
-                                let _ = commands.try_send(question);
+                            if resident.can_ask_side_question() {
+                                for question in std::mem::take(&mut resident.side_questions) {
+                                    let _ = commands.try_send(question);
+                                }
+                            } else {
+                                resident.side_questions.clear();
                             }
                         }
                         state.promote_queued_steers(&session_id, cx);

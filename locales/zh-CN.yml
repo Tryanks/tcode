@@ -431,7 +431,7 @@ side_question:
   no_answer: "%{harness} 没有给出回答。"
   unanswered: "%{harness} 在回答前停止了。"
   failed: "提问失败：%{reason}"
-  instructions: "随问题一起发送了 harness 自带的说明：%{instructions}"
+  instructions: "随问题一起发送的指令：%{instructions}"
 quote:
   action: "引用"
   missing: "找不到对应原文"

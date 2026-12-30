@@ -513,8 +513,10 @@ impl ActiveSession {
         self.meta.pending_fork = None;
     }
 
-    pub(super) fn session_transfer_failed(&self) -> bool {
-        self.meta.session_transfer_from.is_some() && self.meta.resume_cursor.is_none()
+    pub(super) fn needs_history_handoff(&self) -> bool {
+        self.meta.moved_from.is_some()
+            || (self.meta.session_transfer_from.is_some() && self.meta.resume_cursor.is_none())
+            || self.meta.handoff_due
     }
 
     pub(super) fn profile_changed_while_live(&self) -> bool {
@@ -574,10 +576,20 @@ impl ActiveSession {
         self.next_due(now)
     }
 
+    pub(super) fn can_ask_side_question(&self) -> bool {
+        self.meta.provider.caps().side_questions
+            && !self.timeline.turns.is_empty()
+            && self.meta.pending_relay.is_none()
+            && !self.profile_changed_while_live()
+            && !self.needs_history_handoff()
+            && !self
+                .queue
+                .iter()
+                .any(|message| message.relay_transcript.is_some())
+    }
+
     pub(super) fn handoff_message(&self, now: SystemTime) -> Option<(u64, String)> {
-        if (self.meta.moved_from.is_none()
-            && !self.session_transfer_failed()
-            && !self.meta.handoff_due)
+        if !self.needs_history_handoff()
             || self.cwd_changed_while_live()
             || self.profile_changed_while_live()
         {

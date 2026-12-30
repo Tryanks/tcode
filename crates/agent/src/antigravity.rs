@@ -1,6 +1,7 @@
 pub(crate) mod plugins;
 mod questions;
 mod record;
+mod side_question;
 mod subagents;
 mod watchdog;
 
@@ -590,8 +591,15 @@ struct Antigravity {
     watchdog: Arc<watchdog::Watchdog>,
     models: Arc<ModelWatch>,
     clock: Mutex<Option<crate::Clock>>,
-    launched_as: Mutex<Option<(Option<PathBuf>, LaunchEnv)>>,
+    launched_as: Mutex<Option<Invocation>>,
     mcp_servers: Arc<Mutex<Vec<String>>>,
+}
+
+#[derive(Clone)]
+struct Invocation {
+    binary: Option<PathBuf>,
+    env: LaunchEnv,
+    extra_args: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -1010,8 +1018,11 @@ impl Dialect for Antigravity {
         }
 
         *self.clock.lock_recover() = Some(opts.clock.clone());
-        *self.launched_as.lock_recover() =
-            Some((opts.binary_path.clone(), opts.launch_env.clone()));
+        *self.launched_as.lock_recover() = Some(Invocation {
+            binary: opts.binary_path.clone(),
+            env: opts.launch_env.clone(),
+            extra_args: opts.extra_args.clone(),
+        });
         let watchdog = watchdog::run(
             self.watchdog.clone(),
             setup.state.clone(),
@@ -1331,8 +1342,8 @@ impl Dialect for Antigravity {
         model: Option<String>,
     ) -> Option<u64> {
         let model = model?;
-        let (binary, launch_env) = self.launched_as.lock_recover().clone()?;
-        match read_usage(binary, launch_env).await {
+        let invocation = self.launched_as.lock_recover().clone()?;
+        match read_usage(invocation.binary, invocation.env).await {
             Ok(usage) => spent_allowance_reset(&usage, &model),
             Err(err) => {
                 log::debug!("Antigravity usage unavailable: {err}");
@@ -1401,6 +1412,27 @@ impl Dialect for Antigravity {
 
     fn owned_config_options(&self) -> &'static [&'static str] {
         &[acp_session::MODEL_OPTION_ID]
+    }
+
+    async fn side_question(
+        self: Arc<Self>,
+        session: Session,
+        session_id: acp::SessionId,
+        question: String,
+    ) -> Result<crate::SideAnswer, String> {
+        let invocation = self
+            .launched_as
+            .lock_recover()
+            .clone()
+            .ok_or("Antigravity has no active session.")?;
+        side_question::ask(
+            invocation,
+            session_id,
+            session.with_state(|state| state.model_settings()),
+            question,
+        )
+        .await
+        .map_err(|error| error.to_string())
     }
 
     fn form_elicitation(&self) -> bool {

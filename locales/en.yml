@@ -431,7 +431,7 @@ side_question:
   no_answer: "%{harness} gave no answer."
   unanswered: "%{harness} stopped before it answered."
   failed: "Couldn't ask the side question: %{reason}"
-  instructions: "Sent with the harness's own instructions: %{instructions}"
+  instructions: "Instructions sent with the question: %{instructions}"
 quote:
   action: "Quote"
   missing: "Couldn't find the quoted passage"
