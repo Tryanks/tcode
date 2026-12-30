@@ -478,6 +478,8 @@ impl Composer {
                 let compact = crate::window_seam::window_is_compact(window, cx);
                 let edit_window = window_editable.then(|| (p.store.clone(), p.session.clone()));
                 let host_now = p.store(cx).host_now_secs(cx);
+                let limits_of =
+                    (compact && p.store(cx).has_full_scope()).then(|| p.store(cx).host_key());
                 render_context_meter_pane(
                     usage,
                     account_usage.clone(),
@@ -486,6 +488,7 @@ impl Composer {
                     compact,
                     host_now,
                     edit_window,
+                    limits_of,
                     window,
                     cx,
                 )
@@ -1988,6 +1991,7 @@ fn render_context_meter_pane(
     compact: bool,
     host_now: u64,
     edit_window: Option<(Entity<WorkspaceStore>, Option<String>)>,
+    limits_of: Option<crate::store::HostKey>,
     window: &mut Window,
     cx: &mut Context<PopoverState>,
 ) -> AnyElement {
@@ -2167,6 +2171,32 @@ fn render_context_meter_pane(
             );
         }
         pane = pane.child(shown.fold(section));
+    }
+
+    if let Some(host) = limits_of {
+        let popover = cx.entity();
+        pane = pane.child(crate::material::faded_hairline(cx)).child(kids!(
+            crate::material::accessible_clickable(
+                h_flex(),
+                "context-all-limits",
+                gpui::Role::Button,
+                tr!("usage.all_limits"),
+                cx,
+            )
+            .dbg("context-all-limits")
+            .w_full()
+            .min_h(px(crate::material::TOUCH_TARGET))
+            .items_center()
+            .gap_2()
+            .cursor_pointer()
+            .text_body(compact, cx)
+            .on_click(move |_, window, cx| {
+                popover.update(cx, |state, cx| state.dismiss(window, cx));
+                crate::shell::open_limits(host.clone(), cx);
+            }),
+            div().flex_1().child(fade_text(tr!("usage.all_limits"))),
+            crate::muted_icon(IconName::ChevronRight, cx)
+        ));
     }
 
     pane.into_any_element()

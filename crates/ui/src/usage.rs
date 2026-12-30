@@ -191,6 +191,20 @@ pub(crate) fn window_bar(
         .into_any_element()
 }
 
+pub(crate) fn window_ring(window: &UsageWindow, stale: bool, cx: &App) -> impl IntoElement {
+    let muted = cx.theme().muted_foreground;
+    let color = if stale {
+        muted
+    } else {
+        bar_tone(window.used_percent).map_or(cx.theme().primary, |tone| tone.solid(cx))
+    };
+    crate::widgets::ring::ring_canvas(
+        shown_percent(window.used_percent, cx),
+        color,
+        muted.opacity(0.35),
+    )
+}
+
 fn shown_percent(used: f32, cx: &App) -> f32 {
     if crate::device::DevicePreferences::usage_shows_remaining(cx) {
         100.0 - used

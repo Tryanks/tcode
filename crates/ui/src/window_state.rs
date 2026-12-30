@@ -187,6 +187,12 @@ pub struct WindowState {
     pub pending_settings_group: Option<String>,
     pub(crate) pending_collaboration: Option<crate::collaboration_settings::PlanTarget>,
     pub settings_host: Option<HostKey>,
+    pub(crate) pending_usage: Option<UsageRequest>,
+}
+
+pub(crate) struct UsageRequest {
+    pub(crate) host: HostKey,
+    pub(crate) limits: bool,
 }
 
 impl Default for WindowState {
@@ -204,6 +210,7 @@ impl Default for WindowState {
             pending_settings_group: None,
             pending_collaboration: None,
             settings_host: None,
+            pending_usage: None,
         }
     }
 }
@@ -402,6 +409,19 @@ impl WindowState {
         self.palette_open = false;
         self.palette_leaving = false;
         self.go(Destination::Usage, cx);
+    }
+
+    pub(crate) fn open_usage_on(&mut self, host: HostKey, cx: &mut Context<Self>) {
+        self.pending_usage = Some(UsageRequest {
+            host,
+            limits: false,
+        });
+        self.open_usage(cx);
+    }
+
+    pub(crate) fn open_limits_on(&mut self, host: HostKey, cx: &mut Context<Self>) {
+        self.pending_usage = Some(UsageRequest { host, limits: true });
+        self.open_usage(cx);
     }
 
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {

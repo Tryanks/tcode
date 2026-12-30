@@ -1,19 +1,16 @@
 use super::*;
 use tcode_core::usage::UsageWindowKind;
 
-impl SettingsPage {
-    pub(super) fn render_usage(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+impl UsagePage {
+    pub(super) fn display_settings(&self, cx: &mut Context<Self>) -> gpui::Div {
         kids!(
             v_flex().w_full().gap(crate::material::section_gap(cx)),
-            if self.window_state.read(cx).compact => Button::new("open-usage").label(tr!("usage.open")).icon(IconName::ChartPie).on_click(cx.listener(|this, _, _, cx| {
-                this.window_state.update(cx, |state,cx| state.open_usage(cx));
-            })),
-            crate::settings_rows::settings_group(
+            settings_rows::settings_group(
                 tr!("usage.show.section"),
                 vec![self.usage_show_row(cx)],
                 cx,
             ),
-            crate::settings_rows::settings_group(
+            settings_rows::settings_group(
                 tr!("usage.spend_by.section"),
                 vec![
                     self.spend_by_row(
@@ -40,6 +37,10 @@ impl SettingsPage {
         )
     }
 
+    fn flip_row(&self, id: &'static str, cx: &App) -> settings_rows::FlipRow {
+        settings_rows::flip_row(&self.motion, id, self.window_state.read(cx).compact)
+    }
+
     fn usage_show_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let remaining = DevicePreferences::usage_shows_remaining(cx);
         let option =
@@ -51,7 +52,7 @@ impl SettingsPage {
                 selected: value == remaining,
             };
         let (used, left) = (tr_s!("usage.show.used"), tr_s!("usage.show.remaining"));
-        crate::settings_rows::SelectRow::new(
+        settings_rows::SelectRow::new(
             "usage-show",
             tr!("usage.show.title"),
             if remaining {
@@ -75,7 +76,7 @@ impl SettingsPage {
             ],
             |remaining, _, cx| DevicePreferences::set_usage_shows_remaining(remaining, cx),
         )
-        .reset(crate::settings_rows::reset_action(
+        .reset(settings_rows::reset_action(
             "reset-usage-show",
             remaining,
             |_, _, cx| DevicePreferences::set_usage_shows_remaining(false, cx),
@@ -109,14 +110,10 @@ impl SettingsPage {
                 selected: *hours == chosen,
             })
             .collect();
-        crate::settings_rows::SelectRow::new(
-            id,
-            title,
-            label(chosen),
-            options,
-            move |hours, _, cx| set(Some(hours), cx),
-        )
-        .reset(crate::settings_rows::reset_action(
+        settings_rows::SelectRow::new(id, title, label(chosen), options, move |hours, _, cx| {
+            set(Some(hours), cx)
+        })
+        .reset(settings_rows::reset_action(
             reset_id,
             overridden,
             move |_, _, cx| set(None, cx),
