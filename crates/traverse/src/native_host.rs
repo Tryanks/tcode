@@ -65,7 +65,7 @@ pub struct NativeClientHost {
     device: OnceLock<Result<DeviceIdentity, FileFailure>>,
     update: std::sync::Mutex<Option<tcode_protocol::UpdateWay>>,
     app_update: Option<std::rc::Rc<dyn tcode_client::host::AppUpdate>>,
-    launch_at_login: Option<std::rc::Rc<dyn tcode_client::host::LaunchAtLogin>>,
+    launch_at_login: Option<Arc<dyn tcode_client::host::LaunchAtLogin>>,
 }
 
 impl NativeClientHost {
@@ -152,7 +152,7 @@ impl NativeClientHost {
         with_editor_opener(open: impl Fn(&Path) -> Result<(), String> + 'static) => editor = Box::new(open);
         with_machine_editor(editor: impl tcode_client::host::MachineEditor + 'static) => machine_editor = std::rc::Rc::new(editor);
         with_app_update(update: impl tcode_client::host::AppUpdate + 'static) => app_update = std::rc::Rc::new(update);
-        with_launch_at_login(launch: impl tcode_client::host::LaunchAtLogin + 'static) => launch_at_login = std::rc::Rc::new(launch);
+        with_launch_at_login(launch: impl tcode_client::host::LaunchAtLogin + 'static) => launch_at_login = Arc::new(launch);
     }
 
     fn prefs_path(&self) -> PathBuf {
@@ -411,7 +411,7 @@ impl ClientHost for NativeClientHost {
         self.app_update.clone()
     }
 
-    fn launch_at_login(&self) -> Option<std::rc::Rc<dyn tcode_client::host::LaunchAtLogin>> {
+    fn launch_at_login(&self) -> Option<Arc<dyn tcode_client::host::LaunchAtLogin>> {
         self.launch_at_login.clone()
     }
 

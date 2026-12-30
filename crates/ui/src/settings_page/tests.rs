@@ -753,13 +753,13 @@ fn an_attachment_limit_the_field_cannot_take_shows_the_one_in_effect(cx: &mut Te
 fn starting_in_the_tray_is_offered_only_while_launch_at_login_and_the_tray_are_both_on(
     cx: &mut TestAppContext,
 ) {
-    struct LoginItems(std::cell::Cell<bool>);
+    struct LoginItems(std::sync::atomic::AtomicBool);
     impl tcode_client::host::LaunchAtLogin for LoginItems {
         fn enabled(&self) -> bool {
-            self.0.get()
+            self.0.load(std::sync::atomic::Ordering::SeqCst)
         }
         fn set_enabled(&self, enabled: bool) -> Result<(), String> {
-            self.0.set(enabled);
+            self.0.store(enabled, std::sync::atomic::Ordering::SeqCst);
             Ok(())
         }
     }
@@ -768,7 +768,7 @@ fn starting_in_the_tray_is_offered_only_while_launch_at_login_and_the_tray_are_b
     cx.update(|cx| {
         crate::test_client::attach(
             Rc::new(crate::test_client::TestHost {
-                launch_at_login: Some(Rc::new(LoginItems(Default::default()))),
+                launch_at_login: Some(std::sync::Arc::new(LoginItems(Default::default()))),
                 ..Default::default()
             }),
             true,
