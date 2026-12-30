@@ -229,6 +229,7 @@ pub fn session_status(id: &str, provider: ProviderKind) -> SessionStatus {
         stopping_since: None,
         turn_retry: None,
         goal: None,
+        prompt_suggestion: None,
         goal_control: None,
         manual_compaction: false,
         side_questions: false,

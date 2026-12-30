@@ -598,3 +598,29 @@ fn a_turn_that_lost_its_models_continues_in_a_new_process_but_not_forever() {
     state.send(cx, "thread", "Once more");
     assert_eq!(providers.started(cx, 2).next_turn(cx).1, "Once more");
 }
+
+#[test]
+fn a_suggested_prompt_stands_until_the_next_turn_begins() {
+    let cx = &mut TestAppContext::default();
+    let (_store, state, _providers, played) =
+        played_thread(cx, "prompt-suggestion", "thread", ProviderKind::ClaudeCode);
+    let suggest = |text: &str| AgentEvent::PromptSuggested {
+        suggestion: text.into(),
+    };
+    let suggested = |view: &ClientView| view.status("thread").prompt_suggestion.clone();
+
+    played.play([completed_turn("turn"), suggest("run the tests")]);
+    cx.run_until_seen(|view| suggested(view).is_some());
+    assert_eq!(suggested(cx.seen()).as_deref(), Some("run the tests"));
+
+    state.patch(cx, SettingsPatch::PromptSuggestions(false));
+    cx.run_until_seen(|view| suggested(view).is_none());
+    state.patch(cx, SettingsPatch::PromptSuggestions(true));
+    cx.run_until_seen(|view| suggested(view).is_some());
+
+    state.send(cx, "thread", "Go on");
+    played.start_turn(cx, "next");
+    played.play([suggest("too late")]);
+    played.fence(cx, "thread");
+    assert_eq!(suggested(cx.seen()), None);
+}

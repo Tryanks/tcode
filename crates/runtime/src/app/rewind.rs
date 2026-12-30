@@ -776,6 +776,7 @@ impl AppState {
         self.forget_sessions(session_id, forgets, cx);
         if conversation_cut && let Some(active) = self.resident_mut(session_id) {
             active.drop_held_hand_over();
+            active.prompt_suggestion = None;
         }
         if let AgentEvent::RewindCompleted {
             checkpoint_id,

@@ -662,6 +662,32 @@ fn a_passage_offered_from_a_selection_is_written_where_the_caret_was_once_the_fi
 }
 
 #[gpui::test]
+fn a_suggested_prompt_is_written_by_tab_and_sent_only_by_the_user(cx: &mut TestAppContext) {
+    let (host, mut status) = attach(cx);
+    status.prompt_suggestion = Some("run the tests".into());
+    let (composer, cx) = composer_on(&host, status, cx);
+
+    cx.simulate_input("why?");
+    cx.simulate_keystrokes("home right");
+    assert_eq!(field_text(&composer, cx), "why?");
+    composer.update_in(cx, |composer, window, cx| {
+        composer.set_input_text(String::new(), window, cx)
+    });
+    draw_settled(cx);
+
+    cx.simulate_keystrokes("tab");
+    draw_settled(cx);
+    assert_eq!(field_text(&composer, cx), "run the tests");
+    assert!(sent_texts(&host).is_empty());
+
+    cx.simulate_keystrokes("enter");
+    draw_settled(cx);
+    assert_eq!(sent_texts(&host), ["run the tests"]);
+    cx.simulate_keystrokes("tab");
+    assert_ne!(field_text(&composer, cx), "run the tests");
+}
+
+#[gpui::test]
 fn composer_history_survives_submission_and_destination_switches(cx: &mut TestAppContext) {
     let (host, mut status) = attach(cx);
     let store = host.store.clone();

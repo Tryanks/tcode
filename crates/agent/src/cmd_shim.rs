@@ -457,6 +457,7 @@ mod tests {
                     resume: None,
                     fork: None,
                     continue_cut_off: false,
+                    prompt_suggestions: false,
                     binary_path: Some(launcher.clone()),
                     option_selections: Vec::new(),
                     mcp_servers: Vec::new(),

@@ -259,10 +259,11 @@ fn native_permission_requests_apply_only_the_chosen_suggestion_group() {
 #[test]
 fn the_host_answers_claudes_worktree_hooks() {
     let mut mapper = Mapper::new();
+    mapper.prompt_suggestions = true;
     assert_eq!(
         mapper.initialize_request(),
         j(
-            r#"{"type":"control_request","request_id":"tcode-ctrl-1","request":{"subtype":"initialize","hooks":{"WorktreeCreate":[{"hookCallbackIds":["tcode-worktree-create"],"onFailure":"block"}],"WorktreeRemove":[{"hookCallbackIds":["tcode-worktree-remove"],"onFailure":"block"}]}}}"#
+            r#"{"type":"control_request","request_id":"tcode-ctrl-1","request":{"subtype":"initialize","promptSuggestions":true,"hooks":{"WorktreeCreate":[{"hookCallbackIds":["tcode-worktree-create"],"onFailure":"block"}],"WorktreeRemove":[{"hookCallbackIds":["tcode-worktree-remove"],"onFailure":"block"}]}}}"#
         )
     );
     feed(
@@ -3787,4 +3788,13 @@ fn a_retried_workflow_agent_is_read_from_its_new_transcript_after_its_tail_stopp
         if *id == bad_model && cleared.is_empty());
     assert_any_ev!(events, AgentEvent::ItemCompleted(ThreadItem { parent_item_id: Some(parent), content: ItemContent::AssistantMessage { text, .. }, .. })
         if *parent == bad_model && text == "ok on retry");
+}
+
+#[test]
+fn a_predicted_prompt_is_passed_on_as_claude_wrote_it() {
+    let events = feed(
+        &mut Mapper::new(),
+        r#"{"type":"prompt_suggestion","suggestion":"yes, write the tests","uuid":"00000000-0000-4000-8000-000000000001","session_id":"native"}"#,
+    );
+    assert_ev!(events.as_slice(), [AgentEvent::PromptSuggested { suggestion }] if suggestion == "yes, write the tests");
 }

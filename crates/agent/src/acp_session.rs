@@ -254,6 +254,10 @@ pub(crate) trait Dialect: Send + Sync + 'static {
         async { Err("this ACP agent does not offer side questions".to_owned()) }
     }
 
+    fn turn_completed(self: Arc<Self>, _session: Session) -> impl Future<Output = ()> + Send {
+        async {}
+    }
+
     fn client_services(&self) -> bool {
         true
     }
@@ -690,6 +694,14 @@ pub(crate) struct Session {
 }
 
 impl Session {
+    fn follow_turn<D: Dialect>(self, dialect: &Arc<D>) {
+        let (connection, dialect) = (self.connection.clone(), dialect.clone());
+        let _ = connection.spawn(async move {
+            dialect.turn_completed(self).await;
+            Ok(())
+        });
+    }
+
     pub(crate) async fn emit(&self, event: AgentEvent) {
         let _ = self.events.send(event).await;
     }
@@ -1116,21 +1128,25 @@ async fn run_actor<D: Dialect>(
             {
                 let client = client.clone();
                 let dialect = dialect.clone();
-                async move |notification: sdk::UntypedMessage, _connection| {
+                async move |notification: sdk::UntypedMessage, connection| {
                     let (method, params) = notification.into_parts();
                     let update = (method == "session/update")
                         .then(|| acp::SessionNotification::deserialize(&params).ok())
                         .flatten();
-                    let (mut events, cwd) = {
+                    let (mut events, completed, cwd) = {
                         let mut state = client.state.lock_recover();
                         let events = match update {
                             Some(update) => dialect.session_update(&mut state, update),
                             None => dialect.notification(&mut state, &method, params),
                         };
-                        (events, state.cwd().to_path_buf())
+                        let completed = state.rests_after(&events);
+                        (events, completed, state.cwd().to_path_buf())
                     };
                     dialect.enrich_events(&cwd, &mut events).await;
                     client.emit_all(events).await;
+                    if completed {
+                        client.session(connection).follow_turn(&dialect);
+                    }
                     Ok(())
                 }
             },
@@ -1474,7 +1490,7 @@ async fn connected_actor<D: Dialect>(
                     let mut state = state.lock_recover();
                     state.prompts_in_flight = state.prompts_in_flight.saturating_sub(1);
                 }
-                finish_turn(&connection, dialect, state, events, outcome).await;
+                finish_turn(&session, dialect, outcome).await;
                 if suspending && prompts_settled() {
                     break None;
                 }
@@ -1916,14 +1932,14 @@ async fn cancel_pending(state: &Arc<Mutex<State>>, events: &Sender<AgentEvent>) 
     }
 }
 
-async fn finish_turn<D: Dialect>(
-    connection: &Connection,
-    dialect: &Arc<D>,
-    state: &Arc<Mutex<State>>,
-    events: &Sender<AgentEvent>,
-    outcome: TurnOutcome,
-) {
-    let (completion, failed_model) = {
+async fn finish_turn<D: Dialect>(session: &Session, dialect: &Arc<D>, outcome: TurnOutcome) {
+    let Session {
+        connection,
+        state,
+        events,
+        ..
+    } = session;
+    let (completion, completed, failed_model) = {
         let mut state = state.lock_recover();
         if state.turn.as_deref() != Some(outcome.turn_id.as_str())
             || state.prompt_generation != outcome.generation
@@ -1934,10 +1950,15 @@ async fn finish_turn<D: Dialect>(
         let failed = end.status == TurnStatus::Failed && end.message.is_some();
         let mut events = dialect.before_turn_complete(&state, &outcome.turn_id, end.status);
         events.extend(state.complete_turn(&outcome.turn_id, end));
-        (events, failed.then(|| state.options.current_model()))
+        let completed = state.rests_after(&events);
+        let failed_model = failed.then(|| state.options.current_model());
+        (events, completed, failed_model)
     };
     for event in completion {
         let _ = events.send(event).await;
+    }
+    if completed {
+        session.clone().follow_turn(dialect);
     }
     if let Some(model) = failed_model {
         let (dialect, state, events) = (dialect.clone(), state.clone(), events.clone());
@@ -2779,6 +2800,19 @@ impl State {
             return self.flush_text();
         }
         self.complete_turn(turn_id, end)
+    }
+
+    fn rests_after(&self, events: &[AgentEvent]) -> bool {
+        self.turn.is_none()
+            && events.iter().any(|event| {
+                matches!(
+                    event,
+                    AgentEvent::TurnCompleted {
+                        status: TurnStatus::Completed,
+                        ..
+                    }
+                )
+            })
     }
 
     fn complete_turn(&mut self, turn_id: &str, end: TurnEnd) -> Vec<AgentEvent> {

@@ -1526,6 +1526,10 @@ impl AppState {
                 .then(|| session.timeline.turn_retry.clone())
                 .flatten(),
             goal: session.timeline.goal.clone(),
+            prompt_suggestion: session
+                .prompt_suggestion
+                .clone()
+                .filter(|_| self.settings.prompt_suggestions),
             rewind: self.rewind_status(session),
             fork_at: self.fork_status(session),
             queue_held: session.queue_held && !session.queue.is_empty(),

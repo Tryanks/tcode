@@ -179,7 +179,7 @@ crate::wire::wire_types! {
         pub terminal_splits: Vec<TerminalSplitStatus>, pub terminal_contexts: Vec<TerminalContextStatus>,
         pub terminal_open: bool, pub terminal_height: f32, pub delivery_in_flight: Option<u64>,
         pub activity: SessionActivity, ! pub preparing_turn: bool, pub stopping: bool,
-        ? pub stopping_since: u64, ? pub turn_retry: agent::TurnRetry, ? pub goal: agent::Goal,
+        ? pub stopping_since: u64, ? pub turn_retry: agent::TurnRetry, ? pub goal: agent::Goal, ? pub prompt_suggestion: String,
         ? pub goal_control: agent::GoalControl, ! pub manual_compaction: bool, ! pub side_questions: bool,
         ! pub harness_option_labels: bool, ? pub background_control: agent::BackgroundControl,
         ? pub rewind: RewindStatus, ? pub fork_at: ForkStatus, ! pub queue_held: bool,

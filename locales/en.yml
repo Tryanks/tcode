@@ -996,6 +996,9 @@ settings:
   resume_on_limit_reset:
     title: "Resume when the usage limit resets"
     description: "When a harness stops a turn because a usage limit was reached and says when it resets, Tcode resumes the turn then. Off: the error card offers a button to schedule it by hand."
+  prompt_suggestions:
+    title: "Suggest the next message"
+    description: "After a turn, show the message the harness predicts you will send next; press Tab to put it in the composer. Applies to Claude Code and Grok, each prediction uses a little of your usage, and the harness's own setting still applies. Turning it on reaches a running session the next time its harness starts."
   continue_on_restart:
     title: "Continue threads when Tcode starts again"
     description: "Threads interrupted when Tcode stopped (a quit, a restart to update or a crash) are continued when it starts again, without asking. A thread continued this way and interrupted again by a crash before it finished a turn is left for you to restore. Turns started from a shared space are always left for a person to restore."
@@ -1489,6 +1492,9 @@ composer:
   relay_cancel: "Cancel"
   placeholder: "Ask anything, @tag files/folders, $use skills, or / for commands"
   placeholder_no_skills: "Ask anything, @tag files/folders, or / for commands"
+  accept_suggestion: "Use the suggested message"
+  accept_suggestion_named: "Use the suggested message: %{message}"
+  accept_suggestion_short: "Use"
   plan_feedback_placeholder: "Tell the model what to change in the plan"
   favorites: "Favorites"
   search_models: "Search models..."
