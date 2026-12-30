@@ -522,7 +522,11 @@ and starts the [Release workflow](.github/workflows/release.yml), which makes
 the file's first line the release's title and the rest its body, pins its
 relative links to the tag, and adds the links to
 [Installing Tcode](docs/install.md) and the [Docker guide](docs/docker.md) and
-the folded pull request list. The notes are words only, and that file is all a
+the folded pull request list. The release is a draft while it is built: each
+binary has a job of its own, which adds its packages to the draft as soon as
+it is done, whatever the others do. Once all are there, the manifest that
+lists them is signed and the release published; the AUR package follows, as it
+downloads from the published release. The notes are words only, and that file is all a
 release adds to the repository. A pull request that adds only that file is
 merged without waiting for its checks, on a `main` whose own checks passed.
 Pushing a tag by hand still starts a release; it fails in its first step when

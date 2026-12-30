@@ -363,24 +363,30 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # The headless host and the Traverse server are each built alone, as the
-  # app is: a build of two packages at once would turn on, in the crates they
-  # share, the features of both.
-  servers:
-    name: Servers ${{ matrix.label }}
-    needs: [setup, web-bundle]
+  headless:
+    name: Headless ${{ matrix.label }}
+    needs: [setup, draft, web-bundle]
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
         include: *desktop-targets
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
-    env: *release-build
+    env:
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+      VERSION: ${{ needs.setup.outputs.version }}
+      TCODE_BUILD_VERSION: ${{ needs.setup.outputs.version }}
+      RELEASE_TAG: ${{ needs.setup.outputs.tag }}
+      SERVER: tcode-headless
     steps:
       - *checkout
       - *rust
 
-      - name: Install Linux packages
+      - &server-linux-packages
+        name: Install Linux packages
         if: matrix.platform == 'linux'
         run: .github/scripts/linux-packages.sh server
 
@@ -397,51 +403,80 @@ jobs:
           fi
           cargo build -p tcode-headless --release --locked --features web --target "${{ matrix.target }}"
 
-      - name: Build Traverse server
-        run: cargo build -p tcode-traverse-server --release --locked --target "${{ matrix.target }}"
-
-      - name: Package Unix servers
+      - &package-unix-server
+        name: Package Unix server
         if: matrix.platform != 'windows'
         run: |
           set -euo pipefail
           mkdir -p dist
-          for server in tcode-headless tcode-traverse; do
-            cp "target/${{ matrix.target }}/release/$server" "dist/$server"
-            chmod +x "dist/$server"
-            if [[ "${{ matrix.platform }}" == "macos" ]]; then
-              (cd dist && zip -q "$server-${VERSION}-${{ matrix.platform }}-${{ matrix.arch }}.zip" "$server")
-            else
-              tar -C dist -czf "dist/$server-${VERSION}-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz" "$server"
-            fi
-            rm "dist/$server"
-          done
+          cp "target/${{ matrix.target }}/release/$SERVER" "dist/$SERVER"
+          chmod +x "dist/$SERVER"
+          if [[ "${{ matrix.platform }}" == "macos" ]]; then
+            (cd dist && zip -q "$SERVER-${VERSION}-${{ matrix.platform }}-${{ matrix.arch }}.zip" "$SERVER")
+          else
+            tar -C dist -czf "dist/$SERVER-${VERSION}-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz" "$SERVER"
+          fi
+          rm "dist/$SERVER"
 
-      - name: Package Windows servers
+      - &package-windows-server
+        name: Package Windows server
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          foreach ($server in 'tcode-headless', 'tcode-traverse') {
-            Copy-Item "target\${{ matrix.target }}\release\$server.exe" "dist\$server.exe"
-            Compress-Archive -Path "dist\$server.exe" -DestinationPath "dist\$server-$env:VERSION-windows-${{ matrix.arch }}.zip"
-            Remove-Item "dist\$server.exe"
-          }
+          Copy-Item "target\${{ matrix.target }}\release\$env:SERVER.exe" "dist\$env:SERVER.exe"
+          Compress-Archive -Path "dist\$env:SERVER.exe" -DestinationPath "dist\$env:SERVER-$env:VERSION-windows-${{ matrix.arch }}.zip"
+          Remove-Item "dist\$env:SERVER.exe"
 
       - *list-packages
+      - *upload-to-draft
 
-      - name: Upload packaged artifact
+      - &upload-server-artifact
+        name: Upload packaged artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: package-servers-${{ matrix.platform }}-${{ matrix.arch }}
+          name: package-${{ env.SERVER }}-${{ matrix.platform }}-${{ matrix.arch }}
           path: |
             dist/*.zip
             dist/*.tar.gz
           if-no-files-found: error
           retention-days: 14
 
+  traverse:
+    name: Traverse ${{ matrix.label }}
+    needs: [setup, draft]
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: *desktop-targets
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+      VERSION: ${{ needs.setup.outputs.version }}
+      TCODE_BUILD_VERSION: ${{ needs.setup.outputs.version }}
+      RELEASE_TAG: ${{ needs.setup.outputs.tag }}
+      SERVER: tcode-traverse
+    steps:
+      - *checkout
+      - *rust
+      - *server-linux-packages
+
+      - name: Build Traverse server
+        run: cargo build -p tcode-traverse-server --release --locked --target "${{ matrix.target }}"
+
+      - *package-unix-server
+      - *package-windows-server
+      - *list-packages
+      - *upload-to-draft
+      - *upload-server-artifact
+
   container-images:
     name: Container images ${{ matrix.arch }}
-    needs: [setup, servers]
+    needs: [setup, headless, traverse]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
@@ -468,8 +503,9 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: package-servers-linux-${{ matrix.archive_arch }}
+          pattern: package-tcode-*-linux-${{ matrix.archive_arch }}
           path: archives
+          merge-multiple: true
 
       - name: Stage release binaries and image names
         env:
@@ -621,13 +657,16 @@ jobs:
 
   android:
     name: Android arm64
-    needs: setup
+    needs: [setup, draft]
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       CARGO_NDK_PLATFORM: 30
       VERSION: ${{ needs.setup.outputs.version }}
       TCODE_BUILD_VERSION: ${{ needs.setup.outputs.version }}
+      RELEASE_TAG: ${{ needs.setup.outputs.tag }}
     steps:
       - *checkout
 
@@ -701,7 +740,9 @@ jobs:
           mkdir -p dist
           cp crates/android/host/app/build/outputs/apk/release/app-release.apk \
             "dist/tcode-${VERSION}-android-arm64.apk"
-          ls -lh dist
+
+      - *list-packages
+      - *upload-to-draft
 
       - name: Upload packaged artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -713,7 +754,7 @@ jobs:
 
   finalize:
     name: Publish the release
-    needs: [setup, desktop, ios, servers, android]
+    needs: [setup, desktop, ios, headless, traverse, android]
     if: needs.setup.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -775,7 +816,8 @@ jobs:
           RELEASE_TAG: ${{ needs.setup.outputs.tag }}
           REPOSITORY: ${{ github.repository }}
         run: |
-          gh release upload "$RELEASE_TAG" dist/* \
+          gh release upload "$RELEASE_TAG" \
+            dist/docker-compose.yml dist/SHA256SUMS.txt dist/tcode-release.json dist/tcode-release.json.sig \
             --repo "$REPOSITORY" \
             --clobber
           gh release edit "$RELEASE_TAG" --repo "$REPOSITORY" --draft=false
