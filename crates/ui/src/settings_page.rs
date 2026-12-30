@@ -304,7 +304,7 @@ pub struct SettingsPage {
     remote_attachment_limit_input: SettingsInput,
     copied: crate::widgets::copy::CopiedMark,
     _device_update_changes: Option<gpui::Task<()>>,
-    launch_at_login: Option<general::LaunchAtLogin>,
+    launch_at_login: Option<Entity<general::LaunchAtLogin>>,
     speech: Option<tcode_client::speech::ModelSpeech>,
     _speech_changes: Option<gpui::Task<()>>,
     records_voice: bool,
@@ -450,6 +450,7 @@ impl SettingsPage {
             .is_some_and(|attachment| attachment.host().voice_recorder().is_some());
         let capabilities =
             SettingsCapabilities::current(store.read(cx), speech.is_some() || records_voice, cx);
+        let launch_at_login = general::LaunchAtLogin::shared(cx);
         let title_generation = store.read(cx).settings().title_generation;
         let title_model_picker = cx.new(|cx| {
             ProviderModelPicker::selection(
@@ -477,10 +478,9 @@ impl SettingsPage {
             cx.observe(&window_state, |_, _, cx| cx.notify()),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active()
-                    && let Some(launch) = &mut this.launch_at_login
-                    && launch.reread()
+                    && let Some(launch) = &this.launch_at_login
                 {
-                    cx.notify();
+                    launch.update(cx, |launch, cx| launch.mark_outdated(cx));
                 }
             }),
             cx.observe_in(&store, window, |this, _, window, cx| {
@@ -624,7 +624,7 @@ impl SettingsPage {
             },
             copied: Default::default(),
             _device_update_changes: device_update_changes,
-            launch_at_login: general::LaunchAtLogin::of(cx),
+            launch_at_login: launch_at_login.clone(),
             speech,
             _speech_changes: speech_changes,
             records_voice,
@@ -643,6 +643,8 @@ impl SettingsPage {
             _subscriptions: subscriptions,
         };
         page._subscriptions.push(collaboration_pages);
+        page._subscriptions
+            .extend(launch_at_login.map(|launch| cx.observe(&launch, |_, _, cx| cx.notify())));
         page._subscriptions
             .push(cx.subscribe(&home_url_input, |this, input, event, cx| {
                 if matches!(event, InputEvent::Change) {

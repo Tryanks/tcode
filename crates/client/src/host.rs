@@ -262,13 +262,13 @@ pub trait AppUpdate {
     fn install(&self) {}
 }
 
-pub trait LaunchAtLogin {
+pub trait LaunchAtLogin: Send + Sync {
     fn enabled(&self) -> bool;
     fn set_enabled(&self, enabled: bool) -> Result<(), String>;
 }
 
 pub trait ClientHost: 'static {
-    fn launch_at_login(&self) -> Option<std::rc::Rc<dyn LaunchAtLogin>> {
+    fn launch_at_login(&self) -> Option<std::sync::Arc<dyn LaunchAtLogin>> {
         None
     }
 
