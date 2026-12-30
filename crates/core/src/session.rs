@@ -1450,6 +1450,9 @@ impl Timeline {
             | AgentEvent::WorktreeRequested { .. }
             | AgentEvent::McpServersNotAttached
             | AgentEvent::BackgroundTasksChanged { .. }
+            | AgentEvent::ScheduledWakes { .. }
+            | AgentEvent::WokenOnSchedule { .. }
+            | AgentEvent::SubagentProgressed { .. }
             | AgentEvent::SettingsApplied { .. }
             | AgentEvent::BackgroundTaskList { .. } => {}
             AgentEvent::TurnChangesUpdated {

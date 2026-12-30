@@ -414,11 +414,16 @@ impl AppState {
     }
 
     fn update_blocked_by_work(&self) -> bool {
-        self.residents.live.values().any(|session| {
+        self.residents.values().any(|session| {
             session.turn_in_flight
                 || session.timeline.turn_running
                 || session.background_work() > 0
                 || session.delivery_in_flight.is_some()
+                || (session.runs()
+                    && session
+                        .meta
+                        .pending_wakes(true)
+                        .any(|wake| wake.ends_with_process))
                 || session.terminal_workspace.in_use()
         }) || self
             .terminal_workspaces

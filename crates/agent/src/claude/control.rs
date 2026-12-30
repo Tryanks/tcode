@@ -12,6 +12,9 @@ impl Mapper {
             let _ = reply.try_send(side_answer(response));
             return Vec::new();
         }
+        if let Some(reader) = self.pending_task_outputs.remove(request_id) {
+            return self.on_task_output(reader, response);
+        }
         if let Some(reply) = self.pending_usage_reads.remove(request_id) {
             let _ = reply.try_send(usage_response(response).map_err(|error| error.to_string()));
             return Vec::new();
@@ -25,6 +28,9 @@ impl Mapper {
                 .observe_fast_mode(response.pointer("/response/fast_mode_state"))
                 .into_iter()
                 .collect();
+        }
+        if let Some((_, failed)) = self.pending_mcp_status.take_if(|(id, _)| id == request_id) {
+            return Self::on_mcp_status(&failed, response);
         }
         if self.pending_window_read.as_deref() == Some(request_id) {
             self.pending_window_read = None;

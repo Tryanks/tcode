@@ -263,7 +263,7 @@ fn the_host_answers_claudes_worktree_hooks() {
     assert_eq!(
         mapper.initialize_request(),
         j(
-            r#"{"type":"control_request","request_id":"tcode-ctrl-1","request":{"subtype":"initialize","promptSuggestions":true,"hooks":{"WorktreeCreate":[{"hookCallbackIds":["tcode-worktree-create"],"onFailure":"block"}],"WorktreeRemove":[{"hookCallbackIds":["tcode-worktree-remove"],"onFailure":"block"}]}}}"#
+            r#"{"type":"control_request","request_id":"tcode-ctrl-1","request":{"subtype":"initialize","promptSuggestions":true,"hooks":{"Stop":[{"hookCallbackIds":["tcode-stop"]}],"UserPromptSubmit":[{"hookCallbackIds":["tcode-prompt"]}],"WorktreeCreate":[{"hookCallbackIds":["tcode-worktree-create"],"onFailure":"block"}],"WorktreeRemove":[{"hookCallbackIds":["tcode-worktree-remove"],"onFailure":"block"}]}}}"#
         )
     );
     feed(
@@ -595,6 +595,7 @@ fn a_launch_passes_the_selected_mode_and_leaves_the_users_arguments_last() {
         "auto",
         "--allow-dangerously-skip-permissions",
         "--replay-user-messages",
+        "--include-hook-events",
         "--model",
         "claude-opus-4-8",
         "--effort",
@@ -3797,4 +3798,135 @@ fn a_predicted_prompt_is_passed_on_as_claude_wrote_it() {
         r#"{"type":"prompt_suggestion","suggestion":"yes, write the tests","uuid":"00000000-0000-4000-8000-000000000001","session_id":"native"}"#,
     );
     assert_ev!(events.as_slice(), [AgentEvent::PromptSuggested { suggestion }] if suggestion == "yes, write the tests");
+}
+
+fn started(mapper: &mut Mapper) {
+    feed(
+        mapper,
+        r#"{"type":"system","subtype":"init","session_id":"native","permissionMode":"default"}"#,
+    );
+}
+
+#[test]
+fn a_cleared_conversation_is_resumed_under_its_new_session() {
+    let mut mapper = Mapper::new();
+    started(&mut mapper);
+    let events = feed(
+        &mut mapper,
+        r#"{"type":"conversation_reset","new_conversation_id":"00000000-0000-4000-8000-000000000001","trigger":"clear","uuid":"00000000-0000-4000-8000-000000000001","session_id":"native"}"#,
+    );
+    assert_ev!(events.as_slice(), [AgentEvent::CheckpointsCleared, AgentEvent::ContextCompacted(cleared)] if cleared.trigger.as_deref() == Some("clear"));
+    let events = feed(
+        &mut mapper,
+        r#"{"type":"system","subtype":"init","session_id":"after-clear","permissionMode":"default"}"#,
+    );
+    assert_any_ev!(events, AgentEvent::SessionStarted { resume, .. } if resume.0 == json!({ "session_id": "after-clear" }));
+}
+
+#[test]
+fn a_scheduled_wake_is_listed_and_names_its_prompt_when_it_fires() {
+    let mut mapper = Mapper::new();
+    started(&mut mapper);
+    let events = feed(
+        &mut mapper,
+        r#"{"type":"control_request","request_id":"hook-1","request":{"subtype":"hook_callback","callback_id":"tcode-stop","input":{"session_id":"native","hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[],"session_crons":[{"id":"1a2b3c4d","schedule":"*/2 * * * *","recurring":true,"prompt":"Check the build","next_fire_at":1700000120000.5},{"id":"5e6f7a8b","schedule":"4 10 * * *","recurring":false,"prompt":"Go on","loop":true,"next_fire_at":1700000240000}]}}}"#,
+    );
+    assert_eq!(
+        events,
+        [AgentEvent::ScheduledWakes {
+            wakes: vec![
+                crate::ScheduledWake {
+                    id: "1a2b3c4d".into(),
+                    schedule: "*/2 * * * *".into(),
+                    prompt: "Check the build".into(),
+                    recurring: true,
+                    next_at: Some(1_700_000_120_000),
+                    ends_with_process: false,
+                },
+                crate::ScheduledWake {
+                    id: "5e6f7a8b".into(),
+                    schedule: "4 10 * * *".into(),
+                    prompt: "Go on".into(),
+                    recurring: false,
+                    next_at: Some(1_700_000_240_000),
+                    ends_with_process: true,
+                },
+            ]
+        }]
+    );
+    let prompt = r#"{"type":"control_request","request_id":"hook-2","request":{"subtype":"hook_callback","callback_id":"tcode-prompt","input":{"session_id":"native","hook_event_name":"UserPromptSubmit","prompt":"Check the build"}}}"#;
+    assert!(feed(&mut mapper, prompt).is_empty());
+    feed(
+        &mut mapper,
+        r#"{"type":"command_lifecycle","command_uuid":"00000000-0000-4000-8000-000000000002","state":"started","wakeup_source":"loop_wakeup","session_id":"native"}"#,
+    );
+    assert_ev!(feed(&mut mapper, prompt).as_slice(), [AgentEvent::WokenOnSchedule { prompt }, AgentEvent::TurnStarted { .. }] if prompt == "Check the build");
+    assert_eq!(mapper.take_outgoing().len(), 3);
+}
+
+#[test]
+fn a_call_the_harness_denied_is_declined() {
+    let mut mapper = Mapper::new();
+    started(&mut mapper);
+    let mut events = Vec::new();
+    for line in [
+        r#"{"type":"assistant","message":{"id":"msg-1","role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"whoami"}}]},"parent_tool_use_id":null,"session_id":"native"}"#,
+        r#"{"type":"system","subtype":"permission_denied","tool_name":"Bash","tool_use_id":"toolu_1","decision_reason_type":"rule","message":"Permission denied.","session_id":"native"}"#,
+        r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","is_error":true,"content":"Permission denied."}]},"parent_tool_use_id":null,"session_id":"native"}"#,
+    ] {
+        events = feed(&mut mapper, line);
+    }
+    assert_any_ev!(events, AgentEvent::ItemCompleted(item) if matches!(&item.content, ItemContent::CommandExecution { status: ItemStatus::Declined, output, .. } if output == "Permission denied."));
+}
+
+#[test]
+fn a_background_command_that_ended_shows_what_it_printed() {
+    let mut mapper = Mapper::new();
+    started(&mut mapper);
+    for line in [
+        r#"{"type":"assistant","message":{"id":"msg-1","role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"make","run_in_background":true}}]},"parent_tool_use_id":null,"session_id":"native"}"#,
+        r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"Running in background with ID: b1"}]},"tool_use_result":{"backgroundTaskId":"b1"},"parent_tool_use_id":null,"session_id":"native"}"#,
+        r#"{"type":"system","subtype":"task_notification","task_id":"b1","tool_use_id":"toolu_1","status":"completed","output_file":"","summary":"done","session_id":"native"}"#,
+    ] {
+        feed(&mut mapper, line);
+    }
+    let request = mapper.take_outgoing().pop().unwrap();
+    assert_eq!(
+        request["request"],
+        json!({ "subtype": "get_task_output", "task_id": "b1" })
+    );
+    let events = feed(
+        &mut mapper,
+        &json!({ "type": "control_response", "response": {
+            "subtype": "success",
+            "request_id": request["request_id"],
+            "response": { "output": "built\n", "total_bytes": 6, "truncated": false },
+        }})
+        .to_string(),
+    );
+    assert_any_ev!(events, AgentEvent::ItemCompleted(item) if matches!(&item.content, ItemContent::CommandExecution { status: ItemStatus::Completed, output, .. } if output == "Running in background with ID: b1\n\nbuilt\n"));
+}
+
+#[test]
+fn a_hook_is_shown_when_it_failed_or_spoke_to_the_model() {
+    let mut mapper = Mapper::new();
+    started(&mut mapper);
+    let mut hook = |event: &str, outcome: &str, output: &str| {
+        feed(
+            &mut mapper,
+            &json!({ "type": "system", "subtype": "hook_response", "hook_id": "hook-1",
+                "hook_name": event, "hook_event": event, "output": output, "stdout": output,
+                "stderr": "", "exit_code": 0, "outcome": outcome, "session_id": "native" })
+            .to_string(),
+        )
+        .len()
+    };
+    assert_eq!(hook("SessionStart", "success", "Use the staging host"), 1);
+    assert_eq!(hook("PreToolUse", "error", "blocked"), 1);
+    assert_eq!(
+        hook("PostToolUse", "success", r#"{"systemMessage":"Formatted"}"#),
+        1
+    );
+    assert_eq!(hook("PostToolUse", "success", "formatted 3 files"), 0);
+    assert_eq!(hook("SessionStart", "success", ""), 0);
 }

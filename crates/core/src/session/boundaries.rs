@@ -361,6 +361,9 @@ impl TurnBoundaries {
             | AgentEvent::ModelsLost { .. }
             | AgentEvent::McpServersNotAttached
             | AgentEvent::BackgroundTasksChanged { .. }
+            | AgentEvent::ScheduledWakes { .. }
+            | AgentEvent::WokenOnSchedule { .. }
+            | AgentEvent::SubagentProgressed { .. }
             | AgentEvent::SettingsApplied { .. }
             | AgentEvent::BackgroundTaskList { .. }
             | AgentEvent::ItemBackgrounded { .. }

@@ -329,11 +329,15 @@ fn row(
             )
         })
     );
-    let facts: Vec<String> = [line.model.clone(), line.effort.clone()]
-        .into_iter()
-        .flatten()
-        .chain(line.branch.as_ref().map(|branch| format!("↳ {branch}")))
-        .collect();
+    let facts: Vec<String> = [
+        line.progress.clone(),
+        line.model.clone(),
+        line.effort.clone(),
+    ]
+    .into_iter()
+    .flatten()
+    .chain(line.branch.as_ref().map(|branch| format!("↳ {branch}")))
+    .collect();
     let facts = facts.join(" · ");
     let word = crate::motion::cross_fade_part(
         ss!("rail-agent-state-{}", line.key),

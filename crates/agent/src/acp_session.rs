@@ -1851,6 +1851,7 @@ async fn handle_command<D: Dialect>(
         SessionCommand::RetryTurn { .. }
         | SessionCommand::StopBackgroundTask { .. }
         | SessionCommand::MoveToBackground { .. }
+        | SessionCommand::ReadBackgroundOutput { .. }
         | SessionCommand::MoveTo { .. }
         | SessionCommand::RespondWorktree { .. }
         | SessionCommand::SetGoal { .. }

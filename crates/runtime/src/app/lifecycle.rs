@@ -77,6 +77,11 @@ impl AppState {
             Err(_) => return,
         };
         self.requeue_unconfirmed_steers(session_id, cx);
+        self.mutate_meta(session_id, false, false, cx, |meta| {
+            let listed = meta.scheduled_wakes.len();
+            meta.scheduled_wakes.retain(|wake| !wake.ends_with_process);
+            meta.scheduled_wakes.len() != listed
+        });
         self.next_start_generation = self
             .next_start_generation
             .checked_add(1)

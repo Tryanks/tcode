@@ -263,6 +263,7 @@ pub fn spawn_host(store: SessionStore, mut services: HostServices) -> std::io::R
             state.pump_preview_requests(preview_requests, &mut cx);
             state.resume_undelivered_reports(&mut cx);
             state.continue_on_restart(&mut cx);
+            state.resume_scheduled_wakes(&mut cx);
             if services.background_startup_probes {
                 state.recover_orphaned_worktrees(&mut cx);
                 state.refresh_model_catalogs(&mut cx);
@@ -746,6 +747,7 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
         imm_unit MoveToBackground { session_id item_id } => app.move_to_background(&session_id, item_id);
         imm_unit StopBackgroundTask { session_id task_id } => app.stop_background_task(&session_id, task_id, cx);
         imm_unit CompactContext { session_id } => app.compact_context(&session_id, cx);
+        pend ReadBackgroundOutput { session_id task_id } => { let output = app.read_background_output(&session_id, task_id); cx.spawn_background(async move { output?.recv().await.map_err(|_| ProtocolError::new("background_output_unanswered", "The provider stopped before it answered."))?.map(CommandResponse::BackgroundOutput).map_err(|error| ProtocolError::new("background_output_failed", error)) }) };
         pend AskSideQuestion { session_id question } => { let answer = app.ask_side_question(&session_id, question, cx); cx.spawn_background(async move { answer?.recv().await.map_err(|_| ProtocolError::new("side_question_unanswered", "The provider stopped before it answered."))?.map(CommandResponse::SideAnswer).map_err(|error| ProtocolError::new("side_question_failed", error)) }) };
         imm_unit SetGoal { session_id objective status } => app.change_goal(&session_id, agent::SessionCommand::SetGoal { objective, status }, cx);
         imm_unit ClearGoal { session_id } => app.change_goal(&session_id, agent::SessionCommand::ClearGoal, cx);

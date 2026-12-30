@@ -387,6 +387,43 @@ impl AppState {
         self.reschedule_scheduled_wake(cx);
     }
 
+    pub fn resume_scheduled_wakes(&mut self, cx: &mut HostCx) {
+        let waiting: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|meta| meta.awaits_wake(false))
+            .map(|meta| meta.id.clone())
+            .collect();
+        for id in waiting {
+            self.keep_wakes(&id, cx);
+        }
+    }
+
+    pub(super) fn keep_wakes(&mut self, id: &str, cx: &mut HostCx) {
+        if self
+            .resident(id)
+            .is_some_and(|session| !matches!(session.runtime, Runtime::Idle))
+        {
+            return;
+        }
+        let now = cx.clock().unix_millis();
+        self.mutate_meta(id, true, false, cx, |meta| meta.drop_lapsed_wakes(now));
+        let Some(meta) = self.find_meta(id).filter(|meta| {
+            meta.awaits_wake(false)
+                && meta
+                    .scheduled_wakes
+                    .iter()
+                    .any(|wake| !wake.ends_with_process)
+                && meta.pending_relay.is_none()
+        }) else {
+            return;
+        };
+        if self.resident(id).is_none() {
+            self.load_background_session(meta, cx);
+        }
+        self.ensure_session_started(id, cx);
+    }
+
     fn taken_over(&mut self, id: &str, cx: &mut HostCx) {
         self.mutate_meta(id, false, false, cx, |meta| {
             std::mem::take(&mut meta.continued_on_restart)

@@ -162,8 +162,8 @@ crate::wire::wire_types! {
     pub struct SubagentAsking { pub item_id: String, pub agent_type: String, pub description: String, pub kind: AskingKind, ? pub run: String }
     pub enum AskingKind @copy @snake { Approval, Question }
     pub struct BackgroundActivity @copy @default { pub tasks: u32, pub agents: u32 }
-    pub struct ThreadWakes @default { * pub pull_requests: tcode_core::pull_request::PullRequestKey, ? pub scheduled_at: u64, ~ pub notify: u32 }
-    pub struct NativeSubagentStatus { pub item_id: String, pub agent_type: String, pub description: String, pub status: agent::ItemStatus, ! pub background: bool, ? pub preview: String, ? pub model: String, ? pub effort: String, ? pub started_at: u64, ? pub ended_at: u64, ? pub run: String, ? pub place: agent::RunPlace }
+    pub struct ThreadWakes @default { * pub pull_requests: tcode_core::pull_request::PullRequestKey, ? pub scheduled_at: u64, ~ pub notify: u32, ~ pub harness: u32, ? pub harness_at: u64 }
+    pub struct NativeSubagentStatus { pub item_id: String, pub agent_type: String, pub description: String, pub status: agent::ItemStatus, ! pub background: bool, ? pub preview: String, ? pub model: String, ? pub effort: String, ? pub started_at: u64, ? pub ended_at: u64, ? pub run: String, ? pub place: agent::RunPlace, ? pub progress: agent::SubagentProgress }
     pub struct WorkflowRunStatus { pub item_id: String, pub status: agent::ItemStatus, ? pub started_at: u64, ? pub ended_at: u64, pub workflow: agent::Workflow }
     pub struct BackgroundTaskStatus { pub task: agent::BackgroundTask, pub listed: bool, ? pub stopping_since: u64, ! pub ended: bool, ? pub terminal: u64, ? pub label: String }
     pub struct AgentStatus @copy { pub execution: AgentExecution, pub delivery: AgentDelivery, pub report: AgentReport, ? pub run_started_at: u64, ? pub run_completed_at: u64 }
@@ -172,7 +172,7 @@ crate::wire::wire_types! {
         pub session_id: String, pub title: String, pub cwd: PathBuf, pub attachments_dir: PathBuf,
         pub provider: ProviderKind, pub requested_model: Option<String>, pub requested_profile_id: Option<String>,
         pub acp_agent_id: Option<String>, ? pub collaboration_id: String, pub project_id: Option<String>,
-        pub queued_messages: Vec<QueuedMessageStatus>, * pub background_tasks: BackgroundTaskStatus,
+        pub queued_messages: Vec<QueuedMessageStatus>, * pub background_tasks: BackgroundTaskStatus, * pub scheduled_wakes: agent::ScheduledWake,
         * pub native_subagents: NativeSubagentStatus, * pub workflow_runs: WorkflowRunStatus,
         pub review_comment_drafts: Vec<ReviewComment>,
         pub terminals: Vec<TerminalStatus>, * pub command_terminals: TerminalStatus, pub active_terminal_id: Option<u64>,
@@ -420,7 +420,10 @@ impl BackgroundActivity {
 
 impl ThreadWakes {
     pub fn is_empty(&self) -> bool {
-        self.pull_requests.is_empty() && self.scheduled_at.is_none() && self.notify == 0
+        self.pull_requests.is_empty()
+            && self.scheduled_at.is_none()
+            && self.notify == 0
+            && self.harness == 0
     }
 }
 

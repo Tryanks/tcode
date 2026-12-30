@@ -126,6 +126,7 @@ pub(in crate::chat) fn shell_body(run: ShellRun<'_>, ctx: &mut ToolCtx<'_, '_>) 
             ctx.cx,
         )
     };
+    let live = live_output(entry, ctx);
     let cx = ctx.app();
     let silent = output.trim().is_empty() && !running;
     kids!(v_flex()
@@ -135,7 +136,7 @@ pub(in crate::chat) fn shell_body(run: ShellRun<'_>, ctx: &mut ToolCtx<'_, '_>) 
             tr!("tools.no_output"),
             false,
             cx,
-        ), if !input.is_empty() => kids!(v_flex()
+        ), ..live, if !input.is_empty() => kids!(v_flex()
                 .debug_selector(clone_move!(id = entry.id => move || format!("tool-shell-input-{id}"))), crate::typography::secondary(
                     tr!("tools.typed_input"),
                     false,
@@ -144,6 +145,101 @@ pub(in crate::chat) fn shell_body(run: ShellRun<'_>, ctx: &mut ToolCtx<'_, '_>) 
                         crate::typography::meta_mono(format!("> {line}"), false, cx)
                     })))
     .into_any_element()
+}
+
+pub(in crate::chat) struct LiveOutput {
+    task_id: String,
+    shown: Option<agent::BackgroundOutput>,
+    _reads: gpui::Task<()>,
+}
+
+const OUTPUT_READ_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn live_output(entry: &TimelineEntry, ctx: &mut ToolCtx<'_, '_>) -> Option<AnyElement> {
+    ctx.chat.read_live_output(entry, ctx.cx);
+    let shown = ctx.chat.live_outputs.get(&entry.id)?.shown.clone()?;
+    if shown.text.trim().is_empty() {
+        return None;
+    }
+    let text = super::bounded_text(entry, "live", &shown.text, true, super::Bound::TAIL, ctx);
+    let cx = ctx.app();
+    let content = kids!(
+        v_flex().full_min().gap_1().dbg(format!("live-output-{}", entry.id)),
+        if shown.truncated => crate::typography::secondary(
+            tr!("background.output_end"),
+            false,
+            cx,
+        ),
+        text
+    );
+    Some(super::window::section(&tr!("background.output"), content, cx).into_any_element())
+}
+
+impl crate::chat::timeline::TimelineView {
+    fn read_live_output(&mut self, entry: &TimelineEntry, cx: &mut gpui::Context<Self>) {
+        let task_id = self
+            .workspace_store
+            .read(cx)
+            .session_status_for(self.session_id.as_deref(), cx)
+            .filter(|status| {
+                status
+                    .background_control
+                    .is_some_and(|control| control.reads_output)
+            })
+            .and_then(|status| {
+                status.background_tasks.iter().find(|row| {
+                    row.task.item_id.as_deref() == Some(entry.id.as_str())
+                        && row.task.kind == agent::BackgroundKind::Command
+                        && row.listed
+                        && !row.ended
+                })
+            })
+            .map(|row| row.task.id.clone());
+        let Some((session_id, task_id)) = self.session_id.clone().zip(task_id) else {
+            self.live_outputs.remove(&entry.id);
+            return;
+        };
+        if self
+            .live_outputs
+            .get(&entry.id)
+            .is_some_and(|live| live.task_id == task_id)
+        {
+            return;
+        }
+        let (turn, entry_id, reading) = (entry.turn, entry.id.clone(), task_id.clone());
+        let reads = cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(read) = this.update(cx, |this, cx| {
+                    this.workspace_store.update(cx, |store, cx| {
+                        store.read_background_output_for(session_id.clone(), reading.clone(), cx)
+                    })
+                }) else {
+                    return;
+                };
+                if let Some(output) = read.await {
+                    let _ = this.update(cx, |this, cx| {
+                        let Some(live) = this.live_outputs.get_mut(&entry_id) else {
+                            return;
+                        };
+                        if live.shown.as_ref() != Some(&output) {
+                            live.shown = Some(output);
+                            this.remeasure_activity(turn, &entry_id, cx);
+                            cx.notify();
+                        }
+                    });
+                }
+                cx.background_executor().timer(OUTPUT_READ_EVERY).await;
+            }
+        });
+        self.live_outputs.insert(
+            entry.id.clone(),
+            LiveOutput {
+                task_id,
+                shown: None,
+                _reads: reads,
+            },
+        );
+    }
 }
 
 type Handler<E> = Box<dyn Fn(&E, &mut Window, &mut App) + 'static>;

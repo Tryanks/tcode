@@ -318,17 +318,19 @@ impl RailCard {
     fn heading(self, rail: &RailView, cx: &App) -> SharedString {
         match self {
             Self::Agents => agents::title(rail, cx),
+            Self::Commands => commands::title(rail),
             _ => None,
         }
         .unwrap_or_else(|| self.title().into_owned().into())
     }
 
-    fn icon(self) -> IconName {
+    fn icon(self, rail: &RailView) -> IconName {
         match self {
             Self::Goal => IconName::CircleDot,
             Self::Plan => IconName::Map,
             Self::Agents => IconName::Bot,
             Self::SideQuestions => IconName::MessageCircleQuestionMark,
+            Self::Commands if commands::only_wakes(rail) => IconName::Clock,
             Self::Commands => IconName::SquareTerminal,
             Self::Screen => IconName::Monitor,
             Self::Changes => IconName::Files,
@@ -456,6 +458,7 @@ pub(super) struct RailView {
     screen: screen::Screenshots,
     commands: commands::Commands,
     background_highlight: Option<String>,
+    opened_wakes: super::background::OpenedWakes,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -492,6 +495,7 @@ impl RailView {
             screen: Default::default(),
             commands: Default::default(),
             background_highlight: None,
+            opened_wakes: Default::default(),
         }
     }
 
@@ -531,6 +535,7 @@ impl RailView {
             redraw: Rc::new(move |cx| {
                 let _ = rail.update(cx, |_, cx| cx.notify());
             }),
+            opened: self.opened_wakes.clone(),
         })
     }
 
@@ -546,11 +551,12 @@ impl RailView {
         changes::forget(self);
         let (screen, commands) = (&mut self.screen, &mut self.commands);
         let store = self.workspace_store.read(cx);
-        let (tasks, runs) = store
+        let (tasks, wakes, runs) = store
             .session_status_for(self.session_id.as_deref(), cx)
             .map(|status| {
                 (
                     status.background_tasks.as_slice(),
+                    status.scheduled_wakes.as_slice(),
                     status.workflow_runs.as_slice(),
                 )
             })
@@ -559,7 +565,7 @@ impl RailView {
             self.session_id.as_deref(),
             |timeline| {
                 screen.sync(&timeline.entries);
-                commands.sync(timeline, tasks, runs);
+                commands.sync(timeline, tasks, wakes, runs);
             },
             cx,
         );
@@ -654,7 +660,7 @@ impl RailView {
                     .dbg(format!("rail-card-{key}"))
                     .relative()
                     .opacity(presence),
-                Icon::new(card.icon()).small().muted_fg(cx),
+                Icon::new(card.icon(self)).small().muted_fg(cx),
                 div()
                     .flex_none()
                     .text_body(false, cx)

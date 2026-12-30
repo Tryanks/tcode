@@ -812,6 +812,7 @@ impl AppState {
         thread.worktree = Some(worktree_facts(&meta));
         let mut activity = projection.session_activity(&meta, resident);
         activity.wakes.scheduled_at = activity.wakes.scheduled_at.map(unix_ms);
+        activity.wakes.harness_at = activity.wakes.harness_at.map(unix_ms);
         let mut children: Vec<String> = self
             .child_session_ids(&meta.id)
             .into_iter()

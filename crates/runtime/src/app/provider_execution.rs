@@ -316,6 +316,7 @@ pub(super) fn command_uses_model(command: &SessionCommand) -> bool {
         | SessionCommand::MoveTo { .. }
         | SessionCommand::RespondWorktree { .. }
         | SessionCommand::MoveToBackground { .. }
+        | SessionCommand::ReadBackgroundOutput { .. }
         | SessionCommand::ApplySettings { .. }
         | SessionCommand::Rewind { .. }
         | SessionCommand::PreviewRewind { .. }

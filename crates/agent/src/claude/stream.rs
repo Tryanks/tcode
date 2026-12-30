@@ -394,6 +394,15 @@ impl Mapper {
             let mut content = match item {
                 ToolItem::Command { command, stage } if backgrounded => {
                     if let CommandStage::EndedBeforeResult(status) = stage {
+                        if let Some(task_id) = msg.str_ptr("/tool_use_result/backgroundTaskId") {
+                            self.read_ended_output(
+                                task_id,
+                                &tool_use_id,
+                                &command,
+                                &output,
+                                status,
+                            );
+                        }
                         ended = Some(super::tasks::background_command_ended(
                             &tool_use_id,
                             command.clone(),
@@ -447,7 +456,9 @@ impl Mapper {
                     }
                 }
             };
-            if stopped {
+            if self.denied_calls.remove(&tool_use_id) {
+                content.set_status(ItemStatus::Declined);
+            } else if stopped {
                 content.set_status(ItemStatus::Interrupted);
             }
             let event = if matches!(

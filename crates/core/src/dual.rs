@@ -14,6 +14,7 @@ crate::serde_types! {
         ? model: Option<String>,
         ? option_selections: Vec<OptionSelection>,
         ? resume_cursor: Option<ResumeCursor>,
+        ? scheduled_wakes: Vec<agent::ScheduledWake>,
         ? pending_fork: Option<ForkPoint>,
         ? session_transfer_from: Option<String>,
         ? handoff_due: bool,

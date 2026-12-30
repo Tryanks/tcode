@@ -186,6 +186,7 @@ pub struct ChatView {
     background_open: bool,
     background_highlight: Option<String>,
     background_unmark: Option<gpui::Task<()>>,
+    opened_wakes: background::OpenedWakes,
     terminal_was_open: bool,
     timeline: Entity<TimelineView>,
     timeline_layout: TimelineLayout,
@@ -431,6 +432,7 @@ impl ChatView {
             background_open: false,
             background_highlight: None,
             background_unmark: None,
+            opened_wakes: Default::default(),
             terminal_was_open,
             terminal_split: cx.new(|_| gpui_base::ResizableState::default()),
             terminal_glide: crate::motion::resize_glide::ResizeGlide::new(

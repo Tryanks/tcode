@@ -162,6 +162,7 @@ pub struct ActiveSession {
     pub(super) side_questions: Vec<SessionCommand>,
     pub(super) background_task_count: usize,
     pub(super) background: super::background::BackgroundWork,
+    pub(super) subagent_progress: HashMap<String, agent::SubagentProgress>,
     pub(super) mcp_servers_attached: bool,
     pub(super) idle_since: Option<Instant>,
     pub(super) provider_commands: Vec<ProviderCommand>,
@@ -242,7 +243,7 @@ impl ActiveSession {
                 settings_apply_in_flight settings_refused preparing_worktree queue next_queue_id
                 delivery_in_flight pending_steers turn_space turn_reach turn_policy turn_in_flight
                 turn_woken_by_control models_waited models_lost continued_after_models_lost interrupt_requested interrupt_requested_at requested_command side_questions
-                background_task_count background idle_since prompt_suggestion provider_options terminal_workspace standby _pump
+                background_task_count background subagent_progress idle_since prompt_suggestion provider_options terminal_workspace standby _pump
             ]
         }
     }
@@ -456,6 +457,7 @@ impl ActiveSession {
                         .iter()
                         .all(|message| message.not_before.is_none())))
             && self.background_work() == 0
+            && !(self.runs() && self.meta.awaits_wake(true))
     }
 
     pub(super) fn launch_settings_changed_while_live(&self) -> bool {
@@ -650,6 +652,7 @@ impl ActiveSession {
         self.side_questions.clear();
         self.background_task_count = 0;
         self.background.clear();
+        self.subagent_progress.clear();
         self.open_requests.clear();
         self._pump = None;
     }

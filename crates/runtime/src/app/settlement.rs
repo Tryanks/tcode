@@ -274,12 +274,13 @@ impl AppState {
                     .iter()
                     .any(|message| message.origin == MessageOrigin::Human)
             }),
-            scheduled_wake: resident.is_some_and(|session| {
-                session
-                    .queue
-                    .iter()
-                    .any(|message| message.not_before.is_some())
-            }),
+            scheduled_wake: meta.awaits_wake(resident.is_some_and(ActiveSession::runs))
+                || resident.is_some_and(|session| {
+                    session
+                        .queue
+                        .iter()
+                        .any(|message| message.not_before.is_some())
+                }),
             pending_agent_message: resident.is_some_and(|session| {
                 session
                     .queue

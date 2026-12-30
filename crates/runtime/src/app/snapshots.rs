@@ -654,6 +654,7 @@ impl<'a> ActivityProjection<'a> {
                         .any(|message| message.origin == MessageOrigin::Human))
         });
         let tasks = resident.map_or_else(Vec::new, |session| self.state.background_rows(session));
+        let running = resident.is_some_and(ActiveSession::runs);
         let (agents, unsettled) = self.agents_of(&meta.id, &tasks);
         SessionActivity {
             working,
@@ -688,6 +689,12 @@ impl<'a> ActivityProjection<'a> {
                     .flat_map(|watch| &watch.thread_ids)
                     .collect::<HashSet<_>>()
                     .len() as u32,
+                harness: meta.pending_wakes(running).count() as u32,
+                harness_at: meta
+                    .pending_wakes(running)
+                    .filter_map(|wake| wake.next_at)
+                    .min()
+                    .map(|at| at / 1000),
             },
             waiting_for_approval: !approvals.is_empty(),
             waiting_for_input: input.is_some(),
@@ -1458,6 +1465,8 @@ impl AppState {
                 })
                 .collect()
         });
+        let mut scheduled_wakes: Vec<_> = meta.pending_wakes(session.runs()).cloned().collect();
+        scheduled_wakes.sort_by_key(|wake| (wake.next_at.is_none(), wake.next_at));
         Some(SessionStatus {
             session_id: session_id.to_string(),
             title: meta.title.clone(),
@@ -1470,7 +1479,8 @@ impl AppState {
             acp_agent_id: meta.acp_agent_id.clone(),
             project_id: meta.project_id.clone(),
             background_tasks: self.background_rows(session),
-            native_subagents: native_subagents(&session.timeline),
+            scheduled_wakes,
+            native_subagents: native_subagents(session),
             workflow_runs: workflow_runs(&session.timeline),
             queued_messages: session
                 .queue
@@ -1646,8 +1656,9 @@ fn compact_preview(text: &str) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
-fn native_subagents(timeline: &Timeline) -> Vec<NativeSubagentStatus> {
-    timeline
+fn native_subagents(session: &ActiveSession) -> Vec<NativeSubagentStatus> {
+    session
+        .timeline
         .subagents()
         .filter_map(|subagent| {
             let ItemContent::Subagent {
@@ -1680,6 +1691,7 @@ fn native_subagents(timeline: &Timeline) -> Vec<NativeSubagentStatus> {
                     .filter(|_| *status != ItemStatus::InProgress),
                 run: subagent.run.map(str::to_owned),
                 place: in_run.clone(),
+                progress: session.subagent_progress.get(subagent.id).cloned(),
             })
         })
         .collect()

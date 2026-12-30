@@ -26,6 +26,8 @@ use crate::{
     UserInputOption, WebLink, WorktreeAnswer, WorktreeRequest, selection_bool, selection_str,
 };
 
+const STOP_CALLBACK: &str = "tcode-stop";
+const PROMPT_CALLBACK: &str = "tcode-prompt";
 const WORKTREE_CREATE_CALLBACK: &str = "tcode-worktree-create";
 const WORKTREE_REMOVE_CALLBACK: &str = "tcode-worktree-remove";
 const SUBAGENT_WORKTREE_PREFIX: &str = "agent-";
@@ -471,6 +473,7 @@ fn launch_args(
         permission_mode,
         "--allow-dangerously-skip-permissions",
         "--replay-user-messages",
+        "--include-hook-events",
     ]
     .into_iter()
     .map(Into::into)
@@ -1112,6 +1115,16 @@ impl SessionActor for ClaudeActor {
                         }
                     }
                     None => log::debug!("claude: worktree answer for unknown request {request_id}"),
+                }
+            }
+            SessionCommand::ReadBackgroundOutput { task_id, reply } => {
+                let msg = self
+                    .mapper
+                    .read_task_output(&task_id, tasks::OutputReader::Client(reply));
+                if write_line(&mut self.stdin, &msg).await.is_err()
+                    && let Some(request_id) = msg.str_at("request_id")
+                {
+                    self.mapper.pending_task_outputs.remove(request_id);
                 }
             }
             SessionCommand::AskSideQuestion { question, reply } => {
@@ -2028,6 +2041,7 @@ pub(crate) struct Mapper {
     pending_background_moves: HashMap<String, PendingBackgroundMove>,
     deferred_background_moves: HashSet<String>,
     pending_usage_reads: HashMap<String, smol::channel::Sender<Result<Value, String>>>,
+    pending_task_outputs: HashMap<String, tasks::OutputReader>,
     pending_side_questions:
         HashMap<String, smol::channel::Sender<Result<crate::SideAnswer, String>>>,
     pending_initialize: Option<String>,
@@ -2065,6 +2079,11 @@ pub(crate) struct Mapper {
     pending_edit_diff: Option<String>,
     continuation: Option<Continuation>,
     continuation_prompt: Option<String>,
+    woken_on_schedule: bool,
+    denied_calls: HashSet<String>,
+    failed_mcp_servers: HashSet<String>,
+    pending_mcp_status: Option<(String, Vec<String>)>,
+    warned_limits: HashSet<(String, u64, u64)>,
 }
 
 impl Mapper {
@@ -2180,6 +2199,13 @@ impl Mapper {
                 })
                 .into_iter()
                 .collect(),
+            Some("conversation_reset") => self.on_conversation_reset(),
+            Some("command_lifecycle") => {
+                if msg.str_at("state") == Some("started") {
+                    self.woken_on_schedule = msg.str_at("wakeup_source").is_some();
+                }
+                Vec::new()
+            }
             other => {
                 log::debug!("claude: ignoring message type {other:?}");
                 Vec::new()
@@ -2272,7 +2298,54 @@ impl Mapper {
             .filter(|info| info.str_at("status") == Some("rejected"))
             .and_then(|info| info.get("resetsAt"))
             .and_then(Value::as_u64);
-        Vec::new()
+        info.and_then(|info| self.limit_warning(info))
+            .into_iter()
+            .collect()
+    }
+
+    fn limit_warning(&mut self, info: &Value) -> Option<AgentEvent> {
+        if info.str_at("status") != Some("allowed_warning") {
+            return None;
+        }
+        let limit = info.str_at("rateLimitType")?;
+        let resets_at = info.u64_at("resetsAt")?;
+        let passed = info
+            .f64_at("surpassedThreshold")
+            .or_else(|| info.f64_at("utilization"))?;
+        if !self
+            .warned_limits
+            .insert((limit.to_owned(), resets_at, percent(passed)))
+        {
+            return None;
+        }
+        let used = percent(info.f64_at("utilization").unwrap_or(passed));
+        let left = resets_at.saturating_sub(crate::now_unix_millis() / 1000);
+        Some(AgentEvent::Warning {
+            message: limit_message(limit, used, left),
+        })
+    }
+
+    fn on_conversation_reset(&mut self) -> Vec<AgentEvent> {
+        self.forget_context_use();
+        vec![
+            AgentEvent::CheckpointsCleared,
+            AgentEvent::ContextCompacted(crate::Compaction {
+                trigger: Some("clear".into()),
+                ..Default::default()
+            }),
+        ]
+    }
+
+    fn forget_context_use(&mut self) {
+        self.request_usage = json!({});
+        self.usage_message_id = None;
+        self.current_message_id = None;
+        self.latest_usage.used_tokens = None;
+        self.latest_usage.prompt_tokens = None;
+        self.latest_usage.input_tokens = None;
+        self.latest_usage.cached_input_tokens = None;
+        self.latest_usage.output_tokens = None;
+        self.latest_usage.freshness = crate::ContextFreshness::AwaitingObservation;
     }
 
     fn synthesized_turn_started(&mut self) -> Vec<AgentEvent> {
@@ -2293,15 +2366,7 @@ impl Mapper {
         match msg.str_at("subtype") {
             Some("init") => {}
             Some("compact_boundary") => {
-                self.request_usage = json!({});
-                self.usage_message_id = None;
-                self.current_message_id = None;
-                self.latest_usage.used_tokens = None;
-                self.latest_usage.prompt_tokens = None;
-                self.latest_usage.input_tokens = None;
-                self.latest_usage.cached_input_tokens = None;
-                self.latest_usage.output_tokens = None;
-                self.latest_usage.freshness = crate::ContextFreshness::AwaitingObservation;
+                self.forget_context_use();
                 return vec![AgentEvent::ContextCompacted(crate::Compaction {
                     in_progress: false,
                     trigger: msg.str_ptr_owned("/compact_metadata/trigger"),
@@ -2348,6 +2413,13 @@ impl Mapper {
             Some("api_retry") => return vec![api_retry_notice(msg)],
             Some("informational") => return notice(msg.get("content")),
             Some("notification") => return notice(msg.get("text")),
+            Some("hook_response") => return hook_item(msg).into_iter().collect(),
+            Some("memory_recall") => return vec![recalled_memories(msg)],
+            Some("permission_denied") => {
+                self.denied_calls
+                    .extend(msg.str_at("tool_use_id").map(str::to_owned));
+                return Vec::new();
+            }
             Some("session_writes_lost") => return vec![writes_lost_notice(msg)],
             Some("commands_changed") => return self.on_commands_changed(msg),
             other => {
@@ -2373,7 +2445,8 @@ impl Mapper {
             })
             .and_then(|cwd| self.move_session(PathBuf::from(cwd)));
         let fast_mode = self.observe_fast_mode(msg.get("fast_mode_state"));
-        if self.session_id.is_some() {
+        self.observe_mcp_servers(msg.arr_slice("mcp_servers"));
+        if self.session_id.is_some() && self.session_id.as_deref() == msg.str_at("session_id") {
             let mut events = vec![self.permission_options()];
             events.extend(
                 msg.str_at("model")
@@ -2585,6 +2658,100 @@ fn notice(text: Option<&Value>) -> Vec<AgentEvent> {
         })
         .into_iter()
         .collect()
+}
+
+fn percent(share: f64) -> u64 {
+    (share * 100.0).round() as u64
+}
+
+fn limit_message(limit: &str, used: u64, seconds_left: u64) -> String {
+    let limit = match limit {
+        "five_hour" => "5-hour limit",
+        "seven_day" => "weekly limit",
+        "seven_day_opus" => "weekly Opus limit",
+        "seven_day_sonnet" => "weekly Sonnet limit",
+        "overage" => "extra usage limit",
+        other => other,
+    };
+    let minutes = seconds_left.div_ceil(60);
+    let (days, hours, minutes) = (minutes / 1440, minutes / 60 % 24, minutes % 60);
+    let left = match (days, hours) {
+        (0, 0) => format!("{minutes}m"),
+        (0, _) => format!("{hours}h {minutes}m"),
+        _ => format!("{days}d {hours}h"),
+    };
+    format!("{used}% of the {limit} is used. It resets in {left}.")
+}
+
+fn hook_item(msg: &Value) -> Option<AgentEvent> {
+    let failed = msg.str_at("outcome") == Some("error");
+    let output = msg.str_at("output").unwrap_or_default().trim();
+    let event = msg.str_at("hook_event").unwrap_or_default();
+    let reaches_model = match serde_json::from_str::<Value>(output) {
+        Ok(Value::Object(answer)) => {
+            let answer = Value::Object(answer);
+            [
+                "/systemMessage",
+                "/reason",
+                "/stopReason",
+                "/hookSpecificOutput/additionalContext",
+                "/hookSpecificOutput/permissionDecisionReason",
+            ]
+            .iter()
+            .any(|said| answer.pointer(said).is_some())
+        }
+        _ => {
+            !output.is_empty()
+                && matches!(
+                    event,
+                    "SessionStart" | "UserPromptSubmit" | "UserPromptExpansion"
+                )
+        }
+    };
+    if !failed && !reaches_model {
+        return None;
+    }
+    let status = if failed {
+        ItemStatus::Failed
+    } else {
+        ItemStatus::Completed
+    };
+    let output = match msg.get("exit_code").and_then(Value::as_i64) {
+        Some(code) if failed && output.is_empty() => format!("exit code {code}"),
+        _ => output.to_owned(),
+    };
+    Some(AgentEvent::ItemCompleted(ThreadItem::new(
+        msg.str_at("hook_id")?,
+        ItemContent::tool_call(
+            format!("Hook {}", msg.str_at("hook_name").unwrap_or(event)),
+            json!({}),
+            Some(output),
+            status,
+        ),
+    )))
+}
+
+fn recalled_memories(msg: &Value) -> AgentEvent {
+    let memories = msg
+        .arr_slice("memories")
+        .iter()
+        .map(
+            |memory| match (memory.str_at("path"), memory.str_at("content")) {
+                (Some(path), Some(content)) => format!("{path}\n{content}"),
+                (path, content) => path.or(content).unwrap_or_default().to_owned(),
+            },
+        )
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    AgentEvent::ItemCompleted(ThreadItem::new(
+        msg.str_at("uuid").unwrap_or("claude-memory-recall"),
+        ItemContent::tool_call(
+            "Recalled memory",
+            json!({}),
+            Some(memories),
+            ItemStatus::Completed,
+        ),
+    ))
 }
 
 fn writes_lost_notice(msg: &Value) -> AgentEvent {

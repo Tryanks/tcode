@@ -63,6 +63,26 @@ pub(crate) fn context_compacted_divider(
     motion: &crate::motion::owned::Owned,
     cx: &App,
 ) -> AnyElement {
+    if compaction.trigger.as_deref() == Some("clear") {
+        return kids!(
+            v_flex().w_full().items_center().gap_0p5(),
+            divider_in(
+                ss!("context-cleared-{id}"),
+                tr_s!("chat.context_cleared"),
+                cx.theme().muted_foreground,
+                Some(IconName::Eraser),
+                Some(motion),
+                cx,
+            ),
+            div()
+                .max_w_full()
+                .text_xs_tok(cx)
+                .text_center()
+                .muted_fg(cx)
+                .child(tr!("chat.context_cleared_detail"))
+        )
+        .into_any_element();
+    }
     let label = if compaction.in_progress {
         tr_s!("chat.context_compacting")
     } else {

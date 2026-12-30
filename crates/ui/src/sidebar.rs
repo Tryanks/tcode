@@ -439,7 +439,7 @@ impl ThreadRowState {
     }
 }
 
-fn keeps_going(state: &ThreadRowState) -> Option<String> {
+fn keeps_going(state: &ThreadRowState, cx: &App) -> Option<String> {
     let (tasks, agents) = state.background;
     let mut parts = Vec::new();
     if tasks > 0 {
@@ -467,6 +467,19 @@ fn keeps_going(state: &ThreadRowState) -> Option<String> {
             "sidebar.keeps_notify",
             wakes.notify as usize,
         ));
+    }
+    if wakes.harness > 0 {
+        let now = crate::time::now_local(cx);
+        let ahead = wakes
+            .harness_at
+            .filter(|at| i64::try_from(*at).is_ok_and(|at| at > now.timestamp()));
+        parts.push(match ahead {
+            Some(at) => tr_s!(
+                "sidebar.keeps_harness_at",
+                time = crate::time::format_moment(at, now)
+            ),
+            None => tr_s!("sidebar.keeps_harness"),
+        });
     }
     (!parts.is_empty()).then(|| parts.join(" · "))
 }

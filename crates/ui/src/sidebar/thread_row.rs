@@ -368,7 +368,7 @@ impl SessionsSidebar {
                     .into_any_element()
             },
         )?;
-        let keeps = keeps_going(state);
+        let keeps = keeps_going(state, cx);
         Some(
             div()
                 .id(ss!("thread-status-{name}"))

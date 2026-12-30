@@ -1394,6 +1394,7 @@ impl AppState {
             meta.unsettled_at = Some(now);
             true
         });
+        self.keep_wakes(id, cx);
     }
 
     pub fn pin_session(&mut self, id: &str, order_key: Option<String>, cx: &mut HostCx) {
@@ -1413,6 +1414,7 @@ impl AppState {
             }
             true
         });
+        self.keep_wakes(id, cx);
     }
 
     pub fn unpin_session(&mut self, id: &str, cx: &mut HostCx) {
@@ -1518,6 +1520,7 @@ impl AppState {
             meta.archived_at = None;
             meta.updated_at = now;
             self.persist_meta(&meta, cx);
+            self.keep_wakes(&id, cx);
         }
         if visited_changed {
             self.persist_settings(cx);

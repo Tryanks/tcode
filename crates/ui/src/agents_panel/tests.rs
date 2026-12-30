@@ -426,6 +426,7 @@ fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplic
             ended_at: None,
             run: None,
             place: None,
+            progress: None,
         },
         NativeSubagentStatus {
             item_id: "spawn_recent".into(),
@@ -440,6 +441,7 @@ fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplic
             ended_at: None,
             run: None,
             place: None,
+            progress: None,
         },
     ];
     let mut recent_spawn = item::subagent(

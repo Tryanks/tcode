@@ -22,6 +22,7 @@ pub(super) struct Backend {
     model: Option<String>,
     option_selections: Vec<OptionSelection>,
     resume_cursor: Option<agent::ResumeCursor>,
+    scheduled_wakes: Vec<agent::ScheduledWake>,
     pending_fork: Option<agent::ForkPoint>,
     session_transfer_from: Option<String>,
     pending_relay: Option<PendingRelay>,
@@ -44,6 +45,7 @@ impl Backend {
                 self.option_selections,
             ),
             resume_cursor: std::mem::replace(&mut meta.resume_cursor, self.resume_cursor),
+            scheduled_wakes: std::mem::replace(&mut meta.scheduled_wakes, self.scheduled_wakes),
             pending_fork: std::mem::replace(&mut meta.pending_fork, self.pending_fork),
             session_transfer_from: std::mem::replace(
                 &mut meta.session_transfer_from,
@@ -477,6 +479,7 @@ impl AppState {
             model: to.model,
             option_selections: to.session.options,
             resume_cursor: Some(to.session.resume),
+            scheduled_wakes: Vec::new(),
             pending_fork: None,
             session_transfer_from: None,
             pending_relay: None,

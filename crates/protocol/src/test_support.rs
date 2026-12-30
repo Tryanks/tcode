@@ -212,6 +212,7 @@ pub fn session_status(id: &str, provider: ProviderKind) -> SessionStatus {
         project_id: None,
         queued_messages: Vec::new(),
         background_tasks: Vec::new(),
+        scheduled_wakes: Vec::new(),
         native_subagents: Vec::new(),
         workflow_runs: Vec::new(),
         review_comment_drafts: Vec::new(),

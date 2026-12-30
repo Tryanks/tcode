@@ -1296,6 +1296,7 @@ pub(super) fn controlled_host(
         state.start(cx);
         state.resume_undelivered_reports(cx);
         state.continue_on_restart(cx);
+        state.resume_scheduled_wakes(cx);
         state.start_activity(cx);
     });
     (state, providers)
@@ -1328,6 +1329,7 @@ pub(super) fn played_host(
         state.start(cx);
         state.resume_undelivered_reports(cx);
         state.continue_on_restart(cx);
+        state.resume_scheduled_wakes(cx);
         state.start_activity(cx);
     });
     (state, providers)

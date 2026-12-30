@@ -95,6 +95,7 @@ pub(crate) struct TimelineView {
     pub(in crate::chat) rewind_panel: Option<rewind::RewindPanelState>,
     pub(in crate::chat) auto_activity_expansions: AutoActivityExpansions,
     pub(in crate::chat) command_panels: RefCell<CommandPanelCache>,
+    pub(in crate::chat) live_outputs: HashMap<String, tools::shell::LiveOutput>,
     pub(in crate::chat) inline_diffs: InlineDiffCache,
     pub(in crate::chat) tool_texts: tools::DerivedTexts,
     pub(in crate::chat) full_outputs: HashMap<String, FullOutput>,
@@ -227,6 +228,7 @@ impl TimelineView {
             rewind_panel: None,
             auto_activity_expansions: AutoActivityExpansions::default(),
             command_panels: RefCell::new(CommandPanelCache::new()),
+            live_outputs: HashMap::new(),
             inline_diffs: InlineDiffCache::new(),
             tool_texts: tools::DerivedTexts::default(),
             full_outputs: HashMap::new(),
@@ -904,6 +906,7 @@ impl TimelineView {
             self.visuals.clear();
             self.pending_md_builds.clear();
             self.command_panels.borrow_mut().clear();
+            self.live_outputs.clear();
             self.inline_diffs.clear();
             self.tool_texts.clear();
             self.full_outputs.clear();

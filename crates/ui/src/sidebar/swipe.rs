@@ -376,7 +376,8 @@ impl Uncovered {
         action(row).map_or_else(
             || {
                 let state = &row.state;
-                let scheduled_only = state.wakes.scheduled_at.is_some()
+                let scheduled_only = (state.wakes.scheduled_at.is_some()
+                    || state.wakes.harness > 0)
                     && !(state.waiting() || row.working || state.background != (0, 0));
                 let status = if scheduled_only {
                     row::RowStatus {

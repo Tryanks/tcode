@@ -18,7 +18,101 @@ pub(super) fn background_command_ended(
     ))
 }
 
+pub(super) type OutputReply = smol::channel::Sender<Result<crate::BackgroundOutput, String>>;
+
+pub(super) enum OutputReader {
+    Client(OutputReply),
+    Ended {
+        tool_use_id: String,
+        command: String,
+        launched: String,
+        status: ItemStatus,
+    },
+}
+
+fn task_output(response: &Value) -> Result<crate::BackgroundOutput, String> {
+    if response.str_at("subtype") == Some("error") {
+        return Err(response
+            .str_owned("error")
+            .unwrap_or_else(|| response.to_string()));
+    }
+    let text = response
+        .str_ptr("/response/output")
+        .ok_or_else(|| response.to_string())?;
+    Ok(crate::BackgroundOutput {
+        text: crate::strip_ansi(text).to_string(),
+        truncated: response
+            .pointer("/response/truncated")
+            .and_then(Value::as_bool)
+            .unwrap_or_default(),
+    })
+}
+
 impl Mapper {
+    pub(super) fn read_task_output(&mut self, task_id: &str, reader: OutputReader) -> Value {
+        let msg = self.control_request(json!({
+            "subtype": "get_task_output",
+            "task_id": task_id,
+        }));
+        self.pending_task_outputs.insert(
+            msg["request_id"].as_str().unwrap_or_default().to_owned(),
+            reader,
+        );
+        msg
+    }
+
+    pub(super) fn read_ended_output(
+        &mut self,
+        task_id: &str,
+        tool_use_id: &str,
+        command: &str,
+        launched: &str,
+        status: ItemStatus,
+    ) {
+        let request = self.read_task_output(
+            task_id,
+            OutputReader::Ended {
+                tool_use_id: tool_use_id.to_owned(),
+                command: command.to_owned(),
+                launched: launched.to_owned(),
+                status,
+            },
+        );
+        self.outgoing.push(request);
+    }
+
+    pub(super) fn on_task_output(
+        &mut self,
+        reader: OutputReader,
+        response: &Value,
+    ) -> Vec<AgentEvent> {
+        let output = task_output(response);
+        match reader {
+            OutputReader::Client(reply) => {
+                let _ = reply.try_send(output);
+                Vec::new()
+            }
+            OutputReader::Ended {
+                tool_use_id,
+                command,
+                launched,
+                status,
+            } => match output {
+                Ok(output) if !output.text.is_empty() => vec![background_command_ended(
+                    &tool_use_id,
+                    command,
+                    format!("{launched}\n\n{}", output.text),
+                    status,
+                )],
+                Ok(_) => Vec::new(),
+                Err(error) => {
+                    log::debug!("claude: the output of {tool_use_id} could not be read: {error}");
+                    Vec::new()
+                }
+            },
+        }
+    }
+
     pub(super) fn on_task_started(&mut self, msg: &Value) -> Vec<AgentEvent> {
         let Some(tool_use_id) = msg.str_at("tool_use_id") else {
             return Vec::new();
@@ -184,9 +278,12 @@ impl Mapper {
                 command,
                 stage: CommandStage::Backgrounded { output },
             }) => {
-                let event =
-                    background_command_ended(&tool_use_id, command.clone(), output.clone(), status);
+                let (command, output) = (command.clone(), output.clone());
                 self.tool_items.remove(&tool_use_id);
+                if let Some(task_id) = &task_id {
+                    self.read_ended_output(task_id, &tool_use_id, &command, &output, status);
+                }
+                let event = background_command_ended(&tool_use_id, command, output, status);
                 vec![event]
             }
             Some(ToolItem::Command { stage, .. }) => {
@@ -195,6 +292,25 @@ impl Mapper {
             }
             _ => self.update_subagent(&tool_use_id, status, summary),
         }
+    }
+
+    pub(super) fn subagent_progress(&self, msg: &Value) -> Option<AgentEvent> {
+        let item_id = self.task_tools.get(msg.str_at("task_id")?)?;
+        if !matches!(
+            self.tool_items.get(item_id),
+            Some(ToolItem::Subagent { .. })
+        ) {
+            return None;
+        }
+        Some(AgentEvent::SubagentProgressed {
+            item_id: item_id.clone(),
+            progress: crate::SubagentProgress {
+                tokens: msg.u64_ptr("/usage/total_tokens")?,
+                tool_uses: msg.u64_ptr("/usage/tool_uses")?,
+                last_tool: msg.str_owned("last_tool_name"),
+                summary: msg.str_owned("summary"),
+            },
+        })
     }
 
     pub(super) fn update_subagent(
@@ -259,6 +375,19 @@ impl Mapper {
             if !self.advance_child_item(&event) {
                 continue;
             }
+            let event = match event {
+                AgentEvent::ItemCompleted(mut item)
+                    if item
+                        .id
+                        .rsplit(':')
+                        .next()
+                        .is_some_and(|call| self.denied_calls.remove(call)) =>
+                {
+                    item.content.set_status(ItemStatus::Declined);
+                    AgentEvent::ItemCompleted(item)
+                }
+                event => event,
+            };
             match &event {
                 AgentEvent::ItemStarted(item)
                     if matches!(item.content, ItemContent::Subagent { .. }) =>

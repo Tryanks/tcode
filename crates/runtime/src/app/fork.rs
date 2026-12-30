@@ -60,6 +60,7 @@ impl AppState {
                 model: left.model.map(str::to_owned),
                 option_selections: session.options.clone(),
                 resume_cursor: Some(session.resume.clone()),
+                scheduled_wakes: Vec::new(),
                 pending_fork: None,
                 session_transfer_from: None,
                 handoff_due: false,

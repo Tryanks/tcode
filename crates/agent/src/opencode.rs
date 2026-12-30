@@ -754,6 +754,7 @@ impl SessionActor for OpenCodeActor {
             }
             SessionCommand::RetryTurn { .. }
             | SessionCommand::MoveToBackground { .. }
+            | SessionCommand::ReadBackgroundOutput { .. }
             | SessionCommand::RespondWorktree { .. }
             | SessionCommand::SetGoal { .. }
             | SessionCommand::ClearGoal

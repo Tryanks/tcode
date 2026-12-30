@@ -903,6 +903,32 @@ impl WorkspaceStore {
         })
     }
 
+    pub(crate) fn read_background_output_for(
+        &self,
+        session_id: String,
+        task_id: String,
+        cx: &mut App,
+    ) -> Task<Option<agent::BackgroundOutput>> {
+        let command = self.command(
+            Command::ReadBackgroundOutput {
+                session_id,
+                task_id,
+            },
+            cx,
+        );
+        cx.spawn(async move |_| match command.await {
+            Ok(CommandResponse::BackgroundOutput(output)) => Some(output),
+            Ok(other) => {
+                log::debug!("unexpected answer {other:?}");
+                None
+            }
+            Err(error) => {
+                log::debug!("background output could not be read: {}", error.message);
+                None
+            }
+        })
+    }
+
     pub fn chat_git_controls_for(
         &self,
         session_id: Option<&str>,
