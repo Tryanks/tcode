@@ -486,14 +486,14 @@ pub(crate) mod live {
         endpoint: &Endpoint,
         manifests: impl IntoIterator<Item = &'a Manifest>,
         publish: Option<&Arc<LookupChecks>>,
-        lan: Option<crate::lan::LanLookup>,
+        device: Option<(&crate::lan::LanLookup, &crate::lan::Arrivals)>,
     ) {
         let Ok(services) = endpoint.address_lookup() else {
             return;
         };
         services.clear();
-        if let Some(lan) = lan {
-            services.add(lan);
+        if let Some((lan, arrivals)) = device {
+            services.add(arrivals.announcing(lan.clone()));
         }
         for manifest in manifests {
             for pkarr in manifest.pkarr_urls() {
@@ -512,7 +512,10 @@ pub(crate) mod live {
                     }
                 }
                 match PkarrResolver::builder(pkarr.clone()).into_address_lookup(endpoint) {
-                    Ok(resolver) => services.add(resolver),
+                    Ok(resolver) => match device {
+                        Some((_, arrivals)) => services.add(arrivals.announcing(resolver)),
+                        None => services.add(resolver),
+                    },
                     Err(error) => log::warn!("could not add pkarr resolver {pkarr}: {error}"),
                 }
             }

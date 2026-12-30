@@ -10,7 +10,7 @@ use std::{
 use crate::{
     group::Roster,
     identity::DeviceIdentity,
-    lan::LanLookup,
+    lan::{Arrivals, LanLookup},
     manifest::{Manifest, ManifestLoader, ManifestSource, live},
     runtime::{block_on, runtime},
     wire::{self, ClientLine, HelloRejection, HostLine, LineReader, PairRejection},
@@ -18,7 +18,7 @@ use crate::{
 use async_channel::Sender;
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMap, RelayUrl, TransportAddr,
-    endpoint::{Connection, ConnectionError, SendStream, presets},
+    endpoint::{ConnectError, Connection, ConnectionError, SendStream, presets},
 };
 use tcode_client::{
     ConnectionFailure, ConnectionState,
@@ -49,6 +49,7 @@ struct Lookups {
     endpoint: Endpoint,
     data_dir: PathBuf,
     lan: LanLookup,
+    arrivals: Arrivals,
     sources: Mutex<HashMap<ManifestSource, Source>>,
     relays: tokio::sync::Mutex<RelayMap>,
     relay_urls: tokio::sync::watch::Sender<Vec<String>>,
@@ -150,7 +151,7 @@ impl Lookups {
             &self.endpoint,
             manifests.iter().map(Arc::as_ref),
             None,
-            Some(self.lan.clone()),
+            Some((&self.lan, &self.arrivals)),
         );
         live::sync_relays(&self.endpoint, &relays, &wanted).await;
         self.relay_urls.send_replace(relay_urls(&wanted));
@@ -321,11 +322,12 @@ impl DeviceIdentity {
             move |id| saved_addrs(&saved_dir, id),
             inner.lan.lock().unwrap().clone(),
         );
+        let arrivals = Arrivals::new();
         let endpoint = Endpoint::builder(presets::Minimal)
             .relay_mode(iroh::RelayMode::Custom(relays.clone()))
             .secret_key(secret_key)
             .transport_config(wire::transport_config())
-            .address_lookup(lan.clone())
+            .address_lookup(arrivals.announcing(lan.clone()))
             .bind()
             .await
             .map_err(io::Error::other)?;
@@ -333,6 +335,7 @@ impl DeviceIdentity {
             endpoint: endpoint.clone(),
             data_dir: inner.data_dir.clone(),
             lan,
+            arrivals,
             sources: Mutex::new(HashMap::new()),
             relays: tokio::sync::Mutex::new(relays.clone()),
             relay_urls: inner.endpoint.relays.clone(),
@@ -414,6 +417,47 @@ impl ClientEndpoint {
             .ensure_all(&ManifestSource::from_traverse(traverse), false)
             .await;
     }
+
+    async fn dial(
+        &self,
+        addr: EndpointAddr,
+        alpn: &'static [u8],
+        network_changed: &tokio::sync::Notify,
+    ) -> Result<Connection, ConnectError> {
+        use tokio::sync::broadcast::error::RecvError;
+        let mut arrivals = self.lookups.arrivals.subscribe();
+        let mut known = addr.addrs.clone();
+        let mut attempts = tokio::task::JoinSet::new();
+        let dial = |attempts: &mut tokio::task::JoinSet<_>| {
+            let (endpoint, addr) = (self.endpoint.clone(), addr.clone());
+            attempts.spawn(async move { endpoint.connect(addr, alpn).await });
+        };
+        dial(&mut attempts);
+        loop {
+            tokio::select! {
+                Some(attempt) = attempts.join_next() => match attempt {
+                    Ok(Err(_)) if !attempts.is_empty() => {}
+                    Ok(result) => return result,
+                    Err(error) => std::panic::resume_unwind(error.into_panic()),
+                },
+                arrival = arrivals.recv() => {
+                    let new = match arrival {
+                        Ok(found) if found.id == addr.id => {
+                            let before = known.len();
+                            known.extend(found.addrs);
+                            known.len() > before
+                        }
+                        Ok(_) | Err(RecvError::Closed) => false,
+                        Err(RecvError::Lagged(_)) => true,
+                    };
+                    if new {
+                        dial(&mut attempts);
+                    }
+                }
+                () = network_changed.notified() => dial(&mut attempts),
+            }
+        }
+    }
 }
 
 pub use tcode_client::pairing::PairError;
@@ -473,8 +517,7 @@ async fn pair_exchange(
     device: &DeviceIdentity,
 ) -> Result<PairedHost, PairError> {
     let connection = client
-        .endpoint
-        .connect(addr, wire::ALPN_PAIR)
+        .dial(addr, wire::ALPN_PAIR, &tokio::sync::Notify::new())
         .await
         .map_err(|error| PairError::Unreachable(format!("{error:#}")))?;
     client.lookups.lan.connected(connection.remote_id());
@@ -802,7 +845,8 @@ async fn connection_loop(
         let mut stable_ms = 0;
         let mut park = false;
         let established = {
-            let establishing = std::pin::pin!(establish(&device, &host));
+            let network_changed = tokio::sync::Notify::new();
+            let establishing = std::pin::pin!(establish(&device, &host, &network_changed));
             let mut establishing = Some(establishing);
             loop {
                 let Some(attempt) = establishing.as_mut() else {
@@ -811,7 +855,7 @@ async fn connection_loop(
                 tokio::select! {
                     result = attempt => break Some(result),
                     wake = outgoing.wake.recv() => match wake {
-                        Ok(Wake::Probe) => continue,
+                        Ok(Wake::Probe) => network_changed.notify_one(),
                         Ok(Wake::Reconnect) => break None,
                         Ok(Wake::Park) => {
                             park = true;
@@ -907,6 +951,7 @@ async fn connection_loop(
 async fn establish(
     device: &DeviceIdentity,
     host: &PairedHost,
+    network_changed: &tokio::sync::Notify,
 ) -> Result<Established, ConnectionFailure> {
     let client = device.client().await.map_err(|error| {
         log::error!("device endpoint unavailable: {error}");
@@ -920,7 +965,7 @@ async fn establish(
         ConnectionFailure::Unreachable(Some("invalid machine id".into()))
     })?;
     client.ensure_lookups(&host.traverse).await;
-    let connection = match client.endpoint.connect(addr, wire::ALPN_MAIN).await {
+    let connection = match client.dial(addr, wire::ALPN_MAIN, network_changed).await {
         Ok(connection) => connection,
         Err(error) => {
             log::debug!("connection to {} failed: {error:#}", host.host_id);
@@ -1115,8 +1160,7 @@ pub async fn request_update(
         .ok_or_else(|| unreachable(&"invalid machine id"))?;
     client.ensure_lookups(&host.traverse).await;
     let connection = client
-        .endpoint
-        .connect(addr, wire::ALPN_MAIN)
+        .dial(addr, wire::ALPN_MAIN, &tokio::sync::Notify::new())
         .await
         .map_err(|error| unreachable(&format!("{error:#}")))?;
     let exchange = async {
