@@ -1082,13 +1082,18 @@ until the next update. To go back, stop the service, move it over
 **Machines → Update all** on any paired device, phones included, asks every
 machine it is paired with to update. It asks each one directly, so the machine
 does not have to be open on that device. Each installs the update and restarts
-once nothing is running there; **Restart now** in a machine's menu does not
+once nothing is running there; **Restart now** on a machine's row does not
 wait, and the threads it stops are continued after the restart when that
 machine's **Continue threads when Tcode starts again** is on (see [Run with
 systemd](#run-with-systemd)), or wait to be restored when it is off. A machine
 that cannot update itself says why on its row. A Mac running the desktop app
 saves the disk image to its Downloads folder instead, to be installed there.
-**Settings → Machine group** offers a machine's update in its **⋯** menu.
+**Settings → Machine group** has the same buttons for the machines of a group.
+
+An update is offered once its release is public. Until then the top of
+**Machines** names the latest public release and when it was looked up, with
+**Check for updates**, and each machine's row says whether it runs that release
+or a newer one.
 
 In a directory that belongs to another account, such as `/usr/local/bin` for a
 service that does not run as root, it downloads the update and shows a `sudo`

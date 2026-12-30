@@ -14,6 +14,7 @@ use crate::material::{MachineFace, machine_square, outlined_action, quiet_action
 use crate::overlay::DialogActions;
 use crate::overlay::Notification;
 use crate::pairing::PairForm;
+use crate::settings_page::about::Updater;
 use crate::store::{HostKey, WorkspaceStore};
 use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::menu::DropdownMenu as _;
@@ -517,6 +518,7 @@ pub struct RemotePanel {
     updates: Entity<updates::MachineUpdates>,
     _stores: Vec<Subscription>,
     _subscriptions: Vec<Subscription>,
+    _device_update_changes: Option<gpui::Task<()>>,
 }
 
 impl RemotePanel {
@@ -528,6 +530,11 @@ impl RemotePanel {
         let fixed_machine = cx.global::<ClientAttachment>().host().fixed_machine();
         let form = PairForm::new(window, cx);
         let updates = updates::MachineUpdates::shared(cx);
+        let device_update = cx.global::<ClientAttachment>().host().app_update();
+        let device_update_changes = device_update.map(|update| {
+            use crate::ContextSpawnExt as _;
+            cx.spawn_recv(update.changes(), |_, (), cx| cx.notify())
+        });
         let subscriptions = vec![
             cx.observe(&updates, |_, _, cx| cx.notify()),
             cx.observe_in(
@@ -595,6 +602,7 @@ impl RemotePanel {
             updates,
             _stores: Vec::new(),
             _subscriptions: subscriptions,
+            _device_update_changes: device_update_changes,
         }
     }
 
@@ -791,27 +799,38 @@ impl RemotePanel {
             })
             .cloned()
             .collect();
-        let shown = crate::motion::shown(
+        let release = Updater::own(&self.stores, cx).filter(|_| offered.is_empty());
+        let release = crate::motion::shown_if("hosts-release", release.is_some(), window, cx)
+            .and_then(|shown| Some(shown.fold(self.release_row(latest, compact, cx)?)));
+        let offered = crate::motion::shown(
             "hosts-updates",
             latest
                 .filter(|_| !offered.is_empty())
                 .map(|version| (version.to_owned(), offered)),
             window,
             cx,
-        )?;
-        let (version, offered) = shown.value.clone();
-        let title = if offered.len() == 1 {
-            ts!("updates.title_one", version = version.clone())
-        } else {
-            ts!(
-                "updates.title",
-                count = offered.len(),
-                version = version.clone()
-            )
-        };
-        let row = kids!(
+        )
+        .map(|shown| {
+            let (version, offered) = shown.value.clone();
+            shown.fold(self.offered_row(version, offered, compact, cx))
+        });
+        (release.is_some() || offered.is_some())
+            .then(|| kids!(v_flex().w_full(), ..release, ..offered).into_any_element())
+    }
+
+    fn offered_row(
+        &self,
+        version: String,
+        offered: Vec<PairedHost>,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        kids!(
             flat_row(compact, cx).dbg("hosts-updates"),
-            div().grow_min().text_body(compact, cx).child(title),
+            div()
+                .grow_min()
+                .text_body(compact, cx)
+                .child(updates::title(offered.len(), &version)),
             outlined_action(Button::new_dbg("hosts-update-all"), compact, cx)
                 .label(t!("updates.all"))
                 .on_click(cx.listener(move |panel, _, _, cx| {
@@ -819,8 +838,41 @@ impl RemotePanel {
                         panel.update_host(host.clone(), version.clone(), false, cx);
                     }
                 }))
-        );
-        Some(shown.fold(row))
+        )
+    }
+
+    fn release_row(
+        &self,
+        latest: Option<&str>,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
+        let updater = Updater::own(&self.stores, cx)?;
+        let status = updater.status(cx);
+        let title = match latest {
+            Some(version) => ts!("updates.latest", version = version),
+            None => tr_s!("settings.about.unchecked"),
+        };
+        let line = if status.checking {
+            Some(tr_s!("settings.about.checking"))
+        } else if let Some(error) = &status.check_error {
+            Some(tr_s!("settings.about.check_failed", error = error))
+        } else {
+            updater
+                .checked_ago(cx)
+                .map(|ago| ts!("updates.checked", ago = ago))
+        };
+        Some(kids!(
+            flat_row(compact, cx).dbg("hosts-release"),
+            v_flex()
+                .grow_min()
+                .child(div().text_body(compact, cx).child(title))
+                .children(line.map(|line| crate::typography::secondary(line, compact, cx))),
+            outlined_action(Button::new_dbg("hosts-check-updates"), compact, cx)
+                .loading(status.checking)
+                .label(tr!("settings.about.check"))
+                .on_click(move |_, _, cx| updater.check(cx))
+        ))
     }
 
     fn store_of(&self, host: &HostKey, cx: &App) -> Option<&Entity<WorkspaceStore>> {
@@ -918,10 +970,20 @@ impl RemotePanel {
                         })
                 ))
             });
+        let version = tcode_protocol::app_version();
+        let standing = self
+            .latest_tcode(cx)
+            .and_then(|latest| updates::standing(version, &latest));
+        let version = std::iter::once(format!("Tcode {version}"))
+            .chain(standing)
+            .collect::<Vec<_>>()
+            .join(" · ");
         let lines = own
             .roles
-            .map(|roles| secondary_line(roles_line(roles), compact, cx))
+            .map(roles_line)
             .into_iter()
+            .chain([version])
+            .map(|line| secondary_line(line, compact, cx))
             .chain(failure)
             .collect();
         let settings = (own_machine(cx) && !failed).then(|| self.local_controls(compact, cx));
@@ -1174,20 +1236,25 @@ impl RemotePanel {
                         .on_click(cx.listener(move |panel, _, _, cx| panel.add(cx))),
                 )
             });
+        let latest = self.latest_tcode(cx);
+        let version = host.version.as_ref();
         let facts: Vec<String> = on
             .into_iter()
             .chain(path)
             .chain(
-                host.version
-                    .as_ref()
+                version
                     .map(|version| version_label(&version.app_version, version.protocol_version)),
+            )
+            .chain(
+                version
+                    .zip(latest.as_deref())
+                    .and_then(|(version, latest)| updates::standing(&version.app_version, latest)),
             )
             .collect();
         let mut lines = Vec::new();
         if !facts.is_empty() {
             lines.push(secondary_line(facts.join(" · "), compact, cx));
         }
-        let latest = self.latest_tcode(cx);
         let offer = self.update_offer(host, latest.as_deref(), cx);
         let updates = self.updates.read(cx);
         let waiting = updates.waiting(&host.host_id);

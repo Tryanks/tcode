@@ -620,6 +620,45 @@ fn update_all_asks_every_machine_that_can_act_on_it_and_no_other(cx: &mut TestAp
         ))
     );
 }
+
+#[gpui::test]
+fn with_nothing_to_update_to_the_page_offers_to_look_for_a_release(cx: &mut TestAppContext) {
+    use tcode_protocol::{BuildVersion, Command, UpdateMode, UpdateWay};
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let own = ScriptedHost::local(cx);
+    let server = PairedHost {
+        version: Some(BuildVersion {
+            app_version: "0.6.0".into(),
+            ..BuildVersion::this_build(UpdateWay::new(UpdateMode::InPlace))
+        }),
+        ..paired_host("server", "server")
+    };
+    let desktop = TestHost::named("Desktop", "desktop").with_hosts(vec![server]);
+    let (panel, _, cx) = mount_hosts(Rc::new(desktop), true, 1024., cx);
+    panel.update(cx, |panel, cx| {
+        panel.set_stores(vec![own.store.clone()], cx)
+    });
+    draw_settled(cx);
+    own.drain_outgoing();
+    click(cx, "hosts-check-updates");
+    let asked: Vec<_> = own.commands().into_iter().map(|(_, sent)| sent).collect();
+    assert_eq!(asked, [Command::CheckTcodeUpdate]);
+
+    own.push(
+        Topic::Providers,
+        ServerEvent::ProvidersReplaced(Box::new(tcode_protocol::ProvidersStatus {
+            tcode_update: tcode_protocol::TcodeUpdateStatus {
+                latest: Some("0.6.1".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        })),
+    );
+    draw_settled(cx);
+    assert!(cx.debug_bounds("hosts-update-all").is_some());
+    assert!(cx.debug_bounds("hosts-check-updates").is_none());
+}
+
 #[gpui::test]
 fn a_machine_closed_to_devices_reads_as_closed_while_the_device_retries(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();

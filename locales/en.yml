@@ -2315,6 +2315,10 @@ hosts:
     title_one: "1 machine can update to Tcode %{version}"
     title: "%{count} machines can update to Tcode %{version}"
     all: "Update all"
+    latest: "The latest public release is Tcode %{version}"
+    checked: "Checked %{ago}"
+    current: "Up to date"
+    ahead: "Newer than the public release"
   local:
     unavailable: "Could not start: %{reason}"
     default_settings: "%{reason}. Its settings could not be read, so the default language and theme are in use."

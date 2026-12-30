@@ -2308,6 +2308,10 @@ hosts:
     title_one: "1 台主机可更新到 Tcode %{version}"
     title: "%{count} 台主机可更新到 Tcode %{version}"
     all: "全部更新"
+    latest: "公开的最新版本是 Tcode %{version}"
+    checked: "%{ago}检查"
+    current: "已是最新公开版本"
+    ahead: "比公开版本新"
   local:
     unavailable: "无法启动：%{reason}"
     default_settings: "%{reason}。无法读取本机设置，当前使用默认语言和主题。"
