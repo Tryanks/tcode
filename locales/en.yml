@@ -2189,6 +2189,7 @@ git:
 dialog:
   ok: "OK"
 toast:
+  clear_all: "Clear all"
   show_details: "Show details"
   hide_details: "Hide details"
   copy_error: "Copy error"
