@@ -1,6 +1,6 @@
 use super::*;
 use tcode_core::usage::UsageCost;
-use tcode_protocol::UsageUnavailable;
+use tcode_protocol::{ModelUsage, UsageUnavailable};
 
 fn tokens(n: u64) -> String {
     if n >= 1_000_000_000 {
@@ -51,70 +51,248 @@ impl View {
     }
 }
 
-struct Row<'a> {
+struct Row {
     label: String,
-    name: Option<&'a str>,
-    usage: &'a UsageTotals,
+    model: Option<String>,
+    usage: UsageTotals,
+}
+
+pub(super) struct Part<'a> {
+    pub(super) store: &'a Entity<WorkspaceStore>,
+    pub(super) name: &'a SharedString,
+    pub(super) report: &'a UsageReport,
+}
+
+pub(super) struct Line<'a> {
+    pub(super) name: SharedString,
+    pub(super) usage: &'a UsageTotals,
+    pub(super) buckets: &'a [UsageTotals],
+}
+
+pub(super) struct Sheet<'a> {
+    parts: &'a [Part<'a>],
+    pub(super) boundaries: &'a [u64],
+    pub(super) total: UsageTotals,
+    pub(super) buckets: Vec<UsageTotals>,
+    pub(super) lines: Vec<Line<'a>>,
+}
+
+const FEWEST_BUCKETS: usize = 7;
+
+pub(super) fn used(bucket: &UsageTotals) -> bool {
+    bucket.sessions > 0 || bucket.tokens.total() > 0
+}
+
+fn add(sum: &mut UsageTotals, part: &UsageTotals) {
+    sum.tokens.accumulate(part.tokens);
+    sum.sessions += part.sessions;
+    if let Some(cost) = part.cost {
+        sum.cost.get_or_insert_default().accumulate(cost);
+    }
+}
+
+impl<'a> Sheet<'a> {
+    pub(super) fn new(
+        parts: &'a [Part<'a>],
+        boundaries: &'a [u64],
+        since_first_use: bool,
+        cx: &App,
+    ) -> Self {
+        let mut total = UsageTotals::default();
+        let mut buckets = vec![UsageTotals::default(); boundaries.len().saturating_sub(1)];
+        for part in parts {
+            add(&mut total, &part.report.total);
+            for (sum, bucket) in buckets.iter_mut().zip(&part.report.buckets) {
+                add(sum, bucket);
+            }
+        }
+        let skip = if since_first_use {
+            buckets
+                .iter()
+                .position(used)
+                .unwrap_or_default()
+                .min(buckets.len().saturating_sub(FEWEST_BUCKETS))
+        } else {
+            0
+        };
+        buckets.drain(..skip);
+        let since = |buckets: &'a [UsageTotals]| buckets.get(skip..).unwrap_or_default();
+        let lines = match parts {
+            [part] => {
+                let store = part.store.read(cx);
+                part.report
+                    .accounts
+                    .iter()
+                    .map(|account| Line {
+                        name: store
+                            .provider_profile_display_name(&account.profile_id)
+                            .into(),
+                        usage: &account.usage,
+                        buckets: since(&account.buckets),
+                    })
+                    .collect()
+            }
+            parts => parts
+                .iter()
+                .map(|part| Line {
+                    name: part.name.clone(),
+                    usage: &part.report.total,
+                    buckets: since(&part.report.buckets),
+                })
+                .collect(),
+        };
+        Self {
+            parts,
+            boundaries: &boundaries[skip..],
+            total,
+            buckets,
+            lines,
+        }
+    }
+
+    pub(super) fn models(&self) -> Vec<ModelUsage> {
+        let mut models: Vec<ModelUsage> = Vec::new();
+        for model in self.parts.iter().flat_map(|part| &part.report.models) {
+            let same = models.iter_mut().find(|known| {
+                known.provider == model.provider
+                    && known.model_provider == model.model_provider
+                    && known.model == model.model
+            });
+            match same {
+                Some(known) => add(&mut known.usage, &model.usage),
+                None => models.push(model.clone()),
+            }
+        }
+        models
+    }
 }
 
 impl UsagePage {
     pub(super) fn report(&self, narrow: bool, cx: &mut Context<Self>) -> gpui::Div {
-        let store = self.store.read(cx);
-        let scan = store.usage_scan();
-        let scanning = scan.is_some_and(|s| s.completed_at.is_none());
-        let mut body = v_flex().gap_3();
-        if scanning {
-            body = body.child(
+        let hosts: Vec<_> = self
+            .shown(cx)
+            .into_iter()
+            .map(|store| {
+                let name = crate::machines::host_title(&store, cx);
+                (store, name)
+            })
+            .collect();
+        let several = hosts.len() > 1;
+        let on = |name: &SharedString, text: String| {
+            if several {
+                format!("{name} · {text}")
+            } else {
+                text
+            }
+        };
+        let mut scanning = false;
+        let mut loading = false;
+        let mut failures = v_flex().gap_1();
+        let mut pricing = v_flex().gap_1();
+        let mut sources = v_flex().gap_1().text_secondary(narrow, cx);
+        let mut parts = Vec::new();
+        for (store, name) in &hosts {
+            let host = store.read(cx);
+            if !host.host_takes(BuildVersion::takes_usage_reports) {
+                failures = failures.child(on(name, ts!("upgrade")));
+                continue;
+            }
+            if let Some(scan) = host.usage_scan() {
+                if let Some(at) = scan.completed_at {
+                    let when = crate::time::humanize_ago(host.host_now_secs(cx).saturating_sub(at));
+                    sources = sources.child(on(name, ts!("updated", when = when)));
+                } else {
+                    scanning = true;
+                }
+                for source in &scan.sources {
+                    let UsageSourceStatus::Unavailable(reason) = source.status else {
+                        continue;
+                    };
+                    let account = source.profile_id.as_deref().map_or_else(
+                        || source.provider.display_name().to_string(),
+                        |id| host.provider_profile_display_name(id),
+                    );
+                    let why = match reason {
+                        UsageUnavailable::NoLogs => t!("no_logs"),
+                        UsageUnavailable::AccountApiOnly => t!("api_only"),
+                        UsageUnavailable::NoLogLocation => t!("no_location"),
+                        UsageUnavailable::SharedDirectory => t!("shared"),
+                        UsageUnavailable::Unreadable => t!("unreadable"),
+                        UsageUnavailable::Storage => t!("storage"),
+                    };
+                    sources = sources.child(on(name, format!("{account} · {why}")));
+                }
+            }
+            let report = self
+                .histories
+                .get(&host.host_key())
+                .and_then(|history| history.report.as_ref());
+            let report = match report {
+                None => {
+                    loading = true;
+                    continue;
+                }
+                Some(Err(error)) => {
+                    failures = failures
+                        .child(on(name, ts!("unavailable")))
+                        .child(error.clone());
+                    continue;
+                }
+                Some(Ok(report)) => report,
+            };
+            if report.total.cost.is_none() {
+                pricing = pricing.child(on(name, ts!("no_cost")));
+            } else if let Some(prices) = report.pricing {
+                let status = match prices.fetched_at {
+                    Some(at) => {
+                        let when =
+                            crate::time::humanize_ago(host.host_now_secs(cx).saturating_sub(at));
+                        if prices.failed {
+                            ts!("stale", when = when)
+                        } else {
+                            ts!("fetched", when = when)
+                        }
+                    }
+                    None if prices.failed => ts!("failed"),
+                    None => ts!("never"),
+                };
+                pricing = pricing.child(crate::typography::caption(on(name, status), cx));
+            }
+            parts.push(Part {
+                store,
+                name,
+                report,
+            });
+        }
+        if matches!(self.period, Period::Days(90) | Period::All) {
+            sources = sources.child(t!("retention"));
+        }
+        let sources = sources.children(self.unreachable(cx));
+        let progress = if scanning {
+            Some(t!("scanning"))
+        } else if loading {
+            Some(t!("loading"))
+        } else {
+            None
+        };
+        let body = v_flex()
+            .gap_3()
+            .children(progress.map(|progress| {
                 h_flex()
                     .gap_2()
                     .text_caption(cx)
                     .child(crate::widgets::spinner::Spinner::new().xsmall())
-                    .child(t!("scanning")),
-            );
+                    .child(progress)
+            }))
+            .child(failures);
+        if parts.is_empty() {
+            return body.child(sources);
         }
-        let mut sources = v_flex().gap_1().text_secondary(narrow, cx);
-        if let Some(scan) = scan {
-            if let Some(at) = scan.completed_at {
-                sources = sources.child(ts!(
-                    "updated",
-                    when = crate::time::humanize_ago(store.host_now_secs(cx).saturating_sub(at))
-                ));
-            }
-            for source in &scan.sources {
-                let UsageSourceStatus::Unavailable(reason) = source.status else {
-                    continue;
-                };
-                let name = source.profile_id.as_deref().map_or_else(
-                    || source.provider.display_name().to_string(),
-                    |id| store.provider_profile_display_name(id),
-                );
-                let why = match reason {
-                    UsageUnavailable::NoLogs => t!("no_logs"),
-                    UsageUnavailable::AccountApiOnly => t!("api_only"),
-                    UsageUnavailable::NoLogLocation => t!("no_location"),
-                    UsageUnavailable::SharedDirectory => t!("shared"),
-                    UsageUnavailable::Unreadable => t!("unreadable"),
-                    UsageUnavailable::Storage => t!("storage"),
-                };
-                sources = sources.child(format!("{name} · {why}"));
-            }
-        }
-        if self.period == Period::Days(90) {
-            sources = sources.child(t!("retention"));
-        }
-        let report = match &self.history.report {
-            None => return body.child(t!("loading")).child(sources),
-            Some(Err(error)) => {
-                return body
-                    .child(t!("unavailable"))
-                    .child(error.clone())
-                    .child(sources);
-            }
-            Some(Ok(report)) => report,
-        };
+        let sheet = Sheet::new(&parts, &self.boundaries, self.period == Period::All, cx);
+        let mut body = body;
         if self.view == View::Cost {
-            let Some(cost) = report.total.cost else {
-                return body.child(t!("no_cost")).child(sources);
+            let Some(cost) = sheet.total.cost else {
+                return body.child(pricing).child(sources);
             };
             let mut note = ts!("estimate");
             if cost.unpriced_records > 0 {
@@ -122,36 +300,21 @@ impl UsagePage {
                     " {}",
                     ts!(
                         "excluded",
-                        part = unpriced(cost, report.total.tokens.total())
+                        part = unpriced(cost, sheet.total.tokens.total())
                     )
                 ));
             }
-            body = body.child(crate::typography::secondary(note, narrow, cx));
-            if let Some(pricing) = report.pricing {
-                let status = match pricing.fetched_at {
-                    Some(at) => {
-                        let when =
-                            crate::time::humanize_ago(store.host_now_secs(cx).saturating_sub(at));
-                        if pricing.failed {
-                            ts!("stale", when = when)
-                        } else {
-                            ts!("fetched", when = when)
-                        }
-                    }
-                    None if pricing.failed => ts!("failed"),
-                    None => ts!("never"),
-                };
-                body = body.child(crate::typography::caption(status, cx));
-            }
+            body = body
+                .child(crate::typography::secondary(note, narrow, cx))
+                .child(pricing);
         }
-        if report.accounts.is_empty() {
+        if parts.iter().all(|part| part.report.accounts.is_empty()) {
             return body
-                .when(!scanning, |body| body.child(t!("no_data")))
+                .when(!scanning && !loading, |body| body.child(t!("no_data")))
                 .child(sources);
         }
-        let total = &report.total;
-        let chart = self.trend(report, narrow, cx);
-        let breakdown = self.breakdown(total, narrow, cx);
+        let chart = self.trend(&sheet, narrow, cx);
+        let breakdown = self.breakdown(&sheet.total, narrow, cx);
         let tabs = switch(
             "usage-group",
             self.group,
@@ -170,7 +333,7 @@ impl UsagePage {
         body.child(chart)
             .child(breakdown)
             .child(h_flex().pt_1().child(tabs))
-            .child(self.details(report, narrow, cx))
+            .child(self.details(&sheet, narrow, cx))
             .child(sources)
     }
 
@@ -234,66 +397,84 @@ impl UsagePage {
         kids!(v_flex().gap_2(), labels, bar)
     }
 
-    fn details(&self, report: &UsageReport, narrow: bool, cx: &App) -> gpui::Div {
-        let store = self.store.read(cx);
-        let mut rows: Vec<_> = match self.group {
-            Group::Models => report
-                .models
-                .iter()
+    fn details(&self, sheet: &Sheet, narrow: bool, cx: &App) -> gpui::Div {
+        let mut rows: Vec<Row> = match self.group {
+            Group::Models => sheet
+                .models()
+                .into_iter()
                 .map(|m| {
-                    let name = m.model.as_deref().map(str::trim).filter(|s| !s.is_empty());
+                    let model = m
+                        .model
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|name| !name.is_empty())
+                        .map(str::to_owned);
                     let provider = m
                         .model_provider
                         .as_deref()
                         .unwrap_or_else(|| m.provider.display_name());
+                    let name = model.clone().unwrap_or_else(|| ts!("unknown_model"));
                     Row {
-                        label: format!("{} · {provider}", name.unwrap_or(&t!("unknown_model"))),
-                        name,
-                        usage: &m.usage,
+                        label: format!("{name} · {provider}"),
+                        model,
+                        usage: m.usage,
                     }
                 })
                 .collect(),
-            Group::Projects => report
-                .projects
+            Group::Projects => sheet
+                .parts
                 .iter()
-                .map(|p| Row {
-                    label: p.project_id.as_deref().map_or_else(
+                .flat_map(|part| part.report.projects.iter().map(move |p| (part, p)))
+                .map(|(part, p)| {
+                    let name = p.project_id.as_deref().map_or_else(
                         || ts!("unassigned"),
                         |id| {
-                            store
+                            part.store
+                                .read(cx)
                                 .project(id)
                                 .map_or_else(|| id.to_owned(), |p| p.name.clone())
                         },
-                    ),
-                    name: None,
-                    usage: &p.usage,
+                    );
+                    Row {
+                        label: if sheet.parts.len() > 1 {
+                            format!("{name} · {}", part.name)
+                        } else {
+                            name
+                        },
+                        model: None,
+                        usage: p.usage.clone(),
+                    }
                 })
                 .collect(),
-            Group::Time => self
-                .history
+            Group::Time => sheet
                 .boundaries
                 .iter()
-                .zip(&report.buckets)
+                .zip(&sheet.buckets)
                 .rev()
                 .map(|(&at, usage)| Row {
                     label: self.bucket_label(at, true),
-                    name: None,
-                    usage,
+                    model: None,
+                    usage: usage.clone(),
                 })
                 .collect(),
         };
         if self.group != Group::Time {
             rows.sort_by(|a, b| {
                 self.view
-                    .amount(b.usage)
-                    .total_cmp(&self.view.amount(a.usage))
+                    .amount(&b.usage)
+                    .total_cmp(&self.view.amount(&a.usage))
             });
         }
-        let can_edit =
-            self.view == View::Cost && store.can_manage_host() && store.settings_hydrated();
+        let priced_on = match sheet.parts {
+            [part] if self.view == View::Cost => Some(part.store).filter(|store| {
+                let host = store.read(cx);
+                host.can_manage_host() && host.settings_hydrated()
+            }),
+            _ => None,
+        };
         let mut table = v_flex().w_full();
         for (index, row) in rows.into_iter().enumerate() {
-            let usage = row.usage;
+            let usage = &row.usage;
             let mut label = v_flex().grow_min().child(fade_text(row.label));
             if self.view == View::Cost
                 && let Some(cost) = usage.cost
@@ -304,10 +485,13 @@ impl UsagePage {
                     cx,
                 ));
             }
-            let edit = row.name.filter(|_| can_edit).map(|model| {
-                let model = model.to_owned();
-                let host = self.store.clone();
-                let custom = self.history.prices.contains_key(&model);
+            let edit = row.model.zip(priced_on).map(|(model, host)| {
+                let host = host.clone();
+                let custom = host
+                    .read(cx)
+                    .settings_ref()
+                    .usage_prices_per_million_usd
+                    .contains_key(&model);
                 Button::new(("usage-price", index))
                     .outline_xs()
                     .label(t_if!(custom, "edit_price", "set_price"))

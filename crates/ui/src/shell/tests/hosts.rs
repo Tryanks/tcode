@@ -1805,3 +1805,27 @@ fn the_phone_opens_the_tightest_limit_and_then_the_view_last_chosen(cx: &mut Tes
     click_settle("compact-usage", cx);
     assert!(bound("usage-period", cx), "the view chosen last is kept");
 }
+
+#[gpui::test]
+fn the_usage_window_opens_on_the_limits_of_every_machine(cx: &mut TestAppContext) {
+    let _g = locale();
+    let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
+    reduce_motion(cx);
+    let (key_a, key_b) = two_host_keys();
+    let (a, b) = two_stores(&shell, cx);
+    hosts[&key_a].come_up(&a, Vec::new(), None, cx);
+    hosts[&key_b].come_up(&b, Vec::new(), None, cx);
+    settle(cx);
+    for host in hosts.values() {
+        heard(host, cx);
+    }
+    ws_upd(&shell, cx, |s, cx| s.open_usage(cx));
+    settle(cx);
+    for key in [&key_a, &key_b] {
+        let rereads = sent(&hosts[key].host)
+            .iter()
+            .filter(|p| matches!(p, ClientPayload::Command(Command::RefreshProviderUsage)))
+            .count();
+        assert_eq!(rereads, 1);
+    }
+}
