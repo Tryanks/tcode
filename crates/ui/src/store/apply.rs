@@ -108,6 +108,7 @@ impl WorkspaceStore {
                     | Topic::StorageMigration
                     | Topic::DiskUsage
                     | Topic::ProjectMoves
+                    | Topic::ProjectClones
             )
         {
             return Reach::Store;
@@ -469,6 +470,9 @@ impl WorkspaceStore {
                 }
                 (Topic::ProjectMoves, ServerEvent::ProjectMovesReplaced(state)) => {
                     self.apply_project_moves(state, cx);
+                }
+                (Topic::ProjectClones, ServerEvent::ProjectClonesReplaced(clones)) => {
+                    self.project_clones.clone_from(clones);
                 }
                 (Topic::DiskUsage, ServerEvent::DiskUsageReplaced(usage))
                     if self.disk_usage_holds.active() =>

@@ -346,6 +346,11 @@ fn space_refuses_foreign_sessions_paths_terminals_and_host_subscriptions() {
             name: "outside-space".into(),
             parent: None,
         },
+        Command::CloneProject {
+            url: "https://example.org/team/app.git".into(),
+            name: "app".into(),
+            parent: None,
+        },
         Command::StartScratchDraft,
         Command::ScanUsage,
         Command::MarkSessionUnread {
@@ -396,6 +401,7 @@ fn space_refuses_foreign_sessions_paths_terminals_and_host_subscriptions() {
             project_id: host.a.id.clone(),
         },
         Topic::StorageMigration,
+        Topic::ProjectClones,
         Topic::DiskUsage,
         Topic::SpeechModel,
         Topic::Dictation {

@@ -56,7 +56,7 @@ mod process;
 #[cfg(feature = "process")]
 pub use process::{
     ChildScope, ScopedProgram, SessionProcesses, command, isolate_children, scope_command,
-    scoped_program, stop_every_tree, tree_output,
+    scoped_program, stop_every_tree, tree_output, tree_stderr,
 };
 #[cfg(feature = "process")]
 mod subagent_tail;

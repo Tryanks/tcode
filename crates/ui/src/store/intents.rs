@@ -717,6 +717,8 @@ impl WorkspaceStore {
     command_intents! {
         pub fn create_project(root: PathBuf) => CreateProject { root };
         pub fn create_new_project(name: String, parent: Option<String>) => CreateNewProject { name, parent };
+        pub fn clone_project(url: String, name: String, parent: Option<String>) => CloneProject { url, name, parent };
+        pub fn cancel_project_clone(project_id: String) => CancelProjectClone { project_id };
         pub fn set_project_root(project_id: String, root: PathBuf, move_files: bool) => SetProjectRoot { project_id, root, move_files };
     }
     dispatch_intents! {

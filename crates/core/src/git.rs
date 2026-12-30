@@ -2,6 +2,28 @@ use std::collections::HashSet;
 
 use agent::FileChange;
 
+pub fn clone_folder_name(address: &str) -> Option<&str> {
+    let address = address.trim();
+    let path = if let Some((scheme, rest)) = address.split_once("://") {
+        let named = !scheme.is_empty()
+            && scheme
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"+-.".contains(&byte));
+        named.then(|| rest.split_once('/'))??.1
+    } else {
+        let (host, path) = address.split_once(':')?;
+        let remote = host.len() > 1
+            && !host.contains(|c: char| matches!(c, '/' | '\\') || c.is_whitespace())
+            && (host.contains('@') || path.contains('/') || path.ends_with(".git"));
+        remote.then_some(path)?
+    };
+    let path = path.trim_end_matches('/');
+    let path = path.strip_suffix("/.git").unwrap_or(path);
+    let name = path.rsplit('/').next()?;
+    let name = name.strip_suffix(".git").unwrap_or(name);
+    (!matches!(name, "" | "." | "..") && !name.contains('\\')).then_some(name)
+}
+
 pub fn merge_file_changes_by_path<'a>(
     changes: impl IntoIterator<Item = &'a FileChange>,
 ) -> Vec<FileChange> {
@@ -452,6 +474,36 @@ fn parse_porcelain_path(line: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_git_address_names_its_folder_and_a_path_or_a_project_name_does_not() {
+        for address in [
+            "https://github.com/team/app",
+            " https://github.com/team/app.git/ ",
+            "https://token@example.org/team/app.git",
+            "ssh://git@example.org:2222/team/app.git",
+            "file:///srv/app/.git",
+            "git@github.com:team/app.git",
+            "git@github.com:app",
+            "build-box:app.git",
+        ] {
+            assert_eq!(clone_folder_name(address), Some("app"), "{address}");
+        }
+        for typed in [
+            "app",
+            "app.git",
+            "notes: today",
+            "~/src/app",
+            "/src/a:b/c",
+            r"C:\src\app.git",
+            "C:/src/app.git",
+            "https://",
+            "https://github.com",
+            "https://github.com/",
+        ] {
+            assert_eq!(clone_folder_name(typed), None, "{typed}");
+        }
+    }
 
     fn dirty_upstream() -> GitStatus {
         GitStatus {

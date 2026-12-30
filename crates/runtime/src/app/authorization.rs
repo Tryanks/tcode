@@ -156,6 +156,7 @@ impl AppState {
                     | Topic::StorageMigration
                     | Topic::DiskUsage
                     | Topic::ProjectMoves
+                    | Topic::ProjectClones
                     | Topic::SpeechModel
                     | Topic::Dictation { .. }
                     | Topic::SpaceIndex { .. }
@@ -232,7 +233,7 @@ impl AppState {
                 fields_deny [
                     ApplyTcodeUpdate DeleteSession ControlRemoteChild RestoreDraft MarkSessionRead MarkSessionUnread
                     DeleteProject MoveProject ResumeProjectMove CancelProjectMove CreateProject
-                    CreateNewProject SetProjectIcon SetProjectRoot StartExternalImport
+                    CreateNewProject CloneProject CancelProjectClone SetProjectIcon SetProjectRoot StartExternalImport
                     PatchSettings ResearchModel SetSidebarCollapsed
                     ToggleFavoriteModel ToggleProjectCollapsed PreviewReply ShowPreviewHere
                     ReportPreviewTabs ReportPreviewInput SetHostToken VerifyHostToken
@@ -491,7 +492,7 @@ fn authorize_viewer(payload: &ClientPayload) -> Result<(), ProtocolError> {
             Topic, &sub.topic, "this subscription";
             au [Index Scope Settings Providers RuntimeEvents StorageMigration ProjectMoves];
             af [SessionEvents SessionStatus SessionPlan GitStatus CommandOutput PreviewSession DevServers];
-            du [DiskUsage Hosting SpeechModel];
+            du [DiskUsage Hosting SpeechModel ProjectClones];
             df [Terminal ExternalImport Preview SpaceIndex Dictation];
         },
         ClientPayload::Query(query) => viewer_match! {

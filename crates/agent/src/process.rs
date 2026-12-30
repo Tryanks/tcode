@@ -793,6 +793,44 @@ pub(crate) async fn held_output(
     })
 }
 
+pub async fn tree_stderr(
+    command: std::process::Command,
+    stop: &Receiver<()>,
+    mut heard: impl FnMut(&[u8]),
+) -> std::io::Result<Option<std::process::ExitStatus>> {
+    use smol::io::AsyncReadExt as _;
+    let mut command = HarnessCommand::from_std(command);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn_async()?;
+    let mut stderr = child.stderr.take().ok_or(std::io::ErrorKind::BrokenPipe)?;
+    let mut stopped = false;
+    let mut chunk = [0; 4096];
+    loop {
+        let read = smol::future::or(async { Some(stderr.read(&mut chunk).await) }, async {
+            if stopped {
+                smol::future::pending::<()>().await;
+            }
+            let _ = stop.recv().await;
+            None
+        })
+        .await;
+        match read {
+            Some(Ok(0)) => break,
+            Some(Ok(length)) => heard(&chunk[..length]),
+            Some(Err(error)) => return Err(error),
+            None => {
+                stopped = true;
+                child.kill()?;
+            }
+        }
+    }
+    let status = child.status().await?;
+    Ok((!stopped).then_some(status))
+}
+
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn unblock<T, F>(f: F) -> smol::Task<T>
 where

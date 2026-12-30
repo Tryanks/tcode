@@ -244,6 +244,7 @@ mod active_session;
 mod approvals;
 mod authorization;
 mod background;
+mod clones;
 mod collaborations;
 mod command_output;
 mod command_validation;
@@ -427,6 +428,7 @@ pub struct AppState {
     pending_relaunch: Option<tcode_services::relaunch::RelaunchMarker>,
     external_imports: HashMap<String, ExternalImportStatus>,
     next_import_run_id: u64,
+    clones: Vec<clones::CloneRun>,
     session_search: Arc<SessionSearch>,
     suspension: Option<cut_off::Suspension>,
     stored_queues: HashMap<String, Vec<tcode_core::session::StoredQueuedMessage>>,
@@ -634,7 +636,7 @@ impl AppState {
                 callback_user_input_requests approvals git_status git_busy git_status_generation
                 timeline_load_generations timeline_loads subscriptions event_records log_hydrations
                 storage_pass storage_migration disk_usage deleted_drafts review_comment_drafts
-                external_imports suspension
+                external_imports clones suspension
             ]
         };
         for meta in drafts {

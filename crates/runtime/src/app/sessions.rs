@@ -280,13 +280,17 @@ impl AppState {
                 format!("{} is not a directory on this host", root.display()),
             ));
         }
-        let quick_chat = self.user_directories.scratch_root().ok().as_ref() == Some(&root);
-        let mut project = Project::from_root(root);
-        project.quick_chat = quick_chat;
+        let project = Project::from_root(root);
         let id = project.id.clone();
+        self.register_project(project, cx);
+        Ok(id)
+    }
+
+    pub(super) fn register_project(&mut self, mut project: Project, cx: &mut HostCx) {
+        project.quick_chat =
+            self.user_directories.scratch_root().ok().as_ref() == Some(&project.root);
         self.enqueue_store_write(StoreWrite::UpsertProject(project.clone()), cx);
         self.projects.push(project);
-        Ok(id)
     }
 
     pub fn set_project_root(
@@ -2704,7 +2708,7 @@ fn project_root_error(error: std::io::Error) -> ProtocolError {
     ProtocolError::new(code, error.to_string())
 }
 
-fn project_directory_error(error: std::io::Error) -> ProtocolError {
+pub(super) fn project_directory_error(error: std::io::Error) -> ProtocolError {
     let code = if error.kind() == std::io::ErrorKind::InvalidInput {
         "invalid_project_root"
     } else {
