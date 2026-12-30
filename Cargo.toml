@@ -33,6 +33,9 @@ members = [
 resolver = "3"
 default-members = ["crates/app"]
 
+[profile.dev]
+debug = "line-tables-only"
+
 # opt-level 3 stays the shipping default on every platform, including the
 # Android APK, although `s`/`z` produce a smaller library: `z` worsened tail
 # frame pacing on a phone and neither was measured on markdown, highlighting or
