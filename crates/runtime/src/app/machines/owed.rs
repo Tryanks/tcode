@@ -183,6 +183,7 @@ impl AppState {
             owed.to_thread.clone(),
         );
         self.machine_work.owed.insert(id.clone(), owed);
+        self.machine_work.unwritten.insert(id.clone());
         if op {
             self.mirror_pending(&lead, &machine, &thread, cx);
         }
@@ -193,15 +194,18 @@ impl AppState {
                 .recv()
                 .await
                 .unwrap_or_else(|_| Err("the session store writer stopped".into()));
-            host_cx.enqueue(move |state, cx| match stored {
-                Ok(()) => state.send_owed(&id, cx, delivered),
-                Err(error) => {
-                    if let Some(delivered) = delivered {
-                        delivered(
-                            state,
-                            Delivery::Queued(ProtocolError::new("store", error)),
-                            cx,
-                        );
+            host_cx.enqueue(move |state, cx| {
+                state.machine_work.unwritten.remove(&id);
+                match stored {
+                    Ok(()) => state.send_owed(&id, cx, delivered),
+                    Err(error) => {
+                        if let Some(delivered) = delivered {
+                            delivered(
+                                state,
+                                Delivery::Queued(ProtocolError::new("store", error)),
+                                cx,
+                            );
+                        }
                     }
                 }
             });
@@ -215,6 +219,7 @@ impl AppState {
             .values()
             .filter(|owed| machine.is_none_or(|machine| owed.machine == machine))
             .filter(|owed| !self.machine_work.queued_there.contains(&owed.id))
+            .filter(|owed| !self.machine_work.unwritten.contains(&owed.id))
             .map(|owed| owed.id.clone())
             .collect();
         for id in due {

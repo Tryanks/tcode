@@ -33,6 +33,7 @@ const SEND_AGAIN_EVERY: Duration = Duration::from_secs(10 * 60);
 pub(crate) struct MachineWork {
     in_flight: HashMap<String, bool>,
     queued_there: HashSet<String>,
+    unwritten: HashSet<String>,
     reports_sent: HashMap<String, Vec<String>>,
     interrupted_there: HashSet<String>,
     owed: BTreeMap<String, Owed>,
