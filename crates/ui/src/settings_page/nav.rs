@@ -75,6 +75,7 @@ impl SettingsPage {
     ) -> TabItem {
         let popover = popover.cloned();
         let item = TabItem::new(section.id(), section.label())
+            .icon(section.icon())
             .selected(self.section == section)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.select_section(section, cx);
@@ -171,12 +172,7 @@ impl SettingsPage {
                 .overflow_y_scroll()
                 .lock_scroll_axis()
                 .track_scroll(&self.section_scroll)
-                .child(
-                    v_flex()
-                        .w_full()
-                        .px(px(crate::material::COMPACT_PAGE_INSET))
-                        .children(rows),
-                ),
+                .child(v_flex().w_full().children(rows)),
         )
         .into_any_element()
     }
@@ -187,27 +183,22 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let label = section.label();
-        kids!(
-            crate::material::flat_row(
-                crate::material::accessible_clickable(
-                    gpui_base::h_flex(),
-                    section.id(),
-                    Role::Button,
-                    label.clone(),
-                    cx,
-                ),
-                true,
-                cx,
-            )
-            .debug_selector(move || section.id().into())
-            .cursor_pointer()
-            .text_body(true, cx)
-            .font_weight(gpui::FontWeight::MEDIUM),
+        let row = kids!(
+            crate::material::list_row(section.id(), label.clone(), cx)
+                .debug_selector(move || section.id().into())
+                .text_body(true, cx)
+                .font_weight(gpui::FontWeight::MEDIUM),
+            crate::muted_icon(section.icon(), cx),
             div().flex_1().child(fade_text(label)),
             if self.offers_update(section, cx) => about::update_dot(cx).dbg("settings-nav-about-update"),
             crate::muted_icon(IconName::ChevronRight, cx)
         )
-        .on_click(cx.listener(move |this, _, _, cx| this.select_section(section, cx)))
+        .on_click(cx.listener(move |this, _, _, cx| this.select_section(section, cx)));
+        kids!(
+            v_flex().w_full(),
+            crate::material::row_hairline(px(crate::material::COMPACT_PAGE_INSET), cx),
+            row
+        )
         .into_any_element()
     }
 }

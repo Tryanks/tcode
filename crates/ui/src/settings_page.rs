@@ -138,35 +138,35 @@ impl SettingsCapabilities {
 }
 
 impl Section {
-    const fn meta(self) -> (&'static str, &'static str) {
+    const fn meta(self) -> (&'static str, IconName, &'static str) {
         macro_rules! m {
-            ($id:literal, $k:literal) => {
-                (concat!("settings-nav-", $id), $k)
+            ($id:literal, $i:ident, $k:literal) => {
+                (concat!("settings-nav-", $id), IconName::$i, $k)
             };
         }
         match self {
-            Self::General => m!("general", "settings.general"),
-            Self::Threads => m!("threads", "settings.threads"),
-            Self::ProjectThreadRules => m!("project-rules", "settings.threads"),
-            Self::SourceControl => m!("source-control", "settings.source_control"),
+            Self::General => m!("general", Settings, "settings.general"),
+            Self::Threads => m!("threads", MessageSquare, "settings.threads"),
+            Self::ProjectThreadRules => m!("project-rules", MessageSquare, "settings.threads"),
+            Self::SourceControl => m!("source-control", Github, "settings.source_control"),
             Self::SourceControlHost => {
-                m!("source-control-host", "settings.source_control")
+                m!("source-control-host", Github, "settings.source_control")
             }
-            Self::Providers => m!("providers", "settings.providers"),
-            Self::Harness => m!("harness", "settings.providers"),
-            Self::Network => m!("network", "settings.network.title"),
-            Self::Usage => m!("usage", "settings.usage"),
-            Self::Browser => m!("browser", "settings.browser"),
-            Self::ComputerUse => m!("computer-use", "settings.computer_use"),
-            Self::Control => m!("control", "control.title"),
-            Self::Collaboration => m!("collaboration", "collaborations.title"),
-            Self::Plugins => m!("plugins", "settings.plugins"),
-            Self::Remote => m!("remote", "settings.remote"),
-            Self::Spaces => m!("spaces", "settings.spaces"),
-            Self::Group => m!("group", "settings.group"),
-            Self::Voice => m!("voice", "settings.voice.title"),
-            Self::Archived => m!("archived", "settings.archived"),
-            Self::About => m!("about", "settings.about.title"),
+            Self::Providers => m!("providers", Bot, "settings.providers"),
+            Self::Harness => m!("harness", Bot, "settings.providers"),
+            Self::Network => m!("network", Network, "settings.network.title"),
+            Self::Usage => m!("usage", ChartPie, "settings.usage"),
+            Self::Browser => m!("browser", Globe, "settings.browser"),
+            Self::ComputerUse => m!("computer-use", LayoutDashboard, "settings.computer_use"),
+            Self::Control => m!("control", Layers, "control.title"),
+            Self::Collaboration => m!("collaboration", GitMerge, "collaborations.title"),
+            Self::Plugins => m!("plugins", Puzzle, "settings.plugins"),
+            Self::Remote => m!("remote", Link, "settings.remote"),
+            Self::Spaces => m!("spaces", Users, "settings.spaces"),
+            Self::Group => m!("group", HardDrive, "settings.group"),
+            Self::Voice => m!("voice", Mic, "settings.voice.title"),
+            Self::Archived => m!("archived", Inbox, "settings.archived"),
+            Self::About => m!("about", Info, "settings.about.title"),
         }
     }
 
@@ -216,7 +216,11 @@ impl Section {
     }
 
     fn label(self) -> SharedString {
-        tr!(self.meta().1).into_owned().into()
+        tr!(self.meta().2).into_owned().into()
+    }
+
+    fn icon(self) -> IconName {
+        self.meta().1
     }
 }
 
