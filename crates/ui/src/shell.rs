@@ -526,6 +526,14 @@ pub(crate) fn open_collaboration(
     });
 }
 
+pub(crate) fn open_limits(host: HostKey, cx: &mut App) {
+    let Some(shell) = current_shell(cx) else {
+        return;
+    };
+    let window_state = shell.read(cx).window_state.clone();
+    window_state.update(cx, |state, cx| state.open_limits_on(host, cx));
+}
+
 pub(crate) fn settings_offer_update(cx: &App) -> bool {
     current_shell(cx).is_some_and(|shell| shell.read(cx).offers_update(cx))
 }
@@ -634,6 +642,7 @@ pub struct AppShell {
     sidebar: Entity<SessionsSidebar>,
     palette: Entity<CommandPalette>,
     hosts: Entity<RemotePanel>,
+    usage_glance: Entity<crate::usage_page::UsageGlance>,
     nav: Entity<NavStackState>,
     back_swipe: Option<BackSwipe>,
     page_back: Option<PageBack>,
@@ -797,6 +806,8 @@ impl AppShell {
         let sidebar = cx.new(|cx| SessionsSidebar::new(Vec::new(), window_state.clone(), cx));
         let palette = cx.new(|cx| CommandPalette::new(window_state.clone(), window, cx));
         let machines = cx.new(|_| crate::machines::Directory::read(client.as_ref()));
+        let usage_glance =
+            cx.new(|cx| crate::usage_page::UsageGlance::new(window_state.clone(), cx));
         let mut shell = Self {
             window_state,
             client,
@@ -806,6 +817,7 @@ impl AppShell {
             sidebar,
             palette,
             hosts,
+            usage_glance,
             nav: cx.new(|_| NavStackState::new()),
             back_swipe: None,
             page_back: None,
@@ -933,16 +945,26 @@ impl AppShell {
         })
     }
 
-    fn usage_page(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let Some(current) = self.current_link(cx) else {
-            return empty();
-        };
+    fn usage_page(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<crate::usage_page::UsagePage>> {
+        let current = self.current_link(cx)?;
         let page = window.use_keyed_state("usage-page", cx, |_, cx| {
             crate::usage_page::UsagePage::new(current.store.clone(), self.window_state.clone(), cx)
         });
         let hosts = self.links.iter().map(|link| link.store.clone()).collect();
-        page.update(cx, |page, cx| page.set_hosts(hosts, cx));
-        page.into_any_element()
+        let request = self
+            .window_state
+            .update(cx, |state, _| state.pending_usage.take());
+        page.update(cx, |page, cx| {
+            page.set_hosts(hosts, cx);
+            if let Some(request) = request {
+                page.show(request, cx);
+            }
+        });
+        Some(page)
     }
 
     fn settings_link(&self, cx: &App) -> Option<&Link> {

@@ -417,7 +417,7 @@ fn settings_list_what_belongs_to_the_chosen_machine_or_this_device(cx: &mut Test
         CompactSettingsProbe { page }
     });
     resize_phone(cx);
-    let of_the_device = ["settings-nav-general", "settings-nav-usage"];
+    let of_the_device = ["settings-nav-general"];
     let of_the_machine = [
         "settings-nav-remote",
         "settings-nav-group",

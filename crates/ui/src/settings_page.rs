@@ -10,7 +10,6 @@ mod nav;
 mod network;
 mod providers;
 pub(crate) mod thread_behavior;
-mod usage;
 mod voice;
 
 pub(crate) use nav::{machine_body, machine_tabs, popup_header};
@@ -62,7 +61,6 @@ enum Section {
     Harness,
     SourceControl,
     SourceControlHost,
-    Usage,
     Browser,
     ComputerUse,
     Control,
@@ -79,7 +77,6 @@ enum Section {
 const SECTIONS: &[Section] = &[
     Section::General,
     Section::Voice,
-    Section::Usage,
     Section::Remote,
     Section::Group,
     Section::Spaces,
@@ -155,7 +152,6 @@ impl Section {
             Self::Providers => m!("providers", Bot, "settings.providers"),
             Self::Harness => m!("harness", Bot, "settings.providers"),
             Self::Network => m!("network", Network, "settings.network.title"),
-            Self::Usage => m!("usage", ChartPie, "settings.usage"),
             Self::Browser => m!("browser", Globe, "settings.browser"),
             Self::ComputerUse => m!("computer-use", LayoutDashboard, "settings.computer_use"),
             Self::Control => m!("control", Layers, "control.title"),
@@ -171,7 +167,7 @@ impl Section {
     }
 
     fn of_this_device(self) -> bool {
-        matches!(self, Self::General | Self::Voice | Self::Usage)
+        matches!(self, Self::General | Self::Voice)
     }
 
     fn applies(self, subject: Subject, cx: &SettingsCapabilities) -> bool {
@@ -192,7 +188,6 @@ impl Section {
     fn named(name: &str) -> Self {
         match name {
             "providers" => Self::Providers,
-            "usage" => Self::Usage,
             "source_control" => Self::SourceControl,
             "browser" => Self::Browser,
             "computer_use" => Self::ComputerUse,
@@ -1120,7 +1115,6 @@ impl SettingsPage {
             Section::SourceControlHost => v_flex().children(self.source_control_host.clone()),
             Section::Providers => self.render_providers(window, cx),
             Section::Harness => v_flex().children(self.harness_page.clone()),
-            Section::Usage => self.render_usage(cx),
             Section::Browser => self.render_browser(cx),
             Section::ComputerUse => self.render_computer_use(cx),
             Section::Control => self.render_control(window, cx),

@@ -1,15 +1,20 @@
 crate::tr_scope!("usage.");
 
 mod chart;
+mod display;
+mod glance;
 mod limits;
 mod prices;
 mod report;
 
+pub(crate) use glance::UsageGlance;
+
+use crate::device::DevicePreferences;
 use crate::settings_rows::{self, SelectRowOption};
-use crate::store::{TopicKind, WorkspaceStore, observe_store_topics};
+use crate::store::{HostKey, TopicKind, WorkspaceStore, observe_store_topics};
 use crate::ui_prelude::*;
 use crate::widgets::tabs::{TabBar, TabItem};
-use crate::window_state::WindowState;
+use crate::window_state::{UsageRequest, WindowState};
 use chrono::{DateTime, Local, TimeDelta, Timelike};
 use gpui::{ScrollHandle, Subscription, Task};
 use gpui_base::InteractiveElementExt as _;
@@ -17,7 +22,8 @@ use std::collections::BTreeMap;
 use tcode_core::settings::UsagePrice;
 use tcode_protocol::{BuildVersion, UsageReport, UsageScan, UsageSourceStatus, UsageTotals};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 enum View {
     Tokens,
     Cost,
@@ -31,10 +37,24 @@ enum Group {
     Time,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 enum Period {
     Hours,
     Days(u32),
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct LastShown {
+    view: View,
+    period: Period,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Choices {
+    Menu,
+    Segments,
+    TouchSegments,
 }
 
 impl Period {
@@ -90,6 +110,8 @@ pub(crate) struct UsagePage {
     hosts: Vec<Entity<WorkspaceStore>>,
     store: Entity<WorkspaceStore>,
     _subscription: Subscription,
+    _device: Subscription,
+    motion: crate::motion::owned::Owned,
     period: Period,
     view: View,
     group: Group,
@@ -104,9 +126,22 @@ impl UsagePage {
         window_state: Entity<WindowState>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let last = DevicePreferences::usage_page(cx)
+            .and_then(|last| serde_json::from_value::<LastShown>(last).ok())
+            .unwrap_or(LastShown {
+                view: if window_state.read(cx).compact {
+                    View::Limits
+                } else {
+                    View::Tokens
+                },
+                period: Period::Days(7),
+            });
+        let device = DevicePreferences::entity(cx);
         Self {
             window_state,
             hosts: Vec::new(),
+            _device: cx.observe(&device, |_, _, cx| cx.notify()),
+            motion: Default::default(),
             _subscription: observe_store_topics(
                 &store,
                 &[
@@ -118,8 +153,8 @@ impl UsagePage {
                 cx,
             ),
             store,
-            period: Period::Days(7),
-            view: View::Tokens,
+            period: last.period,
+            view: last.view,
             group: Group::Models,
             scroll: ScrollHandle::new(),
             history: History::default(),
@@ -134,6 +169,51 @@ impl UsagePage {
             self.switch_host(first.clone(), cx);
         }
         self.hosts = hosts;
+    }
+
+    pub(crate) fn show(&mut self, request: UsageRequest, cx: &mut Context<Self>) {
+        if let Some(store) = self
+            .hosts
+            .iter()
+            .find(|store| store.read(cx).host_key() == request.host)
+        {
+            self.switch_host(store.clone(), cx);
+        }
+        if request.limits {
+            self.view = View::Limits;
+        }
+        cx.notify();
+    }
+
+    fn choose_view(&mut self, view: View, cx: &mut Context<Self>) {
+        self.view = view;
+        self.scroll.set_offset(Default::default());
+        self.remember(cx);
+        cx.notify();
+    }
+
+    fn choose_period(&mut self, period: Period, cx: &mut Context<Self>) {
+        if self.period == period {
+            return;
+        }
+        self.period = period;
+        self.history.boundaries = period.boundaries(crate::time::now_local(cx));
+        self.history.report = None;
+        self.history.query = None;
+        self.scroll.set_offset(Default::default());
+        self.remember(cx);
+        cx.notify();
+    }
+
+    fn remember(&self, cx: &mut Context<Self>) {
+        let last = LastShown {
+            view: self.view,
+            period: self.period,
+        };
+        match serde_json::to_value(last) {
+            Ok(last) => DevicePreferences::set_usage_page(last, cx),
+            Err(error) => log::error!("could not remember the usage view: {error}"),
+        }
     }
 
     fn switch_host(&mut self, store: Entity<WorkspaceStore>, cx: &mut Context<Self>) {
@@ -210,7 +290,7 @@ impl UsagePage {
         }));
     }
 
-    fn controls(&self, narrow: bool, cx: &mut Context<Self>) -> gpui::Div {
+    fn host_choice(&self, cx: &mut Context<Self>) -> Option<crate::widgets::Popover> {
         let compact = self.window_state.read(cx).compact;
         let hosts = self
             .hosts
@@ -222,7 +302,7 @@ impl UsagePage {
             })
             .collect::<Vec<_>>();
         let page = cx.entity().downgrade();
-        let selector = (hosts.len() > 1).then(|| {
+        (hosts.len() > 1).then(|| {
             settings_rows::host_selector(
                 hosts,
                 &self.store,
@@ -239,32 +319,65 @@ impl UsagePage {
                 },
                 cx,
             )
-        });
-        let views = switch(
+        })
+    }
+
+    pub(crate) fn nav_actions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let store = self.store.read(cx);
+        let limits = self.view == View::Limits;
+        let loading = if limits {
+            account_profiles(store)
+                .iter()
+                .any(|profile| store.usage_checking(&profile.id))
+        } else {
+            self.history.query.is_some()
+        };
+        let refresh = crate::material::toolbar_icon_button(
+            "usage-refresh",
+            Icon::empty().path("icons/rotate-ccw.svg"),
+            t!("refresh"),
+            true,
+        )
+        .loading(loading)
+        .disabled(limits && !store.can_manage_host())
+        .on_click(cx.listener(|this, _, _, cx| {
+            if this.view == View::Limits {
+                this.store
+                    .update(cx, |store, _| store.refresh_provider_usage());
+            } else {
+                this.sync(true, cx);
+            }
+            cx.notify();
+        }));
+        self.host_choice(cx)
+            .map(IntoElement::into_any_element)
+            .into_iter()
+            .chain([refresh.into_any_element()])
+            .collect()
+    }
+
+    fn view_choice(&self, choices: Choices, cx: &mut Context<Self>) -> AnyElement {
+        let limits = (View::Limits, ts!("limits"));
+        let tokens = (View::Tokens, ts!("tokens"));
+        let cost = (View::Cost, ts!("cost"));
+        let views = if choices == Choices::TouchSegments {
+            [limits, tokens, cost]
+        } else {
+            [tokens, cost, limits]
+        };
+        switch(
             "usage-view",
             self.view,
-            [
-                (View::Tokens, ts!("tokens")),
-                (View::Cost, ts!("cost")),
-                (View::Limits, ts!("limits")),
-            ],
-            narrow,
-            |this, view, cx| {
-                this.view = view;
-                this.scroll.set_offset(Default::default());
-                cx.notify();
-            },
+            views,
+            choices,
+            Self::choose_view,
             cx,
-        );
-        let mut controls = h_flex().w_full().gap_2().items_center();
-        if !compact {
-            controls = controls.child(crate::material::bar_title(t!("title"), cx));
-        }
-        controls = controls
-            .children(selector)
-            .when(compact, |row| row.child(div().flex_1()));
-        if self.view != View::Limits {
-            controls = controls.child(switch(
+        )
+    }
+
+    fn period_choice(&self, choices: Choices, cx: &mut Context<Self>) -> Option<AnyElement> {
+        (self.view != View::Limits).then(|| {
+            switch(
                 "usage-period",
                 self.period,
                 [
@@ -274,47 +387,63 @@ impl UsagePage {
                     Period::Days(90),
                 ]
                 .map(|p| (p, p.label())),
-                narrow,
-                |this, period, cx| {
-                    if this.period != period {
-                        this.period = period;
-                        this.history.boundaries = period.boundaries(crate::time::now_local(cx));
-                        this.history.report = None;
-                        this.history.query = None;
-                        this.scroll.set_offset(Default::default());
-                        cx.notify();
-                    }
-                },
+                choices,
+                Self::choose_period,
                 cx,
-            ));
-        }
-        controls = controls.child(views);
-        if self.view != View::Limits {
-            controls = controls.child(
-                Button::new("usage-refresh")
-                    .ghost_sm()
-                    .icon(Icon::empty().path("icons/rotate-ccw.svg"))
-                    .tooltip(t!("refresh"))
-                    .loading(self.history.query.is_some())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.sync(true, cx);
-                        cx.notify();
-                    })),
-            );
-        }
-        controls
+            )
+        })
     }
+
+    fn compact_controls(&self, cx: &mut Context<Self>) -> gpui::Div {
+        kids!(
+            v_flex().w_full().gap_2(),
+            self.view_choice(Choices::TouchSegments, cx),
+            ..self.period_choice(Choices::TouchSegments, cx)
+        )
+    }
+
+    fn controls(&self, narrow: bool, cx: &mut Context<Self>) -> gpui::Div {
+        let choices = if narrow {
+            Choices::Menu
+        } else {
+            Choices::Segments
+        };
+        kids!(
+            h_flex().w_full().gap_2().items_center(),
+            crate::material::bar_title(t!("title"), cx),
+            ..self.host_choice(cx),
+            ..self.period_choice(choices, cx),
+            self.view_choice(choices, cx),
+            if self.view != View::Limits => Button::new("usage-refresh")
+                .ghost_sm()
+                .icon(Icon::empty().path("icons/rotate-ccw.svg"))
+                .tooltip(t!("refresh"))
+                .loading(self.history.query.is_some())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.sync(true, cx);
+                    cx.notify();
+                }))
+        )
+    }
+}
+
+fn account_profiles(store: &WorkspaceStore) -> Vec<tcode_core::settings::ResolvedProfile> {
+    store
+        .enabled_profiles()
+        .into_iter()
+        .filter(|profile| profile.supports_account_usage())
+        .collect()
 }
 
 fn switch<T: Copy + Eq + 'static, const N: usize>(
     id: &'static str,
     current: T,
     choices: [(T, String); N],
-    dropdown: bool,
+    form: Choices,
     select: fn(&mut UsagePage, T, &mut Context<UsagePage>),
     cx: &mut Context<UsagePage>,
 ) -> AnyElement {
-    if dropdown {
+    if form == Choices::Menu {
         let label = choices
             .iter()
             .find(|(v, _)| *v == current)
@@ -353,6 +482,7 @@ fn switch<T: Copy + Eq + 'static, const N: usize>(
     }
     TabBar::new(id)
         .segmented()
+        .compact(form == Choices::TouchSegments)
         .items(choices.into_iter().enumerate().map(|(i, (value, label))| {
             TabItem::new((id, i), label)
                 .selected(value == current)
@@ -367,13 +497,15 @@ impl Render for UsagePage {
         self.sync(false, cx);
         let compact = self.window_state.read(cx).compact;
         let narrow = compact || window.viewport_size().width < px(760.);
-        let controls = self.controls(narrow, cx);
         let header = if compact {
-            controls.px_3().py_2().into_any_element()
+            self.compact_controls(cx)
+                .px(px(crate::material::COMPACT_PAGE_INSET))
+                .py_2()
+                .into_any_element()
         } else {
             settings_rows::content_header(
                 "usage-header",
-                div().grow_min().child(controls),
+                div().grow_min().child(self.controls(narrow, cx)),
                 "usage-close",
                 t!("close"),
                 &self.window_state,
@@ -393,6 +525,12 @@ impl Render for UsagePage {
         } else {
             self.report(narrow, cx)
         };
+        let body = body.when(self.view == View::Limits, |body| {
+            body.child(
+                self.display_settings(cx)
+                    .pt(crate::material::section_gap(cx)),
+            )
+        });
         let scroll = crate::scroll::page_viewport(
             "usage-scroll-bounce",
             &self.scroll,
