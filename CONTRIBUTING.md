@@ -213,6 +213,10 @@ cd tcode
 cargo run
 ```
 
+The `dev` profile carries line tables only (`Cargo.toml`): a backtrace keeps
+its files and lines, and a debugger sees no variables. For a debugger session,
+build with `CARGO_PROFILE_DEV_DEBUG=true`.
+
 If `mbx` is installed, run cargo through it (`mbx build`, `mbx nextest run`, ...) so compiled work
 is shared across worktrees; the [`mbx` skill](.agents/skills/mbx/SKILL.md)
 has the detection and sandbox details.
