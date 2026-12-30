@@ -18,8 +18,9 @@ use crate::{
     ApprovalRequest, Attachment, Compaction, DeltaKind, FileChange, FileChangeKind, ForkPoint,
     ItemContent, ItemStatus, LaunchEnv, McpRegistration, ModelSpec, OptionDescriptor,
     OptionSelection, ProviderCommand, ProviderCommandKind, ProviderKind, ResumeCursor, SearchHit,
-    SearchScope, SelectOption, SessionCommand, SessionHandle, SessionOptions, ThreadItem,
-    TokenUsage, ToolFamily, ToolOutput, UserInputDelivery, UserInputOption, UserInputQuestion,
+    SearchScope, SelectOption, SessionCommand, SessionHandle, SessionOptions, SideAnswer,
+    ThreadItem, TokenUsage, ToolFamily, ToolOutput, UserInputDelivery, UserInputOption,
+    UserInputQuestion,
 };
 
 pub fn agent_dir(launch_env: &LaunchEnv) -> Option<PathBuf> {
@@ -323,6 +324,7 @@ async fn build_actor(
         requests: HashMap::new(),
         entries_cursor: None,
         session_file: None,
+        takes_side_questions: false,
         launch_files,
     };
     if let Err(err) = actor.initialize().await {
@@ -353,6 +355,7 @@ struct PiActor {
     requests: HashMap<String, PiRequest>,
     entries_cursor: Option<String>,
     session_file: Option<String>,
+    takes_side_questions: bool,
     launch_files: LaunchFiles,
 }
 
@@ -382,6 +385,7 @@ enum PiRequest {
     Returned {
         checkpoint_id: String,
     },
+    SideQuestion(Sender<Result<SideAnswer, String>>),
 }
 
 impl SessionActor for PiActor {
@@ -575,6 +579,18 @@ impl SessionActor for PiActor {
                 model,
                 option_selections,
             } => self.apply_settings(model, &option_selections),
+            SessionCommand::AskSideQuestion { question, reply } => {
+                if !self.takes_side_questions {
+                    let _ = reply.try_send(Err(
+                        "pi did not load the Tcode extension that answers side questions.".into(),
+                    ));
+                    return Ok(());
+                }
+                let id = self.request_id();
+                self.send(&side_question_request(&id, &question))?;
+                self.requests.insert(id, PiRequest::SideQuestion(reply));
+                Ok(())
+            }
             SessionCommand::RetryTurn { .. }
             | SessionCommand::SetOption { .. }
             | SessionCommand::StopBackgroundTask { .. }
@@ -585,7 +601,6 @@ impl SessionActor for PiActor {
             | SessionCommand::SetGoal { .. }
             | SessionCommand::ClearGoal
             | SessionCommand::ReadAccountUsage { .. }
-            | SessionCommand::AskSideQuestion { .. }
             | SessionCommand::Suspend
             | SessionCommand::Shutdown => Ok(()),
         }
@@ -718,9 +733,15 @@ impl PiActor {
             &json!({"id":"tcode-commands","type":"get_commands"}),
         )?;
         let event = match self.wait_response("tcode-commands").await {
-            Ok(response) => AgentEvent::ProviderCommands {
-                commands: map_commands(&response),
-            },
+            Ok(response) => {
+                self.takes_side_questions = response
+                    .arr_ptr_slice("/data/commands")
+                    .iter()
+                    .any(|command| command.str_at("name") == Some(SIDE_QUESTION));
+                AgentEvent::ProviderCommands {
+                    commands: map_commands(&response),
+                }
+            }
             Err(AgentError::Provider(err)) => AgentEvent::Warning {
                 message: format!("pi get_commands failed: {err}"),
             },
@@ -945,6 +966,13 @@ impl PiActor {
                     .emit(AgentEvent::RewindUndone { checkpoint_id })
                     .await;
             }
+            PiRequest::SideQuestion(reply) => {
+                let _ = reply.try_send(Err(if success {
+                    "pi ended the side question without an answer.".into()
+                } else {
+                    response_error(message)
+                }));
+            }
         }
     }
 
@@ -1057,6 +1085,12 @@ impl PiActor {
         if method != "confirm" {
             if let Some(refusal) = refusal_status(message) {
                 self.mapper.refusal = refusal;
+                return;
+            }
+            if let Some((id, answer)) = side_answer(message) {
+                if let Some(PiRequest::SideQuestion(reply)) = self.requests.remove(&id) {
+                    let _ = reply.try_send(answer);
+                }
                 return;
             }
             if let Some(warning) = extension_notice(message) {
@@ -1919,7 +1953,10 @@ fn attach_images(request: &mut Value, text: &str, attachments: &[Attachment]) {
 fn map_commands(response: &Value) -> Vec<ProviderCommand> {
     let mut commands = Vec::new();
     for command in response.arr_ptr_slice("/data/commands") {
-        let Some(name) = command.str_at("name").filter(|s| !s.trim().is_empty()) else {
+        let Some(name) = command
+            .str_at("name")
+            .filter(|name| !name.trim().is_empty() && *name != SIDE_QUESTION)
+        else {
             continue;
         };
         let entry = |name: &str, kind| ProviderCommand {
@@ -1957,6 +1994,34 @@ fn extension_error(message: &Value) -> AgentEvent {
             message.str_at("error").unwrap_or("unknown error")
         ),
     }
+}
+
+const SIDE_QUESTION: &str = "tcode-side-question";
+const SIDE_QUESTION_INSTRUCTIONS: &str = "The user is asking a quick side question about the conversation so far. Answer directly and concisely in markdown from what you already know. Do not call any tools and do not take any actions. The main task goes on separately: a tool call whose result reads \"No result provided\" may still be running.";
+
+fn side_question_request(id: &str, question: &str) -> Value {
+    let asked = json!({
+        "id": id,
+        "prompt": format!("{SIDE_QUESTION_INSTRUCTIONS}\n\n---\n{question}"),
+    });
+    json!({"id":id,"type":"prompt","message":format!("/{SIDE_QUESTION} {asked}")})
+}
+
+fn side_answer(message: &Value) -> Option<(String, Result<SideAnswer, String>)> {
+    if message.str_at("method") != Some("setStatus")
+        || message.str_at("statusKey") != Some(SIDE_QUESTION)
+    {
+        return None;
+    }
+    let status: Value = serde_json::from_str(message.str_at("statusText")?).ok()?;
+    let answer = match status.str_at("error") {
+        Some(error) => Err(error.to_owned()),
+        None => Ok(SideAnswer {
+            text: status.non_empty_owned("text"),
+            instructions: Some(SIDE_QUESTION_INSTRUCTIONS.to_owned()),
+        }),
+    };
+    Some((status.str_at("id")?.to_owned(), answer))
 }
 
 const REFUSAL_STATUS: &str = "tcode-provider-refusal";
@@ -2032,6 +2097,7 @@ fn launch_extension(servers: &[McpRegistration], instructions: Option<&Path>) ->
         .collect();
     format!(
         r#"import {{ existsSync, readFileSync }} from "node:fs";
+import {{ convertToLlm }} from "@earendil-works/pi-coding-agent";
 const servers = {};
 const instructions = {};
 export default function (pi) {{
@@ -2045,13 +2111,62 @@ export default function (pi) {{
   }});
   // upstream: #1379
   const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-  pi.on("context_with_system", (event) => ({{
-    messages: event.messages.map((message) =>
+  const ordered = (messages) =>
+    messages.map((message) =>
       message.role === "system" && message.toolsAdded
         ? {{ ...message, toolsAdded: [...message.toolsAdded].sort(byName) }}
         : message,
-    ),
-  }}));
+    );
+  pi.on("context_with_system", (event) => ({{ messages: ordered(event.messages) }}));
+  const withoutImages = (messages) =>
+    messages.map((message) =>
+      Array.isArray(message.content)
+        ? {{
+            ...message,
+            content: message.content.map((part) =>
+              part.type === "image" ? {{ type: "text", text: "Image reading is disabled." }} : part,
+            ),
+          }}
+        : message,
+    );
+  pi.registerCommand({}, {{
+    description: "Answers a side question asked in Tcode",
+    handler: async (args, ctx) => {{
+      const {{ id, prompt }} = JSON.parse(args);
+      const {{ ui, model, modelRegistry, sessionManager }} = ctx;
+      const answer = async () => {{
+        if (!model) throw new Error("No model is selected.");
+        const history = ordered(convertToLlm(sessionManager.buildSessionProjection().messages));
+        const level = pi.getThinkingLevel();
+        const reply = await modelRegistry
+          .streamSimple(
+            model,
+            {{
+              messages: [
+                ...(pi.getSettings().images?.blockImages ? withoutImages(history) : history),
+                {{ role: "user", content: prompt, timestamp: Date.now() }},
+              ],
+            }},
+            {{
+              reasoning: level === "off" ? undefined : level,
+              sessionId: sessionManager.getSessionId(),
+              disableContinuation: true,
+              transport: "sse",
+            }},
+          )
+          .result();
+        if (reply.stopReason === "error" || reply.stopReason === "aborted") {{
+          throw new Error(reply.errorMessage ?? reply.stopReason);
+        }}
+        return reply.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
+      }};
+      const settled = await answer().then(
+        (text) => ({{ text }}),
+        (error) => ({{ error: error instanceof Error ? error.message : String(error) }}),
+      );
+      ui.setStatus({}, JSON.stringify({{ id, ...settled }}));
+    }},
+  }});
   let refused = false;
   const report = (ctx, refusal) => {{
     if (refusal || refused) {{
@@ -2071,6 +2186,8 @@ export default function (pi) {{
 "#,
         Value::Object(servers),
         json!(instructions),
+        json!(SIDE_QUESTION),
+        json!(SIDE_QUESTION),
         json!(REFUSAL_STATUS),
     )
 }

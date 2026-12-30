@@ -13,8 +13,10 @@ fn assistant_msg(stop_reason: &str, extra: &str) -> Value {
 fn rpc_skills_offer_the_native_command_and_expand_only_a_leading_skill_shortcut() {
     let commands = map_commands(&json!({"data":{"commands":[
         {"name":"skill:review","source":"skill","description":"Review changes"},
-        {"name":"review","source":"extension"}
+        {"name":"review","source":"extension"},
+        {"name":"tcode-side-question","source":"extension"}
     ]}}));
+    assert!(!commands.iter().any(|c| c.name == "tcode-side-question"));
     assert!(
         commands
             .iter()
@@ -526,6 +528,42 @@ fn a_launch_registers_tcodes_servers_and_gives_its_instructions() {
     );
     drop(files);
     assert!(!extension_path.exists() && !instructions_path.exists());
+}
+
+#[test]
+fn a_side_question_gets_its_own_answer_or_the_reason_there_is_none() {
+    let request = side_question_request("tcode-7", "Why?\nIn \"short\".");
+    let (command, asked) = request["message"]
+        .as_str()
+        .unwrap()
+        .split_once(' ')
+        .unwrap();
+    assert_eq!(command, "/tcode-side-question");
+    let asked = j(asked);
+    assert_eq!(asked["id"], request["id"]);
+    assert!(
+        asked["prompt"]
+            .as_str()
+            .unwrap()
+            .ends_with("\nWhy?\nIn \"short\".")
+    );
+
+    let status = |text: &str| json!({"type":"extension_ui_request","id":"1","method":"setStatus","statusKey":"tcode-side-question","statusText":text});
+    for (text, expected) in [
+        (
+            r#"{"id":"tcode-7","text":"Because."}"#,
+            Ok(Some("Because.".to_owned())),
+        ),
+        (r#"{"id":"tcode-7","text":""}"#, Ok(None)),
+        (
+            r#"{"id":"tcode-7","error":"429 rate limit reached"}"#,
+            Err("429 rate limit reached".to_owned()),
+        ),
+    ] {
+        let (id, answer) = side_answer(&status(text)).unwrap();
+        assert_eq!(id, "tcode-7");
+        assert_eq!(answer.map(|answer| answer.text), expected);
+    }
 }
 
 #[test]
