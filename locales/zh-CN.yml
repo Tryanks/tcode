@@ -996,6 +996,9 @@ settings:
   resume_on_limit_reset:
     title: "用量上限重置后继续"
     description: "当 Harness 因达到用量上限而停止本轮并给出重置时间时，Tcode 会在上限重置时自动继续。关闭后，错误卡片上会提供一个按钮供手动安排。"
+  prompt_suggestions:
+    title: "预测下一条消息"
+    description: "一轮结束后，在输入框中显示 Harness 预测你接下来要发的消息，按 Tab 填入。适用于 Claude Code 和 Grok，每次预测会消耗少量用量，Harness 自身的设置仍然有效。开启后，运行中的会话要到其 Harness 下次启动时才生效。"
   continue_on_restart:
     title: "Tcode 再次启动时继续线程"
     description: "Tcode 停止（退出、重启更新或崩溃）时被中断的线程，会在它再次启动时自动继续，不再询问。这样继续的线程如果在完成一轮之前又因崩溃被中断，则留给你来恢复。从共享空间发起的轮次始终留给人来恢复。"
@@ -1482,6 +1485,9 @@ composer:
   relay_cancel: "取消"
   placeholder: "提问、@引用文件/文件夹、$使用技能，或输入 / 执行命令"
   placeholder_no_skills: "提问、@引用文件/文件夹，或输入 / 执行命令"
+  accept_suggestion: "使用建议的消息"
+  accept_suggestion_named: "使用建议的消息：%{message}"
+  accept_suggestion_short: "使用"
   plan_feedback_placeholder: "告诉模型计划里要改什么"
   favorites: "收藏"
   search_models: "搜索模型..."

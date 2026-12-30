@@ -996,6 +996,9 @@ settings:
   resume_on_limit_reset:
     title: "使用量の上限のリセット時に再開"
     description: "使用量の上限に達してハーネスがターンを停止し、リセット時刻を示した場合、その時刻に Tcode がターンを再開します。オフの場合は、エラーカードのボタンから手動で再開を予約できます。"
+  prompt_suggestions:
+    title: "次のメッセージを予測"
+    description: "ターンの終了後、ハーネスが予測した次のメッセージを入力欄に表示します。Tab キーで入力できます。Claude Code と Grok で働き、予測のたびに使用量を少し消費します。ハーネス自身の設定も引き続き有効です。オンにした場合、実行中のセッションには次回ハーネスが起動したときに反映されます。"
   continue_on_restart:
     title: "Tcode の次回起動時にスレッドを続ける"
     description: "Tcode の停止（終了、更新再起動、クラッシュ）で中断されたスレッドを、次に起動したときに確認なしで続けます。こうして続けたスレッドが、ターンを終える前にクラッシュで再び中断された場合は、あなたが再開するまでそのままにします。共有スペースから開始されたターンは、常に人が再開するまでそのままにします。"
@@ -1489,6 +1492,9 @@ composer:
   relay_cancel: "キャンセル"
   placeholder: "何でも質問できます。@ でファイル/フォルダーを指定、$ でスキルを使用、/ でコマンド"
   placeholder_no_skills: "何でも質問できます。@ でファイル/フォルダーを指定、/ でコマンド"
+  accept_suggestion: "提案されたメッセージを使う"
+  accept_suggestion_named: "提案されたメッセージを使う：%{message}"
+  accept_suggestion_short: "使う"
   plan_feedback_placeholder: "計画のどこを変更するかモデルに伝えてください"
   favorites: "お気に入り"
   search_models: "モデルを検索…"

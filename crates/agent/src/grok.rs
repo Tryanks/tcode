@@ -1,7 +1,8 @@
 use crate::{JsonValueExt as _, MutexExt as _};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use agent_client_protocol::v1::schema as acp;
@@ -28,6 +29,7 @@ const ASK_USER_QUESTION: &str = "_x.ai/ask_user_question";
 const EXIT_PLAN_MODE: &str = "_x.ai/exit_plan_mode";
 const INTERJECT: &str = "_x.ai/interject";
 const SIDE_QUESTION: &str = "_x.ai/btw";
+const SUGGEST_PROMPT: &str = "_x.ai/suggestPrompt";
 const INTERJECTION: &str = "_x.ai/session/interjection";
 const QUEUE_CHANGED: &str = "_x.ai/queue/changed";
 const TASK_BACKGROUNDED: &str = "_x.ai/task_backgrounded";
@@ -134,6 +136,8 @@ struct Grok {
     models: Mutex<Models>,
     activity: Mutex<Activity>,
     prompts: Mutex<Prompts>,
+    suggests_for: OnceLock<acp::SessionId>,
+    suggestions_asked: AtomicU64,
 }
 
 #[derive(Default)]
@@ -669,6 +673,9 @@ impl Dialect for Grok {
             Some(0)
         };
         self.prompts().next = next;
+        if opts.prompt_suggestions {
+            let _ = self.suggests_for.set(session_id.clone());
+        }
         Ok(Established {
             resume: ResumeCursor(json!({ "session_id": session_id.0.to_string() })),
             session_id,
@@ -800,6 +807,36 @@ impl Dialect for Grok {
             .await
             .map_err(|err| describe(&err))?;
         Ok(side_answer(&answer))
+    }
+
+    async fn turn_completed(self: Arc<Self>, session: Session) {
+        let Some(session_id) = self.suggests_for.get() else {
+            return;
+        };
+        let generation = self.suggestions_asked.fetch_add(1, Ordering::Relaxed) + 1;
+        let answer = session
+            .connection
+            .call_untyped(
+                SUGGEST_PROMPT,
+                json!({ "sessionId": session_id.0.to_string(), "generation": generation }),
+            )
+            .await;
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(err) => {
+                log::debug!("Grok suggested no prompt: {}", describe(&err));
+                return;
+            }
+        };
+        if self.suggestions_asked.load(Ordering::Relaxed) == generation
+            && let Some(suggestion) = answer.str_at("suggestion")
+        {
+            session
+                .emit(AgentEvent::PromptSuggested {
+                    suggestion: suggestion.to_owned(),
+                })
+                .await;
+        }
     }
 
     fn client_services(&self) -> bool {

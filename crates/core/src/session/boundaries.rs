@@ -382,6 +382,7 @@ impl TurnBoundaries {
             | AgentEvent::ChildRequestSettled { .. }
             | AgentEvent::PlanUpdated { .. }
             | AgentEvent::GoalUpdated { .. }
+            | AgentEvent::PromptSuggested { .. }
             | AgentEvent::UsageLimitReached { .. }
             | AgentEvent::SessionModel { .. }
             | AgentEvent::ProviderCommands { .. }

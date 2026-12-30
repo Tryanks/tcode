@@ -165,6 +165,7 @@ pub struct ActiveSession {
     pub(super) mcp_servers_attached: bool,
     pub(super) idle_since: Option<Instant>,
     pub(super) provider_commands: Vec<ProviderCommand>,
+    pub(super) prompt_suggestion: Option<String>,
     pub(super) provider_options: Vec<OptionDescriptor>,
     pub terminal_workspace: TerminalWorkspace,
     pub(super) standby: Option<Box<super::dual::StandbySeat>>,
@@ -241,7 +242,7 @@ impl ActiveSession {
                 settings_apply_in_flight settings_refused preparing_worktree queue next_queue_id
                 delivery_in_flight pending_steers turn_space turn_reach turn_policy turn_in_flight
                 turn_woken_by_control models_waited models_lost continued_after_models_lost interrupt_requested interrupt_requested_at requested_command side_questions
-                background_task_count background idle_since provider_options terminal_workspace standby _pump
+                background_task_count background idle_since prompt_suggestion provider_options terminal_workspace standby _pump
             ]
         }
     }
@@ -1034,6 +1035,7 @@ impl ActiveSession {
 
     pub(super) fn turn_began(&mut self) {
         self.turn_in_flight = true;
+        self.prompt_suggestion = None;
         if std::mem::take(&mut self.continuing) {
             self.takes_on_work();
         }

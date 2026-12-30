@@ -438,6 +438,7 @@ crate::serde_types! {
         ResumeOnLimitReset(bool),
         ContinueOnRestart(bool),
         BackgroundCommandsOnSteer(bool),
+        PromptSuggestions(bool),
         AutoSettleAfterDays(Option<f64>),
         AutoSettleOnMerge(bool),
         ProjectSettlement { project_id: String, value: Option<ProjectSettlementSettings> },
@@ -679,6 +680,7 @@ crate::serde_types! {
         + scroll_to_latest_on_send: bool,
         + shorten_long_commands: bool,
         + resume_on_limit_reset: bool,
+        + prompt_suggestions: bool,
         = continue_on_restart: bool,
         = background_commands_on_steer: bool,
         #[serde(default = "default_auto_settle_after_days")]
@@ -758,6 +760,7 @@ impl Default for Settings {
                     scroll_to_latest_on_send: true,
                     shorten_long_commands: true,
                     resume_on_limit_reset: true,
+                    prompt_suggestions: true,
                     tcode_update_checks_disabled: Some(false),
                     auto_settle_after_days: default_auto_settle_after_days(),
                 }
@@ -850,6 +853,7 @@ impl Settings {
             ShortenLongCommands => shorten_long_commands,
             BackgroundCommandsOnSteer => background_commands_on_steer,
             ResumeOnLimitReset => resume_on_limit_reset,
+            PromptSuggestions => prompt_suggestions,
             ContinueOnRestart => continue_on_restart,
             AutoSettleOnMerge => auto_settle_on_merge,
             RemoveAgentCreditsOnMerge => remove_agent_credits_on_merge,
@@ -999,7 +1003,7 @@ impl SettingsPatch {
             restricted_tuple: [
                 SkipDeleteConfirmation, ProviderUpdateChecksDisabled, TcodeUpdateChecksDisabled,
                 NetworkProxy, ResumeOnLimitReset, ContinueOnRestart,
-                BackgroundCommandsOnSteer, AutoSettleAfterDays, AutoSettleOnMerge,
+                BackgroundCommandsOnSteer, PromptSuggestions, AutoSettleAfterDays, AutoSettleOnMerge,
                 RemoveAgentCreditsOnMerge, OrchestrateChildApproval, OrchestrateChildWorktrees,
                 ComputerUseEnabled, ComputerUseImageMode, ComputerUseAllowInput,
                 ComputerUseShowAgentCursor, BrowserEnabled, BrowserHomeUrl, BrowserAllowEvaluate,

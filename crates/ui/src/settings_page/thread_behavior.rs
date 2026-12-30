@@ -104,6 +104,22 @@ impl SettingsPage {
                     SettingsPatch::ContinueOnRestart,
                 )
             });
+        let prompt_suggestions = self
+            .store
+            .read(cx)
+            .host_takes(tcode_protocol::BuildVersion::suggests_prompts)
+            .then(|| {
+                self.bool_setting(
+                    ("prompt-suggestions", "reset-prompt-suggestions"),
+                    (
+                        t!("prompt_suggestions.title"),
+                        t!("prompt_suggestions.description"),
+                    ),
+                    (settings.prompt_suggestions, true),
+                    cx,
+                    SettingsPatch::PromptSuggestions,
+                )
+            });
         let threads = agent_titles
             .into_iter()
             .chain([
@@ -163,6 +179,7 @@ impl SettingsPage {
                 ),
             ])
             .chain(continue_on_restart)
+            .chain(prompt_suggestions)
             .collect::<Vec<_>>();
         let settling = self.settling_rows(&settings, window, cx);
         let panels = self.panel_rows(&settings, cx);

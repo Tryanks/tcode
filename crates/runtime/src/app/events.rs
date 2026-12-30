@@ -199,6 +199,16 @@ impl AppState {
                 return;
             }
 
+            AgentEvent::PromptSuggested { suggestion } => {
+                if self.settings.prompt_suggestions
+                    && let Some(resident) = self.resident_mut(session_id)
+                    && !resident.turn_in_flight
+                {
+                    resident.prompt_suggestion = Some(suggestion.clone());
+                }
+                return;
+            }
+
             AgentEvent::ProviderModels { models } => {
                 self.adopt_session_models(session_id, models);
                 return;

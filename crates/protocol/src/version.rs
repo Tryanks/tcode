@@ -121,6 +121,10 @@ impl BuildVersion {
         self.protocol_version >= 43
     }
 
+    pub fn suggests_prompts(&self) -> bool {
+        self.protocol_version >= 48
+    }
+
     pub fn continues_on_restart(&self) -> bool {
         self.protocol_version >= 43
     }

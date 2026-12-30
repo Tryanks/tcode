@@ -500,6 +500,7 @@ impl Mapper {
     pub(super) fn initialize_request(&mut self) -> Value {
         let message = self.control_request(json!({
             "subtype": "initialize",
+            "promptSuggestions": self.prompt_suggestions,
             "hooks": {
                 "WorktreeCreate": [
                     { "hookCallbackIds": [WORKTREE_CREATE_CALLBACK], "onFailure": "block" }

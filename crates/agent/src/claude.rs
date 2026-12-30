@@ -403,6 +403,7 @@ impl ClaudeActor {
 
         let mut mapper = Mapper::new_configured(applied_permission_mode);
         mapper.applied_settings = launch;
+        mapper.prompt_suggestions = opts.prompt_suggestions;
         mapper.continuation = opts.continue_cut_off.then_some(Continuation::Asked);
         mapper.launch_cwd = Some(opts.cwd.clone());
         mapper.cwd = Some(opts.cwd);
@@ -2002,6 +2003,7 @@ struct AssistantMessageState {
 
 #[derive(Default)]
 pub(crate) struct Mapper {
+    prompt_suggestions: bool,
     session_id: Option<String>,
     current_message_id: Option<String>,
     assistant_messages: HashMap<String, AssistantMessageState>,
@@ -2171,6 +2173,13 @@ impl Mapper {
             Some("control_response") => self.on_control_response(&msg),
             Some("rate_limit_event") => self.on_rate_limit_event(&msg),
             Some("result") => self.on_result(&msg),
+            Some("prompt_suggestion") => msg
+                .str_at("suggestion")
+                .map(|suggestion| AgentEvent::PromptSuggested {
+                    suggestion: suggestion.to_owned(),
+                })
+                .into_iter()
+                .collect(),
             other => {
                 log::debug!("claude: ignoring message type {other:?}");
                 Vec::new()

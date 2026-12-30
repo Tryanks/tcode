@@ -46,7 +46,7 @@ use gpui::{
 };
 use gpui_base::PopoverState;
 use gpui_base::dock::AnyDrag;
-use gpui_base::input::{Cut, MoveDown, MoveUp};
+use gpui_base::input::{Cut, IndentInline, MoveDown, MoveRight, MoveUp};
 
 pub(crate) const CONTEXT: &str = "Composer";
 
@@ -197,6 +197,7 @@ pub struct Composer {
     attached_observation: Subscription,
     quotes: std::collections::HashMap<String, String>,
     offered_quote: Option<OfferedQuote>,
+    suggestion_answered: bool,
     queued_refill: Option<QueuedRefill>,
     queue_drag: Option<components::queue_strip::QueueDrag>,
     stop_wait: Option<(Instant, gpui::Task<()>)>,
@@ -463,6 +464,7 @@ impl Composer {
             attached_observation,
             quotes: Default::default(),
             offered_quote: None,
+            suggestion_answered: false,
             queued_refill: None,
             queue_drag: None,
             stop_wait: None,
@@ -727,6 +729,71 @@ impl Composer {
         Some(chip.absolute().size_0())
     }
 
+    fn offered_suggestion(&self, state: &ComposerState, cx: &App) -> Option<gpui::SharedString> {
+        let suggestion = state.prompt_suggestion.as_ref()?;
+        (!self.suggestion_answered
+            && !state.turn_running
+            && state.pending_plan.is_none()
+            && state.pending_user_input.is_none()
+            && self.offered_quote.is_none()
+            && self.interactive(cx)
+            && self.input.read(cx).value().is_empty()
+            && !self.dictating(cx)
+            && !self.recording_take(cx))
+        .then(|| suggestion.clone().into())
+    }
+
+    fn accept_suggestion(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(suggestion) = self.offered_suggestion(&self.composer_state(cx), cx) else {
+            return false;
+        };
+        self.set_input_text(suggestion.to_string(), window, cx);
+        cx.notify();
+        true
+    }
+
+    fn render_suggestion(&self, suggestion: gpui::SharedString, cx: &App) -> gpui::Div {
+        use crate::widgets::input::{MULTI_LINE_PADDING_X, MULTI_LINE_PADDING_Y};
+        let (rows, _) = auto_grow_rows(self.compact);
+        div()
+            .absolute()
+            .top(px(MULTI_LINE_PADDING_Y))
+            .left(px(MULTI_LINE_PADDING_X))
+            .right(px(MULTI_LINE_PADDING_X))
+            .text_size(px(FIELD_TEXT_SIZE))
+            .line_height(px(FIELD_LINE_HEIGHT))
+            .muted_fg(cx)
+            .line_clamp(rows)
+            .text_ellipsis()
+            .child(suggestion)
+    }
+
+    fn render_accept_suggestion(&self, suggestion: &str, cx: &mut Context<Self>) -> AnyElement {
+        let button = Button::new("accept-suggestion")
+            .motion(&self.button_motion())
+            .dbg("accept-suggestion")
+            .ghost_xs()
+            .touch(self.compact)
+            .tooltip(t!("accept_suggestion"))
+            .aria_label(t!("accept_suggestion_named", message = suggestion))
+            .map(|button| match self.compact {
+                true => button.label(t!("accept_suggestion_short")),
+                false => button.child(crate::widgets::kbd::Kbd::new(gpui::Keystroke {
+                    modifiers: gpui::Modifiers::default(),
+                    key: "tab".into(),
+                    key_char: None,
+                })),
+            })
+            .click(cx, |this, _, window, cx| {
+                this.accept_suggestion(window, cx);
+            });
+        h_flex()
+            .h(field_resting_height(false))
+            .items_center()
+            .child(button)
+            .into_any_element()
+    }
+
     fn write_quote(
         &mut self,
         at: usize,
@@ -840,6 +907,7 @@ impl Composer {
                 })
             });
         self.input_destination = destination;
+        self.suggestion_answered = false;
         self.input_subscription = cx.subscribe_in(&self.input, window, Self::on_input_event);
         self.input_observation = cx.observe(&self.input, Self::on_input_notified);
         self.input_focus = self.input.read(cx).focus_handle(cx);
@@ -1231,6 +1299,7 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         self.abort_dictation(cx);
+        self.suggestion_answered = true;
         input.update(cx, |state, cx| state.replace_all("", window, cx));
         self.attached.update(cx, |attached, cx| attached.clear(cx));
         self.workspace_store.update(cx, |store, _cx| {
@@ -1792,6 +1861,8 @@ impl Composer {
         self.sync_keyboard(subagent || self.recording_take(cx), window, cx);
         let turn_running = composer_state.turn_running;
         let view_only = self.view_only(cx);
+        self.suggestion_answered &= composer_state.prompt_suggestion.is_some();
+        let suggestion = self.offered_suggestion(&composer_state, cx);
         let control_row = self.render_control_row(subagent || view_only, turn_running, window, cx);
 
         let desired_placeholder = if view_only {
@@ -1821,7 +1892,14 @@ impl Composer {
             )
         };
 
-        let card = self.render_card(subagent, desired_placeholder, control_row, window, cx);
+        let card = self.render_card(
+            subagent,
+            desired_placeholder,
+            suggestion,
+            control_row,
+            window,
+            cx,
+        );
         let panels = self.render_panels(&composer_state, window, cx);
         let checkout = self.render_checkout_foot(&composer_state, subagent, window, cx);
         let drawer = self.render_settings_drawer(subagent || view_only, window, cx);
@@ -2111,6 +2189,7 @@ impl Composer {
         &self,
         subagent: bool,
         desired_placeholder: Cow<'static, str>,
+        suggestion: Option<gpui::SharedString>,
         control_row: AnyElement,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -2121,7 +2200,7 @@ impl Composer {
         let input = self.input.clone();
         let draft_glide = self.motion.glide_state(self.motion_key("draft-glide"));
         let base_dir = self.workspace.as_ref().map(|(root, _)| root.clone());
-        let offered = self.offered_quote.is_some();
+        let offered = self.offered_quote.is_some() || suggestion.is_some();
         self.field.update(cx, |field, _| {
             field.input = input;
             field.glide = draft_glide;
@@ -2163,6 +2242,21 @@ impl Composer {
                 );
                 let mut layers = Vec::with_capacity(2);
                 if swap.shows(0) {
+                    let written = suggestion
+                        .clone()
+                        .map(|suggestion| self.render_suggestion(suggestion, cx));
+                    let accept = self
+                        .motion
+                        .shown(
+                            self.motion_key("accept-suggestion"),
+                            suggestion.clone(),
+                            window,
+                            cx,
+                        )
+                        .map(|shown| {
+                            let button = self.render_accept_suggestion(&shown.value, cx);
+                            shown.fold_across_gap(px(8.), button)
+                        });
                     layers.push((
                         0,
                         div()
@@ -2173,7 +2267,20 @@ impl Composer {
                                     this.keep_offered_quote(at, window, cx);
                                 });
                             }))
-                            .child(self.field.clone())
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .items_start()
+                                    .child(
+                                        div()
+                                            .relative()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(self.field.clone())
+                                            .children(written),
+                                    )
+                                    .children(accept),
+                            )
                             .children(self.render_offered_quote())
                             .into_any_element(),
                     ));
@@ -2278,6 +2385,16 @@ impl Composer {
                     if key == "escape" && this.menu_visible(cx) {
                         this.menu_dismissed = true;
                         cx.notify();
+                    }
+                }))
+                .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
+                    if this.accept_suggestion(window, cx) {
+                        cx.stop_propagation();
+                    }
+                }))
+                .capture_action(cx.listener(|this, _: &MoveRight, window, cx| {
+                    if this.accept_suggestion(window, cx) {
+                        cx.stop_propagation();
                     }
                 }))
                 .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {

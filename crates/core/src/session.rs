@@ -1836,7 +1836,8 @@ impl Timeline {
                     EntryContent::ContextCompacted(compaction.clone()),
                 );
             }
-            AgentEvent::ProviderCommands { .. }
+            AgentEvent::PromptSuggested { .. }
+            | AgentEvent::ProviderCommands { .. }
             | AgentEvent::ProviderModels { .. }
             | AgentEvent::ProviderOptions { .. }
             | AgentEvent::SessionModel { .. } => {}
