@@ -32,6 +32,12 @@ for tool in "$@"; do
       version="$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;q;}' Cargo.lock)"
       release wasm-bindgen/wasm-bindgen "$version" "wasm-bindgen-$version-x86_64-unknown-linux-musl.tar.gz" wasm-bindgen
       ;;
+    wasm-opt)
+      archive=binaryen-version_120-x86_64-linux.tar.gz
+      fetch "https://github.com/WebAssembly/binaryen/releases/download/version_120/$archive" > "$RUNNER_TEMP/$archive"
+      echo "ddb097af51d1bdb17300d986b0de7d97422f1933dedb4c9eda3510e0bf4076cc  $RUNNER_TEMP/$archive" | sha256sum --check
+      tar -xzf "$RUNNER_TEMP/$archive" -C "$bin" --strip-components=2 binaryen-version_120/bin/wasm-opt
+      ;;
     *)
       echo "Unknown tool: $tool" >&2
       exit 2

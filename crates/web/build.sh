@@ -13,13 +13,14 @@ cargo build -p tcode-web --target wasm32-unknown-unknown --release --locked
 mkdir -p "${DIST_DIR}"
 wasm-bindgen --target web --out-dir "${DIST_DIR}" --out-name tcode_web \
   "${CARGO_TARGET_DIR:-${REPO_ROOT}/target}/wasm32-unknown-unknown/release/tcode_web.wasm"
-if command -v wasm-opt >/dev/null 2>&1; then
+if [[ $(wasm-opt --version 2>/dev/null) =~ ^"wasm-opt version "([0-9]+) ]] &&
+    (( BASH_REMATCH[1] >= 110 )); then
   wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int \
     --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue \
     "${DIST_DIR}/tcode_web_bg.wasm" -o "${DIST_DIR}/tcode_web_bg.optimized.wasm"
   mv "${DIST_DIR}/tcode_web_bg.optimized.wasm" "${DIST_DIR}/tcode_web_bg.wasm"
 else
-  echo 'Notice: wasm-opt unavailable; keeping the unoptimized wasm-bindgen output.' >&2
+  echo 'Notice: wasm-opt 110 or newer unavailable. Keeping the unoptimized wasm-bindgen output.' >&2
 fi
 cp "${SCRIPT_DIR}/static/index.html" "${SCRIPT_DIR}/static/auth.mjs" "${SCRIPT_DIR}/static/microphone.js" \
   "${SCRIPT_DIR}/assets/NotoSansJP-Regular.otf" "${DIST_DIR}/"

@@ -207,9 +207,6 @@ jobs:
           RUSTFLAGS: -D warnings
         run: cargo check -p tcode-web --target wasm32-unknown-unknown --locked
 
-      # The container image runs tcode-headless with the browser bundle built
-      # in. Release publishing builds both with fat LTO and smoke-tests the
-      # images; here the bundle only has to build and the binary pass Clippy.
       - name: Build the browser bundle
         env:
           CARGO_PROFILE_RELEASE_LTO: 'off'
@@ -228,6 +225,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
+
+      - name: Verify browser bundle initialization
+        run: node crates/web/check_bundle.mjs
 
       - name: Check the container scripts and Compose files
         run: |
