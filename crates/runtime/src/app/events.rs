@@ -85,6 +85,39 @@ impl AppState {
                 }
                 return;
             }
+            AgentEvent::ScheduledWakes { wakes } => {
+                self.mutate_meta(session_id, false, false, cx, |meta| {
+                    let changed = meta.scheduled_wakes != *wakes;
+                    meta.scheduled_wakes.clone_from(wakes);
+                    changed
+                });
+                self.scheduled_wakes_changed(session_id, cx);
+                return;
+            }
+            AgentEvent::WokenOnSchedule { prompt } => {
+                let now = cx.clock().unix_millis();
+                self.mutate_meta(session_id, false, false, cx, |meta| {
+                    meta.drop_lapsed_wakes(now)
+                });
+                let mut cx = cx.clone();
+                cx.origin = Some(MessageOrigin::Server);
+                cx.delivery = Some(MessageDelivery {
+                    how: DeliveryHow::Scheduled,
+                    sent_at: None,
+                    due: None,
+                    message_id: None,
+                });
+                self.record_user_message(session_id, prompt, &[], None, &[], &mut cx);
+                return;
+            }
+            AgentEvent::SubagentProgressed { item_id, progress } => {
+                if let Some(resident) = self.resident_mut(session_id) {
+                    resident
+                        .subagent_progress
+                        .insert(item_id.clone(), progress.clone());
+                }
+                return;
+            }
             AgentEvent::SettingsApplied { applied } => {
                 if let Some(resident) = self.resident_mut(session_id) {
                     resident.settle_settings_apply(*applied);
@@ -260,7 +293,9 @@ impl AppState {
                     .resident(session_id)
                     .is_some_and(|resident| resident.live_profile_id == resident.meta.profile_id);
                 self.mutate_resident_meta(session_id, true, cx, |meta| {
-                    meta.resume_cursor = Some(resume.clone());
+                    if meta.resume_cursor.replace(resume.clone()).is_none() {
+                        meta.scheduled_wakes.clear();
+                    }
                     if carried {
                         meta.session_transfer_from = None;
                     }
@@ -552,6 +587,7 @@ impl AppState {
             self.take_seat(session_id, cx);
             self.refresh_session_usage_if_stale(session_id, cx);
             let mut restart = false;
+            let mut moved = false;
             let rewinding = self.rewind_requests.contains_key(session_id);
             let native_subagents_running = self.has_running_native_subagents(session_id);
             let is_active = if let Some(active) = self
@@ -568,7 +604,7 @@ impl AppState {
                     && !active.queue.is_empty()
                     && !active.queue_held
                     && active.restart_required();
-                let moved = restartable && active.cwd_changed_while_live();
+                moved = restartable && active.cwd_changed_while_live();
                 if restart || moved {
                     active.restart_to_idle();
                 }
@@ -579,6 +615,9 @@ impl AppState {
             if is_active && restart {
                 self.ensure_started(session_id, cx);
             } else if is_active {
+                if moved {
+                    self.keep_wakes(session_id, cx);
+                }
                 if self.dispatch_next_queued(session_id, cx).is_err() {
                     self.report_error(RuntimeError::ProcessGone, cx);
                 }
@@ -603,6 +642,17 @@ impl AppState {
                 cx,
             );
         }
+    }
+
+    pub(super) fn scheduled_wakes_changed(&mut self, session_id: &str, cx: &mut HostCx) {
+        if let Some(resident) = self.resident_mut(session_id)
+            && resident.meta.awaits_wake(resident.runs())
+        {
+            resident.idle_since = None;
+        }
+        self.mark_resident_idle(session_id, cx);
+        let id = session_id.to_owned();
+        cx.enqueue(move |state, cx| state.evaluate_thread_settlement(&id, cx));
     }
 
     pub(super) fn background_work_changed(&mut self, session_id: &str, cx: &mut HostCx) {

@@ -145,7 +145,7 @@ impl Mapper {
 
     pub(super) fn on_task_progress(&mut self, msg: &Value) -> Vec<AgentEvent> {
         let Some(entries) = msg.get("workflow_progress").and_then(Value::as_array) else {
-            return Vec::new();
+            return self.subagent_progress(msg).into_iter().collect();
         };
         let Some(run_id) = self.workflow_run_of(msg) else {
             return Vec::new();

@@ -286,6 +286,7 @@ impl AppState {
                     }
                     session(session_id)
                 }
+                Command::ReadBackgroundOutput { session_id, .. } => session(session_id),
                 Command::RespondApproval { session_id, request_id, .. } => {
                     session(session_id)?;
                     let request = self.approval_requests(session_id).iter().find(|r| &r.id == request_id).ok_or_else(|| refusal("approval request"))?;

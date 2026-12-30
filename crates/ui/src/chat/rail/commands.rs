@@ -2,7 +2,7 @@ use crate::ui_prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use agent::{BackgroundKind, ItemContent, ItemStatus};
+use agent::{BackgroundKind, ItemContent, ItemStatus, ScheduledWake};
 use gpui::Role;
 use tcode_core::session::{EntryContent, Timeline};
 use tcode_protocol::{BackgroundTaskStatus, WorkflowRunStatus};
@@ -49,9 +49,25 @@ struct Line {
     background: Option<BackgroundTaskStatus>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+enum Listed {
+    Ran(Line),
+    Wake(ScheduledWake),
+}
+
+impl Listed {
+    fn key(&self) -> SharedString {
+        match self {
+            Self::Ran(line) => line.key.clone().into(),
+            Self::Wake(wake) => ss!("rail-wake-{}", wake.id),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(in crate::chat) struct Commands {
-    lines: Rc<[Line]>,
+    lines: Rc<[Listed]>,
+    wakes: usize,
     total: usize,
     running: usize,
     failed: usize,
@@ -63,6 +79,7 @@ impl Commands {
         &mut self,
         timeline: &Timeline,
         tasks: &[BackgroundTaskStatus],
+        wakes: &[ScheduledWake],
         runs: &[WorkflowRunStatus],
     ) {
         let mut background = Vec::new();
@@ -152,16 +169,28 @@ impl Commands {
             .iter()
             .filter(|line| line.background.as_ref().is_some_and(|row| !row.ended))
             .count();
+        self.wakes = wakes.len();
         self.lines = background
             .into_iter()
-            .chain(running.into_iter().rev())
-            .chain(settled.into_iter().rev())
+            .map(Listed::Ran)
+            .chain(wakes.iter().cloned().map(Listed::Wake))
+            .chain(running.into_iter().rev().map(Listed::Ran))
+            .chain(settled.into_iter().rev().map(Listed::Ran))
             .collect();
     }
 }
 
 pub(super) fn present(rail: &RailView, _cx: &App) -> bool {
     !rail.commands.lines.is_empty()
+}
+
+pub(super) fn only_wakes(rail: &RailView) -> bool {
+    let commands = &rail.commands;
+    commands.wakes > 0 && commands.lines.len() == commands.wakes
+}
+
+pub(super) fn title(rail: &RailView) -> Option<SharedString> {
+    only_wakes(rail).then(|| tr_s!("background.scheduled_title").into())
 }
 
 pub(super) fn summary(rail: &RailView, _cx: &App) -> Option<SharedString> {
@@ -182,10 +211,11 @@ pub(super) fn summary(rail: &RailView, _cx: &App) -> Option<SharedString> {
     if commands.failed > 0 {
         parts.push(tr_s!("rail.commands_failed", count = commands.failed));
     }
+    parts.extend(crate::chat::background::scheduled(commands.wakes));
     (!parts.is_empty()).then(|| parts.join(" · ").into())
 }
 
-fn listed(rail: &RailView) -> Rc<[Line]> {
+fn listed(rail: &RailView) -> Rc<[Listed]> {
     rail.motion
         .keep_last(
             "rail-commands-lines",
@@ -199,10 +229,7 @@ fn fitted(rail: &RailView) -> Rc<RefCell<Fitted>> {
 }
 
 pub(super) fn fit(rail: &RailView, cx: &App) -> Fit {
-    let rows: Vec<SharedString> = listed(rail)
-        .iter()
-        .map(|line| SharedString::from(line.key.clone()))
-        .collect();
+    let rows: Vec<SharedString> = listed(rail).iter().map(Listed::key).collect();
     let fitted = fitted(rail);
     fitted.borrow_mut().rows.retain(|key, _| rows.contains(key));
     Fit {
@@ -228,12 +255,11 @@ pub(super) fn body(
         .unwrap_or(lines.len())
         .min(lines.len());
     let more = lines.len() - shown;
-    let background = rail.background(cx).zip(rail.background_place(cx));
+    let place = rail.background_place(cx);
+    let background = rail.background(cx).zip(place.clone());
     let highlight = rail.background_highlight.clone();
     let store = rail.workspace_store.clone();
-    let rows = lines[..shown]
-        .iter()
-        .map(|line| (SharedString::from(line.key.clone()), line.clone()));
+    let rows = lines[..shown].iter().map(|line| (line.key(), line.clone()));
     let rows = crate::motion::keyed(
         "rail-commands",
         rows,
@@ -241,6 +267,23 @@ pub(super) fn body(
         cx,
         |key, line, window, cx| {
             let (fitted, noted) = (fitted.clone(), key.clone());
+            let row = match line {
+                Listed::Ran(line) => row(
+                    key,
+                    line,
+                    &store,
+                    background
+                        .as_ref()
+                        .map(|(background, place)| (background, place)),
+                    highlight.as_deref() == Some(line.key.as_str()),
+                    window,
+                    cx,
+                ),
+                Listed::Wake(wake) => match &place {
+                    Some(place) => crate::chat::background::wake_row(key, wake, place, window, cx),
+                    None => crate::empty(),
+                },
+            };
             div()
                 .w_full()
                 .on_children_prepainted(move |bounds, _, _| {
@@ -251,17 +294,7 @@ pub(super) fn body(
                             .insert(noted.clone(), f32::from(row.size.height));
                     }
                 })
-                .child(row(
-                    key,
-                    line,
-                    &store,
-                    background
-                        .as_ref()
-                        .map(|(background, place)| (background, place)),
-                    highlight.as_deref() == Some(line.key.as_str()),
-                    window,
-                    cx,
-                ))
+                .child(row)
                 .into_any_element()
         },
     )
@@ -518,11 +551,14 @@ mod tests {
             },
         ]);
         let mut commands = Commands::default();
-        commands.sync(&timeline, &[], &[]);
+        commands.sync(&timeline, &[], &[], &[]);
         let marks: Vec<_> = commands
             .lines
             .iter()
-            .map(|line| (line.key.as_str(), line.mark))
+            .filter_map(|line| match line {
+                Listed::Ran(line) => Some((line.key.as_str(), line.mark)),
+                Listed::Wake(_) => None,
+            })
             .collect();
         assert!(
             marks.contains(&("done", Mark::Passed(Some(1)))),
@@ -562,12 +598,9 @@ mod tests {
                 task("b-dev", BackgroundKind::Command, None),
             ],
             &[],
+            &[],
         );
-        let keys: Vec<_> = commands
-            .lines
-            .iter()
-            .map(|line| line.key.as_str())
-            .collect();
+        let keys: Vec<_> = commands.lines.iter().map(|line| line.key()).collect();
         assert_eq!(keys, ["b-dev"]);
         assert_eq!(commands.background, 1);
     }

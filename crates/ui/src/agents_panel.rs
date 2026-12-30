@@ -87,6 +87,7 @@ struct AgentRow {
     elsewhere: Option<(String, String)>,
     remote: Option<RemoteAgent>,
     reused: bool,
+    progress: Option<agent::SubagentProgress>,
 }
 
 impl AgentRow {
@@ -98,6 +99,7 @@ impl AgentRow {
             state: self.state,
             model: self.model.clone(),
             effort: self.effort.clone(),
+            progress: self.progress.as_ref().map(progress_label),
             branch: self.branch.clone(),
             activity: self.activity.clone(),
             preview: self.result(),
@@ -119,6 +121,7 @@ impl AgentRow {
                 .map(|provider| provider.display_name()),
             self.model.as_deref(),
             self.effort.as_deref(),
+            self.progress.as_ref().map(progress_label).as_deref(),
         ]
         .into_iter()
         .flatten()
@@ -278,6 +281,7 @@ impl Agents {
             effort: Option<&'a str>,
             started_at: Option<u64>,
             ended_at: Option<u64>,
+            progress: Option<&'a agent::SubagentProgress>,
         }
         let mirrors = Mirrors::of(store, parent_id);
         let mut native = Vec::new();
@@ -297,6 +301,7 @@ impl Agents {
                 ItemStatus::Interrupted => AgentExecution::Interrupted,
                 ItemStatus::Failed | ItemStatus::Declined => AgentExecution::Failed,
             };
+            let progress = sub.progress.filter(|_| execution.running());
             let group = if mirror.is_some_and(|meta| meta.is_settled()) {
                 &mut settled_native
             } else {
@@ -318,7 +323,8 @@ impl Agents {
                 state: SubThreadState::of_item(sub.status, sub.background, asking),
                 branch: None,
                 archived: false,
-                activity: running_activity(mirror.map(|meta| meta.id.as_str()), execution),
+                activity: running_activity(mirror.map(|meta| meta.id.as_str()), execution)
+                    .or_else(|| progress.and_then(progress_activity)),
                 preview: sub.preview.map(compact).filter(|s| !s.is_empty()),
                 open: mirror.map(|meta| meta.id.clone()),
                 agent: None,
@@ -335,6 +341,7 @@ impl Agents {
                 elsewhere: None,
                 remote: None,
                 reused: false,
+                progress: progress.cloned(),
             });
         };
         if let Some(status) = status {
@@ -354,6 +361,7 @@ impl Agents {
                     effort: sub.effort.as_deref(),
                     started_at: sub.started_at,
                     ended_at: sub.ended_at,
+                    progress: sub.progress.as_ref(),
                 });
             }
         }
@@ -384,6 +392,7 @@ impl Agents {
                         effort: effort.as_deref(),
                         started_at: entry.ts,
                         ended_at: entry.finished_ts,
+                        progress: None,
                     });
                 }
             },
@@ -463,6 +472,7 @@ impl Agents {
                 elsewhere: None,
                 remote: None,
                 reused: false,
+                progress: None,
             };
             agents.push(delivery, row);
         }
@@ -778,6 +788,7 @@ fn remote_row(
             state: child.state,
         }),
         reused: false,
+        progress: None,
     };
     (delivery, row)
 }
@@ -853,6 +864,7 @@ fn run_row(agent: RunAgent, provider: Option<ProviderKind>, profile_id: Option<&
         elsewhere: None,
         remote: None,
         reused: agent.reused,
+        progress: None,
     }
 }
 
@@ -894,6 +906,35 @@ pub(crate) fn activity_line(
                 .child(text)
                 .into_any_element(),
         )
+    })
+}
+
+fn progress_label(progress: &agent::SubagentProgress) -> String {
+    let tools = crate::i18n::counted(
+        "agents.tool_uses_one",
+        "agents.tool_uses",
+        progress.tool_uses as usize,
+    );
+    let tokens = t!(
+        "tokens",
+        count = crate::context_meter::format_tokens(Some(progress.tokens))
+    );
+    format!("{tools} · {tokens}")
+}
+
+fn progress_activity(progress: &agent::SubagentProgress) -> Option<LatestActivity> {
+    let summary = progress
+        .summary
+        .as_ref()
+        .map(|summary| LatestActivity::Other {
+            kind: compact(summary),
+            summary: None,
+        });
+    summary.or_else(|| {
+        Some(LatestActivity::Tool {
+            name: progress.last_tool.clone()?,
+            target: None,
+        })
     })
 }
 
@@ -942,6 +983,7 @@ pub(crate) struct AgentLine {
     pub(crate) state: SubThreadState,
     pub(crate) model: Option<String>,
     pub(crate) effort: Option<String>,
+    pub(crate) progress: Option<String>,
     pub(crate) branch: Option<String>,
     pub(crate) activity: Option<LatestActivity>,
     pub(crate) preview: Option<String>,

@@ -468,7 +468,7 @@ that reported none runs Tcode 0.5.9 or older.
 ### Different versions
 
 Machines and devices are updated one at a time, so two versions meet. This
-version speaks protocol 47 and connects to every version back to protocol 40,
+version speaks protocol 48 and connects to every version back to protocol 40,
 which is Tcode 0.6.0. A newer Tcode shows all of an older one. An older Tcode
 connected to a newer one shows what it can read: what it cannot, it marks as
 unreadable or reports as not supported by this version, and says that updating

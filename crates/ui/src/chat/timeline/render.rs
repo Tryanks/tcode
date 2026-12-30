@@ -2561,6 +2561,8 @@ impl TimelineView {
         cx: &mut Context<Self>,
     ) {
         if !changes.unmounted.is_empty() {
+            self.live_outputs
+                .retain(|id, _| !changes.unmounted.contains(id));
             self.workspace_store.update(cx, |store, _| {
                 for id in &changes.unmounted {
                     store.unwatch_command_output_for(self.session_id.as_deref(), id);

@@ -502,6 +502,8 @@ impl Mapper {
             "subtype": "initialize",
             "promptSuggestions": self.prompt_suggestions,
             "hooks": {
+                "Stop": [{ "hookCallbackIds": [STOP_CALLBACK] }],
+                "UserPromptSubmit": [{ "hookCallbackIds": [PROMPT_CALLBACK] }],
                 "WorktreeCreate": [
                     { "hookCallbackIds": [WORKTREE_CREATE_CALLBACK], "onFailure": "block" }
                 ],
@@ -521,6 +523,34 @@ impl Mapper {
     ) -> Vec<AgentEvent> {
         let input = request.get("input").unwrap_or(&Value::Null);
         let field = |key: &str| input.get(key).and_then(Value::as_str);
+        match field("hook_event_name") {
+            Some("Stop") => {
+                self.outgoing.push(control_response(&request_id, json!({})));
+                return input
+                    .get("session_crons")
+                    .and_then(Value::as_array)
+                    .map(|crons| AgentEvent::ScheduledWakes {
+                        wakes: crons.iter().filter_map(scheduled_wake).collect(),
+                    })
+                    .into_iter()
+                    .collect();
+            }
+            Some("UserPromptSubmit") => {
+                self.outgoing.push(control_response(&request_id, json!({})));
+                if !std::mem::take(&mut self.woken_on_schedule) {
+                    return Vec::new();
+                }
+                let mut events: Vec<_> = field("prompt")
+                    .map(|prompt| AgentEvent::WokenOnSchedule {
+                        prompt: prompt.to_owned(),
+                    })
+                    .into_iter()
+                    .collect();
+                events.extend(self.synthesized_turn_started());
+                return events;
+            }
+            _ => {}
+        }
         let worktree = match field("hook_event_name") {
             Some("WorktreeCreate") => {
                 field("cwd")
@@ -597,5 +627,64 @@ impl Mapper {
             to,
             parent_item_id: None,
         })
+    }
+}
+
+fn scheduled_wake(cron: &Value) -> Option<crate::ScheduledWake> {
+    Some(crate::ScheduledWake {
+        id: cron.str_owned("id")?,
+        schedule: cron.str_owned("schedule").unwrap_or_default(),
+        prompt: cron.str_owned("prompt").unwrap_or_default(),
+        recurring: cron.flag("recurring"),
+        next_at: cron.f64_at("next_fire_at").map(|at| at as u64),
+        ends_with_process: cron.flag("loop"),
+    })
+}
+
+impl Mapper {
+    pub(super) fn observe_mcp_servers(&mut self, servers: &[Value]) {
+        let failed: HashSet<String> = servers
+            .iter()
+            .filter(|server| server.str_at("status") == Some("failed"))
+            .filter_map(|server| server.str_owned("name"))
+            .collect();
+        let mut fresh: Vec<String> = failed
+            .difference(&self.failed_mcp_servers)
+            .cloned()
+            .collect();
+        self.failed_mcp_servers = failed;
+        if fresh.is_empty() {
+            return;
+        }
+        fresh.sort_unstable();
+        let request = self.control_request(json!({ "subtype": "mcp_status" }));
+        if let Some(id) = request.str_owned("request_id") {
+            self.pending_mcp_status = Some((id, fresh));
+        }
+        self.outgoing.push(request);
+    }
+
+    pub(super) fn on_mcp_status(failed: &[String], response: &Value) -> Vec<AgentEvent> {
+        let servers = response
+            .pointer("/response/mcpServers")
+            .and_then(Value::as_array);
+        failed
+            .iter()
+            .map(|name| {
+                let reason = servers
+                    .into_iter()
+                    .flatten()
+                    .find(|server| server.str_at("name") == Some(name))
+                    .and_then(|server| server.non_empty_str("error"));
+                AgentEvent::Warning {
+                    message: match reason {
+                        Some(reason) => {
+                            format!("The MCP server {name} could not be started: {reason}")
+                        }
+                        None => format!("The MCP server {name} could not be started."),
+                    },
+                }
+            })
+            .collect()
     }
 }

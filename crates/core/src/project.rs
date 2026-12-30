@@ -184,6 +184,7 @@ crate::serde_types! {
         ? remote_dispatches: Vec<crate::control::RemoteDispatch>,
         ? lived_on: Vec<String>,
         ? terminal_runs: Vec<TerminalRun>,
+        ? scheduled_wakes: Vec<agent::ScheduledWake>,
         created_at: u64,
         updated_at: u64,
     }
@@ -315,6 +316,37 @@ impl SessionMeta {
             || (self.settled_override.is_none() && self.settled_at.is_some())
     }
 
+    pub fn pending_wakes(&self, running: bool) -> impl Iterator<Item = &agent::ScheduledWake> {
+        let waits = !self.is_settled() && self.archived_at.is_none() && self.cancelled_at.is_none();
+        let other = self
+            .dual
+            .as_ref()
+            .map(|dual| (&dual.other.resume_cursor, &dual.other.scheduled_wakes));
+        std::iter::once((&self.resume_cursor, &self.scheduled_wakes))
+            .chain(other)
+            .filter(move |(session, _)| waits && session.is_some())
+            .flat_map(|(_, wakes)| wakes)
+            .filter(move |wake| running || !wake.ends_with_process)
+    }
+
+    pub fn awaits_wake(&self, running: bool) -> bool {
+        self.pending_wakes(running).next().is_some()
+    }
+
+    pub fn drop_lapsed_wakes(&mut self, now: u64) -> bool {
+        let other = self
+            .dual
+            .as_mut()
+            .map(|dual| &mut dual.other.scheduled_wakes);
+        let mut dropped = false;
+        for wakes in std::iter::once(&mut self.scheduled_wakes).chain(other) {
+            let listed = wakes.len();
+            wakes.retain(|wake| wake.recurring || wake.next_at.is_none_or(|at| at > now));
+            dropped |= wakes.len() != listed;
+        }
+        dropped
+    }
+
     pub fn is_subagent(&self) -> bool {
         self.parent_session_id.is_some() || self.native_subagent.is_some()
     }
@@ -421,6 +453,7 @@ impl SessionMeta {
                 acp_agent_id collaboration_id dual guide_for parent_session_id native_subagent workflow_run
                 cancelled_at cut_off continued_on_restart turn_space turn_reach expectation follow_up parked_at
                 self_settle finished started_by control_watches remote_parent remote_children remote_watches remote_dispatches lived_on terminal_runs
+                scheduled_wakes
             ]
         }
     }

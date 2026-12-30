@@ -810,3 +810,76 @@ fn calls_holding_back_a_steer_are_moved_to_the_background() {
     actor.fence(cx, "steered");
     assert!(next_command(&actor.commands).is_err());
 }
+
+#[test]
+fn a_thread_waiting_for_its_own_wake_keeps_its_process_and_stays_open_until_it_fired() {
+    let cx = &mut TestAppContext::default();
+    let store = TestStore::new("tcode-scheduled-wake-test");
+    stored_thread(
+        &store,
+        "thread",
+        ProviderKind::ClaudeCode,
+        &store.root().join("thread"),
+        |_| {},
+    );
+    let (state, providers) = played_host(cx, &store);
+    state.subscribe(cx, Topic::Index);
+    state.patch(cx, SettingsPatch::AutoSettleAfterDays(Some(2.0)));
+    let provider = first_turn(&state, cx, &providers, "thread", 0);
+    let days = Duration::from_secs(3 * 86_400);
+    provider.play([
+        AgentEvent::SessionStarted {
+            provider_session_id: "session".into(),
+            resume: agent::ResumeCursor(serde_json::json!("session")),
+            model: None,
+        },
+        AgentEvent::ScheduledWakes {
+            wakes: vec![agent::ScheduledWake {
+                id: "wake".into(),
+                schedule: "0 9 * * *".into(),
+                prompt: "Check the build".into(),
+                recurring: false,
+                next_at: Some((cx.now_secs() + days.as_secs()) * 1000),
+                ends_with_process: true,
+            }],
+        },
+        completed_turn("turn"),
+    ]);
+    provider.fence(cx, "thread");
+    let wakes = cx.seen().activity("thread").unwrap().wakes.clone();
+    assert_eq!(
+        (wakes.harness, wakes.harness_at),
+        (1, Some(cx.now_secs() + days.as_secs()))
+    );
+
+    cx.clock.advance(days);
+    provider.fence(cx, "thread");
+    assert!(next_command(&provider.commands).is_err());
+    assert!(!cx.seen().session("thread").unwrap().is_settled());
+
+    provider.play([
+        AgentEvent::WokenOnSchedule {
+            prompt: "Check the build".into(),
+        },
+        ev::turn_started("woken"),
+    ]);
+    cx.run_until_seen(|view| view.status("thread").running_turn.is_some());
+    assert_eq!(cx.seen().timeline("thread").turns.len(), 2);
+    assert!(cx.seen().records("thread").iter().any(|record| {
+        matches!(&record.event, AgentEvent::ItemCompleted(item)
+            if item.content == ItemContent::user("Check the build", Vec::new()))
+            && record.origin == Some(MessageOrigin::Server)
+            && record.delivery.as_ref().unwrap().how == DeliveryHow::Scheduled
+    }));
+
+    provider.play([
+        AgentEvent::ScheduledWakes { wakes: Vec::new() },
+        completed_turn("woken"),
+    ]);
+    provider.fence(cx, "thread");
+    cx.clock.advance(RESIDENT_IDLE_GRACE);
+    assert!(matches!(
+        provider.next_command(cx),
+        SessionCommand::Shutdown
+    ));
+}

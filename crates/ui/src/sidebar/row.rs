@@ -418,7 +418,7 @@ impl SessionsSidebar {
         };
 
         let (provider, color) = shows.harness;
-        let keeps = keeps_going(state);
+        let keeps = keeps_going(state, cx);
         let failed = state.failed && !state.waiting();
         let status = shows.status.as_ref();
         let lamp = folded_status(

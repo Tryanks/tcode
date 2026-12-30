@@ -805,16 +805,19 @@ impl AppState {
             return;
         }
         if !waiting {
-            if parked.cwd_changed_while_live()
+            let moved = parked.cwd_changed_while_live()
                 && parked.background_task_count == 0
-                && !native_subagents_running
-            {
+                && !native_subagents_running;
+            if moved {
                 parked.restart_to_idle();
             }
-            if parked.background_work() > 0 || native_subagents_running {
+            let background_work = parked.background_work();
+            if moved {
+                self.keep_wakes(session_id, cx);
+            }
+            if background_work > 0 || native_subagents_running {
                 log::info!(
-                    "retaining parked session {session_id} for {} background task(s) / running native subagents",
-                    parked.background_work()
+                    "retaining parked session {session_id} for {background_work} background task(s) / running native subagents"
                 );
                 return;
             }
@@ -1420,6 +1423,31 @@ impl AppState {
             })?;
         }
         Ok(())
+    }
+
+    pub fn read_background_output(
+        &mut self,
+        target_id: &str,
+        task_id: String,
+    ) -> Result<
+        smol::channel::Receiver<Result<agent::BackgroundOutput, String>>,
+        tcode_protocol::ProtocolError,
+    > {
+        let active = self
+            .resident_mut(target_id)
+            .ok_or_else(|| provider_command_error("The thread is not open."))?;
+        let (reply, output) = smol::channel::bounded(1);
+        for role in active.seats_running(Some(&task_id)) {
+            let command = SessionCommand::ReadBackgroundOutput {
+                task_id: task_id.clone(),
+                reply: reply.clone(),
+            };
+            active.in_seat(role, |active| match &active.runtime {
+                Runtime::Live(commands) => commands.try_send(command),
+                _ => Err(provider_command_error("The provider is no longer running.")),
+            })?;
+        }
+        Ok(output)
     }
 
     pub fn compact_context(

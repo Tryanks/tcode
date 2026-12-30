@@ -69,6 +69,7 @@ pub fn meta(id: &str, provider: ProviderKind, project_id: Option<&str>) -> Sessi
         remote_dispatches: Vec::new(),
         lived_on: Vec::new(),
         terminal_runs: Vec::new(),
+        scheduled_wakes: Vec::new(),
         created_at: 0,
         updated_at: 0,
     }

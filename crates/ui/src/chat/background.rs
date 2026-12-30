@@ -1,8 +1,9 @@
 use crate::motion::Instant;
 use crate::ui_prelude::*;
-use agent::{BackgroundKind, BackgroundStop};
+use agent::{BackgroundKind, BackgroundStop, ScheduledWake};
 use gpui::{Role, WeakEntity};
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 use tcode_protocol::BackgroundTaskStatus;
@@ -20,6 +21,7 @@ pub(in crate::chat) struct Background {
     operates: bool,
     stops_terminals: bool,
     pub(in crate::chat) rows: Vec<BackgroundTaskStatus>,
+    wakes: Vec<ScheduledWake>,
     commands: usize,
     stops_seen: HashMap<String, Instant>,
 }
@@ -27,7 +29,9 @@ pub(in crate::chat) struct Background {
 impl Background {
     pub(in crate::chat) fn of(store: &WorkspaceStore, session_id: &str, cx: &App) -> Option<Self> {
         let status = store.session_status_for(Some(session_id), cx)?;
-        if status.background_tasks.is_empty() && !command_terminals::present(store, session_id, cx)
+        if status.background_tasks.is_empty()
+            && status.scheduled_wakes.is_empty()
+            && !command_terminals::present(store, session_id, cx)
         {
             return None;
         }
@@ -39,6 +43,7 @@ impl Background {
             operates: !store.view_only(),
             stops_terminals: store.space_allows(|policy| policy.terminals),
             rows: status.background_tasks.clone(),
+            wakes: status.scheduled_wakes.clone(),
             commands: command_terminals::running(status),
             stops_seen: status
                 .background_tasks
@@ -70,13 +75,35 @@ impl Background {
         });
         let host = (self.commands > 0)
             .then(|| tr_s!("background.running_terminal", count = self.commands));
-        crate::i18n::join_list(harness.into_iter().chain(host)).into()
+        crate::i18n::join_list(harness.into_iter().chain(host).chain(self.scheduled())).into()
     }
 
-    pub(in crate::chat) fn kind(&self) -> BackgroundKind {
-        let mut rows = self.harness_rows();
-        rows.next()
-            .map_or(BackgroundKind::Command, |row| row.task.kind)
+    fn scheduled(&self) -> Option<String> {
+        scheduled(self.wakes.len())
+    }
+
+    pub(in crate::chat) fn pill(&self) -> Pill {
+        let running = self.running();
+        if running > 0 {
+            return Pill {
+                label: tr_s!("background.pill", count = running).into(),
+                mark: PillMark::Running,
+            };
+        }
+        if let Some(scheduled) = self.scheduled() {
+            return Pill {
+                label: scheduled.into(),
+                mark: PillMark::Scheduled,
+            };
+        }
+        let kind = self
+            .harness_rows()
+            .next()
+            .map_or(BackgroundKind::Command, |row| row.task.kind);
+        Pill {
+            label: tr_s!("background.title").into(),
+            mark: PillMark::Over(kind),
+        }
     }
 
     fn harness_rows(&self) -> impl Iterator<Item = &BackgroundTaskStatus> {
@@ -114,7 +141,36 @@ impl Background {
     }
 }
 
+#[derive(Clone, PartialEq)]
+pub(in crate::chat) struct Pill {
+    pub(in crate::chat) label: SharedString,
+    pub(in crate::chat) mark: PillMark,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::chat) enum PillMark {
+    Running,
+    Scheduled,
+    Over(BackgroundKind),
+}
+
+impl PillMark {
+    pub(in crate::chat) fn icon(self) -> Option<IconName> {
+        match self {
+            Self::Running => None,
+            Self::Scheduled => Some(IconName::Clock),
+            Self::Over(kind) => Some(kind_icon(kind)),
+        }
+    }
+}
+
+pub(in crate::chat) fn scheduled(count: usize) -> Option<String> {
+    (count > 0).then(|| tr_s!("background.scheduled", count = count))
+}
+
 pub(in crate::chat) type Leave = Rc<dyn Fn(&mut Window, &mut App)>;
+
+pub(in crate::chat) type OpenedWakes = Rc<RefCell<HashSet<String>>>;
 
 #[derive(Clone)]
 pub(in crate::chat) struct Place {
@@ -126,6 +182,7 @@ pub(in crate::chat) struct Place {
     pub(in crate::chat) touch: bool,
     pub(in crate::chat) leave: Option<Leave>,
     pub(in crate::chat) redraw: Rc<dyn Fn(&mut App)>,
+    pub(in crate::chat) opened: OpenedWakes,
 }
 
 impl Place {
@@ -264,8 +321,123 @@ pub(in crate::chat) fn body(
             let rows = command_terminals::rows(place, None, window, cx);
             kids!(v_flex().full_min(), if harness_rows => title, rows)
         });
-    kids!(v_flex().full_min(), rows, ..no_stop, ..terminals).into_any_element()
+    let titled = harness_rows || terminals.is_some();
+    let wakes = background
+        .wakes
+        .iter()
+        .map(|wake| (ss!("{}-wake-{}", place.key, wake.id), wake.clone()));
+    let wakes = crate::motion::keyed(
+        ss!("{}-wake-rows", place.key),
+        wakes,
+        window,
+        cx,
+        |key, wake, window, cx| wake_row(key, wake, place, window, cx),
+    )
+    .render(v_flex().full_min());
+    let wakes_title = (titled && !background.wakes.is_empty()).then(|| {
+        div()
+            .px_1()
+            .pt_1()
+            .text_secondary(place.touch, cx)
+            .muted_fg(cx)
+            .child(fade_text(tr!("background.scheduled_title")))
+    });
+    kids!(
+        v_flex().full_min(),
+        rows,
+        ..no_stop,
+        ..terminals,
+        ..wakes_title,
+        wakes
+    )
+    .into_any_element()
 }
+
+pub(in crate::chat) fn wake_row(
+    key: &SharedString,
+    wake: &ScheduledWake,
+    place: &Place,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let touch = place.touch;
+    crate::time::redraw_each_minute(ss!("{key}-minute"), window, cx);
+    let whole = place.opened.borrow().contains(&wake.id);
+    let now = crate::time::now_local(cx);
+    let next = wake
+        .next_at
+        .map(|at| place.store.read(cx).host_moment_here(at) / 1000)
+        .filter(|at| *at > crate::time::now_secs(cx))
+        .map(|at| crate::time::format_moment(at, now));
+    let when = if wake.recurring {
+        let next = next.map(|time| tr_s!("background.scheduled_next", time = time));
+        [Some(wake.schedule.clone()), next]
+    } else {
+        [Some(tr_s!("background.scheduled_once")), next]
+    };
+    let when = when.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    let name = crate::chat::model::one_line(&wake.prompt);
+    let label = format!("{name} · {when}");
+    let radius = crate::material::radius_card(cx);
+    let prompt = div().w_full().text_body(touch, cx).fg(cx).map(|prompt| {
+        if whole {
+            prompt
+                .id(ss!("{key}-prompt"))
+                .max_h(px(WAKE_PROMPT_HEIGHT))
+                .overflow_y_scroll()
+                .whitespace_normal()
+                .child(wake.prompt.trim().to_owned())
+                .into_any_element()
+        } else {
+            prompt
+                .overflow_hidden()
+                .child(fade_text(name))
+                .into_any_element()
+        }
+    });
+    let selector = key.to_string();
+    kids!(
+        crate::material::accessible_clickable(h_flex(), ss!("{key}-row"), Role::Button, label, cx,)
+            .aria_expanded(whole)
+            .dbg(selector)
+            .relative()
+            .full_min()
+            .px_1()
+            .py_1()
+            .gap_2()
+            .items_start()
+            .rounded(radius)
+            .cursor_pointer()
+            .when(touch, |row| row.min_h(px(crate::material::TOUCH_TARGET))),
+        crate::material::row_hover(radius, cx),
+        div()
+            .flex_none()
+            .pt_0p5()
+            .child(Icon::new(IconName::Clock).small().muted_fg(cx)),
+        kids!(
+            v_flex().grow_clip(),
+            prompt,
+            div()
+                .w_full()
+                .overflow_hidden()
+                .text_secondary(touch, cx)
+                .muted_fg(cx)
+                .child(fade_text(when))
+        )
+    )
+    .on_click(
+        clone_move!(id = wake.id, opened = place.opened, redraw = place.redraw => move |_, _, cx| {
+            let mut opened = opened.borrow_mut();
+            if !opened.remove(&id) {
+                opened.insert(id.clone());
+            }
+            redraw(cx);
+        }),
+    )
+    .into_any_element()
+}
+
+const WAKE_PROMPT_HEIGHT: f32 = 160.;
 
 pub(in crate::chat) fn kind_icon(kind: BackgroundKind) -> IconName {
     match kind {
@@ -592,6 +764,7 @@ impl ChatView {
             redraw: Rc::new(move |cx| {
                 let _ = view.update(cx, |_, cx| cx.notify());
             }),
+            opened: self.opened_wakes.clone(),
         })
     }
 
@@ -948,6 +1121,7 @@ mod tests {
         thread.status.background_control = Some(agent::BackgroundControl {
             stop: BackgroundStop::Each,
             move_running: false,
+            reads_output: false,
         });
         thread.host.seed_status(thread.status.clone());
         draw_settled(cx);
@@ -1031,6 +1205,118 @@ mod tests {
         thread.deliver(cx);
         draw_settled(cx);
         assert!(cx.debug_bounds("move-to-background-call_2").is_none());
+    }
+
+    #[gpui::test]
+    fn a_scheduled_wake_is_listed_with_nothing_running(cx: &mut TestAppContext) {
+        let (mut thread, chat, cx) = backgrounded(cx, Vec::new(), 1_400.);
+        thread.status.background_control = agent::ProviderKind::ClaudeCode.caps().background;
+        thread.status.scheduled_wakes = vec![ScheduledWake {
+            id: "w1".into(),
+            schedule: "*/5 * * * *".into(),
+            prompt: "Check the build.\nReport what changed.\nRerun what failed.".into(),
+            recurring: true,
+            next_at: None,
+            ends_with_process: false,
+        }];
+        thread.host.seed_status(thread.status.clone());
+        draw_settled(cx);
+        let height = |cx: &mut VisualTestContext, selector: &'static str| {
+            cx.debug_bounds(selector).expect(selector).size.height
+        };
+        let folded = height(cx, "rail-wake-w1");
+        click(cx, "rail-wake-w1");
+        assert!(
+            height(cx, "rail-wake-w1") > folded,
+            "a click shows the whole prompt"
+        );
+
+        cx.simulate_resize(size(px(900.), px(900.)));
+        draw_settled(cx);
+        click(cx, "background-pill");
+        let folded = height(cx, "popover-wake-w1");
+        click(cx, "popover-wake-w1");
+        assert!(height(cx, "popover-wake-w1") > folded);
+        assert!(
+            cx.debug_bounds("background-stop-all").is_none(),
+            "a wake is nothing Tcode can stop"
+        );
+        let running = chat.read_with(cx, |chat, cx| {
+            chat.background(cx).map(|background| background.running())
+        });
+        assert_eq!(running, Some(0));
+    }
+
+    #[gpui::test]
+    fn the_output_of_a_background_command_is_read_while_it_is_on_screen(cx: &mut TestAppContext) {
+        let (mut thread, _chat, cx) = backgrounded(
+            cx,
+            vec![task("98412", Some("call_1"), "npm run dev")],
+            1_400.,
+        );
+        thread.status.background_control = Some(agent::BackgroundControl {
+            stop: BackgroundStop::Each,
+            move_running: false,
+            reads_output: true,
+        });
+        thread.host.seed_status(thread.status.clone());
+        draw_settled(cx);
+        let reads = |thread: &ScriptedThread| -> Vec<u64> {
+            let commands = thread.host.commands().into_iter();
+            commands
+                .filter(|(_, command)| matches!(command, Command::ReadBackgroundOutput { .. }))
+                .map(|(id, _)| id)
+                .collect()
+        };
+        let wait = |cx: &mut VisualTestContext| {
+            cx.executor().advance_clock(Duration::from_secs(3));
+            draw_settled(cx);
+        };
+        wait(cx);
+        assert!(reads(&thread).is_empty(), "nothing is read for a shut row");
+
+        click(cx, "rail-command-call_1");
+        click(cx, "activity-row-call_1");
+        let first = reads(&thread);
+        assert_eq!(first.len(), 1);
+        thread.host.ack(
+            first[0],
+            Ok(tcode_protocol::CommandResponse::BackgroundOutput(
+                agent::BackgroundOutput {
+                    text: "ready on port 3000".into(),
+                    truncated: false,
+                },
+            )),
+        );
+        draw_settled(cx);
+        assert!(cx.debug_bounds("live-output-call_1").is_some());
+
+        wait(cx);
+        let second = reads(&thread);
+        assert_eq!(second.len(), 1);
+        thread.host.ack(
+            second[0],
+            Err(tcode_protocol::ProtocolError::new("gone", "no such task")),
+        );
+        draw_settled(cx);
+        assert!(
+            cx.debug_bounds("live-output-call_1").is_some(),
+            "a failed read keeps the last text"
+        );
+
+        click(cx, "activity-row-call_1");
+        reads(&thread);
+        wait(cx);
+        assert!(reads(&thread).is_empty(), "nothing is read once it is shut");
+        click(cx, "activity-row-call_1");
+        assert_eq!(reads(&thread).len(), 1);
+
+        thread.status.background_tasks[0].ended = true;
+        thread.host.seed_status(thread.status.clone());
+        draw_settled(cx);
+        reads(&thread);
+        wait(cx);
+        assert!(reads(&thread).is_empty(), "an ended command is not read");
     }
 
     #[gpui::test]

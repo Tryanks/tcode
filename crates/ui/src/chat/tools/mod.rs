@@ -445,6 +445,7 @@ pub(in crate::chat) struct Bound {
 
 impl Bound {
     pub(in crate::chat) const OUTPUT: Self = Self { head: 8, tail: 6 };
+    pub(in crate::chat) const TAIL: Self = Self { head: 0, tail: 12 };
     pub(in crate::chat) const HEAD: Self = Self { head: 12, tail: 0 };
 }
 
@@ -546,7 +547,7 @@ pub(in crate::chat) fn bounded_text(
     let cx = ctx.app();
     tagged(
         kids!(v_flex()
-            .full_min(), style(div(), cx).child(head.clone()), more, if !tail.is_empty() => style(div(), cx).child(tail.clone()))
+            .full_min(), if !head.is_empty() => style(div(), cx).child(head.clone()), more, if !tail.is_empty() => style(div(), cx).child(tail.clone()))
             .into_any_element(),
     )
 }

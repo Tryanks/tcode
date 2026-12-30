@@ -234,7 +234,10 @@ crate::wire::wire_types! {
     pub enum ProviderKind @copy @eq @hash @snake { Codex, ClaudeCode, Pi, OpenCode, Cursor, Grok, Antigravity, Acp }
     pub struct BackgroundTask @eq { id: String, name: String, = kind: BackgroundKind, ? item_id: String, started_at: u64, ! started_reported: bool }
     pub enum BackgroundKind @copy @default @eq @hash @snake { Command, Agent, #[default] Other }
-    pub struct BackgroundControl @copy @eq { stop: BackgroundStop, move_running: bool }
+    pub struct ScheduledWake @eq { id: String, schedule: String, prompt: String, ! recurring: bool, ? next_at: u64, ! ends_with_process: bool }
+    pub struct SubagentProgress @eq { tokens: u64, tool_uses: u64, ? last_tool: String, ? summary: String }
+    pub struct BackgroundControl @copy @eq { stop: BackgroundStop, move_running: bool, ! reads_output: bool }
+    pub struct BackgroundOutput @eq { text: String, ! truncated: bool }
     pub enum BackgroundStop @copy @eq @snake { None, Each, EachAndAll }
 }
 
@@ -406,6 +409,7 @@ impl ProviderKind {
         const NO_BG_STOP: Option<BackgroundControl> = Some(BackgroundControl {
             stop: BackgroundStop::None,
             move_running: false,
+            reads_output: false,
         });
         const fn pm(
             actions: &'static [PluginActionKind],
@@ -446,6 +450,7 @@ impl ProviderKind {
                 background: Some(BackgroundControl {
                     stop: BackgroundStop::Each,
                     move_running: true,
+                    reads_output: true,
                 }),
                 live_settings: true,
                 plugin_management: pm(
@@ -490,6 +495,7 @@ impl ProviderKind {
                 background: Some(BackgroundControl {
                     stop: BackgroundStop::EachAndAll,
                     move_running: false,
+                    reads_output: false,
                 }),
                 live_settings: true,
                 native_computer_use: true,
@@ -554,6 +560,7 @@ impl ProviderKind {
                 background: Some(BackgroundControl {
                     stop: BackgroundStop::Each,
                     move_running: false,
+                    reads_output: false,
                 }),
                 live_settings: true,
                 home_path: false,
@@ -1936,6 +1943,11 @@ pub enum SessionCommand {
     },
     ClearGoal,
     #[cfg(feature = "process")]
+    ReadBackgroundOutput {
+        task_id: String,
+        reply: smol::channel::Sender<Result<BackgroundOutput, String>>,
+    },
+    #[cfg(feature = "process")]
     AskSideQuestion {
         question: String,
         reply: smol::channel::Sender<Result<SideAnswer, String>>,
@@ -2134,6 +2146,9 @@ crate::wire::wire_types! {
         McpServersNotAttached,
         BackgroundTasksChanged { count: usize },
         BackgroundTaskList { tasks: Vec<BackgroundTask> },
+        ScheduledWakes { wakes: Vec<ScheduledWake> },
+        WokenOnSchedule { prompt: String },
+        SubagentProgressed { item_id: String, progress: SubagentProgress },
         SettingsApplied { applied: bool },
         TurnChangesUpdated { turn_id: String, changes: Vec<FileChange>, completeness: ChangeCompleteness },
         TurnCheckpoint { turn_id: String, checkpoint_id: String },

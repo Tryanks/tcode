@@ -144,6 +144,7 @@ impl ActiveSession {
             model,
             option_selections,
             resume_cursor,
+            scheduled_wakes,
             pending_fork,
             session_transfer_from,
             handoff_due,
@@ -160,6 +161,7 @@ impl ActiveSession {
         std::mem::swap(model, &mut other.model);
         std::mem::swap(option_selections, &mut other.option_selections);
         std::mem::swap(resume_cursor, &mut other.resume_cursor);
+        std::mem::swap(scheduled_wakes, &mut other.scheduled_wakes);
         std::mem::swap(pending_fork, &mut other.pending_fork);
         std::mem::swap(session_transfer_from, &mut other.session_transfer_from);
         std::mem::swap(handoff_due, &mut other.handoff_due);
@@ -344,6 +346,7 @@ impl ActiveSession {
                 stop: running.stop,
                 move_running: own.is_some_and(|own| own.move_running)
                     && self.meta.native_subagent.is_none(),
+                reads_output: running.reads_output,
             });
         let only_held_rows =
             !self.meta.terminal_runs.is_empty() && self.background_statuses().is_empty();
@@ -353,6 +356,7 @@ impl ActiveSession {
         Some(agent::BackgroundControl {
             stop: agent::BackgroundStop::Each,
             move_running: harness.is_some_and(|control| control.move_running),
+            reads_output: harness.is_some_and(|control| control.reads_output),
         })
     }
 
@@ -500,6 +504,7 @@ fn seated(meta: &SessionMeta) -> Seat {
         model: meta.model.clone(),
         option_selections: meta.option_selections.clone(),
         resume_cursor: meta.resume_cursor.clone(),
+        scheduled_wakes: meta.scheduled_wakes.clone(),
         pending_fork: meta.pending_fork.clone(),
         session_transfer_from: meta.session_transfer_from.clone(),
         handoff_due: meta.handoff_due,
@@ -527,6 +532,7 @@ impl AppState {
             model: Some(model.model.clone()),
             option_selections,
             resume_cursor: None,
+            scheduled_wakes: Vec::new(),
             pending_fork: None,
             session_transfer_from: None,
             handoff_due: true,
@@ -942,6 +948,7 @@ impl AppState {
             && !active.hand_over_waits()
             && active.background_task_count == 0
             && active.background.is_empty()
+            && active.meta.scheduled_wakes.is_empty()
             && active.meta.terminal_runs.is_empty()
             && !subagents_running
             && !(active.meta.provider.caps().background.is_some()
@@ -1248,10 +1255,28 @@ impl AppState {
             }
             AgentEvent::SessionStarted { resume, .. } => {
                 self.mutate_resident_meta(id, false, cx, |meta| {
-                    if let Some(dual) = &mut meta.dual {
-                        dual.other.resume_cursor = Some(resume);
+                    if let Some(dual) = &mut meta.dual
+                        && dual.other.resume_cursor.replace(resume).is_none()
+                    {
+                        dual.other.scheduled_wakes.clear();
                     }
                 });
+            }
+            AgentEvent::ScheduledWakes { wakes } => {
+                self.mutate_resident_meta(id, false, cx, |meta| {
+                    if let Some(dual) = &mut meta.dual {
+                        dual.other.scheduled_wakes = wakes;
+                    }
+                });
+                self.scheduled_wakes_changed(id, cx);
+            }
+            AgentEvent::WokenOnSchedule { .. } => {
+                let now = cx.clock().unix_millis();
+                self.mutate_meta(id, false, false, cx, |meta| meta.drop_lapsed_wakes(now));
+                self.scheduled_wakes_changed(id, cx);
+            }
+            AgentEvent::SubagentProgressed { item_id, progress } => {
+                active.subagent_progress.insert(item_id, progress);
             }
             event => log::debug!("the standby model of {id} said, unasked: {event:?}"),
         }

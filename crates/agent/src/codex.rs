@@ -1372,9 +1372,9 @@ impl SessionActor for Actor {
                 json!({}),
                 PendingRequest::AccountUsage(reply),
             ),
-            SessionCommand::MoveToBackground { .. } | SessionCommand::RespondWorktree { .. } => {
-                Ok(())
-            }
+            SessionCommand::MoveToBackground { .. }
+            | SessionCommand::ReadBackgroundOutput { .. }
+            | SessionCommand::RespondWorktree { .. } => Ok(()),
             SessionCommand::MoveTo { cwd } => {
                 self.cwd = cwd.clone();
                 self.moved_to = Some(cwd);

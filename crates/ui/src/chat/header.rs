@@ -183,7 +183,7 @@ impl ChatView {
         let background = self
             .background(cx)
             .filter(|_| compact || !self.body.rail())
-            .map(|background| (background.running(), background.kind()));
+            .map(|background| background.pill());
         let links = self
             .active_pull_requests(cx)
             .filter(|links| shows(RailCard::PullRequests) && !links.is_empty());
@@ -239,8 +239,11 @@ impl ChatView {
             .motion
             .shown("phone-background-pill-fold", background, window, cx)
             .and_then(|pill| {
-                let chip = floating_backing(radius, cx)
-                    .child(self.render_background_pill(pill.value, compact, cx)?);
+                let chip = floating_backing(radius, cx).child(self.render_background_pill(
+                    pill.value.clone(),
+                    compact,
+                    cx,
+                )?);
                 Some(finish_fold(pill, chip, whole, None))
             });
         let agents = self
@@ -410,16 +413,12 @@ impl ChatView {
 
     fn render_background_pill(
         &self,
-        (count, kind): (usize, agent::BackgroundKind),
+        pill: super::background::Pill,
         compact: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let label: SharedString = if count > 0 {
-            tr_s!("background.pill", count = count)
-        } else {
-            tr_s!("background.title")
-        }
-        .into();
+        let super::background::Pill { label, mark } = pill;
+        let icon = mark.icon();
         let place = self.background_place("popover", cx)?;
         let view = cx.entity().downgrade();
         let pill = self
@@ -428,10 +427,10 @@ impl ChatView {
             .aria_label(label.clone())
             .child(kids!(
                 h_flex().gap_1p5().items_center(),
-                if count > 0 => crate::widgets::breathing::BreathingDot::new(
+                if icon.is_none() => crate::widgets::breathing::BreathingDot::new(
                     cx.theme().muted_foreground
                 ),
-                if count == 0 => Icon::new(super::background::kind_icon(kind)).small().muted_fg(cx),
+                ..icon.map(|icon| Icon::new(icon).small().muted_fg(cx)),
                 fade_text(label)
             ));
         Some(

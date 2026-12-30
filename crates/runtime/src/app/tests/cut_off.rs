@@ -491,3 +491,57 @@ fn a_queued_message_and_an_unanswered_steer_keep_their_delivery_keys_in_the_next
         ]
     );
 }
+
+#[test]
+fn the_next_host_runs_the_threads_whose_wakes_are_still_to_come_without_sending_them_anything() {
+    let store = TestStore::new("tcode-wakes-restart-test");
+    let cx = &mut TestAppContext::default();
+    let now = cx.now_secs() * 1000;
+    let thread = |id: &str, next_at: u64, settled: bool, ends_with_process: bool| {
+        stored_thread(
+            &store,
+            id,
+            ProviderKind::ClaudeCode,
+            &store.root().join(id),
+            |meta| {
+                meta.resume_cursor = Some(agent::ResumeCursor(serde_json::json!("session")));
+                meta.settled_at = settled.then_some(1);
+                meta.scheduled_wakes = vec![agent::ScheduledWake {
+                    id: "wake".into(),
+                    schedule: "0 9 * * *".into(),
+                    prompt: "Check the build".into(),
+                    recurring: false,
+                    next_at: Some(next_at),
+                    ends_with_process,
+                }];
+            },
+        );
+    };
+    thread("waiting", now + 3_600_000, false, false);
+    thread("missed", now - 1, false, false);
+    thread("settled", now + 3_600_000, true, false);
+    thread("looping", now + 3_600_000, false, true);
+
+    let (state, providers) = played_host(cx, &store);
+    let provider = providers.started(cx, 0);
+    assert_eq!(provider.options.cwd, store.root().join("waiting"));
+    state.open(cx, "waiting");
+    provider.fence(cx, "waiting");
+    assert!(next_command(&provider.commands).is_err());
+    assert_eq!(providers.count(), 1);
+
+    provider.play([
+        AgentEvent::WokenOnSchedule {
+            prompt: "Check the build".into(),
+        },
+        AgentEvent::SessionStarted {
+            provider_session_id: "session".into(),
+            resume: agent::ResumeCursor(serde_json::json!("session")),
+            model: None,
+        },
+        ev::turn_started("woken"),
+    ]);
+    cx.run_until_seen(|view| view.status("waiting").running_turn.is_some());
+    assert_eq!(cx.seen().timeline("waiting").turns.len(), 1);
+    assert_eq!(cx.seen().status("waiting").scheduled_wakes.len(), 1);
+}

@@ -579,6 +579,7 @@ impl SessionActor for PiActor {
             | SessionCommand::SetOption { .. }
             | SessionCommand::StopBackgroundTask { .. }
             | SessionCommand::MoveToBackground { .. }
+            | SessionCommand::ReadBackgroundOutput { .. }
             | SessionCommand::MoveTo { .. }
             | SessionCommand::RespondWorktree { .. }
             | SessionCommand::SetGoal { .. }
