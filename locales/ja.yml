@@ -777,7 +777,6 @@ settings:
   choose_host: "設定するホストを選ぶ"
   general: "一般"
   providers: "ハーネス"
-  usage: "使用量"
   browser: "プレビュー"
   computer_use: "コンピューター操作"
   plugins: "プラグイン"
@@ -1822,6 +1821,7 @@ edit_menu:
 usage:
   total: "合計"
   open: "使用状況を開く"
+  all_limits: "すべての使用量を見る"
   close: "使用状況を閉じる"
   tokens: "トークン"
   cost: "費用"

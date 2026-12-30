@@ -74,8 +74,8 @@ fn nav_bar(
     cx: &mut App,
 ) -> Div {
     debug_assert!(
-        actions.len() <= 2,
-        "navigation bar allows at most two trailing actions"
+        actions.len() <= 3,
+        "navigation bar allows at most three trailing actions"
     );
     let traffic_lights = window_caption::traffic_light_inset(window, cx);
     let hosts_caption = window_caption::compact_hosts_caption();
@@ -143,6 +143,14 @@ fn nav_icon_button(
 ) -> crate::widgets::button::Button {
     crate::material::toolbar_icon_button(id, icon, aria_label, true)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
+fn nav_action(control: impl IntoElement) -> AnyElement {
+    div()
+        .flex_none()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(control)
+        .into_any_element()
 }
 
 fn nav_subtitle(text: impl Into<SharedString>, cx: &App) -> AnyElement {
@@ -578,16 +586,24 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let page = self.usage_page(window, cx);
+        let actions = page
+            .as_ref()
+            .map(|page| page.update(cx, |page, cx| page.nav_actions(cx)))
+            .into_iter()
+            .flatten()
+            .map(nav_action)
+            .collect();
         kids!(
             page_surface(window, cx),
             nav_bar(
                 self.back_control(cx),
                 nav_heading(tr!("usage.title").into(), None, None, cx),
-                vec![],
+                actions,
                 window,
                 cx
             ),
-            self.usage_page(window, cx)
+            ..page
         )
         .into_any_element()
     }
@@ -760,9 +776,13 @@ impl AppShell {
         let starts = visible
             .iter()
             .any(|link| link.store.read(cx).can_start_thread(visible.len() > 1));
+        let stores = visible.iter().map(|link| link.store.clone()).collect();
+        self.usage_glance
+            .update(cx, |glance, cx| glance.set_hosts(stores, cx));
         let actions = starts
             .then_some(new_thread)
             .into_iter()
+            .chain([nav_action(self.usage_glance.clone())])
             .chain([kids!(
                 div().relative(),
                 nav_icon_button(

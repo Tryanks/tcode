@@ -350,6 +350,22 @@ impl DevicePreferences {
         });
     }
 
+    pub(crate) fn usage_page(cx: &App) -> Option<serde_json::Value> {
+        Self::saved(cx)?
+            .navigation
+            .as_ref()?
+            .get("usage_page")
+            .cloned()
+    }
+
+    pub(crate) fn set_usage_page(last: serde_json::Value, cx: &mut App) {
+        Self::update(cx, |saved| {
+            saved
+                .navigation
+                .get_or_insert_with(|| serde_json::json!({}))["usage_page"] = last;
+        });
+    }
+
     pub(crate) fn member_settings(key: &str, cx: &App) -> Option<serde_json::Value> {
         Self::saved(cx)?
             .navigation
@@ -378,6 +394,7 @@ impl DevicePreferences {
                 "member_settings",
                 "stack_note_collapsed",
                 "remote_zed_note_dismissed",
+                "usage_page",
             ] {
                 if let Some(value) = saved
                     .navigation

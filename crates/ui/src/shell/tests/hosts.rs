@@ -1753,3 +1753,55 @@ fn a_thread_header_in_a_window_of_several_machines_names_its_machine(cx: &mut Te
     assert!(bound("chat-crumb-machine", cx));
     assert!(!bound("chat-host", cx), "beside another machine's, once");
 }
+
+#[gpui::test]
+fn the_phone_opens_the_tightest_limit_and_then_the_view_last_chosen(cx: &mut TestAppContext) {
+    let _g = locale();
+    let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 393.);
+    reduce_motion(cx);
+    let (key_a, key_b) = two_host_keys();
+    let (a, b) = two_stores(&shell, cx);
+    for (key, store, used_percent) in [(&key_a, &a, 20.), (&key_b, &b, 80.)] {
+        hosts[key].come_up(store, Vec::new(), None, cx);
+        let usage = tcode_core::usage::ProviderUsage {
+            fetched_at: store.read_with(cx, |store, cx| store.host_now_secs(cx)),
+            windows: vec![tcode_core::usage::UsageWindow {
+                kind: tcode_core::usage::UsageWindowKind::Weekly,
+                scope: None,
+                used_percent,
+                resets_at: None,
+            }],
+            ..Default::default()
+        };
+        hosts[key].host.send([(
+            Topic::Providers,
+            ServerEvent::ProvidersReplaced(Box::new(tcode_protocol::ProvidersStatus {
+                provider_usage: [("codex".to_owned(), usage)].into(),
+                ..Default::default()
+            })),
+        )]);
+    }
+    settle(cx);
+    assert_eq!(store_of(&shell, cx), a);
+    for host in hosts.values() {
+        heard(host, cx);
+    }
+    let rereads = |key: &HostKey| {
+        sent(&hosts[key].host)
+            .iter()
+            .filter(|p| matches!(p, ClientPayload::Command(Command::RefreshProviderUsage)))
+            .count()
+    };
+
+    click_settle("compact-usage", cx);
+    assert_eq!(dest(&shell, cx), Destination::Usage);
+    assert!(!bound("usage-period", cx), "the limits have no period");
+    assert_eq!((rereads(&key_a), rereads(&key_b)), (0, 1));
+
+    click_settle("usage-view", cx);
+    assert!(bound("usage-period", cx), "the middle view is the tokens");
+    ws_upd(&shell, cx, |s, cx| s.back(cx));
+    settle(cx);
+    click_settle("compact-usage", cx);
+    assert!(bound("usage-period", cx), "the view chosen last is kept");
+}

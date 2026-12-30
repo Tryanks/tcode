@@ -10,7 +10,6 @@ mod nav;
 mod network;
 mod providers;
 pub(crate) mod thread_behavior;
-mod usage;
 mod voice;
 
 pub(crate) use nav::{machine_body, machine_tabs, popup_header};
@@ -62,7 +61,6 @@ enum Section {
     Harness,
     SourceControl,
     SourceControlHost,
-    Usage,
     Browser,
     ComputerUse,
     Control,
@@ -79,7 +77,6 @@ enum Section {
 const SECTIONS: &[Section] = &[
     Section::General,
     Section::Voice,
-    Section::Usage,
     Section::Remote,
     Section::Group,
     Section::Spaces,
@@ -155,7 +152,6 @@ impl Section {
             Self::Providers => m!("providers", Bot, "settings.providers"),
             Self::Harness => m!("harness", Bot, "settings.providers"),
             Self::Network => m!("network", Network, "settings.network.title"),
-            Self::Usage => m!("usage", ChartPie, "settings.usage"),
             Self::Browser => m!("browser", Globe, "settings.browser"),
             Self::ComputerUse => m!("computer-use", LayoutDashboard, "settings.computer_use"),
             Self::Control => m!("control", Layers, "control.title"),
@@ -171,7 +167,7 @@ impl Section {
     }
 
     fn of_this_device(self) -> bool {
-        matches!(self, Self::General | Self::Voice | Self::Usage)
+        matches!(self, Self::General | Self::Voice)
     }
 
     fn applies(self, subject: Subject, cx: &SettingsCapabilities) -> bool {
@@ -192,7 +188,6 @@ impl Section {
     fn named(name: &str) -> Self {
         match name {
             "providers" => Self::Providers,
-            "usage" => Self::Usage,
             "source_control" => Self::SourceControl,
             "browser" => Self::Browser,
             "computer_use" => Self::ComputerUse,
@@ -304,7 +299,7 @@ pub struct SettingsPage {
     remote_attachment_limit_input: SettingsInput,
     copied: crate::widgets::copy::CopiedMark,
     _device_update_changes: Option<gpui::Task<()>>,
-    launch_at_login: Option<general::LaunchAtLogin>,
+    launch_at_login: Option<Entity<general::LaunchAtLogin>>,
     speech: Option<tcode_client::speech::ModelSpeech>,
     _speech_changes: Option<gpui::Task<()>>,
     records_voice: bool,
@@ -450,6 +445,7 @@ impl SettingsPage {
             .is_some_and(|attachment| attachment.host().voice_recorder().is_some());
         let capabilities =
             SettingsCapabilities::current(store.read(cx), speech.is_some() || records_voice, cx);
+        let launch_at_login = general::LaunchAtLogin::shared(cx);
         let title_generation = store.read(cx).settings().title_generation;
         let title_model_picker = cx.new(|cx| {
             ProviderModelPicker::selection(
@@ -477,10 +473,9 @@ impl SettingsPage {
             cx.observe(&window_state, |_, _, cx| cx.notify()),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active()
-                    && let Some(launch) = &mut this.launch_at_login
-                    && launch.reread()
+                    && let Some(launch) = &this.launch_at_login
                 {
-                    cx.notify();
+                    launch.update(cx, |launch, cx| launch.mark_outdated(cx));
                 }
             }),
             cx.observe_in(&store, window, |this, _, window, cx| {
@@ -624,7 +619,7 @@ impl SettingsPage {
             },
             copied: Default::default(),
             _device_update_changes: device_update_changes,
-            launch_at_login: general::LaunchAtLogin::of(cx),
+            launch_at_login: launch_at_login.clone(),
             speech,
             _speech_changes: speech_changes,
             records_voice,
@@ -643,6 +638,8 @@ impl SettingsPage {
             _subscriptions: subscriptions,
         };
         page._subscriptions.push(collaboration_pages);
+        page._subscriptions
+            .extend(launch_at_login.map(|launch| cx.observe(&launch, |_, _, cx| cx.notify())));
         page._subscriptions
             .push(cx.subscribe(&home_url_input, |this, input, event, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -1118,7 +1115,6 @@ impl SettingsPage {
             Section::SourceControlHost => v_flex().children(self.source_control_host.clone()),
             Section::Providers => self.render_providers(window, cx),
             Section::Harness => v_flex().children(self.harness_page.clone()),
-            Section::Usage => self.render_usage(cx),
             Section::Browser => self.render_browser(cx),
             Section::ComputerUse => self.render_computer_use(cx),
             Section::Control => self.render_control(window, cx),

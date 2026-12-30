@@ -5,11 +5,7 @@ impl UsagePage {
     pub(super) fn limits(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let store = self.store.read(cx);
         let writable = store.can_manage_host();
-        let profiles: Vec<_> = store
-            .enabled_profiles()
-            .into_iter()
-            .filter(|profile| profile.supports_account_usage())
-            .collect();
+        let profiles = account_profiles(store);
         let rows: Vec<(String, String, agent::ProviderKind, _, bool)> = profiles
             .iter()
             .map(|profile| {
@@ -52,18 +48,20 @@ impl UsagePage {
                 cx,
             )));
         }
-        header = header.child(
-            Button::new("refresh-usage")
-                .ghost_xs()
-                .loading(checking)
-                .disabled(!writable)
-                .icon(Icon::empty().path("icons/rotate-ccw.svg"))
-                .tooltip(tr!("usage.refresh"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.store
-                        .update(cx, |store, _cx| store.refresh_provider_usage());
-                })),
-        );
+        header = header.when(!compact, |header| {
+            header.child(
+                Button::new("refresh-usage")
+                    .ghost_xs()
+                    .loading(checking)
+                    .disabled(!writable)
+                    .icon(Icon::empty().path("icons/rotate-ccw.svg"))
+                    .tooltip(tr!("usage.refresh"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.store
+                            .update(cx, |store, _cx| store.refresh_provider_usage());
+                    })),
+            )
+        });
 
         let mut section = v_flex().w_full().child(header);
         if let Some(none) =

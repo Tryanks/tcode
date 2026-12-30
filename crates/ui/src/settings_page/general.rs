@@ -1,44 +1,111 @@
+use std::sync::Arc;
+
+use gpui::Global;
+
 use super::*;
 use tcode_protocol::SettingsPatch;
 
 crate::tr_scope!("settings.");
 
 pub(super) struct LaunchAtLogin {
-    system: Rc<dyn tcode_client::host::LaunchAtLogin>,
+    system: Arc<dyn tcode_client::host::LaunchAtLogin>,
     enabled: bool,
     failure: Option<SharedString>,
+    outdated: bool,
+    work: Work,
 }
 
+enum Work {
+    Idle,
+    Reading { _task: gpui::Task<()> },
+    Setting { _task: gpui::Task<()> },
+}
+
+struct Shared(Entity<LaunchAtLogin>);
+
+impl Global for Shared {}
+
 impl LaunchAtLogin {
-    pub(super) fn of(cx: &App) -> Option<Self> {
+    pub(super) fn shared(cx: &mut App) -> Option<Entity<Self>> {
+        if let Some(shared) = cx.try_global::<Shared>() {
+            return Some(shared.0.clone());
+        }
         let system = cx
             .try_global::<crate::attachment::ClientAttachment>()?
             .host()
             .launch_at_login()?;
-        Some(Self {
-            enabled: system.enabled(),
+        let shared = cx.new(|_| Self {
             system,
+            enabled: false,
             failure: None,
-        })
+            outdated: true,
+            work: Work::Idle,
+        });
+        cx.set_global(Shared(shared.clone()));
+        Some(shared)
     }
 
-    pub(super) fn reread(&mut self) -> bool {
-        let enabled = self.system.enabled();
-        let changed = enabled != self.enabled;
-        if changed {
-            self.enabled = enabled;
-            self.failure = None;
+    pub(super) fn mark_outdated(&mut self, cx: &mut Context<Self>) {
+        self.outdated = true;
+        cx.notify();
+    }
+
+    fn read_if_outdated(&mut self, cx: &mut Context<Self>) {
+        if !self.outdated || !matches!(self.work, Work::Idle) {
+            return;
         }
-        changed
+        self.outdated = false;
+        let system = self.system.clone();
+        let read = cx
+            .background_executor()
+            .spawn(async move { system.enabled() });
+        self.work = Work::Reading {
+            _task: cx.spawn(async move |this, cx| {
+                let enabled = read.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.work = Work::Idle;
+                    if enabled != this.enabled {
+                        this.enabled = enabled;
+                        this.failure = None;
+                    }
+                    cx.notify();
+                });
+            }),
+        };
     }
 
-    fn set(&mut self, enabled: bool) {
-        self.failure = self
-            .system
-            .set_enabled(enabled)
-            .err()
-            .map(|error| t!("launch_at_login.failed", error = error).into());
-        self.enabled = self.system.enabled();
+    fn set(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.enabled = enabled;
+        self.failure = None;
+        if !matches!(self.work, Work::Setting { .. }) {
+            self.apply(cx);
+        }
+        cx.notify();
+    }
+
+    fn apply(&mut self, cx: &mut Context<Self>) {
+        let requested = self.enabled;
+        let system = self.system.clone();
+        let applied = cx.background_executor().spawn(async move {
+            let failure = system.set_enabled(requested).err();
+            (failure, system.enabled())
+        });
+        self.work = Work::Setting {
+            _task: cx.spawn(async move |this, cx| {
+                let (failure, enabled) = applied.await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.enabled != requested {
+                        this.apply(cx);
+                        return;
+                    }
+                    this.work = Work::Idle;
+                    this.enabled = enabled;
+                    this.failure =
+                        failure.map(|error| t!("launch_at_login.failed", error = error).into());
+                    cx.notify();
+                });
+            }),
+        };
     }
 }
 
@@ -72,9 +139,10 @@ impl SettingsPage {
             device.push(self.system_notifications_row(cx));
             device.push(self.tray_row(cx));
         }
-        if let Some(launch) = &self.launch_at_login {
-            let in_tray = launch.enabled && DevicePreferences::tray(cx);
-            device.push(self.launch_at_login_row(launch, cx));
+        if let Some(launch) = self.launch_at_login.clone() {
+            launch.update(cx, |launch, cx| launch.read_if_outdated(cx));
+            let in_tray = launch.read(cx).enabled && DevicePreferences::tray(cx);
+            device.push(self.launch_at_login_row(&launch, cx));
             if let Some(shown) = crate::motion::shown_if("start-in-tray", in_tray, window, cx) {
                 device.push(shown.fold(self.start_in_tray_row(cx)));
             }
@@ -254,13 +322,25 @@ impl SettingsPage {
         .into_any_element()
     }
 
-    fn launch_at_login_row(&self, launch: &LaunchAtLogin, cx: &mut Context<Self>) -> AnyElement {
+    fn launch_at_login_row(
+        &self,
+        launch: &Entity<LaunchAtLogin>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let LaunchAtLogin {
+            enabled, failure, ..
+        } = launch.read(cx);
+        let (enabled, failure) = (*enabled, failure.clone());
+        let toggled = launch.clone();
+        let reset = launch.clone();
         ToggleRow::new(
             "launch-at-login",
             t!("launch_at_login.title"),
-            launch.enabled,
+            enabled,
             self.window_state.read(cx).compact,
-            cx.listener(|this, enabled: &bool, _, cx| this.set_launch_at_login(*enabled, cx)),
+            move |enabled: &bool, _, cx| {
+                toggled.update(cx, |launch, cx| launch.set(*enabled, cx));
+            },
         )
         .description(if cfg!(target_os = "macos") {
             t!("launch_at_login.description_macos")
@@ -269,20 +349,13 @@ impl SettingsPage {
         } else {
             t!("launch_at_login.description_linux")
         })
-        .error(launch.failure.clone())
+        .error(failure)
         .reset(crate::settings_rows::reset_action(
             "reset-launch-at-login",
-            launch.enabled,
-            cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.set_launch_at_login(false, cx)),
+            enabled,
+            move |_, _, cx| reset.update(cx, |launch, cx| launch.set(false, cx)),
         ))
         .into_any_element()
-    }
-
-    fn set_launch_at_login(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        if let Some(launch) = &mut self.launch_at_login {
-            launch.set(enabled);
-            cx.notify();
-        }
     }
 
     fn start_in_tray_row(&self, cx: &mut Context<Self>) -> AnyElement {

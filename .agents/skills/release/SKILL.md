@@ -15,7 +15,7 @@ therefore its notes.
 
 A release reaches every user's updater and is not taken back. Start one only
 when the maintainer asks for a release; that ask covers the push, the merge
-and the publication. Asked only to draft or review notes, stop before step 7.
+and the publication. Asked only to draft or review notes, stop before step 8.
 
 The notes are for someone who uses Tcode, and answer three questions in this
 order:
@@ -51,20 +51,26 @@ those win.
    about this version, which one?": usually the change that most widens what a
    user can do. Then choose at most three highlights, the theme first. A
    version with nothing of that weight has no highlights and says so in its
-   lead ("A maintenance release: …"). Done when the theme is one sentence that
-   names one thing.
+   lead ("This is a maintenance release."). Done when the theme is one
+   sentence that names one thing.
 5. **Use each highlight in the running app** before writing about it
    (CONTRIBUTING.md, *Verifying real behaviour*, has the throwaway profile and
    the phone shell). Done when each highlight was seen working, or its note
    says which platform, harness or case was not tried.
 6. **Write the file** as [The file](#the-file) lays it out, and check it
    against [Checks](#checks), line by line.
-7. **Merge it.** Put the file, and nothing else, on a branch
+7. **Unslop it.** Read [UNSLOP.md](UNSLOP.md) now, with the draft finished,
+   and take the file through it sentence by sentence, title and lists
+   included, with the [exceptions below](#where-the-notes-differ-from-unslop).
+   It changes the wording and keeps every fact, limit and "not tried". Done
+   when every sentence has been held against every rule and the file still
+   passes [Checks](#checks).
+8. **Merge it.** Put the file, and nothing else, on a branch
    from the commit of step 1, open a pull request and merge it with
    `gh pr merge --admin --merge` without waiting for its checks: it adds
    nothing they exercise, and the commit under it passed in step 1. If `main`
    has moved since, return to step 1.
-8. **Follow it to the end.** The merge starts Cut release, which starts
+9. **Follow it to the end.** The merge starts Cut release, which starts
    Release. Done when the release is published, reported with its link, or
    when a job failed, reported with the job and the error from its log; the
    tag and the draft stay as they are. Should Cut release have tagged without
@@ -126,6 +132,15 @@ Protocol <N> · connects with <version> and later.
   `../remote.md`. The workflow pins them to the tag.
 - **Voice.** English, plain statements in the interface's own words, the
   reader as "you".
+
+## Where the notes differ from Unslop
+
+- **Dashes** (rule 13) stay where the file's layout has them: after the tag in
+  the title, which the workflows check, and after the area of a list entry.
+  Sentences have none.
+- **The interface's own words** stay as the interface spells them, "harness"
+  (rule 26) and the arrows of a path such as **Settings → Machine group**
+  (rule 33) included.
 
 ## Checks
 

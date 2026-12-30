@@ -777,7 +777,6 @@ settings:
   choose_host: "Choose the machine these settings are for"
   general: "General"
   providers: "Harnesses"
-  usage: "Usage"
   browser: "Preview"
   computer_use: "Computer Use"
   plugins: "Plugins"
@@ -1822,6 +1821,7 @@ edit_menu:
 usage:
   total: "Total"
   open: "Open usage"
+  all_limits: "All usage limits"
   close: "Close usage"
   tokens: "Tokens"
   cost: "Cost"

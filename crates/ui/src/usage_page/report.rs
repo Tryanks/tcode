@@ -160,7 +160,7 @@ impl UsagePage {
                 (Group::Projects, ts!("projects")),
                 (Group::Time, ts!("time")),
             ],
-            false,
+            Choices::Segments,
             |this, group, cx| {
                 this.group = group;
                 cx.notify();

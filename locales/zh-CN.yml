@@ -777,7 +777,6 @@ settings:
   choose_host: "选择要设置的主机"
   general: "通用"
   providers: "Harness"
-  usage: "用量"
   browser: "预览"
   computer_use: "电脑操作"
   plugins: "插件"
@@ -1815,6 +1814,7 @@ edit_menu:
 usage:
   total: "合计"
   open: "打开用量"
+  all_limits: "查看全部用量"
   close: "关闭用量"
   tokens: "Token"
   cost: "花费"

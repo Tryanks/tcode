@@ -640,6 +640,8 @@ pub(crate) fn follow_input(
     true
 }
 
+const COMPACT_HOST_WIDTH: f32 = 104.;
+
 pub(crate) fn host_selector(
     hosts: Vec<&Entity<crate::store::WorkspaceStore>>,
     current: &Entity<crate::store::WorkspaceStore>,
@@ -666,10 +668,14 @@ pub(crate) fn host_selector(
     let trigger = Button::new_dbg("settings-host-selector")
         .text()
         .xsmall()
+        .touch(compact)
         .aria_label(tr!("settings.choose_host"))
         .child(kids!(
-            gpui_base::h_flex().gap_1().text_caption(cx),
-            fade_text(label.into()),
+            gpui_base::h_flex()
+                .gap_1()
+                .text_caption(cx)
+                .when(compact, |row| row.max_w(px(COMPACT_HOST_WIDTH))),
+            div().clip_min().child(fade_text(label.into())),
             crate::muted_icon(IconName::ChevronDown, cx)
         ));
     select_menu(
