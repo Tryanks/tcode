@@ -320,7 +320,7 @@ fn a_machine_that_knows_one_group_is_asked_in_its_own_words(cx: &mut TestAppCont
         },
         cx,
     );
-    assert_shown(cx, &["group-machine-outdated-studio"]);
+    assert_shown(cx, &["group-machine-studio"]);
     for unknown in ["group-rename", "group-invitation-create"] {
         assert!(cx.debug_bounds(unknown).is_none(), "`{unknown}`");
     }
@@ -328,4 +328,55 @@ fn a_machine_that_knows_one_group_is_asked_in_its_own_words(cx: &mut TestAppCont
     cx.simulate_keystrokes("enter");
     draw_settled(cx);
     assert_eq!(host.asked(), [HostingAction::RevokeDevice("phone".into())]);
+}
+
+#[gpui::test]
+fn update_all_in_a_group_asks_only_the_machines_that_can_act_on_it(cx: &mut TestAppContext) {
+    use tcode_protocol::{
+        BuildVersion, ClientPayload, ProvidersStatus, Query, ServerEvent, TcodeUpdateStatus, Topic,
+        UpdateMode, UpdateWay,
+    };
+    let _locale = crate::settings::TestLocaleGuard::acquire();
+    let host = PageHost::of_another_machine(cx);
+    host.0.push(
+        Topic::Providers,
+        ServerEvent::ProvidersReplaced(Box::new(ProvidersStatus {
+            tcode_update: TcodeUpdateStatus {
+                latest: Some("0.6.1".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        })),
+    );
+    let mut group = group_of("desk", &["home", "studio", "den", "packaged", "refusing"]);
+    for machine in &mut group.machines {
+        let (version, mode) = match machine.id.as_str() {
+            "home" => ("0.6.1", UpdateMode::InPlace),
+            "packaged" => ("0.6.0", UpdateMode::Managed),
+            _ => ("0.6.0", UpdateMode::InPlace),
+        };
+        machine.version = Some(BuildVersion {
+            app_version: version.into(),
+            ..BuildVersion::this_build(UpdateWay::new(mode))
+        });
+        machine.accepts_updates = Some(machine.id != "refusing");
+    }
+    let cx = mount(&host, in_groups(vec![group]), cx);
+    click(cx, "group-update-all");
+    host.0.poll();
+    let asked: Vec<_> = host
+        .0
+        .drain_outgoing()
+        .into_iter()
+        .filter_map(|message| match message.payload {
+            ClientPayload::Query(Query::UpdateMachine { machine, request }) => {
+                Some((machine, request.version))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        asked,
+        ["studio", "den"].map(|machine| (machine.to_owned(), "0.6.1".to_owned()))
+    );
 }

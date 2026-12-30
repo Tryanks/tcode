@@ -27,7 +27,6 @@ crate::tr_scope!("group.");
 crate::actions!(tcode_group =>
     struct SetMachineLabel(String);
     struct SetMachineIcon(String);
-    struct UpdateMachine { machine: String, version: String, now: bool }
     struct RemoveMachine(String);
 );
 
@@ -252,10 +251,13 @@ impl GroupSection {
         }
     }
 
-    fn on_update(&mut self, action: &UpdateMachine, _: &mut Window, cx: &mut Context<Self>) {
-        let Some((_, machine)) = self.machine_of(&action.machine, cx) else {
-            return;
-        };
+    fn update_machine(
+        &self,
+        machine: &GroupMachineInfo,
+        version: String,
+        now: bool,
+        cx: &mut Context<Self>,
+    ) {
         let store = self.store.downgrade();
         let id = (!machine.this_machine).then(|| machine.id.clone());
         let ask = Rc::new(
@@ -266,9 +268,9 @@ impl GroupSection {
                 Box::pin(async move { asked.map_err(|error| error.to_string())?.await }) as _
             },
         );
-        let (version, now) = (action.version.clone(), action.now);
+        let machine = machine.id.clone();
         self.updates.update(cx, |updates, cx| {
-            updates.start(machine.id, version, now, ask, cx);
+            updates.start(machine, version, now, ask, cx);
         });
     }
 
@@ -623,13 +625,16 @@ impl GroupSection {
             Some(roles) => (!closed).then(|| access::roles_words(roles)),
             None => access::machine_words(machine),
         };
-        let outdated = machine.device_access.is_none() && !(machine.this_machine && page.own);
         let tag = |name: &str, label: SharedString, cx: &App| {
             tag(label, cx).dbg(format!("group-machine-{name}-{id}"))
         };
         let face = access::machine_face(machine, row.marked_this);
+        let version = machine.version.as_ref().map(|version| {
+            super::version_label(&version.app_version, version.protocol_version).into()
+        });
         let lines = values
             .into_iter()
+            .chain(version)
             .chain(row.line.clone())
             .map(|line| crate::typography::secondary(line, compact, cx));
         let identity = kids!(
@@ -646,12 +651,28 @@ impl GroupSection {
                         .child(fade_text(machine.title().to_owned())),
                     if row.marked_this => tag("this", t!("machines.this").into(), cx),
                     if closed => tag("closed", tr!("remote.access.closed").into(), cx),
-                    if row.shown_here == Some(false) => tag("hidden", t!("machines.hidden").into(), cx),
-                    if outdated => tag("outdated", tr!("remote.needs_update").into(), cx)
+                    if row.shown_here == Some(false) => tag("hidden", t!("machines.hidden").into(), cx)
                 ),
                 ..lines
             )
         );
+        let update = row.update.clone().map(|(version, now)| {
+            let label = if now {
+                ts!("machines.update.now")
+            } else {
+                ts!("machines.update.action", version = version.clone())
+            };
+            let machine = machine.clone();
+            outlined_action(
+                Button::new_dbg(ss!("group-machine-update-{id}")),
+                compact,
+                cx,
+            )
+            .label(label)
+            .on_click(cx.listener(move |section, _, _, cx| {
+                section.update_machine(&machine, version.clone(), now, cx)
+            }))
+        });
         let controls = if chooses {
             self.choice(page, machine.title(), compact, cx)
         } else {
@@ -665,6 +686,7 @@ impl GroupSection {
         kids!(
             flat_row(h_flex().items_center(), compact, cx).dbg(format!("group-machine-{id}")),
             identity,
+            ..update,
             controls
         )
         .into_any_element()
@@ -688,6 +710,20 @@ impl GroupSection {
                 )
             })
             .collect();
+        let offered: Vec<_> = rows
+            .iter()
+            .filter_map(|(_, row)| match &row.update {
+                Some((version, false)) => Some((row.machine.clone(), version.clone())),
+                _ => None,
+            })
+            .collect();
+        let offered = crate::motion::shown(
+            ss!("group-updates-{}", page.group.id),
+            (offered.len() > 1).then_some(offered),
+            window,
+            cx,
+        )
+        .map(|shown| shown.fold(self.update_all_row(shown.value.clone(), compact, cx)));
         let switched = rows.iter().any(|(_, row)| row.shown_here.is_some());
         let rows = crate::motion::keyed(
             ss!("group-machines-{}", page.group.id),
@@ -708,7 +744,30 @@ impl GroupSection {
         } else {
             Vec::new()
         };
-        flat_section(t!("machines.section"), actions, vec![rows], cx).into_any_element()
+        let rows = offered.into_iter().chain([rows]).collect();
+        flat_section(t!("machines.section"), actions, rows, cx).into_any_element()
+    }
+
+    fn update_all_row(
+        &self,
+        offered: Vec<(GroupMachineInfo, String)>,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let title = offered
+            .first()
+            .map(|(_, version)| super::updates::title(offered.len(), version));
+        kids!(
+            flat_row(h_flex().items_center(), compact, cx).dbg("group-updates"),
+            div().grow_min().text_body(compact, cx).children(title),
+            outlined_action(Button::new_dbg("group-update-all"), compact, cx)
+                .label(tr!("hosts.updates.all"))
+                .on_click(cx.listener(move |section, _, _, cx| {
+                    for (machine, version) in &offered {
+                        section.update_machine(machine, version.clone(), false, cx);
+                    }
+                }))
+        )
     }
 
     fn devices(
@@ -834,7 +893,7 @@ impl gpui::Render for GroupSection {
         self.observer.watch(spaces.as_ref(), cx);
         let section = on_actions!(
             v_flex().w_full().dbg("group-section"),
-            cx => Self::on_label, Self::on_icon, Self::on_remove, Self::on_update
+            cx => Self::on_label, Self::on_icon, Self::on_remove
         );
         let Some(spaces) = spaces else {
             super::sync_countdown(&mut self.ticker, false, cx);
@@ -906,7 +965,6 @@ fn show_here(id: &str, shown: bool) -> AnyElement {
 
 fn machine_menu(page: &Page, row: &MachineRow, compact: bool) -> impl IntoElement {
     let id = row.machine.id.clone();
-    let update = row.update.clone();
     let takes_icon = page.speaks_groups;
     let removable = !row.machine.this_machine;
     Button::new_dbg(ss!("group-machine-menu-{id}"))
@@ -916,21 +974,6 @@ fn machine_menu(page: &Page, row: &MachineRow, compact: bool) -> impl IntoElemen
         .aria_label(tr_s!("hosts.actions", name = row.machine.title()))
         .dropdown_menu(move |menu, _, _| {
             let menu = menu
-                .when_some(update.clone(), |menu, (version, now)| {
-                    let label = if now {
-                        ts!("machines.update.now")
-                    } else {
-                        ts!("machines.update.action", version = version.clone())
-                    };
-                    menu.menu(
-                        label,
-                        UpdateMachine {
-                            machine: id.clone(),
-                            version,
-                            now,
-                        },
-                    )
-                })
                 .menu(tr_s!("machines.label.set"), SetMachineLabel(id.clone()))
                 .when(takes_icon, |menu| {
                     menu.menu(tr_s!("machines.icon.set"), SetMachineIcon(id.clone()))

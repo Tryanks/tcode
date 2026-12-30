@@ -2237,6 +2237,8 @@ remote:
     connected: "接続済み"
     reconnecting: "再接続中"
   needs_update: "更新が必要"
+  show_qr: "QR コードを表示"
+  hide_qr: "QR コードを非表示"
   access:
     title: "ほかのデバイスとホストからの接続を許可"
     closed: "何も受け付けない"
@@ -2315,6 +2317,10 @@ hosts:
     title_one: "1 台のマシンを Tcode %{version} にアップデートできます"
     title: "%{count} 台のマシンを Tcode %{version} にアップデートできます"
     all: "すべてアップデート"
+    latest: "公開されている最新版は Tcode %{version} です"
+    checked: "%{ago}に確認"
+    current: "公開版の最新です"
+    ahead: "公開版より新しいバージョンです"
   local:
     unavailable: "起動できませんでした：%{reason}"
     default_settings: "%{reason}。設定を読み込めなかったため、既定の言語とテーマを使用しています。"

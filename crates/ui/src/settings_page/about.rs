@@ -25,7 +25,7 @@ pub(crate) fn update_dot(cx: &App) -> gpui::Div {
 }
 
 #[derive(Clone)]
-enum Updater {
+pub(crate) enum Updater {
     Machine(Entity<WorkspaceStore>),
     Device(Rc<dyn AppUpdate>),
 }
@@ -54,7 +54,26 @@ impl Act {
 }
 
 impl Updater {
-    fn status(&self, cx: &App) -> TcodeUpdateStatus {
+    pub(crate) fn own(stores: &[Entity<WorkspaceStore>], cx: &App) -> Option<Self> {
+        let host = cx.global::<crate::attachment::ClientAttachment>().host();
+        stores
+            .iter()
+            .map(|store| (store, store.read(cx)))
+            .find(|(_, store)| (host.fixed_machine() || !store.is_remote()) && store.may_operate())
+            .map(|(store, _)| Self::Machine(store.clone()))
+            .or_else(|| host.app_update().map(Self::Device))
+    }
+
+    pub(crate) fn check(&self, cx: &mut App) {
+        self.run(Act::Check, cx);
+    }
+
+    pub(crate) fn checked_ago(&self, cx: &App) -> Option<String> {
+        let at = self.status(cx).checked_at?;
+        Some(humanize_ago(self.now_secs(cx).saturating_sub(at)))
+    }
+
+    pub(crate) fn status(&self, cx: &App) -> TcodeUpdateStatus {
         match self {
             Self::Machine(store) => store.read(cx).tcode_update_status(),
             Self::Device(update) => update.status(),
@@ -373,12 +392,8 @@ impl SettingsPage {
         } else {
             t!("unchecked")
         };
-        let standing = match status.checked_at.filter(|_| !status.checking) {
-            Some(at) => ts!(
-                "checked",
-                standing = standing,
-                ago = humanize_ago(updater.now_secs(cx).saturating_sub(at))
-            ),
+        let standing = match updater.checked_ago(cx).filter(|_| !status.checking) {
+            Some(ago) => ts!("checked", standing = standing, ago = ago),
             None => standing.into_owned(),
         };
         let row = self.flip_row(ss!("tcode-version-{key}"), cx);

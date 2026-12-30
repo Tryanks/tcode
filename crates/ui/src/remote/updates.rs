@@ -39,6 +39,24 @@ pub(super) fn offer(version: &BuildVersion, accepts: bool, latest: &str) -> Opti
     )
 }
 
+pub(super) fn title(count: usize, version: &str) -> String {
+    if count == 1 {
+        tr_s!("hosts.updates.title_one", version = version)
+    } else {
+        tr_s!("hosts.updates.title", count = count, version = version)
+    }
+}
+
+pub(super) fn standing(version: &str, latest: &str) -> Option<String> {
+    if version == latest {
+        Some(tr_s!("hosts.updates.current"))
+    } else if tcode_protocol::is_newer(version, latest) {
+        Some(tr_s!("hosts.updates.ahead"))
+    } else {
+        None
+    }
+}
+
 enum Shown {
     Asking,
     Reply(Box<UpdateReply>),

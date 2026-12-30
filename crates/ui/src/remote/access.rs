@@ -376,9 +376,9 @@ pub(super) fn invitation_card(
     let shows_qr = !compact || *qr_open.read(cx);
     let toggle_qr = compact.then(|| {
         let label = if shows_qr {
-            tr!("spaces.machines.hide_qr")
+            tr!("remote.hide_qr")
         } else {
-            tr!("spaces.machines.show_qr")
+            tr!("remote.show_qr")
         };
         quiet_action(
             Button::new_dbg("remote-invitation-show-qr").label(label),
