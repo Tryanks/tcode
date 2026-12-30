@@ -142,6 +142,7 @@ enum OriginalRoute {
 
 struct HostLinkInner {
     originals: OriginalRoute,
+    transfer_questions: Mutex<Option<async_channel::Sender<original::TransferQuestion>>>,
     to_host: outgoing::Outgoing,
     from_host: async_channel::Receiver<String>,
     pending: Mutex<HashMap<u64, Pending>>,
@@ -191,6 +192,7 @@ impl HostLink {
         Self {
             inner: Arc::new(HostLinkInner {
                 originals: OriginalRoute::Local(None),
+                transfer_questions: Mutex::new(None),
                 to_host,
                 from_host,
                 pending: Mutex::new(HashMap::new()),
@@ -252,7 +254,17 @@ impl HostLink {
             OriginalRoute::Remote(Some(opener)) => opener.clone(),
             OriginalRoute::Remote(None) => Arc::new(original::UnsupportedOriginal),
         };
-        OriginalTransfer::new(opener, target)
+        OriginalTransfer::new(
+            opener,
+            self.inner.transfer_questions.lock().unwrap().clone(),
+            target,
+        )
+    }
+
+    pub fn transfer_questions(&self) -> async_channel::Receiver<original::TransferQuestion> {
+        let (questions, asked) = async_channel::unbounded();
+        *self.inner.transfer_questions.lock().unwrap() = Some(questions);
+        asked
     }
 
     pub async fn pump(&self) {
@@ -344,6 +356,10 @@ impl HostLink {
                         let _ = self.inner.events_tx.send(partly).await;
                     }
                 }
+            }
+            Ok((HostMessage::Resubscribe, _)) => {
+                let _transition = self.inner.subscription_transition.lock().unwrap();
+                self.send_subscriptions_again();
             }
             Ok((
                 message @ (HostMessage::Ack { id, .. } | HostMessage::QueryResult { id, .. }),
@@ -996,11 +1012,7 @@ impl HostLink {
             _ => false,
         };
         if restores_subscriptions {
-            let mut subscriptions = self.subscriptions();
-            subscriptions.sort_by_key(|subscription| subscription.topic != Topic::Scope);
-            for subscription in subscriptions {
-                let _ = self.send_subscription(subscription);
-            }
+            self.send_subscriptions_again();
             self.retry_messages_refused_for_an_unloaded_thread();
         }
         if matches!(
@@ -1010,6 +1022,14 @@ impl HostLink {
             self.flush_outbox();
         }
         let _ = self.inner.connection_state_tx.try_send(state);
+    }
+
+    fn send_subscriptions_again(&self) {
+        let mut subscriptions = self.subscriptions();
+        subscriptions.sort_by_key(|subscription| subscription.topic != Topic::Scope);
+        for subscription in subscriptions {
+            let _ = self.send_subscription(subscription);
+        }
     }
 
     pub fn connection_state_changes(&self) -> async_channel::Receiver<ConnectionState> {
@@ -1715,6 +1735,7 @@ mod tests {
             relay: None,
             lan: true,
             probing_direct: false,
+            unmetered: false,
         };
         link.set_connection_state(ConnectionState::Syncing {
             path: Some(lan.clone()),
@@ -1806,5 +1827,29 @@ mod tests {
         })
         .unwrap();
         assert!(!link.subscription_reply_is_current(&queued_reply));
+    }
+
+    #[test]
+    fn a_machine_that_gave_up_queued_events_is_asked_for_them_from_the_applied_cursor() {
+        let (link, outgoing, incoming) = unbounded_link();
+        let topic = Topic::SessionEvents {
+            session_id: "one".into(),
+        };
+        link.subscribe(Subscription::new(topic.clone())).unwrap();
+        outgoing.try_recv().unwrap();
+        link.remember_after(&topic, 7);
+        let mut pump = std::pin::pin!(link.pump());
+        incoming
+            .try_send("{\"type\":\"resubscribe\"}\n".into())
+            .unwrap();
+        poll_pending(pump.as_mut());
+        assert_eq!(
+            request(&outgoing).payload,
+            ClientPayload::Subscribe(Subscription {
+                known_index: None,
+                topic,
+                after: Some(7),
+            })
+        );
     }
 }

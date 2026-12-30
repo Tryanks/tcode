@@ -249,8 +249,12 @@ impl Composer {
         use crate::attachments::TransferLink;
         use tcode_core::attachments::MAX_BYTES;
         let max_bytes = match self.workspace_store.read(cx).attachment_link() {
-            TransferLink::Local | TransferLink::Lan => MAX_BYTES,
-            TransferLink::Tunnel | TransferLink::Relay | TransferLink::Unknown => {
+            TransferLink::Local | TransferLink::Lan | TransferLink::Relay { unmetered: true } => {
+                MAX_BYTES
+            }
+            TransferLink::Tunnel
+            | TransferLink::Relay { unmetered: false }
+            | TransferLink::Unknown => {
                 DevicePreferences::remote_attachment_limit_bytes(cx).min(MAX_BYTES)
             }
         };

@@ -46,6 +46,7 @@ impl ClientView {
                 return;
             }
             HostMessage::Event(envelope) => envelope,
+            HostMessage::Resubscribe => return,
         };
         match (envelope.topic, envelope.event) {
             (Topic::SessionStatus { session_id }, ServerEvent::SessionStatusReplaced(status)) => {

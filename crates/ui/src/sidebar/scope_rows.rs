@@ -54,6 +54,7 @@ struct StripMachine {
 
 struct CellState {
     selected: bool,
+    offline: bool,
     asks_user: bool,
 }
 
@@ -340,6 +341,7 @@ impl SessionsSidebar {
                 machine_square(&MachineFace::Glyph(IconName::Ellipsis), px(SQUARE), cx),
                 CellState {
                     selected: false,
+                    offline: false,
                     asks_user: rest.iter().any(|machine| machine.asks_user),
                 },
                 window,
@@ -487,6 +489,7 @@ impl SessionsSidebar {
             machine_square(&MachineFace::Glyph(IconName::SquaresFour), px(SQUARE), cx),
             CellState {
                 selected: strip.all,
+                offline: false,
                 asks_user: strip.asks_user(),
             },
             window,
@@ -509,15 +512,14 @@ impl SessionsSidebar {
         } else {
             ss!("{}\n{}", entry.title, machine.state)
         };
-        let square = machine_square(&machine.face(), px(SQUARE), cx)
-            .when(machine.offline, |square| square.muted_fg(cx));
         let key = entry.key.clone();
         self.strip_cell(
             ss!("sidebar-strip-{}", key.name()),
             tooltip,
-            square,
+            machine_square(&machine.face(), px(SQUARE), cx),
             CellState {
                 selected: strip.selected.as_ref() == Some(&key),
+                offline: machine.offline,
                 asks_user: machine.asks_user,
             },
             window,
@@ -534,6 +536,7 @@ impl SessionsSidebar {
         square: gpui::Div,
         CellState {
             selected,
+            offline,
             asks_user,
         }: CellState,
         window: &mut Window,
@@ -543,17 +546,18 @@ impl SessionsSidebar {
         let compact = self.compact(cx);
         let size = StripSize::new(compact);
         let radius = cx.theme().tokens.radius.sm;
-        let primary = cx.theme().primary;
-        let outline = crate::motion::step(
-            (id.clone(), "outline"),
-            if selected {
-                primary
-            } else {
-                primary.opacity(0.)
-            },
-            window,
-            cx,
-        );
+        let theme = cx.theme();
+        let (fill, face) = match (selected, offline) {
+            (true, false) => (theme.list_active, theme.foreground),
+            (true, true) => (theme.list_active, theme.muted_foreground),
+            (false, false) => (theme.list_active.opacity(0.), theme.muted_foreground),
+            (false, true) => (
+                theme.list_active.opacity(0.),
+                theme.muted_foreground.opacity(0.5),
+            ),
+        };
+        let fill = crate::motion::step((id.clone(), "fill"), fill, window, cx);
+        let face = crate::motion::step((id.clone(), "face"), face, window, cx);
         let surface = if compact {
             crate::material::content_surface(cx)
         } else {
@@ -575,6 +579,7 @@ impl SessionsSidebar {
                 )
         });
         let hover = cx.theme().list_hover;
+        let hover = if selected { hover.opacity(0.) } else { hover };
         crate::material::accessible_clickable(div(), id.clone(), Role::Button, tooltip.clone(), cx)
             .aria_selected(selected)
             .with_text_tooltip(tooltip)
@@ -588,6 +593,8 @@ impl SessionsSidebar {
                 square
                     .dbg(id)
                     .relative()
+                    .bg(fill)
+                    .text_color(face)
                     .child(crate::motion::hover_layer(
                         None,
                         hover.opacity(0.),
@@ -595,14 +602,6 @@ impl SessionsSidebar {
                         radius,
                         crate::material::HOVER.into(),
                     ))
-                    .child(
-                        div()
-                            .absolute()
-                            .inset(px(-2.5))
-                            .rounded(radius + px(2.5))
-                            .border(px(1.5))
-                            .border_color(outline),
-                    )
                     .children(dot),
             )
     }

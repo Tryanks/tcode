@@ -157,7 +157,7 @@ crate::wire::wire_types! {
     pub struct TraverseLookupStatus { pub url: String, pub state: TraverseLookupState, ? pub checked_unix: u64, ? pub error: String }
     pub enum TraverseLookupState @copy @snake { Pending, Ok, Failed }
     pub struct HostedDevice { pub access: DeviceAccess, pub id: String, pub name: String, pub created_unix: u64, ? pub platform: String, ? pub path: PathInfo, ? pub app_version: String, ? pub protocol_version: u32 }
-    pub struct PathInfo { pub direct: bool, ? pub relay: String, ! pub lan: bool, ! pub probing_direct: bool }
+    pub struct PathInfo { pub direct: bool, ? pub relay: String, ! pub lan: bool, ! pub probing_direct: bool, ! pub unmetered: bool }
 }
 
 impl MachineRoles {
@@ -346,7 +346,10 @@ impl SpacePolicy {
 pub enum PathKind<'a> {
     Lan,
     Tunnel,
-    Relay { url: Option<&'a str> },
+    Relay {
+        url: Option<&'a str>,
+        unmetered: bool,
+    },
 }
 
 impl PathInfo {
@@ -356,6 +359,7 @@ impl PathInfo {
             (true, false) => PathKind::Tunnel,
             (false, _) => PathKind::Relay {
                 url: self.relay.as_deref(),
+                unmetered: self.unmetered,
             },
         }
     }

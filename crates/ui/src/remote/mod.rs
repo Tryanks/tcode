@@ -1641,7 +1641,7 @@ pub(crate) fn path_label(path: Option<&tcode_protocol::PathInfo>) -> String {
         None => tr!("remote.path.offline"),
         Some(PathKind::Lan) => tr!("remote.path.lan"),
         Some(PathKind::Tunnel) => tr!("remote.path.tunnel"),
-        Some(PathKind::Relay { url }) => match url.and_then(relay_region) {
+        Some(PathKind::Relay { url, .. }) => match url.and_then(relay_region) {
             Some(region) => tr!("remote.path.relay_region", region = region),
             None => tr!("remote.path.relay"),
         },

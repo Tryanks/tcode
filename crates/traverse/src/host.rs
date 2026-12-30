@@ -1520,18 +1520,21 @@ pub(crate) fn path_info(connection: &Connection) -> PathInfo {
             relay: None,
             lan: on_own_network(addr.ip()),
             probing_direct: false,
+            unmetered: false,
         },
         Some(TransportAddr::Relay(url)) => PathInfo {
             direct: false,
             relay: Some(url.to_string()),
             lan: false,
             probing_direct: direct_open,
+            unmetered: false,
         },
         _ => PathInfo {
             direct: false,
             relay: None,
             lan: false,
             probing_direct: direct_open,
+            unmetered: false,
         },
     }
 }
@@ -1882,7 +1885,8 @@ impl StreamTask {
                     },
                 )
                 .await?;
-                self.bridge(send, reader, principal, groups).await
+                self.bridge(send, reader, principal, groups, peer.protocol_version)
+                    .await
             }
             ClientLine::Connect { host, port } => {
                 if let Err(reason) = self.admit(
@@ -1941,15 +1945,7 @@ impl StreamTask {
                     Some(Principal::Machine { .. }) => return refuse(send, MACHINE_STREAMS).await,
                     Some(principal @ (Principal::Full | Principal::Space { .. })) => principal,
                 };
-                crate::original::serve(
-                    &self.shared.mux,
-                    self.connection.remote_id().to_string(),
-                    principal,
-                    target,
-                    self.policy,
-                    send,
-                )
-                .await
+                crate::original::serve(&self.shared.mux, principal, target, self.policy, send).await
             }
             ClientLine::Pair { .. } => refuse(send, "pairing uses tcode/pair/1").await,
             ClientLine::Machine { .. } => {
@@ -1966,14 +1962,16 @@ impl StreamTask {
         reader: LineReader,
         principal: Principal,
         groups: Vec<String>,
+        peer_protocol: u32,
     ) -> io::Result<()> {
         let mut send = wire::LineWriter::new(send);
         let mut reader = wire::LineStream::new(reader);
         let full = matches!(principal, Principal::Full);
-        let attachment =
-            self.shared
-                .mux
-                .attach_within(principal, self.policy, Reach::Within(groups));
+        let attachment = self.shared.mux.attach_within(
+            principal,
+            self.policy.for_peer(peer_protocol),
+            Reach::Within(groups),
+        );
         let scope = self.connection.remote_id().to_string();
         let (outbound, outbound_rx) = async_channel::unbounded::<String>();
         let origin = Origin::Device(self.connection.remote_id());
@@ -2265,6 +2263,7 @@ mod tests {
                 relay: None,
                 lan: true,
                 probing_direct: false,
+                unmetered: false,
             };
             assert_eq!(
                 (path_info(&outgoing.unwrap()), path_info(&incoming)),

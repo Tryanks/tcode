@@ -360,6 +360,9 @@ impl ImageViewer {
                         this.replaced = Some((preview, cx.background_executor().now()));
                         this.original_state = Some(OriginalState::Complete);
                     }
+                    Err(error) if error.code == tcode_client::original::DECLINED => {
+                        this.original_state = Some(OriginalState::Cancelled)
+                    }
                     Err(error) => {
                         this.original_state = Some(OriginalState::Failed(error.message.into()))
                     }

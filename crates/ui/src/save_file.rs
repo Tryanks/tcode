@@ -270,12 +270,11 @@ pub(crate) async fn receive(
     cx: &mut gpui::AsyncApp,
 ) -> Result<Option<String>, String> {
     use std::io::Write as _;
-    let length = link
-        .read_original(target.clone())
-        .metadata()
-        .await
-        .map_err(|error| error.message)?
-        .len;
+    let length = match link.read_original(target.clone()).metadata().await {
+        Ok(metadata) => metadata.len,
+        Err(error) if error.code == tcode_client::original::DECLINED => return Ok(None),
+        Err(error) => return Err(error.message),
+    };
     let saver = cx.update(|cx| cx.global::<ClientAttachment>().host().file_saver());
     let scratch = match &saver {
         Some(saver) => Some(Scratch::create(&saver.scratch(), name)?),
@@ -291,7 +290,7 @@ pub(crate) async fn receive(
     };
     let saved = file_name(&destination.to_string_lossy(), name);
     started(length, cx);
-    let mut transfer = link.read_original(target);
+    let mut transfer = link.read_original(target).agreed();
     cx.background_executor()
         .spawn(async move {
             let (mut unfinished, mut file) =
@@ -325,7 +324,11 @@ pub(crate) async fn receive(
     cx: &mut gpui::AsyncApp,
 ) -> Result<Option<String>, String> {
     let mut transfer = link.read_original(target);
-    let metadata = transfer.metadata().await.map_err(|error| error.message)?;
+    let metadata = match transfer.metadata().await {
+        Ok(metadata) => metadata,
+        Err(error) if error.code == tcode_client::original::DECLINED => return Ok(None),
+        Err(error) => return Err(error.message),
+    };
     let mime = metadata.mime.clone();
     started(metadata.len, cx);
     let bytes = transfer

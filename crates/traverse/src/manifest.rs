@@ -38,6 +38,8 @@ pub struct ManifestRelay {
     pub quic_port: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unmetered: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -102,6 +104,12 @@ impl Manifest {
                 config
             })
             .collect()
+    }
+
+    pub fn unmetered(&self, relay: &str) -> bool {
+        self.relays.iter().any(|listed| {
+            listed.unmetered && RelayUrl::from(listed.url.clone()).to_string() == relay
+        })
     }
 
     pub fn pkarr_urls(&self) -> &[Url] {
@@ -724,6 +732,19 @@ mod tests {
                 .collect::<Vec<_>>(),
             [iroh::address_lookup::N0_DNS_PKARR_RELAY_PROD]
         );
+    }
+
+    #[test]
+    fn a_relay_is_metered_unless_its_manifest_says_otherwise() {
+        let manifest = Manifest::parse(
+            r#"{"version":1,"relays":[{"url":"https://free.example/","unmetered":true},{"url":"https://paid.example/"}]}"#,
+        )
+        .unwrap();
+        let unmetered =
+            |url: &str| manifest.unmetered(&RelayUrl::from(Url::parse(url).unwrap()).to_string());
+        assert!(unmetered("https://free.example/"));
+        assert!(!unmetered("https://paid.example/"));
+        assert!(!unmetered("https://elsewhere.example/"));
     }
 
     #[test]

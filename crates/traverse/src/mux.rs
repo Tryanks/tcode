@@ -7,7 +7,7 @@ use tcode_client::attachment::{AttachmentMessage, AttachmentPolicy};
 use tcode_protocol::{Principal, encode_line};
 
 mod outbox;
-use outbox::Outbox;
+use outbox::{Behind, Outbox};
 
 pub struct Connection {
     pub to_host: Sender<String>,
@@ -24,7 +24,7 @@ struct Inner {
     next_connection: AtomicU64,
     originals: Option<Arc<dyn tcode_client::original::OriginalBackend>>,
     machines: Option<tcode_client::machines::MachineLink>,
-    original_slots: std::sync::Mutex<HashMap<String, usize>>,
+    originals_open: std::sync::Mutex<usize>,
     original_released: tokio::sync::Notify,
 }
 
@@ -96,7 +96,7 @@ impl HostMux {
                 next_connection: AtomicU64::new(1),
                 originals: None,
                 machines: None,
-                original_slots: Default::default(),
+                originals_open: Default::default(),
                 original_released: tokio::sync::Notify::new(),
             }),
         }
@@ -121,7 +121,6 @@ impl HostMux {
 
     pub(crate) async fn open_original(
         &self,
-        device: String,
         principal: Principal,
         target: tcode_protocol::OriginalTarget,
         policy: AttachmentPolicy,
@@ -136,15 +135,11 @@ impl HostMux {
             let mut released = std::pin::pin!(released);
             released.as_mut().enable();
             {
-                let mut slots = self.inner.original_slots.lock().unwrap();
-                if !policy.transfers.is_some_and(|limits| {
-                    slots.values().sum::<usize>() >= limits.total
-                        || slots.get(&device).copied().unwrap_or(0) >= limits.per_device
-                }) {
-                    *slots.entry(device.clone()).or_default() += 1;
+                let mut open = self.inner.originals_open.lock().unwrap();
+                if policy.transfers.is_none_or(|most| *open < most) {
+                    *open += 1;
                     break OriginalPermit {
                         inner: self.inner.clone(),
-                        device,
                     };
                 }
             }
@@ -231,18 +226,10 @@ pub(crate) struct AdmittedOriginal {
 
 struct OriginalPermit {
     inner: Arc<Inner>,
-    device: String,
 }
 impl Drop for OriginalPermit {
     fn drop(&mut self) {
-        let mut slots = self.inner.original_slots.lock().unwrap();
-        if let Some(count) = slots.get_mut(&self.device) {
-            *count -= 1;
-            if *count == 0 {
-                slots.remove(&self.device);
-            }
-        }
-        drop(slots);
+        *self.inner.originals_open.lock().unwrap() -= 1;
         self.inner.original_released.notify_waiters();
     }
 }
@@ -287,30 +274,21 @@ async fn pump(
                 let Some(attachment) = clients.remove(&id) else {
                     continue;
                 };
-                let mut topics = subscriptions.remove(&id).unwrap_or_default();
-                pending_subscriptions.retain(|global_id, topic| {
-                    if routes.get(global_id).is_some_and(|route| route.0 == id) {
-                        topics.insert(topic.clone());
-                        false
-                    } else {
-                        true
-                    }
-                });
-                for topic in topics {
-                    if release_subscription(
-                        topic,
-                        attachment.caller.clone(),
-                        &subscriptions,
-                        &pending_subscriptions,
-                        &mut deferred_unsubscribes,
-                        &to_host,
-                    )
-                    .await
-                    .is_err()
-                    {
-                        return;
-                    }
+                if end_subscriptions(
+                    id,
+                    &attachment.caller,
+                    &mut subscriptions,
+                    &mut pending_subscriptions,
+                    &mut routes,
+                    &mut deferred_unsubscribes,
+                    &to_host,
+                )
+                .await
+                .is_err()
+                {
+                    return;
                 }
+                subscriptions.remove(&id);
                 routes.retain(|_, route| route.0 != id);
             }
             Input::Client(Ok(Ingress::Line(connection_id, line))) => {
@@ -357,7 +335,7 @@ async fn pump(
                                 result: Ok(tcode_protocol::CommandResponse::Unit),
                             };
                             if let Some(sender) = clients.get(&connection_id) {
-                                let _ = sender.outbox.try_send(encode_line(&ack).unwrap(), None);
+                                sender.outbox.send_ack(encode_line(&ack).unwrap());
                             }
                             continue;
                         }
@@ -399,6 +377,7 @@ async fn pump(
                         let terminal = event.as_ref().is_some_and(|event| {
                             matches!(event.kind.as_ref(), "terminal_frame" | "terminal_delta")
                         });
+                        let mut behind = Vec::new();
                         if let Some(request_id) = request_id {
                             if let Some((connection_id, local_id)) =
                                 routes.get(&request_id).copied()
@@ -415,21 +394,35 @@ async fn pump(
                                     .is_some_and(|topics| topics.contains(&topic))
                                     && let Some(sender) = clients.get(&connection_id)
                                 {
-                                    if terminal {
-                                        if let Ok(tcode_protocol::HostMessage::Event(
-                                            mut envelope,
-                                        )) = tcode_protocol::decode_host_line(&line)
-                                        {
-                                            envelope.request_id = Some(local_id);
-                                            let _ = sender.outbox.try_send_terminal(envelope);
+                                    let sent = if terminal {
+                                        match tcode_protocol::decode_host_line(&line) {
+                                            Ok(tcode_protocol::HostMessage::Event(
+                                                mut envelope,
+                                            )) => {
+                                                envelope.request_id = Some(local_id);
+                                                sender.outbox.send_terminal(envelope)
+                                            }
+                                            _ => Ok(()),
                                         }
                                     } else if let Ok(mut value) =
                                         serde_json::from_str::<serde_json::Value>(&line)
                                     {
                                         value["content"]["request_id"] = local_id.into();
-                                        let _ = sender
-                                            .outbox
-                                            .try_send(encode_line(&value).unwrap(), None);
+                                        let line = encode_line(&value).unwrap();
+                                        let line = match sender.caller.policy.line_limit() {
+                                            Some(limit) if line.len() > limit => {
+                                                within_a_line(&line)
+                                            }
+                                            _ => Some(line),
+                                        };
+                                        line.map_or(Ok(()), |line| {
+                                            sender.outbox.send_event(line, None)
+                                        })
+                                    } else {
+                                        Ok(())
+                                    };
+                                    if let Err(Behind::Resubscribes) = sent {
+                                        behind.push(connection_id);
                                     }
                                 }
                             }
@@ -456,41 +449,63 @@ async fn pump(
                                 })
                                 .map(|kind| format!("{kind}:{topic}"));
                             let mut envelope = None;
-                            let mut withheld = None;
+                            let mut shortened = None;
                             for (id, sender) in &clients {
-                                if subscriptions
+                                if !subscriptions
                                     .get(id)
                                     .is_some_and(|topics| topics.contains(&topic))
                                 {
-                                    if terminal {
-                                        let envelope = envelope.get_or_insert_with(|| {
-                                            match tcode_protocol::decode_host_line(&line) {
-                                                Ok(tcode_protocol::HostMessage::Event(
-                                                    envelope,
-                                                )) => Some(envelope),
-                                                _ => None,
-                                            }
-                                        });
-                                        if let Some(envelope) = envelope {
-                                            let _ =
-                                                sender.outbox.try_send_terminal(envelope.clone());
-                                        }
-                                    } else if sender
-                                        .caller
-                                        .policy
-                                        .line_limit()
-                                        .is_some_and(|limit| line.len() > limit)
-                                        && let Some(withheld) =
-                                            withheld.get_or_insert_with(|| withhold(&line))
-                                    {
-                                        let _ = sender
-                                            .outbox
-                                            .try_send(withheld.clone(), replace.clone());
-                                    } else {
-                                        let _ =
-                                            sender.outbox.try_send(line.clone(), replace.clone());
-                                    }
+                                    continue;
                                 }
+                                let sent = if terminal {
+                                    let envelope = envelope.get_or_insert_with(|| {
+                                        match tcode_protocol::decode_host_line(&line) {
+                                            Ok(tcode_protocol::HostMessage::Event(envelope)) => {
+                                                Some(envelope)
+                                            }
+                                            _ => None,
+                                        }
+                                    });
+                                    envelope.as_ref().map_or(Ok(()), |envelope| {
+                                        sender.outbox.send_terminal(envelope.clone())
+                                    })
+                                } else if sender
+                                    .caller
+                                    .policy
+                                    .line_limit()
+                                    .is_some_and(|limit| line.len() > limit)
+                                {
+                                    shortened
+                                        .get_or_insert_with(|| within_a_line(&line))
+                                        .clone()
+                                        .map_or(Ok(()), |line| {
+                                            sender.outbox.send_event(line, replace.clone())
+                                        })
+                                } else {
+                                    sender.outbox.send_event(line.clone(), replace.clone())
+                                };
+                                if let Err(Behind::Resubscribes) = sent {
+                                    behind.push(*id);
+                                }
+                            }
+                        }
+                        for id in behind {
+                            let Some(attachment) = clients.get(&id) else {
+                                continue;
+                            };
+                            if end_subscriptions(
+                                id,
+                                &attachment.caller,
+                                &mut subscriptions,
+                                &mut pending_subscriptions,
+                                &mut routes,
+                                &mut deferred_unsubscribes,
+                                &to_host,
+                            )
+                            .await
+                            .is_err()
+                            {
+                                return;
                             }
                         }
                     }
@@ -534,13 +549,22 @@ async fn pump(
                         value["content"]["id"] = local_id.into();
                         if let Some(attachment) = clients.get(&connection_id) {
                             let mut line = encode_line(&value).unwrap();
-                            if let Some(limit) = attachment.caller.policy.line_limit()
-                                && line.len() > limit
-                            {
-                                value["content"]["result"] = serde_json::json!({ "Err": reply_too_large(line.len(), limit) });
+                            let refusal = match attachment.caller.policy.line_limit() {
+                                Some(limit) if line.len() > limit => {
+                                    Some(reply_too_large(line.len(), limit))
+                                }
+                                _ if value["type"] == "query_result"
+                                    && !attachment.outbox.has_room_for_reply(line.len()) =>
+                                {
+                                    Some(replies_waiting(line.len()))
+                                }
+                                _ => None,
+                            };
+                            if let Some(refusal) = refusal {
+                                value["content"]["result"] = serde_json::json!({ "Err": refusal });
                                 line = encode_line(&value).unwrap();
                             }
-                            let _ = attachment.outbox.try_send(line, None);
+                            attachment.outbox.send_ack(line);
                         }
                     }
                     _ => {}
@@ -550,18 +574,73 @@ async fn pump(
     }
 }
 
-fn withhold(line: &str) -> Option<String> {
+fn within_a_line(line: &str) -> Option<String> {
     let Ok(tcode_protocol::HostMessage::Event(mut envelope)) =
         tcode_protocol::decode_host_line(line)
     else {
         return None;
     };
-    let tcode_protocol::ServerEvent::SessionEvent(record) = &envelope.event else {
-        return None;
+    envelope.event = match &envelope.event {
+        tcode_protocol::ServerEvent::SessionEvent(record) => {
+            let bytes = serde_json::to_vec(record).ok()?.len() as u64;
+            tcode_protocol::ServerEvent::SessionEvent(record.withheld(bytes, None))
+        }
+        _ => tcode_protocol::ServerEvent::Unreadable(tcode_protocol::ProtocolError::new(
+            tcode_protocol::ProtocolError::EVENT_TOO_LARGE,
+            format!(
+                "The machine's update takes {} bytes to send, more than one line to this device \
+                 can carry.",
+                line.len()
+            ),
+        )),
     };
-    let bytes = serde_json::to_vec(record).ok()?.len() as u64;
-    envelope.event = tcode_protocol::ServerEvent::SessionEvent(record.withheld(bytes, None));
     encode_line(&tcode_protocol::HostMessage::Event(envelope)).ok()
+}
+
+fn replies_waiting(bytes: usize) -> tcode_protocol::ProtocolError {
+    tcode_protocol::ProtocolError::new(
+        tcode_protocol::ProtocolError::REPLIES_WAITING,
+        format!(
+            "This {bytes} byte reply was not sent: the replies already waiting for this device \
+             fill what the machine holds for it. Ask again once they have arrived."
+        ),
+    )
+}
+
+async fn end_subscriptions(
+    id: u64,
+    caller: &Caller,
+    subscriptions: &mut HashMap<u64, HashSet<String>>,
+    pending_subscriptions: &mut HashMap<u64, String>,
+    routes: &mut HashMap<u64, (u64, u64)>,
+    deferred_unsubscribes: &mut HashMap<String, Caller>,
+    to_host: &Sender<AttachmentMessage>,
+) -> Result<(), async_channel::SendError<AttachmentMessage>> {
+    let mut topics = subscriptions
+        .get_mut(&id)
+        .map(std::mem::take)
+        .unwrap_or_default();
+    pending_subscriptions.retain(|global_id, topic| {
+        if routes.get(global_id).is_some_and(|route| route.0 == id) {
+            topics.insert(topic.clone());
+            routes.remove(global_id);
+            false
+        } else {
+            true
+        }
+    });
+    for topic in topics {
+        release_subscription(
+            topic,
+            caller.clone(),
+            subscriptions,
+            pending_subscriptions,
+            deferred_unsubscribes,
+            to_host,
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 fn reply_too_large(bytes: usize, limit: usize) -> tcode_protocol::ProtocolError {
@@ -1114,5 +1193,193 @@ mod tests {
                 result: Ok(tcode_protocol::QueryResponse::Pong)
             }
         );
+    }
+
+    fn ask_ping(client: &Connection, host_rx: &HostRx, id: u64) -> u64 {
+        let ping = serde_json::json!({"id": id, "payload": {"type": "query", "content": {"type": "ping"}}});
+        client
+            .to_host
+            .send_blocking(encode_line(&ping).unwrap())
+            .unwrap();
+        loop {
+            let forwarded = next_fwd(host_rx);
+            if forwarded["payload"]["type"] == "query" {
+                return forwarded["id"].as_u64().unwrap();
+            }
+        }
+    }
+
+    fn answer(
+        host_tx: &async_channel::Sender<String>,
+        id: u64,
+        response: tcode_protocol::QueryResponse,
+    ) {
+        let reply = tcode_protocol::HostMessage::QueryResult {
+            id,
+            result: Ok(response),
+        };
+        host_tx.send_blocking(encode_line(&reply).unwrap()).unwrap();
+    }
+
+    fn subscribed(
+        mux: &HostMux,
+        host_rx: &HostRx,
+        host_tx: &async_channel::Sender<String>,
+        peer_protocol: u32,
+        topic: &serde_json::Value,
+    ) -> Connection {
+        let client = mux.attach(
+            Principal::Full,
+            tcode_client::attachment::AttachmentPolicy::network().for_peer(peer_protocol),
+        );
+        send_sub(&client, "subscribe", 1, topic);
+        send_ack(
+            host_tx,
+            next_fwd(host_rx)["id"].as_u64().unwrap(),
+            Ok(tcode_protocol::CommandResponse::Unit),
+        );
+        assert!(matches!(
+            recv_msg(&client),
+            tcode_protocol::HostMessage::Ack { result: Ok(_), .. }
+        ));
+        client
+    }
+
+    fn flood(host_tx: &async_channel::Sender<String>, topic: &serde_json::Value) {
+        let event = serde_json::json!({"type": "event", "content": {
+            "topic": topic,
+            "event": {"type": "index_remove_session", "content": {"session_id": "gone"}},
+        }});
+        let line = encode_line(&event).unwrap();
+        for _ in 0..2048 {
+            host_tx.send_blocking(line.clone()).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_device_that_falls_behind_subscribes_again_on_the_same_connection() {
+        let (mux, host_rx, host_tx) = mux_setup();
+        let topic = serde_json::json!({"type": "index"});
+        let client = subscribed(
+            &mux,
+            &host_rx,
+            &host_tx,
+            tcode_client::attachment::RESUBSCRIBE_SINCE,
+            &topic,
+        );
+        flood(&host_tx, &topic);
+        let mut events = 0;
+        while recv_msg(&client) != tcode_protocol::HostMessage::Resubscribe {
+            events += 1;
+        }
+        assert!(events < 2048, "the queued events were given up");
+        let released = next_fwd(&host_rx);
+        assert_eq!(
+            (
+                &released["payload"]["type"],
+                &released["payload"]["content"]["topic"]
+            ),
+            (&serde_json::json!("unsubscribe"), &topic)
+        );
+        let routed = ask_ping(&client, &host_rx, 2);
+        answer(&host_tx, routed, tcode_protocol::QueryResponse::Pong);
+        assert_eq!(
+            recv_msg(&client),
+            tcode_protocol::HostMessage::QueryResult {
+                id: 2,
+                result: Ok(tcode_protocol::QueryResponse::Pong)
+            }
+        );
+    }
+
+    #[test]
+    fn a_device_too_old_to_subscribe_again_is_disconnected_when_it_falls_behind() {
+        let (mux, host_rx, host_tx) = mux_setup();
+        let topic = serde_json::json!({"type": "index"});
+        let client = subscribed(
+            &mux,
+            &host_rx,
+            &host_tx,
+            tcode_client::attachment::RESUBSCRIBE_SINCE - 1,
+            &topic,
+        );
+        flood(&host_tx, &topic);
+        while let Ok(line) = client.from_host.recv_blocking() {
+            assert!(matches!(
+                tcode_protocol::decode_host_line(&line),
+                Ok(tcode_protocol::HostMessage::Event(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn an_event_longer_than_the_line_arrives_as_unreadable_and_the_connection_stays() {
+        let (mux, host_rx, host_tx) = mux_setup();
+        let topic = serde_json::json!({"type": "index"});
+        let client = subscribed(&mux, &host_rx, &host_tx, 0, &topic);
+        let event = serde_json::json!({"type": "event", "content": {
+            "topic": topic,
+            "event": {"type": "rewind_prefill", "content": {
+                "session_id": "s",
+                "client_id": "c",
+                "text": "x".repeat(tcode_protocol::MAX_LINE_BYTES),
+            }},
+        }});
+        host_tx.send_blocking(encode_line(&event).unwrap()).unwrap();
+        let tcode_protocol::HostMessage::Event(envelope) = recv_msg(&client) else {
+            panic!("not an event");
+        };
+        let tcode_protocol::ServerEvent::Unreadable(error) = envelope.event else {
+            panic!("not unreadable");
+        };
+        assert_eq!(
+            (envelope.topic, error.code.as_str()),
+            (
+                tcode_protocol::Topic::Index,
+                tcode_protocol::ProtocolError::EVENT_TOO_LARGE
+            )
+        );
+        let routed = ask_ping(&client, &host_rx, 2);
+        answer(&host_tx, routed, tcode_protocol::QueryResponse::Pong);
+        assert!(matches!(
+            recv_msg(&client),
+            tcode_protocol::HostMessage::QueryResult {
+                id: 2,
+                result: Ok(_)
+            }
+        ));
+    }
+
+    #[test]
+    fn replies_past_what_the_machine_holds_for_a_device_fail_only_themselves() {
+        let (mux, host_rx, host_tx) = mux_setup();
+        let client = net(&mux, Principal::Full);
+        let asked = (1..=5)
+            .map(|id| ask_ping(&client, &host_rx, id))
+            .collect::<Vec<_>>();
+        for routed in asked {
+            answer(
+                &host_tx,
+                routed,
+                tcode_protocol::QueryResponse::FileBytes(vec![0; 7 * 1024 * 1024]),
+            );
+        }
+        let routed = ask_ping(&client, &host_rx, 6);
+        answer(&host_tx, routed, tcode_protocol::QueryResponse::Pong);
+        let mut refused = 0;
+        for expected in 1..=6 {
+            let tcode_protocol::HostMessage::QueryResult { id, result } = recv_msg(&client) else {
+                panic!("not a query result");
+            };
+            assert_eq!(id, expected);
+            match result {
+                Ok(_) => {}
+                Err(error) => {
+                    assert_eq!(error.code, tcode_protocol::ProtocolError::REPLIES_WAITING);
+                    refused += 1;
+                }
+            }
+        }
+        assert!((1..5).contains(&refused));
     }
 }

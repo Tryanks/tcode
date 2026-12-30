@@ -124,6 +124,12 @@ fn saved_sources(data_dir: &Path) -> Vec<ManifestSource> {
 }
 
 impl Lookups {
+    fn unmetered(&self, relay: &str) -> bool {
+        self.manifests()
+            .iter()
+            .any(|manifest| manifest.unmetered(relay))
+    }
+
     fn manifests(&self) -> Vec<Arc<Manifest>> {
         self.sources
             .lock()
@@ -743,6 +749,16 @@ impl StateSender {
     }
 }
 
+async fn path_info(device: &DeviceIdentity, connection: &Connection) -> PathInfo {
+    let mut path = crate::host::path_info(connection);
+    if let Some(relay) = &path.relay
+        && let Ok(client) = device.client().await
+    {
+        path.unmetered = client.lookups.unmetered(relay);
+    }
+    path
+}
+
 async fn watch_paths(
     device: DeviceIdentity,
     connection: Connection,
@@ -751,9 +767,9 @@ async fn watch_paths(
 ) {
     use futures_lite::StreamExt as _;
     let mut events = connection.path_events();
-    state.set_path(crate::host::path_info(&connection)).await;
+    state.set_path(path_info(&device, &connection).await).await;
     while events.next().await.is_some() {
-        state.set_path(crate::host::path_info(&connection)).await;
+        state.set_path(path_info(&device, &connection).await).await;
         let mut host = live.snapshot();
         if learn_addresses(&mut host, &connection) {
             live.authenticated(&host);
@@ -823,7 +839,7 @@ async fn connection_loop(
                 persist_addresses(&device, &host);
                 tunnels.set(Some(established.connection.clone()));
                 state
-                    .syncing(crate::host::path_info(&established.connection))
+                    .syncing(path_info(&device, &established.connection).await)
                     .await;
                 let paths = tokio::spawn(watch_paths(
                     device.clone(),
@@ -1313,6 +1329,7 @@ mod tests {
             relay: Some("https://relay.example/".into()),
             lan: false,
             probing_direct: false,
+            unmetered: false,
         }
     }
 
@@ -1322,6 +1339,7 @@ mod tests {
             relay: None,
             lan: true,
             probing_direct: false,
+            unmetered: false,
         }
     }
 
