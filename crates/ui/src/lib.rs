@@ -18,6 +18,7 @@ mod conversation_ui;
 mod cut_off;
 mod device;
 pub(crate) mod diff;
+mod display_scale;
 mod dsl;
 pub(crate) use dsl::*;
 pub(crate) use i18n::{counted, tr_scope};

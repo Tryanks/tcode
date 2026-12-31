@@ -705,6 +705,38 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_message_is_as_tall_as_its_blocks_on_a_display_of_another_scale(cx: &mut TestAppContext) {
+        cx.update(crate::test_client::init);
+        cx.update(crate::markdown::init);
+        let source = format!(
+            "Ask [@GPT](tcode-agent://codex/gpt-5.4)\n\n| Row |\n| --- |\n{}\nEnd.",
+            "| text |\n".repeat(20)
+        );
+        let mut message = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| MultiBlockRoot {
+                markdown: cx.new(|cx| MarkdownState::new(&source, cx)),
+            });
+            message = Some(view.read(cx).markdown.clone());
+            gpui_base::Root::new(view, window, cx)
+        });
+        let message = message.unwrap();
+        cx.simulate_resize(gpui::size(px(500.), px(2000.)));
+        for scale in [2., 1., 1.25] {
+            cx.simulate_scale_factor_change(scale);
+            cx.run_until_parked();
+            draw_win(cx);
+            let last = cx.debug_bounds("markdown-block-2").unwrap();
+            let bottom = message.read_with(cx, |state, _| state.bounds.bottom());
+            assert!(
+                (bottom - last.bottom()).abs() < px(0.5),
+                "at scale {scale} the message ends at {bottom:?}, its last block at {:?}",
+                last.bottom()
+            );
+        }
+    }
+
+    #[gpui::test]
     fn a_wrapped_inline_code_link_keeps_its_text_and_target(cx: &mut TestAppContext) {
         let code = "project/module/terminal/renderer/very_long_filename_with_a_suffix.rs";
         let source = format!("[diagram](image.png) [`{code}`](https://example.com) end");
