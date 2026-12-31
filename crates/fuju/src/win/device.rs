@@ -1,4 +1,6 @@
 use super::text::Shaper;
+#[cfg(feature = "composition")]
+pub(crate) mod composition;
 use crate::{
     Color, Scene, Size,
     instances::{
@@ -476,7 +478,7 @@ impl Gpu {
 /// One flip-model swap chain and immediate context per window.
 pub struct Renderer {
     gpu: Gpu,
-    chain: IDXGISwapChain1,
+    chain: Option<IDXGISwapChain1>,
     dimensions: (u32, u32),
     shaper: Shaper,
     correction: (f32, [f32; 4]),
@@ -503,9 +505,22 @@ impl Renderer {
             .map_err(|e| format!("Direct3D initialization failed: {e}"))
     }
 
+    /// A Direct3D device without an HWND, using WARP if necessary.
+    pub fn offscreen() -> std::result::Result<Self, String> {
+        Self::device()
+            .and_then(|gpu| Self::with_device(gpu, None))
+            .map_err(|e| format!("Direct3D initialization failed: {e}"))
+    }
+
+    fn device() -> Result<Gpu> {
+        Gpu::create(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| Gpu::create(D3D_DRIVER_TYPE_WARP))
+    }
+
     fn open(hwnd: HWND) -> Result<Self> {
-        let gpu =
-            Gpu::create(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| Gpu::create(D3D_DRIVER_TYPE_WARP))?;
+        Self::with_window(hwnd, Self::device()?)
+    }
+
+    fn with_window(hwnd: HWND, gpu: Gpu) -> Result<Self> {
         let spec = DXGI_SWAP_CHAIN_DESC1 {
             Width: 1,
             Height: 1,
@@ -528,6 +543,10 @@ impl Renderer {
             factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER)?;
             chain
         };
+        Self::with_device(gpu, Some(chain))
+    }
+
+    fn with_device(gpu: Gpu, chain: Option<IDXGISwapChain1>) -> Result<Self> {
         let shaper = Shaper::new()?;
         let correction = shaper.correction();
         Ok(Self {
@@ -542,6 +561,29 @@ impl Renderer {
         })
     }
 
+    pub(crate) fn removed(&self) -> bool {
+        unsafe { self.gpu.device.GetDeviceRemovedReason().is_err() }
+    }
+
+    pub(crate) fn recreate(
+        &mut self,
+        window: &winit::window::Window,
+        fonts: super::Fonts,
+    ) -> std::result::Result<(), String> {
+        use raw_window_handle::HasWindowHandle;
+        // Flip chains cannot share one HWND, even during replacement. Flush
+        // deferred destruction before creating the new device and chain.
+        let handle = window.window_handle().map_err(|e| e.to_string())?.as_raw();
+        self.chain = None;
+        unsafe {
+            self.gpu.context.ClearState();
+            self.gpu.context.Flush();
+            *self = Self::new(handle)?;
+        }
+        self.set_fonts(fonts);
+        Ok(())
+    }
+
     /// Redraw the current back buffer from the logical scene and present it.
     pub fn render(
         &mut self,
@@ -552,11 +594,21 @@ impl Renderer {
         if size.width == 0. || size.height == 0. {
             return Ok(());
         }
-        let w = (size.width * scale).round() as u32;
-        let h = (size.height * scale).round() as u32;
-        if scale <= 0. || !(1..=16384).contains(&w) || !(1..=16384).contains(&h) {
-            return Err("Invalid Direct3D target dimensions".into());
+        let (w, h) = crate::instances::dimensions(size, scale, false)?;
+        self.prepare(scene, size, scale)?;
+        if let Err(e) = self.present(scene.clear, w, h) {
+            self.atlas = Atlas::new();
+            return Err(format!("Direct3D presentation failed: {e}"));
         }
+        Ok(())
+    }
+
+    fn prepare(
+        &mut self,
+        scene: &Scene,
+        size: Size,
+        scale: f32,
+    ) -> std::result::Result<(), String> {
         if self.shaper.reset_if_full() {
             self.atlas = Atlas::new()
         }
@@ -572,21 +624,10 @@ impl Renderer {
             self.atlas = Atlas::new();
             return Err(e);
         }
-        if let Err(e) = self.present(scene.clear, w, h) {
-            self.atlas = Atlas::new();
-            return Err(format!("Direct3D presentation failed: {e}"));
-        }
         Ok(())
     }
 
-    fn present(&mut self, clear: Color, w: u32, h: u32) -> Result<()> {
-        if self.dimensions != (w, h) {
-            unsafe {
-                self.chain
-                    .ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))?
-            }
-            self.dimensions = (w, h);
-        }
+    fn draw(&mut self, target: &ID3D11Texture2D, clear: Color, w: u32, h: u32) -> Result<()> {
         let uniforms = Uniforms {
             viewport: [w as f32, h as f32],
             clips: self.instances.clips.len() as u32,
@@ -594,10 +635,101 @@ impl Renderer {
             gamma: self.correction.1,
             ..Uniforms::zeroed()
         };
-        let target = unsafe { self.chain.GetBuffer(0)? };
         self.gpu
-            .draw(&target, clear, &uniforms, &self.instances, &self.atlas)?;
-        unsafe { self.chain.Present(1, DXGI_PRESENT(0)).ok() }
+            .draw(target, clear, &uniforms, &self.instances, &self.atlas)
+    }
+
+    fn present(&mut self, clear: Color, w: u32, h: u32) -> Result<()> {
+        let chain = self.chain.as_ref().ok_or(E_INVALIDARG)?;
+        if self.dimensions != (w, h) {
+            unsafe { chain.ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))? }
+            self.dimensions = (w, h);
+        }
+        let target = unsafe { chain.GetBuffer(0)? };
+        self.draw(&target, clear, w, h)?;
+        unsafe {
+            self.chain
+                .as_ref()
+                .unwrap()
+                .Present(1, DXGI_PRESENT(0))
+                .ok()
+        }
+    }
+
+    /// Draw the scene without touching the back buffer and read straight RGBA.
+    pub fn render_pixels(
+        &mut self,
+        scene: &Scene,
+        size: Size,
+        scale: f32,
+    ) -> std::result::Result<crate::Image, String> {
+        let (w, h) = crate::instances::dimensions(size, scale, true)?;
+        self.prepare(scene, size, scale)?;
+        let pixels = self.readback(scene.clear, w, h).map_err(|e| {
+            self.atlas = Atlas::new();
+            format!("Direct3D readback failed: {e}")
+        })?;
+        crate::instances::straight(w, h, pixels, true)
+    }
+
+    fn target_desc(w: u32, h: u32) -> D3D11_TEXTURE2D_DESC {
+        D3D11_TEXTURE2D_DESC {
+            Width: w,
+            Height: h,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: FORMAT,
+            SampleDesc: SAMPLE,
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+            ..Default::default()
+        }
+    }
+
+    fn readback(&mut self, clear: Color, w: u32, h: u32) -> Result<Vec<u8>> {
+        let desc = Self::target_desc(w, h);
+        let mut target = None;
+        unsafe {
+            self.gpu
+                .device
+                .CreateTexture2D(&desc, None, Some(&mut target))?
+        }
+        let target = required(target)?;
+        self.draw(&target, clear, w, h)?;
+        let staging_desc = D3D11_TEXTURE2D_DESC {
+            Usage: D3D11_USAGE_STAGING,
+            BindFlags: 0,
+            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+            ..desc
+        };
+        let mut copy = None;
+        unsafe {
+            self.gpu
+                .device
+                .CreateTexture2D(&staging_desc, None, Some(&mut copy))?
+        }
+        let copy = required(copy)?;
+        let context = &self.gpu.context;
+        let row_bytes = w as usize * 4;
+        let mut bytes = Vec::with_capacity(row_bytes * h as usize);
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        // The staging copy is readable only for the duration of the map. Its
+        // pitch is device-specific and includes padding the image must omit.
+        unsafe {
+            context.CopyResource(&copy, &target);
+            context.Map(&copy, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+            let pitch = mapped.RowPitch as usize;
+            if mapped.pData.is_null() || pitch < row_bytes {
+                context.Unmap(&copy, 0);
+                return Err(E_POINTER.into());
+            }
+            for row in 0..h as usize {
+                let ptr = mapped.pData.cast::<u8>().add(row * pitch);
+                bytes.extend_from_slice(std::slice::from_raw_parts(ptr, row_bytes));
+            }
+            context.Unmap(&copy, 0);
+        }
+        Ok(bytes)
     }
 }
 
@@ -618,28 +750,8 @@ mod tests {
     // requiring a desktop session or taking focus from the foreground app.
     #[test]
     fn warp_draws_cached_glyphs_with_subpixel_layout() {
-        let mut gpu = Gpu::create(D3D_DRIVER_TYPE_WARP).unwrap();
-        let desc = D3D11_TEXTURE2D_DESC {
-            Width: 128,
-            Height: 64,
-            MipLevels: 1,
-            ArraySize: 1,
-            Format: FORMAT,
-            SampleDesc: SAMPLE,
-            Usage: D3D11_USAGE_DEFAULT,
-            BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
-            ..Default::default()
-        };
-        let mut target = None;
-        unsafe {
-            gpu.device
-                .CreateTexture2D(&desc, None, Some(&mut target))
-                .unwrap()
-        };
-        let target = target.unwrap();
-        let mut atlas = Atlas::new();
-        let mut shaper = Shaper::new().unwrap();
-        let mut f = Instances::default();
+        let gpu = Gpu::create(D3D_DRIVER_TYPE_WARP).unwrap();
+        let mut renderer = Renderer::with_device(gpu, None).unwrap();
         let scene = Scene {
             clear: Color::WHITE,
             items: vec![Draw {
@@ -659,26 +771,14 @@ mod tests {
             }],
         };
         for first in [true, false] {
-            atlas
-                .encode(
-                    &gpu.device,
-                    &mut f,
-                    &scene,
-                    Size::new(128., 64.),
-                    1.,
-                    |a, i, d, c| shaper.encode(&gpu.device, a, i, d, c),
-                )
+            let image = renderer
+                .render_pixels(&scene, Size::new(127., 64.), 1.)
                 .unwrap();
-            assert_eq!(!atlas.uploads.is_empty(), first);
-            assert!(!f.masks.is_empty());
-            let uniforms = Uniforms {
-                viewport: [128., 64.],
-                clips: f.clips.len() as u32,
-                ..Uniforms::zeroed()
-            };
-            gpu.draw(&target, scene.clear, &uniforms, &f, &atlas)
-                .unwrap();
+            assert_eq!(image.pixels.len(), 127 * 64 * 4);
+            assert_eq!(!renderer.atlas.uploads.is_empty(), first);
+            assert!(!renderer.instances.masks.is_empty());
         }
+        let gpu = renderer.gpu;
         unsafe {
             gpu.context.Flush();
             gpu.device.GetDeviceRemovedReason().unwrap()

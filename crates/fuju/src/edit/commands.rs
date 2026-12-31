@@ -312,6 +312,22 @@ impl Editor {
                 }
             }
         };
+        let offset = layout
+            .line_at(offset)
+            .and_then(|line| {
+                line.runs.iter().find(|run| {
+                    run.style.object_width.is_some()
+                        && run.range.start < offset
+                        && offset < run.range.end
+                })
+            })
+            .map_or(offset, |r| {
+                if p > offset {
+                    r.range.start
+                } else {
+                    r.range.end
+                }
+            });
         TextHit { offset, affinity }
     }
     pub(super) fn execute(

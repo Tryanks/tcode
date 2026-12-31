@@ -147,3 +147,25 @@ fn a_gradient_follows_the_resized_box_while_strokes_keep_local_coordinates() {
         assert!(image.is_valid() && bounds.width < 30.);
     }
 }
+
+#[test]
+fn a_secondary_capture_crops_local_clips_without_consuming_the_pending_frame() {
+    let runs = Rc::new(Cell::new(0));
+    let mut app = App::new(|ui| {
+        ui.element(Dial(runs.clone()))
+            .size(40., 40.)
+            .position(Point::new(20., 30.));
+    });
+    let full = app.snapshot();
+    let crop = app.snapshot().crop(Rect::new(25.5, 34., 13.5, 12.));
+    assert!(app.needs_frame());
+    assert_eq!(crop.items[0].origin, Point::new(-1.5, -1.));
+    assert_eq!(crop.items[0].clip, Rect::new(0., 0., 13.5, 12.));
+    assert_eq!(crop.items[0].clips[0].transform, crop.items[0].transform);
+    assert_eq!(full.items[0].origin, Point::new(24., 33.));
+    assert_eq!(app.scene().items, full.items);
+    assert!(!app.needs_frame());
+    let _ = app.snapshot();
+    assert!(!app.needs_frame());
+    assert_eq!(runs.get(), 1);
+}

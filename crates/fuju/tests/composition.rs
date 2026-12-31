@@ -124,3 +124,205 @@ fn measuring_a_tab_strip_reports_its_final_children_in_visual_order() {
     app.update(|cx| order.unwrap().set(cx, vec![40, 84]));
     assert_eq!(&*boxes.borrow(), &[(0., 40.), (40., 84.)]);
 }
+
+#[test]
+fn a_moving_control_exposes_only_its_visible_destination_to_pointer_and_screen_reader() {
+    use fuju::{Button, Event, Modifiers, Role};
+    use std::{cell::Cell, rc::Rc};
+    let clicks = Rc::new(Cell::new(0));
+    let out = clicks.clone();
+    let mut shift = None;
+    let mut app = App::new(|ui| {
+        let x = ui.state(0.);
+        shift = Some(x);
+        ui.compose(x, move |branch, x: f32| {
+            let clicks = out.clone();
+            let mut props = Presentation {
+                role: Role::Button,
+                clickable: true,
+                name: "Move".into(),
+                test_id: "move".into(),
+                ..Default::default()
+            };
+            props.layout.size.width = length(44.);
+            props.layout.size.height = length(32.);
+            branch.node(
+                0,
+                props,
+                move |view, _| {
+                    view.on_place(move |layout| layout.offset.x = x)
+                        .on_event(move |_, event| {
+                            if *event != Event::Activate {
+                                return false;
+                            }
+                            clicks.set(clicks.get() + 1);
+                            true
+                        });
+                },
+                |_| {},
+            );
+        });
+    });
+    let id = app.find("move").unwrap();
+    app.update(|cx| shift.unwrap().set(cx, 80.));
+    let frame = app.bounds(id).unwrap();
+    assert_eq!(frame.x, 80.);
+    assert_eq!(
+        app.semantics()
+            .into_iter()
+            .find(|node| node.id == id)
+            .unwrap()
+            .bounds,
+        frame
+    );
+    let mut press = |position| {
+        let button = Button::Primary;
+        let modifiers = Modifiers::default();
+        app.event(Event::PointerDown {
+            position,
+            button,
+            modifiers,
+        });
+        app.event(Event::PointerUp {
+            position,
+            button,
+            modifiers,
+        });
+    };
+    press(Point::new(18., 15.));
+    assert_eq!(clicks.get(), 0);
+    press(frame.center());
+    assert_eq!(clicks.get(), 1);
+}
+
+#[test]
+fn editing_an_inline_link_preserves_source_offsets_and_history() {
+    use fuju::{EditBuffer, Editor, Event, Movement, TextCommand, TextEdit, TextSpan, TextStyle};
+    let link = "[@路线图](tcode-thread://team)";
+    let label = format!("a{link}!");
+    let mut editor = Editor::new(label.clone());
+    editor.select(label.len(), label.len());
+    let buffer = EditBuffer::new(editor);
+    let mounted = buffer.clone();
+    let mut app = App::new(|ui| {
+        let refreshed = ui.state(0);
+        ui.compose(refreshed, move |branch, _generation: i32| {
+            let mut props = Presentation {
+                editor: Some(mounted.clone()),
+                test_id: "draft".into(),
+                ..Default::default()
+            };
+            props.layout.size.width = length(160.);
+            props.layout.size.height = length(30.);
+            if mounted.read().text().get(1..1 + link.len()) == Some(link) {
+                props.spans.push(TextSpan {
+                    range: 1..1 + link.len(),
+                    style: TextStyle {
+                        object_width: Some(56.),
+                        ..Default::default()
+                    },
+                });
+            }
+            branch.node(
+                0,
+                props,
+                move |view, _| {
+                    view.on_edit(move |cx| refreshed.update(cx, |i| *i += 1));
+                },
+                |_| {},
+            );
+        });
+    });
+    app.flush();
+    let id = app.find("draft").unwrap();
+    app.focus(Some(id));
+    let bounds = app.text_rects(id, 1..1 + link.len());
+    assert_eq!(bounds.len(), 1);
+    assert_eq!(bounds[0].width, 56.);
+    for step in [1 + link.len(), 1] {
+        app.event(Event::TextCommand(TextCommand::Move {
+            by: Movement::Left,
+            extend: false,
+        }));
+        assert_eq!(buffer.read().cursor(), step);
+    }
+    app.event(Event::TextCommand(TextCommand::Delete(Movement::Forward)));
+    assert_eq!(app.text_input(id).unwrap().text.as_ref(), "a!");
+    app.apply_edit(id, TextEdit::Undo);
+    assert_eq!(buffer.read().text(), label);
+    assert_eq!(app.text_rects(id, 1..1 + link.len())[0].width, 56.);
+}
+
+#[test]
+fn dismissing_a_menu_consumes_its_release_even_when_recomposed_before_up() {
+    use fuju::{Button, Event, Placement, PopupMode, PopupOptions, Side};
+    let mut releases = None;
+    let mut app = App::new(|ui| {
+        let open = ui.state(true);
+        let ups = ui.state(0);
+        releases = Some(ups);
+        ui.compose(open, move |branch, visible: bool| {
+            let mut area = Presentation::default();
+            area.layout.size.width = length(320.);
+            area.layout.size.height = length(210.);
+            branch.node(
+                0,
+                area,
+                move |view, _| {
+                    view.on_event(move |cx, event| {
+                        if matches!(event, Event::PointerUp { .. }) {
+                            ups.update(cx, |n| *n += 1);
+                        }
+                        false
+                    });
+                },
+                |_| {},
+            );
+            if visible {
+                let mut menu = Presentation {
+                    test_id: "popup".into(),
+                    popup: Some(PopupOptions {
+                        mode: PopupMode::NonModal,
+                        placement: Placement::Relative {
+                            side: Side::Bottom,
+                            bounds: Some(fuju::Rect::new(0., 0., 30., 30.)),
+                        },
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                };
+                menu.layout.size.width = length(110.);
+                menu.layout.size.height = length(60.);
+                branch.node(
+                    1,
+                    menu,
+                    move |view, _| {
+                        view.on_pointer_down_outside(move |cx, _, _| {
+                            open.set(cx, false);
+                            true
+                        });
+                    },
+                    |_| {},
+                );
+            }
+        });
+    });
+    let releases = releases.unwrap();
+    app.flush();
+    assert_eq!(app.bounds(app.find("popup").unwrap()).unwrap().y, 30.);
+    let position = Point::new(178., 92.);
+    for expected in [0, 1] {
+        app.event(Event::PointerDown {
+            button: Button::Primary,
+            position,
+            modifiers: Default::default(),
+        });
+        assert!(app.find("popup").is_none());
+        app.event(Event::PointerUp {
+            button: Button::Primary,
+            position,
+            modifiers: Default::default(),
+        });
+        assert_eq!(app.update(|cx| releases.get(cx)), expected);
+    }
+}

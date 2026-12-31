@@ -1,13 +1,15 @@
 //! Native Apple backend. Core Text shapes and rasterizes runs, ImageIO decodes
 //! images, and a CAMetalLayer presents Metal draws on AppKit or UIKit.
 mod bridge;
+#[cfg(feature = "composition")]
+pub(crate) mod composition;
 mod text;
 pub use text::Fonts;
 
 use self::{bridge::*, text::Shaper};
 use crate::{
     Color, Draw, Image, Paint, Point, Rect, Scene, Size,
-    instances::{Instances, atlas::*, rgba},
+    instances::{Instances, atlas::*, rgba, straight},
 };
 use raw_window_handle::RawWindowHandle;
 use std::{
@@ -48,21 +50,6 @@ pub fn decode_image(bytes: &[u8]) -> Result<Image, String> {
         std::slice::from_raw_parts(bmp.pixels, bmp.width as usize * bmp.height as usize * 4)
     };
     straight(bmp.width, bmp.height, pixels.to_vec(), false)
-}
-
-fn straight(w: u32, h: u32, mut pixels: Vec<u8>, bgra: bool) -> Result<Image, String> {
-    for p in pixels.as_chunks_mut::<4>().0 {
-        if bgra {
-            p.swap(0, 2)
-        }
-        let a = u32::from(p[3]);
-        if a > 0 && a < 255 {
-            for v in &mut p[..3] {
-                *v = ((u32::from(*v) * 255 + a / 2) / a).min(255) as u8;
-            }
-        }
-    }
-    Image::rgba(w, h, pixels)
 }
 
 /// A thread-bound renderer with its own Metal command queue and glyph atlas.
@@ -126,7 +113,7 @@ impl Renderer {
         if size.width == 0. || size.height == 0. {
             return Ok(());
         }
-        self.submit(scene, size, scale, false).map(|_| ())
+        self.submit(scene, size, scale, false, None).map(|_| ())
     }
 
     /// Render to an independent target and read back straight-alpha RGBA.
@@ -136,7 +123,7 @@ impl Renderer {
         size: Size,
         scale: f32,
     ) -> Result<Image, String> {
-        let (w, h, bytes) = self.submit(scene, size, scale, true)?;
+        let (w, h, bytes) = self.submit(scene, size, scale, true, None)?;
         straight(w, h, bytes, true)
     }
 
@@ -146,16 +133,9 @@ impl Renderer {
         size: Size,
         scale: f32,
         readback: bool,
+        layer: Option<NonNull<c_void>>,
     ) -> Result<(u32, u32, Vec<u8>), String> {
-        let width = (size.width * scale).round() as u32;
-        let height = (size.height * scale).round() as u32;
-        if scale <= 0.
-            || !(1..=16384).contains(&width)
-            || !(1..=16384).contains(&height)
-            || readback && width * height > 64 * 1024 * 1024
-        {
-            return Err("Invalid Metal target dimensions".into());
-        }
+        let (width, height) = crate::instances::dimensions(size, scale, readback)?;
         if self.shaper.full() {
             self.set_fonts(self.shaper.fonts.clone());
         }
@@ -211,7 +191,14 @@ impl Renderer {
         };
         // Native code copies the borrowed frame contents before returning and
         // waits for completion when a destination buffer is provided.
-        if !unsafe { fj_metal_submit(device.0.as_ptr(), &frame, out) } {
+        if !unsafe {
+            fj_metal_submit(
+                device.0.as_ptr(),
+                &frame,
+                out,
+                layer.map_or(ptr::null_mut(), NonNull::as_ptr),
+            )
+        } {
             self.atlas = Atlas::new();
             return Err("Metal could not submit the frame".into());
         }

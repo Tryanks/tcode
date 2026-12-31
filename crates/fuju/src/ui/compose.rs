@@ -8,6 +8,7 @@ use std::{
 pub struct Presentation {
     pub layout: Style,
     pub stack: bool,
+    pub popup: Option<PopupOptions>,
     pub hidden: bool,
     pub test_id: String,
     pub role: Role,
@@ -34,6 +35,8 @@ pub struct Presentation {
     pub corners: Corners,
     pub shadows: Vec<BoxShadow>,
     pub text: Option<Arc<str>>,
+    pub editor: Option<EditBuffer>,
+    pub placeholder: String,
     pub font: Option<Font>,
     pub text_options: TextOptions,
     pub spans: Vec<TextSpan>,
@@ -50,6 +53,7 @@ impl Default for Presentation {
                 ..Default::default()
             },
             stack: false,
+            popup: None,
             hidden: false,
             test_id: String::new(),
             role: Role::Group,
@@ -76,6 +80,8 @@ impl Default for Presentation {
             corners: Corners::ZERO,
             shadows: Vec::new(),
             text: None,
+            editor: None,
+            placeholder: String::new(),
             font: None,
             text_options: TextOptions::default(),
             spans: Vec::new(),
@@ -86,15 +92,55 @@ impl Default for Presentation {
 }
 
 impl Presentation {
-    fn update(self, tree: &mut Tree, id: NodeId) {
+    fn update(mut self, tree: &mut Tree, id: NodeId) {
+        if let Some(options) = self.popup {
+            self.layout.position = taffy::Position::Absolute;
+            if options.mode == PopupMode::Passive {
+                self.pointer_events = PointerEvents::None;
+            }
+            if options.mode == PopupMode::Modal && self.role == Role::Group {
+                self.role = Role::Dialog;
+            }
+        }
+        let version = self.editor.as_ref().map(|editor| {
+            let mut e = editor.edit();
+            e.convention = tree.editing_convention;
+            self.role = Role::TextInput;
+            self.cursor = Some(Cursor::Text);
+            self.clip = true;
+            self.focusable = true;
+            self.text.get_or_insert_with(|| Arc::from(e.text()));
+            FieldVersion {
+                revision: e.revision,
+                selection: e.presented_selection(),
+                options: e.options,
+                multiline: e.multiline,
+            }
+        });
         let n = &mut tree.nodes[id];
-        let scrollable = self.layout.overflow.x == taffy::Overflow::Scroll
+        let scrollable = self.editor.is_some()
+            || self.layout.overflow.x == taffy::Overflow::Scroll
             || self.layout.overflow.y == taffy::Overflow::Scroll;
         let replaced = n.custom.take().is_some();
         if replaced {
             n.layout.placed = None;
         }
+        let new_editor = match (&n.editor, &self.editor) {
+            (Some(a), Some(b)) => !a.same(b),
+            (None, None) => false,
+            _ => true,
+        };
         let layout = replaced
+            || n.overlay.is_some() != self.popup.is_some()
+            || new_editor
+            || match (&n.field_version, &version) {
+                (Some(a), Some(b)) => {
+                    a.revision != b.revision
+                        || a.multiline != b.multiline
+                        || a.options.purpose != b.options.purpose
+                }
+                _ => false,
+            }
             || n.style != self.layout
             || n.stack != self.stack
             || n.hidden != self.hidden
@@ -105,6 +151,9 @@ impl Presentation {
             || n.image.as_ref().map(|i| (i.width, i.height))
                 != self.image.as_ref().map(|i| (i.width, i.height));
         let paint = layout
+            || n.overlay.map(|popup| popup.options) != self.popup
+            || n.field_version != version
+            || n.placeholder != self.placeholder
             || n.role != self.role
             || n.name != self.name
             || n.access != self.access
@@ -135,6 +184,7 @@ impl Presentation {
             };
         n.key = self.test_id;
         n.actions.clear();
+        n.positioners.clear();
         n.captured_keys.clear();
         n.shortcuts.clear();
         if let Some(slot) = &n.observed {
@@ -144,6 +194,7 @@ impl Presentation {
             slot.borrow_mut().take();
         }
         n.events.clear();
+        n.edit_listener = None;
         n.capture.clear();
         n.drag_source = None;
         n.watches_outside = false;
@@ -164,6 +215,13 @@ impl Presentation {
                 n.scroll = Point::ZERO;
             }
         }
+        n.overlay = self.popup.map(|options| Overlay {
+            open: None,
+            options,
+        });
+        n.editor = self.editor;
+        n.field_version = version;
+        n.placeholder = self.placeholder;
         n.role = self.role;
         n.access = self.access;
         n.name = self.name;

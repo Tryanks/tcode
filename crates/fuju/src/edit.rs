@@ -1,6 +1,34 @@
 //! Text editing works in UTF-8 offsets. Preedit is never committed to the model.
 use crate::*;
-use std::ops::Range;
+use std::{
+    cell::{Ref, RefCell, RefMut},
+    ops::Range,
+    rc::Rc,
+};
+
+#[derive(Default, Clone)]
+pub struct EditBuffer(Rc<RefCell<Editor>>);
+
+impl EditBuffer {
+    pub fn new(editor: Editor) -> Self {
+        Self(Rc::new(RefCell::new(editor)))
+    }
+    pub fn read(&self) -> Ref<'_, Editor> {
+        self.0.borrow()
+    }
+    pub fn edit(&self) -> RefMut<'_, Editor> {
+        self.0.borrow_mut()
+    }
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl std::fmt::Debug for EditBuffer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EditBuffer").finish_non_exhaustive()
+    }
+}
+
 use unicode_segmentation::UnicodeSegmentation;
 mod commands;
 pub use commands::*;
@@ -23,6 +51,7 @@ pub struct Editor {
     pub multiline: bool,
     pub convention: EditingConvention,
     pub viewport: Size,
+    pub(crate) geometry: Option<TextGeometry>,
     composition: Option<input::Composition>,
     pub options: FieldOptions,
     filter: Option<Filter>,
@@ -51,6 +80,12 @@ impl Editor {
             },
             ..Default::default()
         }
+    }
+    pub fn geometry(&self) -> Option<&TextGeometry> {
+        self.geometry.as_ref()
+    }
+    pub fn scroll(&self) -> Point {
+        self.offset
     }
     pub fn text(&self) -> &str {
         &self.current.text
@@ -233,6 +268,14 @@ impl Editor {
                 modifiers,
             } => {
                 let hit = layout.hit_caret(*position + self.offset);
+                if clicks == 1
+                    && !modifiers.shift
+                    && self
+                        .marked_range()
+                        .is_some_and(|r| (r.start..=r.end).contains(&hit.offset))
+                {
+                    return self.apply(&TextEdit::Select(TextSelection::caret(hit.offset)));
+                }
                 if !self.apply(&TextEdit::Unmark) {
                     self.cancel_mark();
                 }

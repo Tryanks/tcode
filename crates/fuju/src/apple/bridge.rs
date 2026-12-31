@@ -124,7 +124,12 @@ unsafe extern "C" {
     ) -> *mut c_void;
     pub fn fj_metal_texture(ctx: *mut c_void, width: u32, height: u32, color: bool) -> *mut c_void;
     pub fn fj_metal_release(value: *mut c_void);
-    pub fn fj_metal_submit(ctx: *mut c_void, frame: *const Frame, readback: *mut u8) -> bool;
+    pub fn fj_metal_submit(
+        ctx: *mut c_void,
+        frame: *const Frame,
+        readback: *mut u8,
+        layer: *mut c_void,
+    ) -> bool;
     fn free(ptr: *mut c_void);
     pub fn CFRelease(obj: *const c_void);
     pub fn CFRetain(obj: *const c_void) -> *const c_void;

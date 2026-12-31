@@ -44,6 +44,28 @@ impl WindowContext<'_> {
         self.paste_target
     }
 
+    /// Capture the current scene at window scale. This draws to a separate
+    /// texture. OS decorations and overlay views have their own surfaces.
+    pub fn capture(&mut self) -> Result<Image, String> {
+        self.capture_region(self.app.size().into())
+    }
+
+    /// Capture the intersection with the window, in logical coordinates.
+    /// This does not advance the clock, swap buffers or eat the next redraw.
+    pub fn capture_region(&mut self, rect: Rect) -> Result<Image, String> {
+        let size = self.app.size();
+        let area = rect.intersection(size.into());
+        if area.is_empty() {
+            return Err("Empty capture area".into());
+        }
+        let mut scene = self.app.snapshot();
+        if area != Rect::from(size) {
+            scene = scene.crop(area);
+        }
+        self.renderer
+            .render_pixels(&scene, area.size(), self.app.scale())
+    }
+
     /// Replace this window's application fonts, including the set used on resume.
     /// An empty slice restores system fonts alone.
     pub fn set_fonts(&mut self, faces: &[Typeface]) -> Result<(), String> {

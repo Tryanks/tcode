@@ -121,6 +121,22 @@ impl App {
         self.focus_inner(next.filter(|id| self.available(*id)));
         true
     }
+    pub(super) fn press_focus(&self, path: &[NodeId]) -> Option<NodeId> {
+        let tree = self.tree.borrow();
+        for &id in path {
+            let node = &tree.nodes[id];
+            if node.focusable {
+                return Some(id);
+            }
+            if node
+                .overlay
+                .is_some_and(|overlay| overlay.options.mode == PopupMode::NonModal)
+            {
+                return self.focus;
+            }
+        }
+        self.focus_stack.last().map(|a| a.0)
+    }
     pub(super) fn in_scope(&self, id: NodeId) -> bool {
         let t = self.tree.borrow();
         if t.overlays.is_empty() {
@@ -185,7 +201,12 @@ impl App {
             }
         };
         if close {
-            self.rt.run(n.scope, |cx| popup.open.set(cx, false));
+            if let Some(open) = popup.open {
+                self.rt.run(n.scope, |cx| open.set(cx, false));
+            } else {
+                drop(t);
+                self.send(id, &Event::DismissPopup, false);
+            }
         }
         match reason {
             Dismiss::Outside(_) => options.mode == PopupMode::Modal,
@@ -423,6 +444,7 @@ impl App {
                         return false;
                     }
                     let event = event.local(Affine::translate(n.padding.x, n.padding.y));
+                    let mut editor = editor.edit();
                     let before = editor.revision;
                     let mut transfer = None;
                     let consumed =
@@ -433,6 +455,7 @@ impl App {
                     }
                     if consumed || before != editor.revision {
                         let changed = before != editor.revision;
+                        drop(editor);
                         n.publish_edit(cx);
                         if changed { inv.layout() } else { inv.paint() }
                     }
@@ -716,13 +739,19 @@ impl App {
             // stopped at the editor and structural updates are still queued.
             let text = {
                 let t = self.tree.borrow();
-                t.nodes[id].editor.as_ref().unwrap().selected().to_owned()
+                t.nodes[id]
+                    .editor
+                    .as_ref()
+                    .unwrap()
+                    .read()
+                    .selected()
+                    .to_owned()
             };
             if write(text) && matches!(op, edit::Transfer::Cut) {
                 let mut t = self.tree.borrow_mut();
                 let n = &mut t.nodes[id];
                 let editor = n.editor.as_mut().unwrap();
-                editor.replace("");
+                editor.edit().replace("");
                 self.rt.run(n.scope, |cx| n.publish_edit(cx));
                 t.change(id, true);
             }
@@ -732,6 +761,17 @@ impl App {
     }
     fn dispatch(&mut self, event: Event) -> bool {
         self.input_started(&event);
+        match &event {
+            Event::PointerDown { .. } | Event::PointerCancel => {
+                self.pointer.dismissed_button = None
+            }
+            Event::PointerUp { button, .. } if self.pointer.dismissed_button == Some(*button) => {
+                self.pointer.dismissed_button = None;
+                self.cancel_press();
+                return true;
+            }
+            _ => {}
+        }
         // Until the input method commits, even a capture listener must not
         // submit the form or dismiss a popup on a composition key.
         if let Event::Key {
@@ -759,6 +799,7 @@ impl App {
                 } = event
                 {
                     if self.dismiss(Dismiss::Outside(hit)) {
+                        self.pointer.dismissed_button = Some(button);
                         return true;
                     }
                     let path = self.path(hit);
@@ -787,6 +828,7 @@ impl App {
                         .any(|id| self.send(id, &outside, false));
                     self.pointer.target = None;
                     if handled || std::mem::take(&mut self.pointer.prevent) {
+                        self.pointer.dismissed_button = Some(button);
                         return true;
                     }
                 }
@@ -855,10 +897,7 @@ impl App {
                 self.finish_drag(None);
                 self.cancel_press();
                 self.prepare_drag(&path, self.pointer_position());
-                let focus = path
-                    .iter()
-                    .copied()
-                    .find(|&id| self.tree.borrow().nodes[id].focusable);
+                let focus = self.press_focus(&path);
                 self.pressed = path
                     .iter()
                     .copied()
@@ -878,7 +917,7 @@ impl App {
                 let handled = self.route(&path, &event);
                 self.pointer.suppress_tap = self.pointer.prevented;
                 if !self.pointer.prevented && self.pointer.kind != PointerKind::Touch {
-                    self.focus_inner(focus.or_else(|| self.focus_stack.last().map(|a| a.0)));
+                    self.focus_inner(focus);
                 }
                 handled
             }

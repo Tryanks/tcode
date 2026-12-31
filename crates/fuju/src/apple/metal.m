@@ -162,7 +162,7 @@ static void draw(id<MTLRenderCommandEncoder> encoder, FjMetalRenderer *ctx,
     }
 }
 
-bool fj_metal_submit(void *raw, const FjFrame *f, uint8_t *readback) {
+bool fj_metal_submit(void *raw, const FjFrame *f, uint8_t *readback, void *overlay) {
     @autoreleasepool {
         FjMetalRenderer *ctx = (__bridge FjMetalRenderer *)raw;
         id<CAMetalDrawable> drawable = nil;
@@ -171,7 +171,7 @@ bool fj_metal_submit(void *raw, const FjFrame *f, uint8_t *readback) {
             target = targetTexture(ctx->device, f);
             if (!target) return false;
         } else {
-            CAMetalLayer *layer = ctx->layer;
+            CAMetalLayer *layer = overlay ? (__bridge CAMetalLayer *)overlay : ctx->layer;
             if (!layer || !layer.superlayer) return false;
             [CATransaction begin];
             [CATransaction setDisableActions:YES];
@@ -280,3 +280,88 @@ bool fj_metal_submit(void *raw, const FjFrame *f, uint8_t *readback) {
         return true;
     }
 }
+
+#ifdef FUJU_COMPOSITION
+// A group between two neighbouring drawing segments. Only the client
+// content inherits the viewport clip. Foreground commands use window space.
+@interface FjLayerGroup : NSObject {
+@public
+    CALayer *group, *clip, *content;
+    CAMetalLayer *foreground;
+}
+@end
+@implementation FjLayerGroup
+- (void)dealloc {
+    [group removeFromSuperlayer];
+}
+@end
+
+void *fj_layer_create(void *raw, void **client) {
+    @autoreleasepool {
+        FjMetalRenderer *ctx = (__bridge FjMetalRenderer *)raw;
+        CALayer *parent = ctx->layer.superlayer;
+        if (!parent) return NULL;
+        FjLayerGroup *g = [FjLayerGroup new];
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        g->group = [CALayer layer];
+        g->group.hidden = YES;
+#if TARGET_OS_OSX
+        g->group.geometryFlipped = !parent.contentsAreFlipped;
+#endif
+        g->group.frame = parent.bounds;
+        [parent addSublayer:g->group];
+        g->clip = [CALayer layer];
+        g->clip.masksToBounds = YES;
+        [g->group addSublayer:g->clip];
+        g->content = [CALayer layer];
+        [g->clip addSublayer:g->content];
+        [CATransaction commit];
+        *client = (__bridge void *)g->content;
+        return (__bridge_retained void *)g;
+    }
+}
+
+void fj_layer_place(void *raw, const float *rects) {
+    FjLayerGroup *g = (__bridge FjLayerGroup *)raw;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    g->group.hidden = !rects;
+    if (rects) {
+        g->group.frame = g->group.superlayer.bounds;
+        g->clip.frame = CGRectMake(rects[4], rects[5], rects[6], rects[7]);
+        g->content.contentsScale = rects[8];
+        g->content.frame = CGRectMake(rects[0] - rects[4], rects[1] - rects[5], rects[2], rects[3]);
+    }
+    [CATransaction commit];
+}
+
+void *fj_layer_foreground(void *raw, void *owner, bool show) {
+    @autoreleasepool {
+        FjLayerGroup *g = (__bridge FjLayerGroup *)raw;
+        FjMetalRenderer *ctx = (__bridge FjMetalRenderer *)owner;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        g->group.frame = g->group.superlayer.bounds;
+        if (show && !g->foreground) {
+            g->foreground = [CAMetalLayer layer];
+            g->foreground.device = ctx->device;
+            g->foreground.pixelFormat = MTLPixelFormatBGRA8Unorm;
+            g->foreground.opaque = NO;
+            g->foreground.framebufferOnly = YES;
+            [g->group addSublayer:g->foreground];
+        }
+        g->foreground.hidden = !show;
+        [CATransaction commit];
+        return (__bridge void *)g->foreground;
+    }
+}
+
+void fj_layer_raise(void *raw) {
+    FjLayerGroup *g = (__bridge FjLayerGroup *)raw;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [g->group.superlayer addSublayer:g->group];
+    [CATransaction commit];
+}
+#endif

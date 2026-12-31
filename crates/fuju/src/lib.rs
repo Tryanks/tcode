@@ -19,8 +19,9 @@ mod app;
 pub use app::*;
 mod edit;
 pub use edit::{
-    EditingConvention, Editor, FieldOptions, InputPurpose, Movement, ReturnKey, TextBoundaries,
-    TextCommand, TextEdit, TextInputState, TextSelection, byte_to_utf16, utf16_to_byte,
+    EditBuffer, EditingConvention, Editor, FieldOptions, InputPurpose, Movement, ReturnKey,
+    TextBoundaries, TextCommand, TextEdit, TextInputState, TextSelection, byte_to_utf16,
+    utf16_to_byte,
 };
 pub use taffy;
 #[cfg(all(feature = "native", target_vendor = "apple"))]

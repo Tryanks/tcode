@@ -41,6 +41,7 @@ pub(super) struct Pointers {
     pub prevent: bool,
     pub prevented: bool,
     pub suppress_tap: bool,
+    pub dismissed_button: Option<Button>,
     pub capture: Option<NodeId>,
     pub scroll_target: Option<NodeId>,
     position: Point,
@@ -485,17 +486,14 @@ impl App {
                         && !self.pointer.suppress_tap
                         && self.path(hit).contains(&id)
                     {
-                        let focus = path
-                            .iter()
-                            .copied()
-                            .find(|&i| self.tree.borrow().nodes[i].focusable);
+                        let focus = self.press_focus(&path);
                         if let Some(id) = focus
                             && self.focus == Some(id)
                             && self.input_purpose().is_some()
                         {
                             self.queue_window_request(WindowRequest::ShowKeyboard(id));
                         }
-                        self.focus_inner(focus.or_else(|| self.focus_stack.last().map(|a| a.0)));
+                        self.focus_inner(focus);
                     }
                     self.pointer_event(
                         kind,

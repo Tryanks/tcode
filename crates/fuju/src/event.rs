@@ -92,6 +92,7 @@ pub enum Event {
     Focus(bool),
     Hover(bool),
     Activate,
+    DismissPopup,
     Access(crate::AccessAction),
 }
 

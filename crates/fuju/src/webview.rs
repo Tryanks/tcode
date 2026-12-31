@@ -1,6 +1,6 @@
 //! Native child web views. The `webview` feature adds these methods to
 //! [Ui] and [View]. A host owns one [WebViews] for the lifetime of its window.
-//! Native overlays need an unclipped, axis-aligned rectangle. On Wayland,
+//! Native overlays need an axis-aligned rectangular viewport. On Wayland,
 //! WebKit frames go through the ordinary clip, transform and opacity stack.
 use crate::{Addr, App, Cx, Gone, NodeId, Rect, Role, TextInput, Ui, View};
 use std::{collections::HashMap, rc::Rc, sync::Arc};
@@ -397,7 +397,6 @@ fn requests(app: &App) -> Vec<Request> {
         };
         let mut b = Bounds::new(n.bounds, app.scale());
         let viewport = Bounds::new(n.viewport, app.scale());
-        let complete = b == viewport;
         b.viewport = viewport.viewport;
         let visible = n.effective_enabled
             && n.effective_opacity == 1.
@@ -423,7 +422,6 @@ fn requests(app: &App) -> Vec<Request> {
             })
             && viewport.right > viewport.left
             && viewport.bottom > viewport.top
-            && (complete || cfg!(target_os = "android"))
             && tree.order[first..].contains(&id);
         result.push(Request {
             id,
@@ -677,12 +675,18 @@ mod tests {
         });
         app.resize(Size::new(100., 80.), 2.);
         app.flush();
-        let cropped = requests(&app)[0].bounds;
-        if cfg!(target_os = "android") {
-            assert_eq!(cropped.unwrap().viewport, [41, 13, 200, 130]);
-        } else {
-            assert!(cropped.is_none());
-        }
+        let cropped = requests(&app)[0].bounds.unwrap();
+        assert_eq!(cropped.viewport, [41, 13, 200, 130]);
+        assert_eq!(
+            (cropped.left, cropped.top, cropped.right, cropped.bottom),
+            (41, 13, 240, 130)
+        );
+        app.resize(Size::new(16., 80.), 2.);
+        app.flush();
+        assert!(requests(&app)[0].bounds.is_none());
+        app.resize(Size::new(150., 80.), 2.);
+        app.flush();
+        assert_eq!(requests(&app)[0].bounds.unwrap(), b);
     }
 
     #[test]

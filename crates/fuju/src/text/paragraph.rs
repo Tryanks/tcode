@@ -66,6 +66,7 @@ pub struct TextStyle {
     pub strikethrough: Option<bool>,
     /// Positive values move the baseline up.
     pub rise: Option<f32>,
+    pub object_width: Option<f32>,
 }
 
 impl TextStyle {
@@ -78,6 +79,7 @@ impl TextStyle {
         self.underline = next.underline.or(self.underline);
         self.strikethrough = next.strikethrough.or(self.strikethrough);
         self.rise = next.rise.or(self.rise);
+        self.object_width = next.object_width.or(self.object_width);
     }
 }
 
@@ -254,6 +256,77 @@ impl TextLayout {
         options: TextOptions,
         spans: &[TextSpan],
     ) -> Self {
+        if spans.iter().any(|s| s.style.object_width.is_some()) {
+            return Self::embedded(system, text, font, width, options, spans);
+        }
+        Self::shape(system, text, font, width, options, spans)
+    }
+    fn embedded(
+        system: &dyn TextSystem,
+        text: &str,
+        font: &Font,
+        width: f32,
+        options: TextOptions,
+        spans: &[TextSpan],
+    ) -> Self {
+        let mut objects = spans
+            .iter()
+            .filter(|s| s.style.object_width.is_some())
+            .collect::<Vec<_>>();
+        objects.sort_by_key(|s| s.range.start);
+        let mut compact = String::new();
+        let mut projected = Vec::with_capacity(spans.len());
+        let mut edges = Vec::with_capacity(objects.len() + 1);
+        edges.push((0, 0));
+        let mut source = 0;
+        for object in objects {
+            if object.range.is_empty()
+                || object.range.start < source
+                || text.get(object.range.clone()).is_none()
+            {
+                continue;
+            }
+            compact.push_str(&text[source..object.range.start]);
+            let start = compact.len();
+            compact.push('\u{fffc}');
+            let mut style = object.style.clone();
+            style.object_width = style.object_width.map(|w| w.max(0.).min(width.max(0.)));
+            projected.push(TextSpan {
+                range: start..compact.len(),
+                style,
+            });
+            source = object.range.end;
+            edges.push((source, compact.len()));
+        }
+        compact.push_str(&text[source..]);
+        let project = |p: usize| {
+            let at = edges.partition_point(|&(original, _)| original <= p);
+            let (a, b) = edges[at - 1];
+            let offset = b.saturating_add(p - a);
+            edges
+                .get(at)
+                .map_or(offset, |&(_, end)| offset.min(end - '\u{fffc}'.len_utf8()))
+        };
+        for span in spans.iter().filter(|s| s.style.object_width.is_none()) {
+            let mut span = span.clone();
+            span.range = project(span.range.start)..project(span.range.end);
+            projected.push(span);
+        }
+        let mut layout = Self::shape(system, &compact, font, width, options, &projected);
+        layout.map_offsets(|i| {
+            let (a, b) = edges[edges.partition_point(|&(_, display)| display <= i) - 1];
+            a + i - b
+        });
+        layout
+    }
+    fn shape(
+        system: &dyn TextSystem,
+        text: &str,
+        font: &Font,
+        width: f32,
+        options: TextOptions,
+        spans: &[TextSpan],
+    ) -> Self {
         let width = if width.is_finite() {
             width.max(0.)
         } else {
@@ -391,7 +464,7 @@ impl TextLayout {
     pub(crate) fn paint_text(&self, canvas: &mut Canvas<'_>, origin: Point, color: Color) {
         for line in &self.lines {
             for run in &line.runs {
-                if run.text.is_empty() {
+                if run.text.is_empty() || run.style.object_width.is_some() {
                     continue;
                 }
                 let color = run.style.color.unwrap_or(color);
@@ -521,6 +594,7 @@ impl<'a> Paragraph<'a> {
                 if let Some(prev) = parts.last_mut()
                     && prev.level == level
                     && prev.style == style
+                    && style.object_width.is_none()
                 {
                     prev.bytes.end += g.len();
                 } else {
@@ -545,6 +619,10 @@ impl<'a> Paragraph<'a> {
     fn run(&self, bytes: Range<usize>, style: &TextStyle, rtl: bool, text: &str) -> TextRun {
         let font = style.font.as_ref().unwrap_or(self.font);
         let mut metrics = self.system.measure(text, font);
+        if let Some(width) = style.object_width {
+            metrics.width = width;
+            metrics.carets = vec![(0, 0.), (text.len(), width)];
+        }
         // Some engines use the paragraph edge for the last position in
         // an isolated RTL run. The run's own endpoints are unambiguous.
         if !text.is_empty() {
@@ -704,7 +782,8 @@ impl<'a> Paragraph<'a> {
         out.truncated |= clip;
         let elided = clip && self.options.ellipsis;
         if elided {
-            let style = runs.last().map(|r| r.style.clone()).unwrap_or_default();
+            let mut style = runs.last().map(|r| r.style.clone()).unwrap_or_default();
+            style.object_width = None;
             let mut end = bytes.end;
             let mut ellipsis = self.run(end..end, &style, self.base.is_rtl(), "…");
             if runs.iter().map(|r| r.metrics.width).sum::<f32>() + ellipsis.metrics.width > width {
@@ -831,19 +910,22 @@ impl TextLayout {
             options,
             &[],
         );
+        layout.map_offsets(|offset| offsets[offset / MASK.len()]);
+        layout
+    }
+    fn map_offsets(&mut self, source: impl Fn(usize) -> usize) {
         let remap = |range: &mut Range<usize>, metrics: &mut TextMetrics| {
-            let start = offsets[range.start / MASK.len()];
+            let start = source(range.start);
             for (i, _) in &mut metrics.carets {
-                *i = offsets[(range.start + *i) / MASK.len()] - start;
+                *i = source(range.start + *i) - start;
             }
-            *range = start..offsets[range.end / MASK.len()];
+            *range = start..source(range.end);
         };
-        for line in &mut layout.lines {
+        for line in &mut self.lines {
             remap(&mut line.range, &mut line.metrics);
             for run in &mut line.runs {
                 remap(&mut run.range, &mut run.metrics);
             }
         }
-        layout
     }
 }

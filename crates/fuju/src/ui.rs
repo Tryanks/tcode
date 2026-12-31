@@ -172,8 +172,18 @@ impl<F: Fn(&mut Canvas<'_>) + 'static> Element for Painted<F> {
 }
 
 pub(crate) type TreeRef = Rc<RefCell<Tree>>;
+type EditListener = Box<dyn Fn(&mut Cx)>;
+#[derive(PartialEq)]
+pub(crate) struct FieldVersion {
+    revision: u64,
+    selection: TextSelection,
+    options: FieldOptions,
+    multiline: bool,
+}
 pub(crate) type Handler = Box<dyn FnMut(&mut Cx, &Event) -> bool>;
 pub(crate) struct Node {
+    #[cfg(all(feature = "composition", not(target_os = "android")))]
+    pub native_layer: Option<crate::native::composition::Factory>,
     #[cfg(feature = "webview")]
     pub webview: Option<crate::webview::Mount>,
     pub overlay: Option<Overlay>,
@@ -220,6 +230,8 @@ pub(crate) struct Node {
     pub scroll_source: ScrollSource,
     pub reported_scroll: Point,
     pub transform: Affine,
+    pub placement_offset: Point,
+    pub positioners: Vec<Positioner>,
     pub world: Affine,
     pub bounds: Rect,
     pub viewport: Rect,
@@ -243,7 +255,9 @@ pub(crate) struct Node {
     pub text_layout: Rc<TextLayout>,
     pub text_geometry: Option<State<Option<TextGeometry>>>,
     pub text_width: f32,
-    pub editor: Option<Editor>,
+    pub editor: Option<EditBuffer>,
+    pub edit_listener: Option<EditListener>,
+    pub field_version: Option<FieldVersion>,
     pub editing: Option<State<Option<TextInputState>>>,
     pub value: Option<State<String>>,
     pub placeholder: String,
@@ -315,6 +329,8 @@ impl Tree {
             ..Default::default()
         };
         let id = self.nodes.insert(Node {
+            #[cfg(all(feature = "composition", not(target_os = "android")))]
+            native_layer: None,
             #[cfg(feature = "webview")]
             webview: None,
             overlay: None,
@@ -361,6 +377,8 @@ impl Tree {
             scroll_source: Default::default(),
             reported_scroll: Default::default(),
             transform: Affine::IDENTITY,
+            placement_offset: Point::ZERO,
+            positioners: Vec::new(),
             world: Affine::IDENTITY,
             bounds: Rect::default(),
             viewport: Rect::default(),
@@ -385,6 +403,8 @@ impl Tree {
             text_geometry: None,
             text_width: f32::NAN,
             editor: None,
+            edit_listener: None,
+            field_version: None,
             editing: None,
             value: None,
             placeholder: String::new(),
@@ -588,7 +608,7 @@ impl Ui<'_> {
         let mut editor = Editor::default();
         editor.convention = self.tree.borrow().editing_convention;
         let mut v = self.add().role(Role::TextInput).modify(|n| {
-            n.editor = Some(editor);
+            n.editor = Some(EditBuffer::new(editor));
             n.scrollable = true;
             n.cursor = Some(Cursor::Text);
             n.value = Some(value);
@@ -731,7 +751,7 @@ impl View<'_> {
             };
             if n.text.as_deref() != Some(&s) {
                 if let Some(editor) = n.editor.as_mut() {
-                    editor.sync(&s)
+                    editor.edit().sync(&s)
                 }
                 n.text = Some(s.into());
                 tree.change(id, true);
@@ -989,9 +1009,13 @@ impl View<'_> {
     pub fn test_id(self, id: impl Into<String>) -> Self {
         self.modify(|n| n.key = id.into())
     }
+    pub fn on_edit(self, listener: impl Fn(&mut Cx) + 'static) -> Self {
+        self.modify(|n| n.edit_listener = Some(Box::new(listener)))
+    }
     pub fn field_options(self, options: impl Input<FieldOptions>) -> Self {
         self.prop(options, true, |n, options| {
-            if let Some(e) = &mut n.editor {
+            if let Some(e) = &n.editor {
+                let mut e = e.edit();
                 if options.read_only || options.purpose != e.options.purpose {
                     e.apply(&TextEdit::Cancel);
                 }
@@ -1001,7 +1025,8 @@ impl View<'_> {
     }
     pub fn read_only(self, read_only: impl Input<bool>) -> Self {
         self.prop(read_only, false, |n, read_only| {
-            if let Some(e) = &mut n.editor {
+            if let Some(e) = &n.editor {
+                let mut e = e.edit();
                 e.options.read_only = read_only;
                 if read_only && e.is_composing() {
                     e.apply(&TextEdit::Cancel);
@@ -1013,14 +1038,16 @@ impl View<'_> {
     /// Validate a complete candidate value. Preedit remains private until commit.
     pub fn filter_edit(self, accept: impl Fn(&str) -> bool + 'static) -> Self {
         self.modify(|n| {
-            if let Some(e) = &mut n.editor {
+            if let Some(e) = &n.editor {
+                let mut e = e.edit();
                 e.set_filter(accept)
             }
         })
     }
     pub fn multiline(self) -> Self {
         self.wrap().modify(|n| {
-            if let Some(e) = &mut n.editor {
+            if let Some(e) = &n.editor {
+                let mut e = e.edit();
                 e.multiline = true
             }
         })
@@ -1084,7 +1111,7 @@ pub use list_control::{ListAlign, ListInfo, ListPosition, ListRow};
 
 mod popup;
 use popup::Overlay;
-pub use popup::{Placement, PopupAlign, PopupMode, PopupOptions};
+pub use popup::{Placement, PopupAlign, PopupMode, PopupOptions, Side};
 
 mod shortcuts;
 use shortcuts::{ActionHandler, Binding, CapturedKey};
@@ -1170,5 +1197,20 @@ impl View<'_> {
 impl Ui<'_> {
     pub fn text_context(&self) -> crate::TextContext {
         self.tree.borrow().fonts.clone()
+    }
+}
+
+pub struct Arranged {
+    pub bounds: Rect,
+    pub inherited: Point,
+    pub clip: Rect,
+    pub offset: Point,
+}
+
+type Positioner = Box<dyn FnMut(&mut Arranged)>;
+
+impl View<'_> {
+    pub fn on_place(self, f: impl FnMut(&mut Arranged) + 'static) -> Self {
+        self.modify(|n| n.positioners.push(Box::new(f)))
     }
 }

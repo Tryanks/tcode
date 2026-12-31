@@ -2,7 +2,7 @@ use super::*;
 use crate::{Affine, Color, Draw, Font, Image, NodeId, Paint, Path, Point, Rect, Verb};
 #[test]
 fn upload_paths_draw_and_rebind_arrays_that_grow() {
-    // A software Vulkan adapter is sufficient. There is no window or readback.
+    // A software Vulkan adapter is sufficient. No window is required.
     let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
     let adapter =
         pollster::block_on(instance.request_adapter(&RequestAdapterOptions::default())).unwrap();
@@ -114,6 +114,14 @@ fn upload_paths_draw_and_rebind_arrays_that_grow() {
             Default::default(),
         )
         .unwrap();
+        // The staging stride is larger than an image row at this width.
+        let image = painter
+            .pixels(&scene, Size::new(61., 43.), 1.25, format)
+            .unwrap();
+        assert_eq!(
+            (image.width, image.height, image.pixels.len()),
+            (76, 54, 76 * 54 * 4)
+        );
         for next in [&scene, &scene, &large, &scene] {
             painter.paint(next, size, 1.25, &view).unwrap();
             if std::ptr::eq(next, &large) {

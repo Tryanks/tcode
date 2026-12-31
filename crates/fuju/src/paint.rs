@@ -23,6 +23,18 @@ impl std::ops::Add for Point {
         Self::new(self.x + b.x, self.y + b.y)
     }
 }
+impl std::ops::Mul<f32> for Point {
+    type Output = Self;
+    fn mul(self, rhs: f32) -> Self {
+        Self::new(self.x * rhs, self.y * rhs)
+    }
+}
+impl std::ops::Neg for Point {
+    type Output = Self;
+    fn neg(self) -> Self {
+        Self::new(-self.x, -self.y)
+    }
+}
 impl std::ops::Sub for Point {
     type Output = Self;
     fn sub(self, b: Self) -> Self {
@@ -435,6 +447,9 @@ pub trait PaintTarget {
     fn begin(&mut self, clear: Color);
     fn draw(&mut self, item: &Draw);
     fn end(&mut self);
+    /// A native client draws above this node's background and below its children.
+    #[cfg(all(feature = "composition", not(target_os = "android")))]
+    fn native_layer(&mut self, _id: NodeId) {}
     fn places_fields(&self) -> bool {
         false
     }
@@ -445,6 +460,30 @@ pub trait PaintTarget {
 pub struct Scene {
     pub items: Vec<Draw>,
     pub clear: Color,
+}
+impl Scene {
+    /// Clip a snapshot in window coordinates and translate its drawing into
+    /// the local coordinates of the region. Use the region size to render it.
+    pub fn crop(mut self, area: Rect) -> Self {
+        let offset = Point::ZERO - area.origin();
+        let shift = Affine::translate(offset.x, offset.y);
+        self.items.retain_mut(|item| {
+            let clip = item.clip.intersection(area);
+            if clip.is_empty() {
+                return false;
+            }
+            item.clip = clip.offset(offset);
+            if offset != Point::ZERO {
+                item.origin = item.origin + offset;
+                item.transform = shift * item.transform;
+                for shape in Arc::make_mut(&mut item.clips) {
+                    shape.transform = shift * shape.transform;
+                }
+            }
+            true
+        });
+        self
+    }
 }
 impl PaintTarget for Scene {
     fn begin(&mut self, clear: Color) {

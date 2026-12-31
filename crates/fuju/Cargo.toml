@@ -31,6 +31,7 @@ native = [
     "dep:accesskit",
     "dep:accesskit_winit",
 ]
+composition = ["native", "dep:wayland-client", "dep:wayland-protocols", "dep:rustix", "windows?/Win32_Graphics_DirectComposition", "windows?/Win32_Graphics_Direct2D_Common"]
 webview = ["native", "dep:wry", "dep:gtk", "dep:gdkx11", "dep:serde_json", "dep:webkit2gtk", "dep:cairo-rs", "dep:webview2-com", "dep:http"]
 remote-web = ["dep:ttf-parser", "dep:futures-channel", "dep:tungstenite", "dep:mio", "dep:getrandom", "dep:serde_json", "dep:cosmic-text"]
 svg = ["dep:resvg"]
@@ -65,6 +66,9 @@ cosmic-text = { version = "0.19", optional = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 arboard = { version = "3.7", optional = true, default-features = false, features = ["image-data"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
+rustix = { version = "1", features = ["fs"], optional = true }
+wayland-client = { version = "0.31.15", features = ["system", "dlopen"], optional = true }
+wayland-protocols = { version = "0.32.13", features = ["client"], optional = true }
 gdkx11 = { version = "0.18", optional = true }
 gtk = { version = "0.18", optional = true }
 webkit2gtk = { version = "2", optional = true }

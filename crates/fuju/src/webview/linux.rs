@@ -192,7 +192,7 @@ impl Host {
             Self::Painted(layer) => layer.host.upcast_ref(),
         }
     }
-    fn place(&self, engine: &WebView, b: Bounds) {
+    fn place(&self, engine: &WebView, b: Bounds) -> bool {
         let view = engine.webview();
         let scale = view.scale_factor().max(1) as u32;
         let w = b.right.abs_diff(b.left).div_ceil(scale).max(1) as i32;
@@ -207,14 +207,16 @@ impl Host {
         if let Self::Child { top, .. } = self
             && let Some(child) = top.window()
         {
-            child.move_resize(
-                b.left.div_euclid(scale as i32),
-                b.top.div_euclid(scale as i32),
-                w,
-                h,
-            );
+            let scale = scale as i32;
+            let x = b.left.div_euclid(scale);
+            let y = b.top.div_euclid(scale);
+            child.move_resize(x, y, w, h);
+            if !clip_child(&child, b, x.saturating_mul(scale), y.saturating_mul(scale)) {
+                return false;
+            }
         }
         top.size_allocate(&gtk::Allocation::new(0, 0, w, h));
+        true
     }
     pub fn show(&self, engine: &WebView, bounds: Option<Bounds>) {
         if let Self::Painted(layer) = self {
@@ -225,9 +227,10 @@ impl Host {
             }
             layer.dirty.set(true);
         }
-        if let Some(b) = bounds {
+        if let Some(b) = bounds
+            && self.place(engine, b)
+        {
             self.window().show_all();
-            self.place(engine, b);
         } else {
             self.window().hide();
         }
@@ -379,4 +382,61 @@ fn pixels(surface: cairo::Surface) -> Result<Image, String> {
     })
     .map_err(|e| e.to_string())?;
     Image::rgba(w, h, pixels)
+}
+
+// GDK defers a bounding shape until its next frame. A move takes effect
+// sooner, leaving the previous viewport exposed at the new position.
+// Enqueue both shapes with the move on GTK's own display connection.
+fn clip_child(window: &gtk::gdk::Window, b: Bounds, x: i32, y: i32) -> bool {
+    use gdkx11::x11::xlib::{Display, Window, XRectangle};
+    #[link(name = "Xext")]
+    unsafe extern "C" {
+        fn XShapeCombineRectangles(
+            display: *mut Display,
+            child: Window,
+            kind: i32,
+            x: i32,
+            y: i32,
+            rects: *mut XRectangle,
+            count: i32,
+            operation: i32,
+            order: i32,
+        );
+    }
+    let [l, t, r, bottom] = b.viewport;
+    let display = window.display();
+    if !display.supports_shapes() {
+        return [b.left, b.top, b.right, b.bottom] == b.viewport;
+    }
+    let input = display.supports_input_shapes();
+    let Ok(display) = display.downcast::<gdkx11::X11Display>() else {
+        return false;
+    };
+    let Some(child) = window.downcast_ref::<gdkx11::X11Window>() else {
+        return false;
+    };
+    let (Ok(x), Ok(y), Ok(width), Ok(height)) = (
+        i16::try_from(l.saturating_sub(x)),
+        i16::try_from(t.saturating_sub(y)),
+        u16::try_from(r.abs_diff(l)),
+        u16::try_from(bottom.abs_diff(t)),
+    ) else {
+        return false;
+    };
+    let mut region = XRectangle {
+        x,
+        y,
+        width,
+        height,
+    };
+    // ShapeSet, one unsorted rectangle in physical pixels. The display
+    // and realized GTK child stay alive on this thread throughout.
+    unsafe {
+        let native = gdkx11::ffi::gdk_x11_display_get_xdisplay(display.as_ptr());
+        XShapeCombineRectangles(native, child.xid(), 0, 0, 0, &mut region, 1, 0, 0);
+        if input {
+            XShapeCombineRectangles(native, child.xid(), 2, 0, 0, &mut region, 1, 0, 0);
+        }
+    }
+    true
 }

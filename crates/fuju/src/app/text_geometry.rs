@@ -47,7 +47,11 @@ impl Node {
         if !self.layout.visible || self.text.is_none() {
             return None;
         }
-        let offset = self.padding - self.editor.as_ref().map_or(Point::ZERO, |e| e.offset);
+        let offset = self.padding
+            - self
+                .editor
+                .as_ref()
+                .map_or(Point::ZERO, |e| e.read().offset);
         Some(TextGeometry {
             layout: self.text_layout.clone(),
             transform: self.world * Affine::translate(offset.x, offset.y),

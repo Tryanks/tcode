@@ -7,7 +7,8 @@ impl Node {
         if self.text_width == width {
             return;
         }
-        let content = if let Some(e) = &self.editor {
+        let editor = self.editor.as_ref().map(EditBuffer::read);
+        let content = if let Some(e) = &editor {
             e.presented()
         } else if let Some(text) = &self.text {
             text.as_ref().into()
@@ -15,13 +16,12 @@ impl Node {
             return;
         };
         let mut options = self.text_options;
-        if let Some(e) = &self.editor {
+        if let Some(e) = &editor {
             options.wrap = e.multiline;
             options.ellipsis = false;
             options.max_lines = usize::MAX;
         }
-        let password = self
-            .editor
+        let password = editor
             .as_ref()
             .is_some_and(|e| e.options.purpose == InputPurpose::Password);
         self.text_layout = std::rc::Rc::new(if password {
@@ -120,9 +120,14 @@ impl Node {
         } else if self.text.is_some() && !native {
             let font = &self.inherited_font;
             let color = self.inherited_color;
-            let p = self.padding - self.editor.as_ref().map_or(Point::ZERO, |e| e.offset);
+            let p = self.padding
+                - self
+                    .editor
+                    .as_ref()
+                    .map_or(Point::ZERO, |e| e.read().offset);
             self.text_layout.paint_background(&mut c, p);
             if let Some(e) = &self.editor {
+                let e = e.read();
                 if e.text().is_empty() && !e.is_composing() && !self.placeholder.is_empty() {
                     let y = self
                         .text_layout
@@ -317,16 +322,17 @@ impl Tree {
             }
             let l = node.layout.result;
             let popup = node.overlay.unwrap();
-            let Some(p) =
-                popup
-                    .options
-                    .position(size, Size::new(l.size.width, l.size.height), |id| {
-                        self.nodes
-                            .get(id)
-                            .filter(|n| n.layout.visible && !n.viewport.is_empty())
-                            .map(|n| n.bounds)
-                    })
-            else {
+            let Some(p) = popup.options.position(
+                size,
+                Size::new(l.size.width, l.size.height),
+                owner.map(|id| self.nodes[id].bounds),
+                |id| {
+                    self.nodes
+                        .get(id)
+                        .filter(|n| n.layout.visible && !n.viewport.is_empty())
+                        .map(|n| n.bounds)
+                },
+            ) else {
                 continue;
             };
             let x = p.x - l.location.x;
@@ -361,7 +367,12 @@ impl Tree {
         } else {
             Default::default()
         };
+        let travel = node
+            .parent
+            .filter(|_| node.overlay.is_none())
+            .map_or(Point::ZERO, |parent| self.nodes[parent].placement_offset);
         let n = &mut self.nodes[id];
+        n.placement_offset = travel;
         let inherited = if let Some(extra) = placed_clip {
             let mut shapes = inherited.to_vec();
             shapes.push(extra);
@@ -379,6 +390,22 @@ impl Tree {
             n.layout.visible = true;
             let size = Size::new(l.size.width, l.size.height);
             world = world * Affine::translate(l.location.x, l.location.y) * n.transform;
+            if !n.positioners.is_empty() {
+                let mut at = Arranged {
+                    bounds: world.bounds(size.into()),
+                    inherited: travel,
+                    clip,
+                    offset: Point::ZERO,
+                };
+                for position in &mut n.positioners {
+                    position(&mut at);
+                }
+                if at.offset.x.is_finite() && at.offset.y.is_finite() {
+                    world = Affine::translate(at.offset.x, at.offset.y) * world;
+                    n.placement_offset = travel + at.offset;
+                }
+                clip = clip.intersection(at.clip);
+            }
             n.world = world;
             n.bounds = world.bounds(size.into());
             n.viewport = n.bounds.intersection(clip);
@@ -408,7 +435,8 @@ impl Tree {
                 el.arrange(n.content_size, &n.inherited_font, fonts)
             }
             n.typeset(fonts, n.content_size.width);
-            if let Some(e) = &mut n.editor {
+            if let Some(e) = &n.editor {
+                let mut e = e.edit();
                 e.viewport = n.content_size;
                 n.scroll_max = Point::new(
                     (n.text_layout.size.width + 1. - n.content_size.width).max(0.),
@@ -458,6 +486,10 @@ impl Tree {
             }
         } else {
             n.clips = inherited;
+        }
+        if let Some(e) = &n.editor {
+            let geometry = n.text_geometry();
+            e.edit().geometry = geometry;
         }
         let after = n.custom.is_some();
         if let Some(placed) = &n.layout.placed {

@@ -15,42 +15,84 @@ impl Bounds {
         }
     }
 
-    #[cfg(target_vendor = "apple")]
+    #[cfg(target_os = "windows")]
     fn place(self, page: &WebView) -> Result<(), String> {
-        // Wry rounds macOS sizes to whole points and its iOS set_bounds
-        // is a no-op. Position WKWebView directly in parent coordinates.
-        #[cfg(target_os = "ios")]
-        use wry::WebViewExtIOS;
-        #[cfg(target_os = "macos")]
-        use wry::WebViewExtMacOS;
-        let view = page.webview();
-        let scale = f64::from(self.scale);
-        let mut frame = view.frame();
-        frame.origin.x = f64::from(self.left) / scale;
-        frame.origin.y = f64::from(self.top) / scale;
-        frame.size.width = f64::from(self.right - self.left) / scale;
-        frame.size.height = f64::from(self.bottom - self.top) / scale;
-        #[cfg(target_os = "macos")]
-        // SAFETY: sync runs on the AppKit thread with the parent window
-        // borrowed and its content view alive until after the child is dropped.
-        if let Some(parent) = unsafe { view.superview() }
-            && !parent.isFlipped()
-        {
-            frame.origin.y = parent.bounds().size.height - f64::from(self.bottom) / scale;
-        }
-        #[cfg(target_os = "ios")]
-        {
-            let mut mask = view.autoresizingMask();
-            mask.0 = 0;
-            view.setAutoresizingMask(mask);
-        }
-        view.setFrame(frame);
-        Ok(())
+        use wry::WebViewExtWindows;
+        page.set_bounds(self.native()).map_err(|e| e.to_string())?;
+        self.clip_window(page.hwnd())
     }
 
-    #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
-    fn place(self, page: &WebView) -> Result<(), String> {
-        page.set_bounds(self.native()).map_err(|e| e.to_string())
+    #[cfg(target_os = "windows")]
+    fn clip_window(self, hwnd: windows::Win32::Foundation::HWND) -> Result<(), String> {
+        use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn};
+        let [l, t, r, b] = self.viewport;
+        let partial = self.viewport != [self.left, self.top, self.right, self.bottom];
+        // Clip the child HWND, leaving the WebView2 document at full size.
+        // SetWindowRgn takes ownership of a region only on success.
+        unsafe {
+            let region = if partial {
+                let rect = CreateRectRgn(
+                    l.saturating_sub(self.left),
+                    t.saturating_sub(self.top),
+                    r.saturating_sub(self.left),
+                    b.saturating_sub(self.top),
+                );
+                if rect.is_invalid() {
+                    return Err("Cannot allocate a browser clipping region".into());
+                }
+                Some(rect)
+            } else {
+                None
+            };
+            if SetWindowRgn(hwnd, region, true) == 0 {
+                if let Some(rect) = region {
+                    let _ = DeleteObject(rect.into());
+                }
+                return Err("Cannot clip the browser window".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_vendor = "apple")]
+mod apple {
+    use super::*;
+    #[cfg(target_os = "ios")]
+    use wry::WebViewExtIOS;
+    #[cfg(target_os = "macos")]
+    use wry::WebViewExtMacOS;
+
+    unsafe extern "C" {
+        fn fj_web_place(view: *const std::ffi::c_void, edges: *const i32, scale: f64) -> bool;
+        fn fj_web_detach(view: *const std::ffi::c_void);
+    }
+
+    impl Page {
+        pub(super) fn place(&self, bounds: Option<Bounds>) -> Result<(), String> {
+            let view = self.engine.webview();
+            let edges = bounds.map(|b| {
+                let [l, t, r, bottom] = b.viewport;
+                [b.left, b.top, b.right, b.bottom, l, t, r, bottom]
+            });
+            let ptr = edges.as_ref().map_or(std::ptr::null(), |e| e.as_ptr());
+            let scale = f64::from(bounds.map_or(1., |b| b.scale));
+            // Both view and coordinates stay borrowed on UIKit/AppKit's
+            // main thread for the duration of this call. Null hides the host.
+            if unsafe { fj_web_place(std::ptr::from_ref(&*view).cast(), ptr, scale) } {
+                Ok(())
+            } else {
+                Err("Cannot place the browser view".into())
+            }
+        }
+    }
+
+    impl Drop for Page {
+        fn drop(&mut self) {
+            let view = self.engine.webview();
+            // Remove the clipping parent before Wry drops its child.
+            unsafe { fj_web_detach(std::ptr::from_ref(&*view).cast()) };
+        }
     }
 }
 
@@ -150,7 +192,9 @@ impl Page {
         }
         #[cfg(target_os = "linux")]
         self.host.show(&self.engine, bounds);
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_vendor = "apple")]
+        self.place(bounds)?;
+        #[cfg(target_os = "windows")]
         if let Some(b) = bounds {
             b.place(&self.engine)?;
             if self.bounds.is_none() {
@@ -210,5 +254,51 @@ impl Page {
             }
         }
         .map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+#[test]
+fn a_moving_child_clips_in_local_pixels_then_releases_the_region() {
+    use windows::{
+        Win32::{
+            Foundation::RECT,
+            Graphics::Gdi::{GetWindowRgnBox, SIMPLEREGION},
+            UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_POPUP},
+        },
+        core::w,
+    };
+    // A hidden window exercises the region used on the WebView2 child.
+    unsafe {
+        let hwnd = CreateWindowExW(
+            Default::default(),
+            w!("STATIC"),
+            w!(""),
+            WS_POPUP,
+            0,
+            0,
+            320,
+            200,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let mut bounds = Bounds::new(Rect::new(-10., 20., 160., 100.), 2.);
+        let mut region = RECT::default();
+        bounds.viewport = [40, 54, 230, 132];
+        bounds.clip_window(hwnd).unwrap();
+        assert_eq!(GetWindowRgnBox(hwnd, &mut region), SIMPLEREGION);
+        assert_eq!(
+            (region.left, region.top, region.right, region.bottom),
+            (60, 14, 250, 92)
+        );
+        Bounds::new(Rect::new(0., 0., 160., 100.), 2.)
+            .clip_window(hwnd)
+            .unwrap();
+        let result = GetWindowRgnBox(hwnd, &mut region);
+        DestroyWindow(hwnd).unwrap();
+        assert_eq!(result.0, 0);
     }
 }

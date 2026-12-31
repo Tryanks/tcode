@@ -13,12 +13,24 @@ pub enum PopupMode {
     Passive,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Placement {
     #[default]
     Center,
     /// Top left in window coordinates, for example a context menu.
     At(Point),
+    Relative {
+        side: Side,
+        bounds: Option<Rect>,
+    },
     Below(NodeId),
     Above(NodeId),
     Left(NodeId),
@@ -73,6 +85,7 @@ impl PopupOptions {
         self,
         window: Size,
         size: Size,
+        parent: Option<Rect>,
         anchor: impl FnOnce(NodeId) -> Option<Rect>,
     ) -> Option<Point> {
         let align = |extent| match self.align {
@@ -98,6 +111,31 @@ impl PopupOptions {
                 (window.height - size.height) / 2.,
             ),
             Placement::At(p) => p,
+            Placement::Relative { side: edge, bounds } => {
+                let a = bounds.or(parent)?;
+                match edge {
+                    Side::Bottom | Side::Top => Point::new(
+                        a.x + align(a.width - size.width),
+                        side(
+                            a.y,
+                            a.bottom(),
+                            size.height,
+                            window.height,
+                            edge == Side::Bottom,
+                        ),
+                    ),
+                    Side::Left | Side::Right => Point::new(
+                        side(
+                            a.x,
+                            a.right(),
+                            size.width,
+                            window.width,
+                            edge == Side::Right,
+                        ),
+                        a.y + align(a.height - size.height),
+                    ),
+                }
+            }
             Placement::Below(id) | Placement::Above(id) => {
                 let a = anchor(id)?;
                 Point::new(
@@ -138,7 +176,7 @@ impl PopupOptions {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Overlay {
-    pub open: State<bool>,
+    pub open: Option<State<bool>>,
     pub options: PopupOptions,
 }
 
@@ -184,7 +222,10 @@ impl Ui<'_> {
                     };
                 })
                 .prop(current, false, move |n, options: PopupOptions| {
-                    n.overlay = Some(Overlay { open, options });
+                    n.overlay = Some(Overlay {
+                        open: Some(open),
+                        options,
+                    });
                     n.role = if options.mode == PopupMode::Modal {
                         Role::Dialog
                     } else {

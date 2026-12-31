@@ -224,7 +224,14 @@ impl App {
         }
         changed
     }
+    /// Paint a primary frame and acknowledge the window's redraw request.
     pub fn paint(&mut self, target: &mut dyn PaintTarget) {
+        self.paint_snapshot(target);
+        self.tree.borrow_mut().changed = std::mem::take(&mut self.retry_layout);
+    }
+    /// Visit the current frame without acknowledging a pending window redraw.
+    /// This does not advance animation time or deliver frame callbacks.
+    pub fn paint_snapshot(&mut self, target: &mut dyn PaintTarget) {
         self.flush();
         let mut t = self.tree.borrow_mut();
         let tree = &mut *t;
@@ -279,6 +286,13 @@ impl App {
             for op in if after { foreground } else { base } {
                 op.emit(id, n, target);
             }
+            #[cfg(all(feature = "composition", not(target_os = "android")))]
+            if !after
+                && n.native_layer.is_some()
+                && crate::native::composition::visible(n, self.scale)
+            {
+                target.native_layer(id);
+            }
             if !after
                 && native
                 && let Some(field) = tree.field(id)
@@ -287,8 +301,14 @@ impl App {
             }
         }
         target.end();
-        tree.changed = std::mem::take(&mut self.retry_layout);
     }
+    /// Return a secondary frame for capture or inspection.
+    pub fn snapshot(&mut self) -> Scene {
+        let mut scene = Scene::default();
+        self.paint_snapshot(&mut scene);
+        scene
+    }
+    /// Produce a primary frame, consuming the pending redraw.
     pub fn scene(&mut self) -> Scene {
         let mut scene = Scene::default();
         self.paint(&mut scene);
@@ -345,7 +365,9 @@ impl App {
             return false;
         };
         if !n.effective_enabled
-            || !editor.submit(text, TextSelection::new(selection.start, selection.end))
+            || !editor
+                .edit()
+                .submit(text, TextSelection::new(selection.start, selection.end))
         {
             return false;
         }
@@ -362,6 +384,7 @@ impl App {
         let t = self.tree.borrow();
         let n = t.nodes.get(self.focus?)?;
         let r = if let Some(e) = &n.editor {
+            let e = e.read();
             if e.options.read_only {
                 return None;
             }
@@ -393,7 +416,7 @@ impl Tree {
 
 impl Node {
     fn field(&self, reports_paste: bool) -> Option<Field> {
-        let e = self.editor.as_ref()?;
+        let e = self.editor.as_ref()?.read();
         Some(Field {
             reports_paste,
             disabled: !self.effective_enabled,

@@ -23,12 +23,14 @@ mod input;
 pub use images::decode_image;
 mod accessibility;
 mod clipboard;
+#[cfg(all(feature = "composition", not(target_os = "android")))]
+pub mod composition;
 #[cfg(target_vendor = "apple")]
-use crate::apple::{Fonts, Renderer};
+pub use crate::apple::{Fonts, Renderer};
 #[cfg(target_os = "windows")]
-use crate::win::{Fonts, Renderer};
+pub use crate::win::{Fonts, Renderer};
 #[cfg(any(target_os = "android", target_os = "linux"))]
-use crate::{PortableFonts as Fonts, gpu::Renderer};
+pub use crate::{PortableFonts as Fonts, gpu::Renderer};
 pub use clipboard::Clipboard;
 #[cfg(target_os = "android")]
 pub use clipboard::ClipboardDocument;
@@ -59,6 +61,17 @@ fn load_faces(faces: &[Typeface]) -> Result<Fonts, String> {
     }
 }
 impl WindowSpec {
+    /// Create an independent target with the same font inventory and GPU
+    /// preference as this window. No native window or event loop is needed.
+    pub fn offscreen_renderer(&self) -> Result<Renderer, String> {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let mut renderer = Renderer::offscreen_with_backend(self.backend)?;
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        let mut renderer = Renderer::offscreen()?;
+        renderer.set_fonts(self.fonts.clone());
+        Ok(renderer)
+    }
+
     /// Use the same application fonts for layout and painting, without installing
     /// them for other windows or applications.
     pub fn with_fonts(mut self, faces: &[Typeface]) -> Result<Self, String> {
@@ -154,6 +167,8 @@ struct Surface {
     _settings: environment::Observer,
     #[cfg(feature = "webview")]
     webviews: webview::WebViews,
+    #[cfg(all(feature = "composition", not(target_os = "android")))]
+    composition: composition::Stack,
     renderer: Renderer,
     scene: Scene,
     adapter: Adapter,
@@ -281,6 +296,8 @@ impl Surface {
             webviews: Default::default(),
             window,
             renderer,
+            #[cfg(all(feature = "composition", not(target_os = "android")))]
+            composition: Default::default(),
             scene: Scene::default(),
             adapter,
             pointer: Point::ZERO,
@@ -312,6 +329,54 @@ impl Surface {
         surface.window.request_redraw();
         Ok(surface)
     }
+    fn paint_once(&mut self) -> Result<(), String> {
+        let app = &mut self.spec.app;
+        #[cfg(all(feature = "composition", not(target_os = "android")))]
+        self.composition
+            .paint(app, &self.window, &mut self.renderer, &mut self.scene)?;
+        #[cfg(not(all(feature = "composition", not(target_os = "android"))))]
+        app.paint(&mut self.scene);
+        self.renderer.render(&self.scene, app.size(), app.scale())
+    }
+
+    fn paint_frame(&mut self) -> Result<(), String> {
+        #[cfg(target_os = "windows")]
+        {
+            if self.device_removed() {
+                self.replace_device()?;
+            }
+            let result = self.paint_once();
+            if result.is_err() && self.device_removed() {
+                self.replace_device()?;
+                return self.paint_once();
+            }
+            result
+        }
+        #[cfg(not(target_os = "windows"))]
+        self.paint_once()
+    }
+
+    #[cfg(target_os = "windows")]
+    fn device_removed(&self) -> bool {
+        #[cfg(feature = "composition")]
+        if self.composition.removed() {
+            return true;
+        }
+        self.renderer.removed()
+    }
+
+    #[cfg(target_os = "windows")]
+    fn replace_device(&mut self) -> Result<(), String> {
+        // Drop clients and the old composition target before replacing the
+        // swap chain. The next paint reattaches every visible client.
+        #[cfg(feature = "composition")]
+        {
+            self.composition = Default::default();
+        }
+        self.renderer
+            .recreate(&self.window, self.spec.fonts.clone())
+    }
+
     fn update_access(&mut self) {
         self.adapter
             .update_if_active(|| accessibility::update(&self.spec.app, &self.spec.title));
@@ -350,8 +415,8 @@ impl Surface {
                     return Ok(());
                 }
                 app.tick();
-                app.paint(&mut self.scene);
-                self.renderer.render(&self.scene, size, app.scale())?;
+                self.paint_frame()?;
+                let app = &mut self.spec.app;
                 #[cfg(feature = "webview")]
                 self.webviews.sync(&self.window, app)?;
                 let caret = app.caret();

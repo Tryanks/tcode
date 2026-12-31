@@ -3,8 +3,38 @@
 //! and the full local-to-device transform. Index zero always means identity.
 //! Adapted from Fuju's Graphics/Primitives.cs, Copyright 2026 Tryanks (Apache-2.0).
 
-use crate::{Color, Draw, Paint, Rect, Size};
+use crate::{Color, Draw, Image, Paint, Rect, Size};
 use bytemuck::{Pod, Zeroable};
+
+/// All hardware targets store premultiplied colors. Image uses straight RGBA.
+pub(crate) fn straight(w: u32, h: u32, mut pixels: Vec<u8>, bgra: bool) -> Result<Image, String> {
+    for p in pixels.as_chunks_mut::<4>().0 {
+        if bgra {
+            p.swap(0, 2)
+        }
+        let a = u32::from(p[3]);
+        if a > 0 && a < 255 {
+            for v in &mut p[..3] {
+                *v = ((u32::from(*v) * 255 + a / 2) / a).min(255) as u8;
+            }
+        }
+    }
+    Image::rgba(w, h, pixels)
+}
+
+pub(crate) fn dimensions(size: Size, scale: f32, readback: bool) -> Result<(u32, u32), String> {
+    let width = (size.width * scale).round() as u32;
+    let height = (size.height * scale).round() as u32;
+    if !scale.is_finite()
+        || scale <= 0.
+        || !(1..=16384).contains(&width)
+        || !(1..=16384).contains(&height)
+        || (readback && width * height > 64 * 1024 * 1024)
+    {
+        return Err("Invalid render target dimensions".into());
+    }
+    Ok((width, height))
+}
 
 /// Every renderer must reshape the same run when any shaping input changes.
 #[derive(PartialEq, Eq, Hash)]
