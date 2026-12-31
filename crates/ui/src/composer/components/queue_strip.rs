@@ -497,7 +497,11 @@ impl Composer {
                 .sender
                 .as_ref()
                 .map(|sender| self.queued_byline(id, sender, &message, cx));
-            let row = kids!(kids!(row, ..grip, kids!(
+            let row = kids!(
+                kids!(
+                    row,
+                    ..grip,
+                    kids!(
                         v_flex().grow_min().overflow_hidden(),
                         ..byline,
                         div()
@@ -505,8 +509,14 @@ impl Composer {
                             .text_body(self.compact, cx)
                             .fg(cx)
                             .overflow_hidden()
-                            .child(fade_text(label))
-                    ), ..self.queued_attachments(id, &message.attachments, cx))
+                            .child(fade_text(label)),
+                        if message.space_held => div()
+                            .dbg(format!("queued-held-{id}"))
+                            .text_secondary(self.compact, cx)
+                            .child(tr!("space_policy.queued_held"))
+                    ),
+                    ..self.queued_attachments(id, &message.attachments, cx)
+                )
                 .when_some(countdown, |row, countdown| {
                     row.child(
                         div()
@@ -514,65 +524,61 @@ impl Composer {
                             .text_secondary(self.compact, cx)
                             .child(countdown),
                     )
-                }), if message.space_held => div()
-                            .dbg(format!("queued-held-{id}"))
-                            .flex_none()
-                            .text_secondary(self.compact, cx)
-                            .child(fade_text(tr!("space_policy.queued_held"))), Button::new(("queue-steer", id as usize))
-                        .motion(&self.button_motion())
-                        .dbg(format!("queue-steer-{id}"))
-                        .ghost_xs()
-                        .touch(self.compact)
-                        .icon(IconName::ArrowUp)
-                        .cursor_default()
-                        .disabled(!editable || !self.interactive(cx) || (!scheduled && !can_steer))
-                        .tooltip(steer_tooltip)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.workspace_store.update(cx, |store, _cx| {
-                                store.steer_queued_for(
-                                    this.session_id.clone().unwrap_or_default(),
-                                    id,
-                                )
-                            });
-                        })), Button::new(("queue-drop", id as usize))
-                        .motion(&self.button_motion())
-                        .dbg(format!("queue-drop-{id}"))
-                        .ghost_xs()
-                        .touch(self.compact)
-                        .icon(IconName::Undo)
-                        .cursor_default()
-                        .disabled(!editable || !self.interactive(cx))
-                        .tooltip(t!("edit_queued"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.drop_queued_and_refill(id, cx);
-                        })))
-                .context_menu({
-                    let text = message.text.clone();
-                    let interactive = editable && self.interactive(cx);
-                    move |menu, _, _| {
-                        menu.menu(tr_s!("chat.copy_text"), CopyText(text.clone()))
-                            .separator()
-                            .menu_with_enable(
-                                if scheduled {
-                                    ts!("send_now")
-                                } else {
-                                    ts!("steer_queued")
-                                },
-                                ComposerMenu::QueueSteer(id),
-                                interactive && (scheduled || can_steer),
-                            )
-                            .menu_with_enable(
-                                ts!("edit_queued"),
-                                ComposerMenu::QueueEdit(id),
-                                interactive,
-                            )
-                            .menu_with_enable(
-                                ts!("drop_queued"),
-                                ComposerMenu::QueueDrop(id),
-                                interactive,
-                            )
-                    }
-                });
+                }),
+                Button::new(("queue-steer", id as usize))
+                    .motion(&self.button_motion())
+                    .dbg(format!("queue-steer-{id}"))
+                    .ghost_xs()
+                    .touch(self.compact)
+                    .icon(IconName::ArrowUp)
+                    .cursor_default()
+                    .disabled(!editable || !self.interactive(cx) || (!scheduled && !can_steer))
+                    .tooltip(steer_tooltip)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.workspace_store.update(cx, |store, _cx| {
+                            store.steer_queued_for(this.session_id.clone().unwrap_or_default(), id)
+                        });
+                    })),
+                Button::new(("queue-drop", id as usize))
+                    .motion(&self.button_motion())
+                    .dbg(format!("queue-drop-{id}"))
+                    .ghost_xs()
+                    .touch(self.compact)
+                    .icon(IconName::Undo)
+                    .cursor_default()
+                    .disabled(!editable || !self.interactive(cx))
+                    .tooltip(t!("edit_queued"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.drop_queued_and_refill(id, cx);
+                    }))
+            )
+            .context_menu({
+                let text = message.text.clone();
+                let interactive = editable && self.interactive(cx);
+                move |menu, _, _| {
+                    menu.menu(tr_s!("chat.copy_text"), CopyText(text.clone()))
+                        .separator()
+                        .menu_with_enable(
+                            if scheduled {
+                                ts!("send_now")
+                            } else {
+                                ts!("steer_queued")
+                            },
+                            ComposerMenu::QueueSteer(id),
+                            interactive && (scheduled || can_steer),
+                        )
+                        .menu_with_enable(
+                            ts!("edit_queued"),
+                            ComposerMenu::QueueEdit(id),
+                            interactive,
+                        )
+                        .menu_with_enable(
+                            ts!("drop_queued"),
+                            ComposerMenu::QueueDrop(id),
+                            interactive,
+                        )
+                }
+            });
             let row = drag_ghost::slot(queued_slot(id), row, window, cx);
             div()
                 .w_full()

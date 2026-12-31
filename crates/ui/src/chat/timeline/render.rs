@@ -238,10 +238,9 @@ impl TimelineView {
                         unreachable!();
                     };
                     let label = match reason.as_deref() {
-                        Some(reason) => tr_s!(
-                            "chat.plan_mode_entered_reason",
-                            reason = crate::chat::model::one_line(reason)
-                        ),
+                        Some(reason) => {
+                            tr_s!("chat.plan_mode_entered_reason", reason = reason.trim())
+                        }
                         None => tr_s!("chat.plan_mode_entered"),
                     };
                     let key = format!("plan-mode-entered-{}", entry.id);
@@ -250,10 +249,8 @@ impl TimelineView {
                         icon: IconName::Map,
                         tint: cx.theme().muted_foreground,
                         message: &label,
-                        body: reason.as_deref(),
-                        expanded: false,
                     };
-                    column = column.child(self.compose_said(index, said, cx));
+                    column = column.child(components::notices::said_line(said, &self.motion));
                 }
                 Segment::Card(compose, entry) => {
                     column = column.child(compose(self, entry, window, cx));
@@ -288,28 +285,25 @@ impl TimelineView {
                         icon: IconName::RefreshCw,
                         tint: cx.theme().muted_foreground,
                         message,
-                        body: None,
-                        expanded: false,
                     };
-                    column = column.child(self.compose_said(index, said, cx));
+                    column = column.child(components::notices::said_line(said, &self.motion));
                 }
                 Segment::Warnings(warnings) => {
                     let tint = cx.theme().warning_foreground;
                     let lines: Vec<AnyElement> = warnings
                         .iter()
                         .filter_map(|entry| match &entry.content {
-                            EntryContent::Warning { message } => Some(self.compose_said(
-                                index,
-                                components::notices::Said {
-                                    key: &format!("warning-{}", entry.id),
-                                    icon: IconName::TriangleAlert,
-                                    tint,
-                                    message,
-                                    body: None,
-                                    expanded: false,
-                                },
-                                cx,
-                            )),
+                            EntryContent::Warning { message } => {
+                                Some(components::notices::said_line(
+                                    components::notices::Said {
+                                        key: &format!("warning-{}", entry.id),
+                                        icon: IconName::TriangleAlert,
+                                        tint,
+                                        message,
+                                    },
+                                    &self.motion,
+                                ))
+                            }
                             _ => None,
                         })
                         .collect();

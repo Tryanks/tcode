@@ -616,29 +616,34 @@ fn question_form(
     let strip = kids!(h_flex()
         .w_full()
         .gap_2()
-        .items_center(), div().grow_min().text_title(cx).child(fade_text(title)), if question.optional => div()
+        .items_center(), div().grow_min().text_title(cx).child(title), if question.optional => div()
                     .flex_none()
                     .text_secondary(false, cx)
                     .child(tr!("userinput.optional")))
-        .when(total > 1, |strip| {
-            kids!(strip, nav(
-                    "callback-question-prev",
-                    IconName::ChevronLeft,
-                    -1,
-                    index == 0,
-                    tr!("userinput.previous"),
-                ), div().flex_none().text_secondary(false, cx).child(tr!(
-                    "userinput.question_count",
-                    index = index + 1,
-                    total = total
-                )), nav(
-                    "callback-question-next",
-                    IconName::ChevronRight,
-                    1,
-                    index + 1 >= total,
-                    tr!("userinput.next_question"),
-                ))
-        });
+    .when(total > 1, |strip| {
+        kids!(
+            strip,
+            nav(
+                "callback-question-prev",
+                IconName::ChevronLeft,
+                -1,
+                index == 0,
+                tr!("userinput.previous"),
+            ),
+            div().flex_none().text_secondary(false, cx).child(tr!(
+                "userinput.question_count",
+                index = index + 1,
+                total = total
+            )),
+            nav(
+                "callback-question-next",
+                IconName::ChevronRight,
+                1,
+                index + 1 >= total,
+                tr!("userinput.next_question"),
+            )
+        )
+    });
 
     let selected = selections.get(&question.id).cloned().unwrap_or_default();
     let mut options = v_flex()

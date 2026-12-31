@@ -732,7 +732,7 @@ impl HostEditor {
                             div()
                                 .text_color(theme.danger_foreground)
                                 .font_weight(gpui::FontWeight::MEDIUM)
-                                .child(fade_text(t!("rejected"))),
+                                .child(t!("rejected")),
                             div().text_color(theme.foreground).child(t!(
                                 "problem_rejected",
                                 host = &self.host,

@@ -237,7 +237,7 @@ impl Render for Notification {
                     .py(spacing.md)
                     .px(spacing.lg)
                     .text_body(true, cx)
-                    .rounded_full()
+                    .rounded(px(crate::material::TOUCH_TARGET / 2.))
                     .bg(cx.theme().popover)
                     .shadow_lg()
                     .fg(cx)
@@ -261,7 +261,7 @@ impl Render for Notification {
                     div()
                         .dbg(format!("toast-says-{says}"))
                         .min_w_0()
-                        .line_clamp(2)
+                        .when(self.is_error(), |text| text.line_clamp(2))
                         .child(says)
                 },
                 ..action,

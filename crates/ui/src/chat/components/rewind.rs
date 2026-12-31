@@ -502,6 +502,10 @@ pub(crate) fn rewound_divider(
             Button::new(ss!("rewound-toggle-{key}"))
                 .motion(&motion)
                 .ghost_sm()
+                .h_auto()
+                .min_h_6()
+                .min_w_0()
+                .flex_shrink_1()
                 .aria_expanded(expanded)
                 .text_xs_tok(cx)
                 .icon(
@@ -514,12 +518,13 @@ pub(crate) fn rewound_divider(
                     )
                     .text_color(tint),
                 )
-                .child(div().text_color(tint).child(fade_text(label.clone())))
+                .child(div().min_w_0().text_color(tint).child(label.clone()))
                 .on_click(clone_move!(on_toggle => move |_, window, cx| on_toggle(window, cx)))
                 .dbg(format!("rewound-toggle-{key}"))
                 .into_any_element()
         } else {
             div()
+                .min_w_0()
                 .text_xs_tok(cx)
                 .text_color(tint)
                 .child(label.clone())
@@ -571,6 +576,7 @@ pub(crate) fn rewound_divider(
                 .id(ss!("rewound-{key}"))
                 .dbg(format!("rewound-{key}"))
                 .w_full()
+                .flex_wrap()
                 .items_center()
                 .justify_center()
                 .gap_1p5(),

@@ -13,14 +13,12 @@ const MAX_CHARS: usize = 1000;
 pub struct FadeText {
     text: SharedString,
     highlights: Vec<(Range<usize>, HighlightStyle)>,
-    cut: Option<Entity<bool>>,
 }
 
 pub fn fade_text(text: impl Into<SharedString>) -> FadeText {
     FadeText {
         text: text.into(),
         highlights: Vec::new(),
-        cut: None,
     }
 }
 
@@ -38,11 +36,6 @@ impl FadeText {
         highlights: impl IntoIterator<Item = (Range<usize>, HighlightStyle)>,
     ) -> Self {
         self.highlights = highlights.into_iter().collect();
-        self
-    }
-
-    pub fn reporting_cut(mut self, cut: Entity<bool>) -> Self {
-        self.cut = Some(cut);
         self
     }
 }
@@ -137,12 +130,6 @@ impl Element for FadeText {
         let line_height = *line_height;
         let origin = point(bounds.left(), bounds.top() + *drop);
         let fits = line.width() <= bounds.size.width;
-        if let Some(cut) = &self.cut
-            && *cut.read(cx) == fits
-        {
-            cut.update(cx, |cut, _| *cut = !fits);
-            window.refresh();
-        }
         if fits {
             let align = window.text_style().text_align;
             line.paint(

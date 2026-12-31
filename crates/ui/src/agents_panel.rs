@@ -1792,7 +1792,7 @@ impl Entries {
                 .pt_0p5()
                 .text_secondary(false, cx)
                 .text_color(muted)
-                .child(fade_text(note))
+                .child(note)
         });
         let failed = row.state == SubThreadState::Failed;
         let preview =
@@ -1810,7 +1810,7 @@ impl Entries {
                                 } else {
                                     muted
                                 })
-                                .child(fade_text(shown.value.clone())),
+                                .child(shown.value.clone()),
                         ),
                     )
                 },

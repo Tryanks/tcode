@@ -1483,8 +1483,8 @@ fn permission_notice(composer: &crate::store::ComposerState, cx: &App) -> AnyEle
             .items_center()
             .text_chip(cx)
             .text_color(muted),
-        Icon::empty().path("icons/lock.svg"),
-        notice
+        Icon::empty().path("icons/lock.svg").flex_none(),
+        div().grow_min().child(notice)
     )
     .into_any_element()
 }
