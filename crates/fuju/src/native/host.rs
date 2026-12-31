@@ -28,10 +28,31 @@ pub struct WindowContext<'a> {
     pub clipboard: &'a mut Clipboard,
     #[cfg(feature = "webview")]
     pub webviews: &'a mut webview::WebViews,
+    #[cfg(target_os = "ios")]
+    paste_target: Option<std::ptr::NonNull<std::ffi::c_void>>,
+    fonts: &'a mut Fonts,
+    renderer: &'a mut Renderer,
     proxy: WindowProxy,
     pending: &'a mut VecDeque<WindowSpec>,
 }
 impl WindowContext<'_> {
+    /// A borrowed UIKit UIPasteConfigurationSupporting object. An application
+    /// can use it as the weak target of a UIPasteControl on the main thread.
+    /// The object belongs to the window. Do not modify it or retain the pointer.
+    #[cfg(target_os = "ios")]
+    pub fn ios_paste_target(&self) -> Option<std::ptr::NonNull<std::ffi::c_void>> {
+        self.paste_target
+    }
+
+    /// Replace this window's application fonts, including the set used on resume.
+    /// An empty slice restores system fonts alone.
+    pub fn set_fonts(&mut self, faces: &[Typeface]) -> Result<(), String> {
+        let fonts = load_faces(faces)?;
+        self.app.set_text_system(fonts.clone());
+        self.renderer.set_fonts(fonts.clone());
+        *self.fonts = fonts;
+        Ok(())
+    }
     /// Enqueue another top-level window. This accepts UI-local captures.
     pub fn open(&mut self, window: WindowSpec) {
         self.pending.push_back(window);
@@ -152,6 +173,13 @@ impl Host {
         let surface = &mut self.windows[index];
         WindowContext {
             app: &mut surface.spec.app,
+            #[cfg(target_os = "ios")]
+            paste_target: surface
+                .keyboard
+                .as_ref()
+                .and_then(|k| std::ptr::NonNull::new(k.paste_target())),
+            fonts: &mut surface.spec.fonts,
+            renderer: &mut surface.renderer,
             window: &surface.window,
             clipboard: &mut self.clipboard,
             events,
@@ -244,13 +272,7 @@ impl Host {
                             }
                         }
                         WindowRequest::WriteClipboardPng { png, reply } => {
-                            #[cfg(not(target_os = "android"))]
                             let copied = self.clipboard.write_png(&png);
-                            #[cfg(target_os = "android")]
-                            let copied = {
-                                drop(png);
-                                false
-                            };
                             reply.resolve(&mut s.spec.app, copied);
                         }
                         WindowRequest::WriteClipboard { text, html, reply } => {
@@ -267,7 +289,7 @@ impl Host {
                             if s.spec.app.focused() == Some(id)
                                 && s.spec.app.input_purpose().is_some()
                             {
-                                #[cfg(any(target_os = "android", target_os = "ios"))]
+                                #[cfg(any(target_os = "android", target_vendor = "apple"))]
                                 if let Some(k) = &s.keyboard {
                                     k.show()?;
                                     continue;
@@ -295,6 +317,11 @@ impl Host {
         }
         for surface in &mut self.windows {
             if surface.spec.app.needs_frame() {
+                // A second key can arrive before the next display callback.
+                #[cfg(target_os = "macos")]
+                if let Some(input) = &mut surface.keyboard {
+                    input.sync(&surface.spec.app)?;
+                }
                 surface.window.request_redraw();
             }
         }

@@ -1,15 +1,17 @@
 //! Reconcile an asynchronous input connection with the focused Rust client.
 use crate::*;
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(any(target_vendor = "apple", target_os = "android"))]
 pub(crate) enum Update {
     Edit(i64, Option<TextEdit>),
     Enter(i64),
+    #[cfg(any(test, target_os = "ios", target_os = "android"))]
+    Paste(i64, Option<String>),
     #[cfg(target_os = "android")]
     Insets([i32; 4]),
 }
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(any(target_vendor = "apple", target_os = "android"))]
 pub(super) fn purpose(value: InputPurpose) -> i32 {
     match value {
         InputPurpose::Text => 0,
@@ -40,21 +42,39 @@ fn client(app: &App) -> Option<(NodeId, TextInputState)> {
 }
 
 impl InputMirror {
-    #[cfg(any(target_os = "ios", target_os = "android"))]
+    #[cfg(any(target_vendor = "apple", target_os = "android"))]
     pub fn receive(&mut self, app: &mut App, update: Update) {
         match update {
             Update::Edit(session, edit) => self.edit(app, session, edit),
+            #[cfg(any(test, target_os = "ios", target_os = "android"))]
+            Update::Paste(session, text) => {
+                app.flush();
+                if self.accepts(app, session)
+                    && !app.event(Event::TextCommand(TextCommand::Paste))
+                    && self.accepts(app, session)
+                    && let Some(text) = text
+                {
+                    app.event(Event::Paste(text));
+                }
+            }
             Update::Enter(session) => {
                 app.flush();
-                if self.accepts(app, session) {
-                    for down in [true, false] {
-                        app.event(Event::Key {
-                            key: "Enter".into(),
-                            modifiers: Modifiers::default(),
-                            down,
-                            repeat: false,
-                        });
-                    }
+                if !self.accepts(app, session) {
+                    return;
+                }
+                let Some((id, state)) = &self.current else {
+                    return;
+                };
+                if state.marked.is_some() {
+                    return;
+                }
+                let mut input = KeyInput::press("Enter", Modifiers::default());
+                let key = state.options.effective_return_key(state.multiline);
+                input.ime_action = (key != ReturnKey::Newline).then_some(key);
+                app.key_input(input.clone());
+                if app.focused() == Some(*id) {
+                    input.down = false;
+                    app.key_input(input);
                 }
             }
             #[cfg(target_os = "android")]
@@ -76,20 +96,40 @@ impl InputMirror {
     /// Only an external change or a rejected operation replaces the input
     /// connection. An accepted edit may already have a successor in flight.
     pub fn refresh(&mut self, app: &App) -> bool {
-        let next = client(app);
-        if !self.rejected && self.current == next {
+        if !self.rejected && self.matches_client(app) {
             return false;
         }
         self.rejected = false;
-        self.current = next;
+        self.current = client(app);
         self.session += 1;
         true
+    }
+    fn matches_client(&self, app: &App) -> bool {
+        // A frame that only moves the caret or scrolls the field must not
+        // allocate a second copy of the whole editing buffer.
+        if let Some((id, state)) = &self.current {
+            if app.focused() != Some(*id) || !app.window_info().focused {
+                return false;
+            }
+            let t = app.tree.borrow();
+            let Some(node) = t.nodes.get(*id).filter(|n| n.layout.visible) else {
+                return false;
+            };
+            if let Some(e) = &node.editor {
+                return e.options == state.options
+                    && e.multiline == state.multiline
+                    && e.presented_selection() == state.selection
+                    && e.marked_range() == state.marked
+                    && e.presented().as_ref() == state.text.as_ref();
+            }
+        }
+        self.current == client(app)
     }
     pub fn accepts(&self, app: &App, session: i64) -> bool {
         !self.rejected
             && self.session == session
             && self.current.is_some()
-            && self.current == client(app)
+            && self.matches_client(app)
     }
     pub fn edit(&mut self, app: &mut App, session: i64, edit: Option<TextEdit>) {
         app.flush();
@@ -111,7 +151,7 @@ impl InputMirror {
             state.marked = marked;
             // If an application reformats its value, refresh must send the
             // authoritative state before another input from this session.
-            self.rejected = self.current != client(app);
+            self.rejected = !self.matches_client(app);
         }
     }
 }
@@ -119,6 +159,76 @@ impl InputMirror {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(any(target_vendor = "apple", target_os = "android"))]
+    #[test]
+    fn a_software_action_sees_the_committed_buffer_and_never_inserts_a_newline() {
+        let actions = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let observed = actions.clone();
+        let mut app = App::new(move |ui| {
+            let draft = ui.state(String::new());
+            ui.text_field(draft)
+                .test_id("draft")
+                .multiline()
+                .field_options(FieldOptions {
+                    return_key: ReturnKey::Send,
+                    ..Default::default()
+                })
+                .on_event(move |cx, e| {
+                    if matches!(e, Event::Key { down: true, .. }) {
+                        let action = cx.key_input().unwrap().ime_action;
+                        observed.borrow_mut().push((action, draft.cloned(cx)));
+                    }
+                    false
+                });
+        });
+        let id = app.find("draft").unwrap();
+        app.focus(Some(id));
+        let mut mirror = InputMirror::default();
+        assert!(mirror.refresh(&app));
+        let s = mirror.session;
+        let edit = |mark| Update::Edit(s, TextEdit::buffer_from_utf16("拼".into(), 1, 1, mark));
+        mirror.receive(&mut app, edit(Some(0..1)));
+        mirror.receive(&mut app, Update::Enter(s));
+        mirror.receive(&mut app, edit(None));
+        mirror.receive(&mut app, Update::Enter(s));
+        assert_eq!(
+            &*actions.borrow(),
+            &[(Some(ReturnKey::Send), "拼".to_string())]
+        );
+        assert_eq!(app.field(id).unwrap().text, "拼");
+        app.key_input(KeyInput::press("Enter", Modifiers::default()));
+        assert_eq!(app.field(id).unwrap().text, "拼\n");
+    }
+    #[cfg(any(target_vendor = "apple", target_os = "android"))]
+    #[test]
+    fn paste_falls_back_to_the_editor_only_if_the_same_selection_is_still_current() {
+        let mut app = App::new(|ui| {
+            let draft = ui.state(String::new());
+            let mut count = 0;
+            ui.text_field(draft).test_id("draft").on_paste(move |cx| {
+                count += 1;
+                if count == 2 {
+                    draft.set(cx, "replaced".to_owned());
+                }
+                count == 1
+            });
+        });
+        let id = app.find("draft").unwrap();
+        app.focus(Some(id));
+        let mut mirror = InputMirror::default();
+        mirror.refresh(&app);
+        let session = mirror.session;
+        let paste = |s| Update::Paste(s, Some("plain".to_owned()));
+        mirror.receive(&mut app, paste(session));
+        assert_eq!(app.field(id).unwrap().text, "");
+        mirror.receive(&mut app, paste(session));
+        assert_eq!(app.field(id).unwrap().text, "replaced");
+        assert!(mirror.refresh(&app));
+        mirror.receive(&mut app, paste(session));
+        assert_eq!(app.field(id).unwrap().text, "replaced");
+        mirror.receive(&mut app, paste(mirror.session));
+        assert!(app.field(id).unwrap().text.contains("plain"));
+    }
     #[test]
     fn queued_edits_survive_a_round_trip_but_not_a_correction_or_focus_change() {
         let mut app = App::new(|ui| {

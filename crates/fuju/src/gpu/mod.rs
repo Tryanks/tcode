@@ -58,6 +58,14 @@ impl Renderer {
         })
     }
 
+    /// Replace the shaping system and discard rasters made with the old faces.
+    pub fn set_fonts(&mut self, fonts: crate::PortableFonts) {
+        if let Some(state) = &mut self.state {
+            state.painter.textures.set_fonts(fonts.clone());
+        }
+        self.fonts = fonts;
+    }
+
     /// Render in logical pixels. A detached, minimized or occluded window can
     /// skip a frame. Surface loss discards all device-specific cache entries.
     pub fn render(&mut self, scene: &Scene, size: Size, scale: f32) -> Result<(), String> {

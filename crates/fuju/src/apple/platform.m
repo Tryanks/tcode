@@ -18,7 +18,36 @@ static NSString *string(FjSlice utf8) {
     return [[NSString alloc] initWithBytes:utf8.bytes length:utf8.len encoding:NSUTF8StringEncoding];
 }
 
-static CTFontRef createFont(FjSlice family, float size, uint16_t weight, bool italic) {
+// The font stays private to the Rust font inventory. A descriptor from
+// immutable data does not register it in the process or on the machine.
+const void *fj_apple_descriptor(FjSlice bytes) {
+    @autoreleasepool {
+        NSData *data = [NSData dataWithBytes:bytes.bytes length:bytes.len];
+        // The plural API also returns named instances of a variable
+        // font. Ask for its base face and set the axis at shaping time.
+        return CTFontManagerCreateFontDescriptorFromData((__bridge CFDataRef)data);
+    }
+}
+
+static CTFontDescriptorRef requestedDescriptor(FjFaceRequest request, CGFloat w) {
+    if (request.descriptor) {
+        CTFontDescriptorRef base = request.descriptor;
+        if (request.axis_weight > 0) {
+            CTFontDescriptorRef weighted = CTFontDescriptorCreateCopyWithVariation(
+                base, (__bridge CFNumberRef)@(0x77676874), request.axis_weight); // wght
+            if (weighted) return weighted;
+        }
+        return (CTFontDescriptorRef)CFRetain(base);
+    }
+    NSDictionary *attrs = @{
+        (__bridge id)kCTFontFamilyNameAttribute: string(request.family),
+        (__bridge id)kCTFontTraitsAttribute: @{(__bridge id)kCTFontWeightTrait: @(w)}
+    };
+    return CTFontDescriptorCreateWithAttributes((__bridge CFDictionaryRef)attrs);
+}
+
+static CTFontRef createFont(FjFaceRequest primary, FjSlice fallbacks, FjSlice features,
+                            float size, uint16_t weight, bool italic) {
     // Weight knots are the native ultralight, thin, light, regular, medium,
     // semibold, bold, heavy and black values of the two Apple UI frameworks.
     static const CGFloat knots[] = {-0.8, -0.6, -0.4, 0, 0.23, 0.30, 0.40, 0.56, 0.62};
@@ -26,14 +55,10 @@ static CTFontRef createFont(FjSlice family, float size, uint16_t weight, bool it
     int i = MIN((int)f, 7);
     CGFloat w = knots[i] + (knots[i+1] - knots[i]) * (f - i);
     CTFontRef font;
-    if (!family.len) {
+    if (!primary.family.len) {
         font = (__bridge_retained CTFontRef)[SystemFont systemFontOfSize:size weight:w];
     } else {
-        NSDictionary *attrs = @{
-            (__bridge id)kCTFontFamilyNameAttribute: string(family),
-            (__bridge id)kCTFontTraitsAttribute: @{(__bridge id)kCTFontWeightTrait: @(w)}
-        };
-        CTFontDescriptorRef desc = CTFontDescriptorCreateWithAttributes((__bridge CFDictionaryRef)attrs);
+        CTFontDescriptorRef desc = requestedDescriptor(primary, w);
         font = CTFontCreateWithFontDescriptor(desc, size, NULL);
         CFRelease(desc);
     }
@@ -45,13 +70,42 @@ static CTFontRef createFont(FjSlice family, float size, uint16_t weight, bool it
             font = slanted;
         }
     }
-    return font;
+    if (!fallbacks.len && !features.len) return font;
+    NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
+    if (fallbacks.len) {
+        const FjFaceRequest *requests = fallbacks.bytes;
+        NSMutableArray *cascade = [NSMutableArray array];
+        for (size_t j = 0; j < fallbacks.len / sizeof(*requests); ++j) {
+            [cascade addObject:CFBridgingRelease(requestedDescriptor(requests[j], w))];
+        }
+        NSArray *system = CFBridgingRelease(CTFontCopyDefaultCascadeListForLanguages(font, NULL));
+        if (system) [cascade addObjectsFromArray:system];
+        attributes[(__bridge id)kCTFontCascadeListAttribute] = cascade;
+    }
+    if (features.len) {
+        const FjFeature *tags = features.bytes;
+        NSMutableArray *settings = [NSMutableArray array];
+        for (size_t j = 0; j < features.len / sizeof(*tags); ++j) {
+            NSString *tag = [[NSString alloc] initWithBytes:tags[j].tag length:4 encoding:NSASCIIStringEncoding];
+            if (tag) [settings addObject:@{
+                (__bridge id)kCTFontOpenTypeFeatureTag: tag,
+                (__bridge id)kCTFontOpenTypeFeatureValue: @(tags[j].value)
+            }];
+        }
+        attributes[(__bridge id)kCTFontFeatureSettingsAttribute] = settings;
+    }
+    CTFontDescriptorRef extra = CTFontDescriptorCreateWithAttributes((__bridge CFDictionaryRef)attributes);
+    CTFontRef result = CTFontCreateCopyWithAttributes(font, size, NULL, extra);
+    CFRelease(extra);
+    if (!result) return font;
+    CFRelease(font);
+    return result;
 }
 
-const void *fj_apple_line(FjSlice text, FjSlice family, float size, uint16_t weight, bool italic,
-                          FjMetrics *metrics) {
+const void *fj_apple_line(FjSlice text, FjFaceRequest primary, FjSlice fallbacks, FjSlice features,
+                          float size, uint16_t weight, bool italic, FjMetrics *metrics) {
     @autoreleasepool {
-        CTFontRef font = createFont(family, size, weight, italic);
+        CTFontRef font = createFont(primary, fallbacks, features, size, weight, italic);
         NSDictionary *attrs = @{(__bridge id)kCTFontAttributeName: (__bridge id)font};
         NSAttributedString *value = [[NSAttributedString alloc] initWithString:string(text) attributes:attrs];
         CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)value);

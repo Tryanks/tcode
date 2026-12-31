@@ -272,6 +272,9 @@ impl Session {
         self.app.paint(&mut self.dom);
         self.dom
             .fields
+            .sync_shortcuts(&self.app, &mut self.dom.messages);
+        self.dom
+            .fields
             .sync_focus(self.app.focused(), &mut self.dom.messages);
         // Custom editors without a native field use the page's hidden input.
         let caret = self.app.caret().filter(|_| {
@@ -536,13 +539,57 @@ impl Session {
                 );
                 return Ok(true);
             }
-            (4, 6) if c.strings.len() == 2 => {
+            (4, 6 | 8) if c.strings.len() == 2 => {
                 let key = String::from_utf16_lossy(&c.strings[1]);
                 let modifiers = modifiers(a[4]);
+                let down = a[1] == 0.;
+                let primary = modifiers.ctrl || modifiers.meta;
+                let input = crate::KeyInput {
+                    code: String::from_utf16_lossy(&c.strings[0]),
+                    unmodified: None,
+                    ime_action: None,
+                    text: (down && !primary && key.chars().count() == 1).then(|| key.clone()),
+                    key,
+                    modifiers,
+                    down,
+                    repeat: a[5] != 0.,
+                };
+                let key = &input.key;
+                // A delayed reservation can only be used on the same focused
+                // field and with the same active set of capture handlers.
+                if a.len() == 8 {
+                    self.app.flush();
+                    let Some(id) = self.app.focused() else {
+                        return Ok(true);
+                    };
+                    if self.dom.fields.id(id) != Some(a[6] as i32) {
+                        return Ok(true);
+                    }
+                    if a[7] != 0. {
+                        if self
+                            .dom
+                            .fields
+                            .accepts_shortcut(&self.app, id, a[7] as i32, &input)
+                        {
+                            self.app.key_input(input);
+                        }
+                        return Ok(true);
+                    }
+                    // The browser could already have edited an older view of
+                    // the field. Never apply a newly enabled capture to it.
+                    if down
+                        && self
+                            .app
+                            .captured_shortcuts(id)
+                            .iter()
+                            .any(|k| k.matches_press(&input, self.app.editing_convention()))
+                    {
+                        return Ok(true);
+                    }
+                }
                 // Browser editing keys have already acted locally. Reapplying
                 // them in the Rust editor would delete or insert twice.
-                let primary = modifiers.ctrl || modifiers.meta;
-                let command = self.app.editing_convention().command(&key, modifiers);
+                let command = self.app.editing_convention().command(key, modifiers);
                 let paste = command == Some(crate::TextCommand::Paste);
                 if let Some(id) = self.app.focused()
                     && self.dom.fields.id(id).is_some()
@@ -556,34 +603,25 @@ impl Session {
                     {
                         return Ok(true);
                     }
-                } else if paste && a[1] == 0. {
-                    let handled = self.app.event(Event::Key {
-                        key,
-                        modifiers,
-                        down: true,
-                        repeat: a[5] != 0.,
-                    });
-                    if !handled {
-                        self.clipboard.read(
-                            &mut self.app,
-                            crate::ClipboardFormat::Text,
-                            None,
-                            &mut self.dom.messages,
-                        );
-                    }
+                }
+                let focus = self.app.focused();
+                let handled = self.app.key_input(input);
+                if handled || !down || focus != self.app.focused() {
                     return Ok(true);
                 }
-                if a[1] == 0. && command == Some(crate::TextCommand::Cut) {
-                    Event::Cut
-                } else if a[1] == 0. && command == Some(crate::TextCommand::Copy) {
-                    Event::Copy
-                } else {
-                    Event::Key {
-                        key,
-                        down: a[1] == 0.,
-                        modifiers,
-                        repeat: a[5] != 0.,
-                    }
+                if paste {
+                    self.clipboard.read(
+                        &mut self.app,
+                        crate::ClipboardFormat::Text,
+                        None,
+                        &mut self.dom.messages,
+                    );
+                    return Ok(true);
+                }
+                match command {
+                    Some(crate::TextCommand::Cut) => Event::Cut,
+                    Some(crate::TextCommand::Copy) => Event::Copy,
+                    _ => return Ok(true),
                 }
             }
             (5, 5) if c.strings.len() == 1 => {

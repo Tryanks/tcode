@@ -41,6 +41,14 @@ impl Interpolate for Size {
         )
     }
 }
+impl Interpolate for Rect {
+    fn interpolate(self, end: Self, t: f32) -> Self {
+        Self::at(
+            self.origin().interpolate(end.origin(), t),
+            self.size().interpolate(end.size(), t),
+        )
+    }
+}
 impl Interpolate for Color {
     fn interpolate(self, end: Self, t: f32) -> Self {
         let c = |a: u8, b: u8| (a as f32).interpolate(b as f32, t).round() as u8;
@@ -54,6 +62,39 @@ impl Interpolate for Color {
 }
 
 impl Ui<'_> {
+    pub fn cycle(&mut self, duration: Duration, rest: f32) -> Read<f32> {
+        let shown = self.state(rest);
+        let mut active: Option<Timer> = None;
+        let window = self.window().info();
+        let rolling = self.memo(move |rx| {
+            let info = window.get(rx);
+            !duration.is_zero()
+                && !info.preferences.reduce_motion
+                && !info.suspended
+                && !info.occluded
+        });
+        self.effect(
+            move |rx| rolling.get(rx),
+            move |cx, enabled| {
+                if let Some(timer) = active.take() {
+                    timer.cancel(cx);
+                }
+                if !enabled {
+                    shown.set(cx, rest);
+                    return;
+                }
+                let mut elapsed = Duration::ZERO;
+                active = Some(cx.on_frame(move |cx, dt| {
+                    elapsed = elapsed.saturating_add(dt);
+                    let phase = (elapsed.as_secs_f64() / duration.as_secs_f64()).fract();
+                    shown.set(cx, phase as f32);
+                    true
+                }));
+            },
+        );
+        shown.read()
+    }
+
     /// Follow a value. Retargeting starts at the last interpolated value.
     pub fn animate<T: Interpolate>(
         &mut self,

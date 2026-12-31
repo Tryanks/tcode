@@ -2,12 +2,50 @@
 use super::*;
 use crate::Rect;
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, Weight, Wrap};
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
+
+type FaceId = cosmic_text::fontdb::ID;
+
+/// Fallback spans are made before the shaper sees a run. Avoid a linear scan
+/// of the installed fonts on every measurement, including for missing names.
+#[derive(Default)]
+struct Families(HashMap<(Arc<str>, u16, bool), Option<FaceId>>);
+
+impl Families {
+    fn lookup(&mut self, fs: &FontSystem, name: &Arc<str>, attrs: &Attrs<'_>) -> Option<FaceId> {
+        if self.0.len() >= 512 {
+            self.0.clear()
+        }
+        let key = (name.clone(), attrs.weight.0, attrs.style == Style::Italic);
+        *self.0.entry(key).or_insert_with(|| {
+            let explicit = [Family::Name(name)];
+            let defaults = [
+                Family::SansSerif,
+                Family::Name("Arial"),
+                Family::Name("Noto Sans"),
+                Family::Name("DejaVu Sans"),
+                Family::Name("Liberation Sans"),
+                Family::Name("Roboto"),
+            ];
+            fs.db().query(&cosmic_text::fontdb::Query {
+                families: if name.is_empty() {
+                    &defaults
+                } else {
+                    &explicit
+                },
+                weight: attrs.weight,
+                stretch: attrs.stretch,
+                style: attrs.style,
+            })
+        })
+    }
+}
 
 /// A clone shares the same font inventory, shaping cache and fallback choices.
 #[derive(Clone)]
 pub struct PortableFonts {
     system: Rc<RefCell<FontSystem>>,
+    families: Rc<RefCell<Families>>,
 }
 impl Default for PortableFonts {
     fn default() -> Self {
@@ -44,18 +82,28 @@ impl PortableFonts {
     pub fn from_system(fonts: FontSystem) -> Self {
         Self {
             system: Rc::new(RefCell::new(fonts)),
+            families: Rc::default(),
         }
     }
     /// Register fonts before the first layout and rasterization.
     pub fn add_font(&mut self, bytes: Vec<u8>) {
+        self.families.borrow_mut().0.clear();
         self.system.borrow_mut().db_mut().load_font_data(bytes)
     }
-    pub(crate) fn buffer(&self, text: &str, font: &Font, scale: f32) -> Buffer {
+    fn buffer(&self, text: &str, font: &Font, scale: f32) -> Option<Buffer> {
         let mut fs = self.system.borrow_mut();
+        if fs.db().is_empty() {
+            return None;
+        }
         let size = (font.size * scale).max(0.1);
         let mut buf = Buffer::new(&mut fs, Metrics::new(size, size * 1.2));
         buf.set_wrap(Wrap::None);
+        let mut features = cosmic_text::FontFeatures::new();
+        for feature in font.features.iter() {
+            features.set(cosmic_text::FeatureTag::new(&feature.tag), feature.value);
+        }
         let attrs = Attrs::new()
+            .font_features(features)
             .family(if font.family.is_empty() {
                 Family::SansSerif
             } else {
@@ -67,14 +115,21 @@ impl PortableFonts {
             } else {
                 Style::Normal
             });
-        buf.set_text(text, &attrs, Shaping::Advanced, None);
+        if font.fallbacks.is_empty() || text.is_empty() {
+            buf.set_text(text, &attrs, Shaping::Advanced, None);
+        } else {
+            let spans = fallback_runs(&mut fs, &mut self.families.borrow_mut(), text, font, &attrs);
+            buf.set_rich_text(spans, &attrs, Shaping::Advanced, None);
+        }
         buf.shape_until_scroll(&mut fs, false);
-        buf
+        Some(buf)
     }
 }
 impl TextSystem for PortableFonts {
     fn measure(&self, text: &str, font: &Font) -> TextMetrics {
-        let buf = self.buffer(text, font, 1.);
+        let Some(buf) = self.buffer(text, font, 1.) else {
+            return TestFonts.measure(text, font);
+        };
         let Some(run) = buf.layout_runs().next().filter(|r| !r.glyphs.is_empty()) else {
             return TestFonts.measure(text, font);
         };
@@ -122,7 +177,7 @@ impl PortableFonts {
         if text.is_empty() || !scale.is_finite() || scale <= 0. {
             return None;
         }
-        let mut buf = self.buffer(text, font, scale);
+        let mut buf = self.buffer(text, font, scale)?;
         let run = buf.layout_runs().next()?;
         let pad = (font.size * scale).ceil().max(1.) as u32;
         let baseline = run.line_y;
@@ -159,4 +214,58 @@ impl PortableFonts {
             crate::Image::rgba(w, h, bytes).ok()?,
         ))
     }
+}
+
+// Prefer explicit fallback families for whole graphemes. Adjacent choices
+// share a shaping run so kerning and ligatures are still available.
+fn fallback_runs<'a>(
+    fs: &mut FontSystem,
+    cache: &mut Families,
+    text: &'a str,
+    font: &'a Font,
+    attrs: &Attrs<'a>,
+) -> Vec<(&'a str, Attrs<'a>)> {
+    let mut families = Vec::with_capacity(1 + font.fallbacks.len());
+    if let Some(id) = cache.lookup(fs, &font.family, attrs) {
+        families.push((attrs.family, id));
+    }
+    for name in font.fallbacks.iter().filter(|name| !name.is_empty()) {
+        if let Some(id) = cache.lookup(fs, name, attrs) {
+            families.push((Family::Name(name), id));
+        }
+    }
+    let mut start = 0;
+    let mut current = attrs.family;
+    let mut spans = Vec::new();
+    for (i, grapheme) in text.grapheme_indices(true) {
+        let chars = grapheme.chars().count();
+        let choice = families
+            .iter()
+            .find(|(_, id)| {
+                fs.get_font_supported_codepoints_in_word(*id, attrs.weight, grapheme) == Some(chars)
+            })
+            .map_or(attrs.family, |(family, _)| *family);
+        if choice != current {
+            if i > start {
+                spans.push((&text[start..i], attrs.clone().family(current)));
+            }
+            current = choice;
+            start = i;
+        }
+    }
+    spans.push((&text[start..], attrs.clone().family(current)));
+    spans
+}
+
+#[test]
+fn a_server_with_no_font_files_keeps_its_carets_on_graphemes() {
+    let system =
+        FontSystem::new_with_locale_and_db("en-US".into(), cosmic_text::fontdb::Database::new());
+    let fonts = PortableFonts::from_system(system);
+    let text = "e\u{301}中";
+    let f = Font::default().with_fallbacks(["Absent"]);
+    let m = fonts.measure(text, &f);
+    assert_eq!(m.carets.iter().map(|c| c.0).collect::<Vec<_>>(), [0, 3, 6]);
+    assert!(m.width > 0.);
+    assert!(fonts.raster(text, &f, 1., crate::Color::WHITE).is_none());
 }

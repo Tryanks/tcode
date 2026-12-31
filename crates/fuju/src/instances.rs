@@ -6,6 +6,32 @@
 use crate::{Color, Draw, Paint, Rect, Size};
 use bytemuck::{Pod, Zeroable};
 
+/// Every renderer must reshape the same run when any shaping input changes.
+#[derive(PartialEq, Eq, Hash)]
+pub(crate) struct RunKey {
+    text: std::sync::Arc<str>,
+    family: std::sync::Arc<str>,
+    size: u32,
+    weight: u16,
+    italic: bool,
+    fallbacks: std::sync::Arc<[std::sync::Arc<str>]>,
+    features: std::sync::Arc<[crate::FontFeature]>,
+}
+
+impl RunKey {
+    pub fn new(text: &std::sync::Arc<str>, font: &crate::Font) -> Self {
+        Self {
+            text: text.clone(),
+            family: font.family.clone(),
+            size: font.size.to_bits(),
+            weight: font.weight,
+            italic: font.italic,
+            fallbacks: font.fallbacks.clone(),
+            features: font.features.clone(),
+        }
+    }
+}
+
 type Vec4 = [f32; 4];
 const IDENTITY: Vec4 = [1.0, 0.0, 0.0, 1.0];
 
@@ -473,6 +499,19 @@ pub(crate) mod atlas;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_a_feature_or_fallback_invalidates_a_shaped_run() {
+        let text = "1111".into();
+        let base = crate::Font::default();
+        let changed = base
+            .clone()
+            .with_features([crate::FontFeature::TABULAR_NUMBERS]);
+        let fallback = base.clone().with_fallbacks(["Symbols"]);
+        let key = RunKey::new(&text, &base);
+        assert!(key != RunKey::new(&text, &changed));
+        assert!(key != RunKey::new(&text, &fallback));
+    }
 
     #[test]
     fn translucent_batches_keep_painter_order() {

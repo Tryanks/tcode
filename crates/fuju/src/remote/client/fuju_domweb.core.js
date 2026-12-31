@@ -1713,7 +1713,8 @@ addToLibrary({
     },
 
     // The field's purpose (TextInputPurpose), flags (1 multiline, 2 wraps lines, 4 read-only, 8 enabled, 16 right to
-    // left, 32 italic, 64 synthetic bold, 128 synthetic italic, 256 reports pastes), length limit (0: none), weight,
+    // left, 32 italic, 64 synthetic bold, 128 synthetic italic, 256 reports pastes, 512 autocorrect,
+    // bits 10–12 return key), length limit (0: none), weight,
     // colours (0xRRGGBBAA), alignment (TextAlignment), font size and line height in CSS pixels, CSS family and language
     // ('' for none).
     updateField(id, purpose, flags, lengthLimit, weight, fgRgba, selRgba, caretRgba, alignment, fontSize, lineHeight, family, lang, letterSpacing, features, variations) {
@@ -1750,6 +1751,12 @@ addToLibrary({
 
       const el = f.el;
       FujuDomWeb.applyFieldPurpose(el, purpose);
+      const autocorrect = (flags & 512) !== 0;
+      el.setAttribute('autocorrect', autocorrect ? 'on' : 'off');
+      el.spellcheck = autocorrect;
+      const key = ['', 'enter', 'go', 'search', 'send', 'next', 'done', 'previous'][(flags >> 10) & 7];
+      if (key) el.setAttribute('enterkeyhint', key);
+      else el.removeAttribute('enterkeyhint');
       if (isMultiline) {
         el.wrap = wrapsLines ? 'soft' : 'off';
         FujuDomWeb.setStyle(el, 'whiteSpace', wrapsLines ? 'pre-wrap' : 'pre');

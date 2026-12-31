@@ -21,6 +21,8 @@ struct Entry {
     // While composing, the browser owns the displayed draft. The model only
     // gets the committed edit. Never echo an intermediate spelling into an IME.
     composition_base: Option<String>,
+    shortcuts: Vec<crate::Shortcut>,
+    shortcut_version: i32,
 }
 
 impl Fields {
@@ -40,6 +42,8 @@ impl Fields {
                 version: 0,
                 field: f.clone(),
                 composition_base: None,
+                shortcuts: Vec::new(),
+                shortcut_version: 0,
             }
         });
         entry.present = true;
@@ -77,6 +81,56 @@ impl Fields {
 
     pub fn id(&self, node: NodeId) -> Option<i32> {
         self.entries.get(&node).map(|e| e.id)
+    }
+
+    // An editable DOM field has to decide whether to insert a character
+    // before it can wait for Rust. Only declared captures may stop its edit.
+    pub fn sync_shortcuts(&mut self, app: &App, out: &mut Vec<Bytes>) {
+        for (&node, entry) in &mut self.entries {
+            let shortcuts = app.captured_shortcuts(node);
+            if shortcuts == entry.shortcuts {
+                continue;
+            }
+            entry.shortcuts = shortcuts;
+            entry.shortcut_version = entry.shortcut_version.checked_add(1).unwrap_or(1);
+            let mut msg = Bytes::message(129, entry.id);
+            msg.int(entry.shortcut_version);
+            msg.int(entry.shortcuts.len() as i32);
+            for shortcut in &entry.shortcuts {
+                let m = shortcut.resolved_modifiers(app.editing_convention());
+                msg.byte(
+                    u8::from(m.shift)
+                        | (u8::from(m.ctrl) << 1)
+                        | (u8::from(m.alt) << 2)
+                        | (u8::from(m.meta) << 3),
+                );
+                use crate::KeyMatch::*;
+                let (physical, name) = match &shortcut.key {
+                    Logical(s) | Unmodified(s) => (false, s),
+                    Physical(s) => (true, s),
+                };
+                msg.byte(physical.into());
+                msg.string(name);
+            }
+            out.push(msg);
+        }
+    }
+
+    pub fn accepts_shortcut(
+        &self,
+        app: &App,
+        node: NodeId,
+        version: i32,
+        key: &crate::KeyInput,
+    ) -> bool {
+        self.entries.get(&node).is_some_and(|e| {
+            e.shortcut_version == version
+                && e.composition_base.is_none()
+                && e.shortcuts
+                    .iter()
+                    .any(|shortcut| shortcut.matches_press(key, app.editing_convention()))
+                && e.shortcuts == app.captured_shortcuts(node)
+        })
     }
 
     pub fn finish(&mut self, out: &mut Vec<Bytes>) {
@@ -273,7 +327,13 @@ fn style(id: i32, f: &Field, out: &mut Vec<Bytes>) {
         | (if f.options.read_only { 4 } else { 0 })
         | (if f.rtl { 16 } else { 0 })
         | (if f.font.italic { 32 } else { 0 })
-        | (if f.reports_paste { 256 } else { 0 });
+        | (if f.reports_paste { 256 } else { 0 })
+        | (if f.options.allows_autocorrect() {
+            512
+        } else {
+            0
+        })
+        | ((f.options.effective_return_key(f.multiline) as u16) << 10);
     m.short(flags);
     m.int(f.options.max_length.min(i32::MAX as u32) as i32);
     m.short(f.font.weight);
@@ -288,9 +348,9 @@ fn style(id: i32, f: &Field, out: &mut Vec<Bytes>) {
         _ => 0,
     });
     m.floats([f.font.size, f.line_height, 0.]);
-    m.string(family(&f.font));
+    m.string(&family(&f.font));
     m.string("");
-    m.string("");
+    m.string(&super::wire::features(&f.font));
     m.string("");
     out.push(m);
 }

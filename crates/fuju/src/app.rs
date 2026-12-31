@@ -24,7 +24,7 @@ pub use text_geometry::TextGeometry;
 pub struct App {
     rt: Runtime,
     pub(crate) tree: TreeRef,
-    fonts: Box<dyn TextSystem>,
+    fonts: TextContext,
     size: Size,
     scale: f32,
     focus: Option<NodeId>,
@@ -32,6 +32,7 @@ pub struct App {
     hover: Option<NodeId>,
     pressed: Option<NodeId>,
     pointer: gestures::Pointers,
+    key: Option<std::rc::Rc<KeyInput>>,
     drag: drag::DragState,
     hover_path: Vec<NodeId>,
     clipboard: Option<String>,
@@ -48,6 +49,7 @@ impl App {
         let requests = rt.state(scope, Vec::new());
         let tree = Tree::new(scope, requests, WindowHandle::new(&mut rt, requests));
         let parent = tree.borrow().root;
+        let fonts = tree.borrow().fonts.clone();
         build(&mut Ui {
             rt: &mut rt,
             scope,
@@ -57,7 +59,7 @@ impl App {
         Self {
             rt,
             tree,
-            fonts: Box::new(TestFonts),
+            fonts,
             size: WindowInfo::default().size,
             scale: 1.,
             focus: None,
@@ -65,6 +67,7 @@ impl App {
             hover: None,
             pressed: None,
             pointer: Default::default(),
+            key: None,
             drag: Default::default(),
             hover_path: vec![],
             clipboard: None,
@@ -75,8 +78,21 @@ impl App {
             window_focused: true,
         }
     }
+    pub fn mount<R>(&mut self, build: impl FnOnce(&mut Ui) -> R) -> R {
+        let scope = self.rt.root();
+        let parent = self.tree.borrow().root;
+        let result = build(&mut Ui {
+            rt: &mut self.rt,
+            scope,
+            parent,
+            tree: self.tree.clone(),
+        });
+        self.flush();
+        result
+    }
+
     pub fn set_text_system(&mut self, fonts: impl TextSystem + 'static) {
-        self.fonts = Box::new(fonts);
+        self.fonts.install(fonts);
         let mut t = self.tree.borrow_mut();
         for n in t.nodes.values_mut() {
             n.dirty = true;
@@ -140,9 +156,9 @@ impl App {
     fn layout(&mut self) {
         let mut t = self.tree.borrow_mut();
         if t.layout_dirty || t.structure {
-            t.compute(self.fonts.as_ref(), self.size);
+            t.compute(&self.fonts, self.size);
         }
-        t.place_all(self.fonts.as_ref(), self.size);
+        t.place_all(&self.fonts, self.size);
     }
     pub fn flush(&mut self) {
         for _ in 0..32 {
@@ -182,6 +198,15 @@ impl App {
             }
             if let Some(state) = n.text_geometry {
                 changed |= self.rt.run(n.scope, |cx| state.set(cx, n.text_geometry()));
+            }
+            if let Some((bounds, _)) = &n.child_bounds {
+                let boxes = n
+                    .layout
+                    .children
+                    .iter()
+                    .map(|key| t.nodes[engine::node(*key)].bounds)
+                    .collect();
+                changed |= self.rt.run(n.scope, |cx| bounds.set(cx, boxes));
             }
             if let Some(signal) = n.geometry {
                 let geometry = if n.layout.visible {
@@ -244,7 +269,7 @@ impl App {
             let native = fields && n.editor.is_some() && active;
             if n.redraw || n.painted_as_field != native {
                 n.rebuild(
-                    self.fonts.as_ref(),
+                    &self.fonts,
                     self.window_focused && self.focus == Some(id),
                     native,
                 );

@@ -488,10 +488,10 @@ impl Encoder {
         self.ops.color(color);
         self.ops.byte(32 | if font.italic { 2 } else { 0 });
         self.ops.int(font.weight.into());
-        self.string(family(font));
+        self.string(&family(font));
         self.string("");
         self.string(text);
-        self.string("");
+        self.string(&super::wire::features(font));
         self.string("");
         self.ops.byte(0);
     }

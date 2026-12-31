@@ -31,6 +31,8 @@ impl App {
                 e.convention = convention;
             }
         }
+        drop(t);
+        self.update_window(|info| info.convention = convention);
     }
     pub fn editing_convention(&self) -> EditingConvention {
         self.tree.borrow().editing_convention
@@ -60,6 +62,15 @@ impl App {
             return false;
         }
         self.send(id, &Event::Edit(edit), false)
+    }
+    pub(super) fn composing(&self, id: NodeId) -> bool {
+        let t = self.tree.borrow();
+        let n = &t.nodes[id];
+        if let Some(editor) = &n.editor {
+            editor.is_composing()
+        } else {
+            n.input_state().is_some_and(|s| s.marked.is_some())
+        }
     }
     pub fn input_purpose(&self) -> Option<InputPurpose> {
         let t = self.tree.borrow();

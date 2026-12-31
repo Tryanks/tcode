@@ -109,7 +109,15 @@ impl Node {
                 shadow,
             });
         }
-        if self.text.is_some() && !native {
+        if self.text.is_some() && self.editor.is_none() && self.text_options.fade > 0. {
+            self.text_layout.paint_faded(
+                &mut c,
+                self.padding,
+                self.inherited_color,
+                self.content_size.width,
+                self.text_options.fade,
+            );
+        } else if self.text.is_some() && !native {
             let font = &self.inherited_font;
             let color = self.inherited_color;
             let p = self.padding - self.editor.as_ref().map_or(Point::ZERO, |e| e.offset);

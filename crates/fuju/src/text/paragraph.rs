@@ -34,6 +34,7 @@ pub struct TextOptions {
     pub max_lines: usize,
     /// Fit an ellipsis on the last visible line or on an overflowing unwrapped line.
     pub ellipsis: bool,
+    pub fade: f32,
 }
 impl Default for TextOptions {
     fn default() -> Self {
@@ -44,6 +45,7 @@ impl Default for TextOptions {
             line_height: None,
             max_lines: usize::MAX,
             ellipsis: false,
+            fade: 0.,
         }
     }
 }
@@ -328,6 +330,50 @@ impl TextLayout {
         self.paint_background(canvas, origin);
         self.paint_text(canvas, origin, color);
     }
+    pub(crate) fn paint_faded(
+        &self,
+        canvas: &mut Canvas,
+        origin: Point,
+        color: Color,
+        width: f32,
+        fade: f32,
+    ) {
+        let Some(line) = self.lines.first() else {
+            return;
+        };
+        if line.metrics.width <= width || fade <= 0. {
+            self.paint(canvas, origin, color);
+            return;
+        }
+        let fade = fade.min(width);
+        let start = width - fade;
+        let slice = |canvas: &mut Canvas, left: f32, w: f32, alpha: f32| {
+            let rect = Rect::new(
+                if line.rtl { width - left - w } else { left },
+                0.,
+                w,
+                line.height,
+            )
+            .offset(origin);
+            canvas.with_clip(rect, |canvas| {
+                canvas.with_opacity(alpha, |canvas| self.paint(canvas, origin, color))
+            });
+        };
+        if start > 0. {
+            slice(canvas, 0., start, 1.);
+        }
+        let steps = (fade / 2.).ceil().clamp(1., 16.);
+        let width = fade / steps;
+        for index in 0..steps as usize {
+            slice(
+                canvas,
+                start + index as f32 * width,
+                width,
+                1. - (index as f32 + 0.5) / steps,
+            );
+        }
+    }
+
     pub(crate) fn paint_background(&self, canvas: &mut Canvas<'_>, origin: Point) {
         for line in &self.lines {
             for run in &line.runs {

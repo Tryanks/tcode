@@ -2,7 +2,7 @@ use crate::{
     Color, Draw, Font, Paint, Rect, TextMetrics, TextSystem,
     instances::{Instances, atlas::*},
 };
-use std::{collections::HashMap, ffi::c_void, mem::ManuallyDrop, sync::Arc};
+use std::{collections::HashMap, ffi::c_void, mem::ManuallyDrop};
 use unicode_segmentation::UnicodeSegmentation;
 use windows::{
     Win32::{
@@ -13,7 +13,24 @@ use windows::{
 };
 
 /// DirectWrite layout and hit testing, in logical pixels.
-pub struct Fonts(IDWriteFactory2);
+#[derive(Clone)]
+pub struct Fonts(IDWriteFactory2, Option<std::rc::Rc<FontFiles>>);
+
+struct FontFiles {
+    collection: IDWriteFontCollection,
+    // Keep the registered loader until all copies of the collection go away.
+    _registration: Registration,
+}
+
+struct Registration(IDWriteFactory5, IDWriteInMemoryFontFileLoader);
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.0.UnregisterFontFileLoader(&self.1);
+        }
+    }
+}
 
 impl Default for Fonts {
     fn default() -> Self {
@@ -23,7 +40,46 @@ impl Default for Fonts {
 
 impl Fonts {
     fn new() -> Result<Self> {
-        unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).map(Self) }
+        unsafe {
+            DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).map(|factory| Self(factory, None))
+        }
+    }
+
+    /// Combine in-memory application fonts and the system collection.
+    pub fn with_faces(faces: &[crate::Typeface]) -> std::result::Result<Self, String> {
+        Self::load(faces).map_err(|e| format!("DirectWrite could not load application fonts: {e}"))
+    }
+
+    fn load(faces: &[crate::Typeface]) -> Result<Self> {
+        let mut fonts = Self::new()?;
+        if !faces.is_empty() {
+            let factory: IDWriteFactory5 = fonts.0.cast()?;
+            unsafe {
+                let loader = factory.CreateInMemoryFontFileLoader()?;
+                factory.RegisterFontFileLoader(&loader)?;
+                let registered = Registration(factory, loader);
+                let builder = registered.0.CreateFontSetBuilder()?;
+                for face in faces {
+                    let bytes = face.bytes();
+                    // No owner object requests DirectWrite's copy of the data.
+                    let file = registered.1.CreateInMemoryFontFileReference(
+                        &fonts.0,
+                        bytes.as_ptr().cast(),
+                        bytes.len() as u32,
+                        None,
+                    )?;
+                    builder.AddFontFile(&file)?;
+                }
+                builder.AddFontSet(&registered.0.GetSystemFontSet()?)?;
+                let set = builder.CreateFontSet()?;
+                let collection = registered.0.CreateFontCollectionFromFontSet(&set)?.cast()?;
+                fonts.1 = Some(std::rc::Rc::new(FontFiles {
+                    collection,
+                    _registration: registered,
+                }));
+            }
+        }
+        Ok(fonts)
     }
 
     fn layout(&self, text: &str, font: &Font) -> Result<(IDWriteTextLayout, DWRITE_LINE_METRICS)> {
@@ -42,7 +98,7 @@ impl Fonts {
         unsafe {
             let format = self.0.CreateTextFormat(
                 &HSTRING::from(family),
-                None,
+                self.1.as_ref().map(|data| &data.collection),
                 DWRITE_FONT_WEIGHT(font.weight as i32),
                 style,
                 DWRITE_FONT_STRETCH_NORMAL,
@@ -57,6 +113,49 @@ impl Fonts {
             let layout = self
                 .0
                 .CreateTextLayout(&utf16, &format, 16_777_216., 16_777_216.)?;
+            if !font.features.is_empty() && !utf16.is_empty() {
+                let typography = self.0.CreateTypography()?;
+                for feature in font.features.iter() {
+                    typography.AddFontFeature(DWRITE_FONT_FEATURE {
+                        nameTag: DWRITE_FONT_FEATURE_TAG(u32::from_le_bytes(feature.tag)),
+                        parameter: feature.value,
+                    })?;
+                }
+                layout.SetTypography(
+                    &typography,
+                    DWRITE_TEXT_RANGE {
+                        startPosition: 0,
+                        length: utf16.len() as u32,
+                    },
+                )?;
+            }
+            if !font.fallbacks.is_empty() {
+                let names: Vec<_> = font
+                    .fallbacks
+                    .iter()
+                    .filter(|s| !s.is_empty())
+                    .map(|n| HSTRING::from(n.as_ref()))
+                    .collect();
+                let ptrs: Vec<_> = names.iter().map(|n| n.as_ptr()).collect();
+                if !ptrs.is_empty() {
+                    let builder = self.0.CreateFontFallbackBuilder()?;
+                    builder.AddMapping(
+                        &[DWRITE_UNICODE_RANGE {
+                            first: 0,
+                            last: 0x10ffff,
+                        }],
+                        &ptrs,
+                        self.1.as_ref().map(|data| &data.collection),
+                        None,
+                        None,
+                        1.,
+                    )?;
+                    builder.AddMappings(&self.0.GetSystemFontFallback()?)?;
+                    layout
+                        .cast::<IDWriteTextLayout2>()?
+                        .SetFontFallback(&builder.CreateFontFallback()?)?;
+                }
+            }
             let mut count = 0;
             // Explicit Unicode separators can force multiple lines even
             // with wrapping disabled. Preserve the first line's baseline.
@@ -278,32 +377,28 @@ impl IDWriteTextRenderer_Impl for Collector_Impl {
     }
 }
 
-#[derive(Hash, Eq, PartialEq)]
-struct Key {
-    family: Arc<str>,
-    text: Arc<str>,
-    size: u32,
-    weight: u16,
-    italic: bool,
-}
+use crate::instances::RunKey;
 
 pub(super) struct Shaper {
     fonts: Fonts,
     collector: IDWriteTextRenderer,
-    cache: HashMap<Key, Vec<Glyph>>,
+    cache: HashMap<RunKey, Vec<Glyph>>,
     count: usize,
 }
 
 impl Shaper {
     pub fn new() -> Result<Self> {
-        let fonts = Fonts::new()?;
+        Ok(Self::with_fonts(Fonts::new()?))
+    }
+
+    pub fn with_fonts(fonts: Fonts) -> Self {
         let collector = Collector(fonts.0.clone()).into();
-        Ok(Self {
+        Self {
             fonts,
             collector,
             cache: HashMap::new(),
             count: 0,
-        })
+        }
     }
 
     pub fn reset_if_full(&mut self) -> bool {
@@ -333,13 +428,7 @@ impl Shaper {
         else {
             unreachable!()
         };
-        let key = Key {
-            family: font.family.clone(),
-            text: text.clone(),
-            size: font.size.to_bits(),
-            weight: font.weight,
-            italic: font.italic,
-        };
+        let key = RunKey::new(text, font);
         let glyphs = match self.cache.entry(key) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
@@ -491,4 +580,33 @@ fn raster(
         Rect::new(r.left as f32, r.top as f32, w as f32, h as f32),
         data,
     ))
+}
+
+#[test]
+fn the_layout_keeps_its_application_collection_and_opentype_settings() {
+    let path = std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap())
+        .join("Fonts")
+        .join("arial.ttf");
+    let face = crate::Typeface::parse(std::fs::read(path).unwrap()).unwrap();
+    let request = face
+        .at(15.)
+        .with_fallbacks(["Segoe UI Symbol"])
+        .with_features([crate::FontFeature::TABULAR_NUMBERS]);
+    let fonts = Fonts::with_faces(&[face]).unwrap();
+    let shaper = Shaper::with_fonts(fonts.clone());
+    drop(fonts);
+    let (layout, _) = shaper.fonts.layout("1234", &request).unwrap();
+    let mut used = None;
+    let mut typography = None;
+    unsafe {
+        layout.GetFontCollection(0, &mut used, None).unwrap();
+        layout.GetTypography(0, &mut typography, None).unwrap();
+        let entry = typography.unwrap().GetFontFeature(0).unwrap();
+        assert_eq!(entry.nameTag.0.to_le_bytes(), *b"tnum");
+        assert_eq!(entry.parameter, 1);
+    }
+    assert_eq!(
+        used.as_ref(),
+        Some(&shaper.fonts.1.as_ref().unwrap().collection)
+    );
 }

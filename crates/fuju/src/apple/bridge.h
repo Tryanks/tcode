@@ -4,6 +4,8 @@
 #include <stddef.h>
 
 typedef struct { const void *bytes; size_t len; } FjSlice;
+typedef struct { FjSlice family; const void *descriptor; float axis_weight; } FjFaceRequest;
+typedef struct { uint8_t tag[4]; uint32_t value; } FjFeature;
 typedef struct { float width, ascent, descent; size_t glyphs; } FjMetrics;
 typedef struct { int64_t utf16; float x; } FjCaret;
 typedef struct { const void *font; float x, y; uint16_t glyph; } FjGlyph;

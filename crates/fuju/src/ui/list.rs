@@ -4,7 +4,7 @@ use super::*;
 use std::collections::HashMap;
 use taffy::util::ResolveOrZero;
 
-fn reorder(tree: &TreeRef, parent: NodeId, children: Vec<NodeId>) -> bool {
+pub(super) fn reorder(tree: &TreeRef, parent: NodeId, children: Vec<NodeId>) -> bool {
     let mut tree = tree.borrow_mut();
     if tree.nodes[parent].children == children {
         return false;
@@ -16,7 +16,7 @@ fn reorder(tree: &TreeRef, parent: NodeId, children: Vec<NodeId>) -> bool {
 }
 
 /// Each row owns its local state, independently of the collection entry.
-fn mount(
+pub(super) fn mount(
     rt: &mut Runtime,
     tree: &TreeRef,
     parent: NodeId,
@@ -43,7 +43,7 @@ fn mount(
     id
 }
 
-fn unmount(rt: &mut Runtime, tree: &TreeRef, id: NodeId, detached: bool) {
+pub(super) fn unmount(rt: &mut Runtime, tree: &TreeRef, id: NodeId, detached: bool) {
     let scope = tree.borrow().nodes[id].scope;
     if detached {
         tree.borrow_mut().drop_branch(id)

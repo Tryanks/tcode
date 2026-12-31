@@ -486,6 +486,12 @@ pub struct Renderer {
 }
 
 impl Renderer {
+    /// Share the inventory used by layout and reset the glyph cache.
+    pub fn set_fonts(&mut self, fonts: super::Fonts) {
+        self.shaper = Shaper::with_fonts(fonts);
+        self.atlas = Atlas::new();
+    }
+
     /// # Safety
     /// The Win32 HWND must belong to the current thread and stay valid for
     /// the renderer's lifetime. Only one swap chain may own a window.

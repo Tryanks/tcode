@@ -12,6 +12,7 @@ import android.text.InputType;
 import android.text.Selection;
 import android.text.SpannableStringBuilder;
 import android.text.TextUtils;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -43,13 +44,15 @@ public final class FujuInput {
     }
 
     public void bind(long session, String value, int anchor, int cursor, int from, int to,
-                     int purpose, boolean multiline, boolean show) {
+                     int purpose, int action, boolean autocorrect, boolean multiline, boolean show) {
         main.post(() -> {
             if (view == null) return;
             view.retire();
             view.session = session;
             view.state = new Batch(value, anchor, cursor, from, to);
             view.purpose = purpose;
+            view.action = action;
+            view.autocorrect = autocorrect;
             view.multiline = multiline;
             view.setFocusableInTouchMode(true);
             view.requestFocus();
@@ -108,8 +111,8 @@ public final class FujuInput {
     private final class Client extends View {
         final InputMethodManager ime;
         long session;
-        int purpose;
-        boolean multiline, showPending;
+        int purpose, action;
+        boolean autocorrect, multiline, showPending;
         float left, top, height;
         Batch state;
         Connection active;
@@ -179,12 +182,12 @@ public final class FujuInput {
             retire();
             if (state == null) return null;
             info.inputType = inputType();
-            if (multiline && (info.inputType & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT) {
-                info.inputType |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+            if ((info.inputType & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT) {
+                if (multiline) info.inputType |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+                if (autocorrect) info.inputType |= InputType.TYPE_TEXT_FLAG_AUTO_CORRECT;
             }
             info.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI
-                    | (multiline ? EditorInfo.IME_ACTION_NONE
-                    : purpose == 7 ? EditorInfo.IME_ACTION_SEARCH : EditorInfo.IME_ACTION_DONE);
+                    | action;
             if (purpose == 2 || purpose == 1) {
                 info.imeOptions |= EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
             }
@@ -218,7 +221,7 @@ public final class FujuInput {
         final Client client;
         final Editable buffer;
         int depth;
-        boolean tracking, closed;
+        boolean tracking, closed, pendingAction, pendingPaste;
         ExtractedTextRequest monitor;
 
         Connection(Client owner) {
@@ -248,6 +251,14 @@ public final class FujuInput {
             if (closed || depth == 0) return false;
             depth--;
             publish();
+            if (pendingPaste && depth == 0 && client.active == this) {
+                pendingPaste = false;
+                paste();
+            }
+            if (pendingAction && depth == 0 && client.active == this) {
+                pendingAction = false;
+                action();
+            }
             return depth > 0;
         }
 
@@ -302,23 +313,57 @@ public final class FujuInput {
             return ok;
         }
 
+        private void action() {
+            if (closed || client.active != this) return;
+            // A batch can commit a corrected word and press Send in one turn.
+            // Publish its final text before dispatching the action.
+            if (depth > 0) pendingAction = true;
+            else deliver(route, client.session, 1, null, 0, 0, 0, 0);
+        }
+
         @Override public boolean performEditorAction(int action) {
             if (closed) return false;
             finishComposingText();
-            deliver(route, client.session, 1, null, 0, 0, 0, 0);
+            action();
             return true;
+        }
+
+        @Override public boolean sendKeyEvent(KeyEvent key) {
+            if (closed) return false;
+            if (key.getKeyCode() != KeyEvent.KEYCODE_ENTER || !key.hasNoModifiers()) {
+                return super.sendKeyEvent(key);
+            }
+            if (key.getAction() == KeyEvent.ACTION_DOWN && key.getRepeatCount() == 0) {
+                if (getComposingSpanStart(buffer) >= 0) finishComposingText();
+                else if (client.action == EditorInfo.IME_ACTION_NONE) commitText("\n", 1);
+                else action();
+            }
+            return true;
+        }
+
+        private void paste() {
+            if (closed || client.active != this) return;
+            if (depth > 0) {
+                pendingPaste = true;
+                return;
+            }
+            ClipboardManager cb = client.getContext().getSystemService(ClipboardManager.class);
+            ClipData data = cb.getPrimaryClip();
+            if (data == null || data.getItemCount() == 0) return;
+            CharSequence text = data.getItemAt(0).getText();
+            // A content URI can still be meaningful to a paste handler.
+            deliver(route, client.session, 3, text == null ? null : text.toString(), 0, 0, 0, 0);
         }
 
         @Override public boolean performContextMenuAction(int id) {
             if (closed) return false;
             if (id == android.R.id.selectAll) return setSelection(0, buffer.length());
-            ClipboardManager cb = client.getContext().getSystemService(ClipboardManager.class);
             if (id == android.R.id.paste || id == android.R.id.pasteAsPlainText) {
-                ClipData data = cb.getPrimaryClip();
-                if (data == null || data.getItemCount() == 0) return false;
-                CharSequence text = data.getItemAt(0).getText();
-                return text != null && commitText(text.toString(), 1);
+                finishComposingText();
+                paste();
+                return true;
             }
+            ClipboardManager cb = client.getContext().getSystemService(ClipboardManager.class);
             if (client.purpose == 2 || (id != android.R.id.copy && id != android.R.id.cut)) return false;
             int a = Selection.getSelectionStart(buffer);
             int b = Selection.getSelectionEnd(buffer);

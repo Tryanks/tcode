@@ -1,11 +1,8 @@
 #import <UIKit/UIKit.h>
 
-typedef struct {
-    const uint8_t *text;
-    size_t len, anchor, cursor, from, to;
-} FjInputBuffer;
+#import "input.h"
 
-typedef void (*FjInputChanged)(const void *, int64_t, const FjInputBuffer *);
+typedef void (*FjPaste)(const void *, int64_t, const uint8_t *, size_t);
 
 // The system performs synchronous UITextInput queries against this private
 // view. Drawing, hit testing and the accessibility tree belong to Fuju.
@@ -13,8 +10,10 @@ typedef void (*FjInputChanged)(const void *, int64_t, const FjInputBuffer *);
 @public
     const void *owner;
     FjInputChanged changed;
+    FjPaste pasted;
+    uint64_t revision;
     int64_t session;
-    BOOL multiline;
+    BOOL newline;
     NSUInteger silent;
     CGRect caret;
 }
@@ -51,6 +50,7 @@ typedef void (*FjInputChanged)(const void *, int64_t, const FjInputBuffer *);
     }
     if (NSEqualRanges(sel, self.selection) && NSEqualRanges(mark, self.mark)
         && [text isEqualToString:self.published]) return;
+    revision++;
     self.selection = sel;
     self.mark = mark;
     self.published = text;
@@ -82,11 +82,17 @@ typedef void (*FjInputChanged)(const void *, int64_t, const FjInputBuffer *);
 }
 
 - (void)insertText:(NSString *)text {
-    if (!multiline && session && owner &&
+    if (session && owner && !silent &&
         ([text isEqualToString:@"\n"] || [text isEqualToString:@"\r"])) {
-        [self unmarkText];
-        changed(owner, session, NULL);
-        return;
+        if (self.markedTextRange) {
+            [self unmarkText];
+            return;
+        }
+        if (!newline) {
+            [self publish];
+            changed(owner, session, NULL);
+            return;
+        }
     }
     silent++;
     [super insertText:text];
@@ -106,6 +112,38 @@ typedef void (*FjInputChanged)(const void *, int64_t, const FjInputBuffer *);
     [super replaceRange:range withText:text];
     silent--;
     [self publish];
+}
+
+- (void)paste:(id)sender {
+    if (owner && session && self.isFirstResponder)
+        [self pasteItemProviders:UIPasteboard.generalPasteboard.itemProviders];
+}
+
+- (void)pasteItemProviders:(NSArray<NSItemProvider *> *)items {
+    if (!owner || !session || !pasted || !self.isFirstResponder || !items.count) return;
+    if (self.markedTextRange) [self unmarkText];
+    [self publish];
+    uint64_t ticket = ++revision;
+    for (NSItemProvider *item in items) {
+        if (![item canLoadObjectOfClass:NSString.class]) continue;
+        __weak FjInput *weak = self;
+        [item loadObjectOfClass:NSString.class completionHandler:
+            ^(id<NSItemProviderReading> value, NSError *error) {
+                if (error || ![value isKindOfClass:NSString.class]) return;
+                NSData *data = [(NSString *)value dataUsingEncoding:NSUTF8StringEncoding];
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    FjInput *client = weak;
+                    // A reply for a replaced field, a moved caret or a
+                    // previous paste must never edit the new selection.
+                    if (!client || !client->owner || !client.isFirstResponder
+                        || client->revision != ticket) return;
+                    client->pasted(client->owner, client->session, data.bytes, data.length);
+                });
+            }];
+        return;
+    }
+    // A handler may want to read an image from this paste gesture.
+    pasted(owner, session, NULL, 0);
 }
 
 - (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
@@ -136,12 +174,20 @@ void *fj_input_create(void *raw, const void *owner, FjInputChanged changed) {
     return (__bridge_retained void *)client;
 }
 
+void fj_input_install_paste(void *peer, FjPaste paste) {
+    FjInput *client = (__bridge FjInput *)peer;
+    client->pasted = paste;
+    client.pasteConfiguration = [[UIPasteConfiguration alloc]
+        initWithAcceptableTypeIdentifiers:@[@"public.text", @"public.image"]];
+}
+
 void fj_input_bind(void *peer, int64_t session, const FjInputBuffer *value, int purpose,
-                   bool multiline, bool show) {
+                   int action, bool autocorrect, bool show) {
     FjInput *client = (__bridge FjInput *)peer;
     client->silent++;
+    client->revision++;
     client->session = session;
-    client->multiline = multiline;
+    client->newline = action == 1;
     [client unmarkText];
     if (value) {
         UIKeyboardType type = UIKeyboardTypeDefault;
@@ -152,11 +198,22 @@ void fj_input_bind(void *peer, int64_t session, const FjInputBuffer *value, int 
             case 6: type = UIKeyboardTypeURL; break;
             case 7: type = UIKeyboardTypeWebSearch; break;
         }
-        UIReturnKeyType key = multiline ? UIReturnKeyDefault :
-            (purpose == 7 ? UIReturnKeySearch : UIReturnKeyDone);
+        // UIKit has no Previous label. Keep the action and show Return.
+        UIReturnKeyType key = UIReturnKeyDefault;
+        switch (action) {
+            case 2: key = UIReturnKeyGo; break;
+            case 3: key = UIReturnKeySearch; break;
+            case 4: key = UIReturnKeySend; break;
+            case 5: key = UIReturnKeyNext; break;
+            case 6: key = UIReturnKeyDone; break;
+        }
         BOOL secure = purpose == 2;
+        UITextAutocorrectionType correction = autocorrect
+            ? UITextAutocorrectionTypeYes : UITextAutocorrectionTypeNo;
         BOOL reload = client.keyboardType != type || client.returnKeyType != key
-                   || client.secureTextEntry != secure;
+                   || client.secureTextEntry != secure || client.autocorrectionType != correction;
+        client.autocorrectionType = correction;
+        client.spellCheckingType = autocorrect ? UITextSpellCheckingTypeYes : UITextSpellCheckingTypeNo;
         client.keyboardType = type;
         client.returnKeyType = key;
         if (client.secureTextEntry != secure) client.secureTextEntry = secure;

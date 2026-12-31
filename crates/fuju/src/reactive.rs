@@ -10,7 +10,7 @@ mod input;
 mod keyed;
 mod tasks;
 mod time;
-pub use time::Timer;
+pub use time::{Clock, Timer};
 
 pub use graph::Rx;
 pub use input::{Formula, Input, TextInput, bind};
@@ -93,6 +93,26 @@ impl Value {
 }
 
 type LocalSlot<T> = PhantomData<(Rc<()>, fn(T) -> T)>;
+
+#[derive(Default)]
+pub struct Dependency(OnceCell<(u64, Rc<Signal>)>);
+
+impl Dependency {
+    pub fn track(&self, rx: &Rx) {
+        if rx.tracking() {
+            let (world, signal) = self.0.get_or_init(|| (rx.world, Rc::default()));
+            rx.check(*world);
+            rx.track(signal);
+        }
+    }
+
+    pub fn invalidate(&self, tx: &mut Tx<'_>) {
+        if let Some((world, signal)) = self.0.get() {
+            tx.check(*world);
+            tx.runtime.changed(signal);
+        }
+    }
+}
 
 /// A read-only reference to a local value. Copying this handle never copies
 /// the value or extends its lifetime. Use `try_with` when the owner can go away.
@@ -273,6 +293,7 @@ impl Deref for Tx<'_> {
 pub struct Cx<'a> {
     tx: Tx<'a>,
     pub(crate) input: Option<crate::EventInfo>,
+    pub(crate) key: Option<Rc<crate::KeyInput>>,
     pub(crate) capture: bool,
     pub(crate) prevent: bool,
     scope: ScopeId,
@@ -296,6 +317,11 @@ impl Cx<'_> {
     /// coordinates. Positions in the event itself are local to the receiver.
     pub fn event_info(&self) -> Option<crate::EventInfo> {
         self.input
+    }
+    /// The physical position, unmodified key and prospective text of the
+    /// current key event. Also available to a bound action during dispatch.
+    pub fn key_input(&self) -> Option<&crate::KeyInput> {
+        self.key.as_deref()
     }
     /// Keep mouse movement and release routed to this receiver.
     pub fn capture_pointer(&mut self) {
@@ -398,6 +424,10 @@ impl Runtime {
         assert!(!self.is_failed(), "runtime has failed");
         let result = catch_unwind(AssertUnwindSafe(|| f(self)));
         self.finish(result)
+    }
+
+    pub fn clock(&self) -> Clock {
+        self.timers.clock.clone()
     }
 
     pub fn root(&self) -> ScopeId {
@@ -554,6 +584,7 @@ impl Runtime {
             f(&mut Cx {
                 tx: Tx { runtime: rt },
                 input: None,
+                key: None,
                 capture: false,
                 prevent: false,
                 scope,

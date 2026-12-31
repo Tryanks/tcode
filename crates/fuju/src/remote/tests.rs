@@ -364,3 +364,64 @@ fn application_messages_are_scoped_to_an_authorized_page() {
         io::ErrorKind::NotConnected
     );
 }
+
+#[test]
+fn a_delayed_enter_cannot_submit_a_different_field_or_an_expired_binding() {
+    use crate::Shortcut;
+    let mut page = Session::accept(
+        &handshake(),
+        "Draft",
+        |ui| {
+            let draft = ui.state("a".to_string());
+            let active = ui.state(true);
+            ui.column(|ui| {
+                ui.text_field(draft)
+                    .multiline()
+                    .test_id("first")
+                    .size(100., 40.);
+                ui.text_field(draft)
+                    .multiline()
+                    .test_id("second")
+                    .size(100., 40.);
+            })
+            .capture_shortcut_when(
+                Shortcut::logical("Enter", Modifiers::default()),
+                active,
+                move |cx| {
+                    assert_eq!(cx.key_input().unwrap().code, "Enter");
+                    draft.set(cx, "sent".into());
+                    active.set(cx, false);
+                },
+            );
+        },
+        || {},
+    )
+    .unwrap();
+    let first = page.app.find("first").unwrap();
+    let second = page.app.find("second").unwrap();
+    page.app.focus(Some(first));
+    page.present();
+    let mut messages = page.take_messages();
+    let field = page.dom.fields.id(first).unwrap();
+    let reservations = messages.iter().filter(|m| m[0] == 129).count();
+    assert_eq!(reservations, 2);
+    let key = || Callback {
+        slot: 4,
+        args: vec![1., 0., 5., 5., 0., 0., field as f64, 1.],
+        strings: vec!["Enter".encode_utf16().collect(); 2],
+    };
+    page.app.focus(Some(second));
+    page.callback(key()).unwrap();
+    assert_eq!(page.app.field(second).unwrap().text, "a");
+    page.app.focus(Some(first));
+    page.callback(key()).unwrap();
+    assert_eq!(page.app.field(first).unwrap().text, "sent");
+    // The declaration changed before the next frame acknowledged the key.
+    page.callback(key()).unwrap();
+    assert_eq!(page.app.field(first).unwrap().text, "sent");
+    page.present();
+    messages = page.take_messages();
+    assert!(messages.iter().any(|m| m[0] == 129 && m[9..13] == [0; 4]));
+    page.callback(key()).unwrap();
+    assert_eq!(page.app.field(first).unwrap().text, "sent");
+}

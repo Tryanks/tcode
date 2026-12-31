@@ -13,6 +13,26 @@ pub struct TextMetrics {
 pub trait TextSystem {
     fn measure(&self, text: &str, font: &Font) -> TextMetrics;
 }
+#[derive(Clone)]
+pub struct TextContext(std::rc::Rc<std::cell::RefCell<Box<dyn TextSystem>>>);
+
+impl TextContext {
+    pub(crate) fn new() -> Self {
+        Self(std::rc::Rc::new(std::cell::RefCell::new(Box::new(
+            TestFonts,
+        ))))
+    }
+    pub(crate) fn install(&self, system: impl TextSystem + 'static) {
+        self.0.replace(Box::new(system));
+    }
+}
+
+impl TextSystem for TextContext {
+    fn measure(&self, text: &str, font: &Font) -> TextMetrics {
+        self.0.borrow().measure(text, font)
+    }
+}
+
 /// Deterministic geometry for headless tests. Native and remote hosts install their own.
 #[derive(Default)]
 pub struct TestFonts;

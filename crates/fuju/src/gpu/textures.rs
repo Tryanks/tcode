@@ -13,11 +13,7 @@ use wgpu::{
 enum Key {
     Image(usize, u32, u32),
     Run {
-        text: Arc<str>,
-        family: Arc<str>,
-        weight: u16,
-        size: u32,
-        italic: bool,
+        run: crate::instances::RunKey,
         color: Color,
         scale: u32,
     },
@@ -44,6 +40,10 @@ pub(super) struct Textures {
 }
 
 impl Textures {
+    pub(super) fn set_fonts(&mut self, fonts: PortableFonts) {
+        self.items.retain(|key, _| !matches!(key, Key::Run { .. }));
+        self.fonts = fonts;
+    }
     pub fn new(device: &Device, fonts: PortableFonts) -> Self {
         let sampler = device.create_sampler(&SamplerDescriptor {
             label: Some("Fuju image filtering"),
@@ -89,11 +89,7 @@ impl Textures {
                 Paint::Text {
                     text, font, color, ..
                 } => Key::Run {
-                    text: text.clone(),
-                    family: font.family.clone(),
-                    weight: font.weight,
-                    size: font.size.to_bits(),
-                    italic: font.italic,
+                    run: crate::instances::RunKey::new(text, font),
                     color: *color,
                     scale: scale.to_bits(),
                 },

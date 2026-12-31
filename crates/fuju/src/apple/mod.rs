@@ -75,6 +75,13 @@ pub struct Renderer {
 }
 
 impl Renderer {
+    /// Set the font inventory used by the layout engine and discard
+    /// cached glyphs that belonged to the previous inventory.
+    pub fn set_fonts(&mut self, fonts: Fonts) {
+        self.shaper.reset(fonts);
+        self.atlas = Atlas::new();
+    }
+
     /// Attach a layer to an existing NSView or UIView.
     ///
     /// # Safety
@@ -150,8 +157,7 @@ impl Renderer {
             return Err("Invalid Metal target dimensions".into());
         }
         if self.shaper.full() {
-            self.shaper = Shaper::default();
-            self.atlas = Atlas::new();
+            self.set_fonts(self.shaper.fonts.clone());
         }
         let device = &self.device;
         let result = self.atlas.encode(

@@ -50,12 +50,43 @@ impl Bytes {
     }
 }
 
-pub(super) fn family(font: &Font) -> &str {
-    if font.family.is_empty() {
-        "system-ui, sans-serif"
-    } else {
-        &font.family
+pub(super) fn family(font: &Font) -> std::borrow::Cow<'_, str> {
+    if font.family.is_empty() && font.fallbacks.is_empty() {
+        return "system-ui, sans-serif".into();
     }
+    let quote = |name: &str| serde_json::to_string(name).expect("font family is a string");
+    let mut css = match font.family.as_ref() {
+        "" => "system-ui".to_owned(),
+        "sans-serif" | "serif" | "monospace" | "system-ui" | "cursive" | "fantasy" => {
+            font.family.to_string()
+        }
+        name => quote(name),
+    };
+    for fallback in font.fallbacks.iter() {
+        css.push_str(", ");
+        css.push_str(&quote(fallback));
+    }
+    css.into()
+}
+
+pub(super) fn features(font: &Font) -> String {
+    use std::fmt::Write;
+    let mut s = String::new();
+    for feature in font.features.iter() {
+        if !feature
+            .tag
+            .iter()
+            .all(|c| c.is_ascii_alphanumeric() || *c == b' ')
+        {
+            continue;
+        }
+        if !s.is_empty() {
+            s.push_str(", ");
+        }
+        let tag = std::str::from_utf8(&feature.tag).unwrap();
+        let _ = write!(s, "\"{tag}\" {}", feature.value);
+    }
+    s
 }
 
 pub(super) fn invalid() -> io::Error {

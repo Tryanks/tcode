@@ -63,9 +63,31 @@ pub enum InputPurpose {
     Search,
 }
 
+/// The action offered on the software keyboard. A hardware Return key
+/// keeps its regular shortcut and editing behavior.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ReturnKey {
+    /// Newline for multiline fields, Search for a single-line search
+    /// field, Done for other single-line fields.
+    #[default]
+    Automatic = 0,
+    // Values shared with Android EditorInfo, UIKit's adapter and the browser.
+    Newline = 1,
+    Go = 2,
+    Search = 3,
+    Send = 4,
+    Next = 5,
+    Done = 6,
+    Previous = 7,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FieldOptions {
     pub purpose: InputPurpose,
+    pub return_key: ReturnKey,
+    /// Request spelling suggestions. Ignored for passwords and terminals.
+    pub autocorrect: bool,
     pub read_only: bool,
     /// Maximum number of UTF-16 units accepted from the user.
     /// Zero means unlimited. Programmatic model updates remain authoritative.
@@ -77,11 +99,39 @@ impl Default for FieldOptions {
     fn default() -> Self {
         Self {
             purpose: InputPurpose::Text,
+            return_key: ReturnKey::Automatic,
+            autocorrect: false,
             read_only: false,
             max_length: 0,
             selection_color: Color::rgba(56, 132, 245, 95),
             caret_color: None,
         }
+    }
+}
+
+impl FieldOptions {
+    /// A single-line editor cannot accept an explicit Newline.
+    pub fn effective_return_key(self, multiline: bool) -> ReturnKey {
+        match self.return_key {
+            ReturnKey::Automatic | ReturnKey::Newline => {
+                if multiline {
+                    ReturnKey::Newline
+                } else if self.purpose == InputPurpose::Search {
+                    ReturnKey::Search
+                } else {
+                    ReturnKey::Done
+                }
+            }
+            key => key,
+        }
+    }
+
+    pub fn allows_autocorrect(self) -> bool {
+        self.autocorrect
+            && !matches!(
+                self.purpose,
+                InputPurpose::Password | InputPurpose::Terminal
+            )
     }
 }
 

@@ -111,7 +111,7 @@ impl Keyboard {
             env.call_method(
                 &self.peer,
                 "bind",
-                "(JLjava/lang/String;IIIIIZZ)V",
+                "(JLjava/lang/String;IIIIIIZZZ)V",
                 &[
                     JValue::Long(self.mirror.session),
                     JValue::Object(&text),
@@ -120,6 +120,8 @@ impl Keyboard {
                     JValue::Int(c),
                     JValue::Int(d),
                     JValue::Int(purpose),
+                    JValue::Int(state.options.effective_return_key(state.multiline) as i32),
+                    JValue::Bool(state.options.allows_autocorrect().into()),
                     JValue::Bool(state.multiline.into()),
                     JValue::Bool((last != Some(*id)).into()),
                 ],
@@ -178,8 +180,16 @@ extern "system" fn deliver(
             }
             1 => Update::Enter(session),
             2 => Update::Insets([a, b, c, d]),
+            3 => Update::Paste(
+                session,
+                if value.is_null() {
+                    None
+                } else {
+                    env.get_string(&value).ok().map(Into::into)
+                },
+            ),
             _ => return,
         };
-        let _ = events.send_event(HostEvent(Message::MobileInput(id, update)));
+        let _ = events.send_event(HostEvent(Message::TextInput(id, update)));
     }));
 }

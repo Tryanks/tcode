@@ -5,6 +5,13 @@ use crate::instances::Batch;
 use std::ffi::c_void;
 
 #[repr(C)]
+pub(super) struct FaceRequest {
+    pub family: Slice,
+    pub descriptor: *const c_void,
+    pub axis_weight: f32,
+}
+
+#[repr(C)]
 pub(super) struct Slice {
     bytes: *const c_void,
     len: usize,
@@ -82,9 +89,12 @@ pub(super) struct Frame {
 }
 
 unsafe extern "C" {
+    pub fn fj_apple_descriptor(data: Slice) -> *const c_void;
     pub fn fj_apple_line(
         text: Slice,
-        family: Slice,
+        primary: FaceRequest,
+        fallbacks: Slice,
+        features: Slice,
         size: f32,
         weight: u16,
         italic: bool,

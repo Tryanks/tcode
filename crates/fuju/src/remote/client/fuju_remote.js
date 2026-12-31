@@ -34,6 +34,8 @@
   // The Fuju.rs host lets an application attach its own script to this page.
   // The port is scoped to this connection. Its payloads are opaque bytes.
   const APPLICATION = 128;
+  const FIELD_SHORTCUTS = 129;
+  const fieldShortcuts = new Map();
   function postApplication(bytes) {
     if (!(bytes instanceof Uint8Array) || bytes.length >= 128 * 1024 ||
         ended || !socket || socket.readyState !== WebSocket.OPEN ||
@@ -87,11 +89,27 @@
     return primary && (code === 'KeyZ' || code === 'KeyY');
   }
 
+  // A reserved key must prevent the native edit in this event turn. The
+  // server checks the field and reservation version before running a handler.
+  function reservation(id, code, key, modifiers) {
+    const table = fieldShortcuts.get(id);
+    if (!table || key === 'Process' || key === 'Dead') return 0;
+    const normal = (s) => s === ' ' ? 'space' : s.replace(/[A-Z]/g, c => c.toLowerCase());
+    return table.keys.some(k => k.key && k.modifiers === (modifiers & 15) &&
+      (k.physical ? code === k.key : normal(k.key) === normal(key))) ? table.version : 0;
+  }
+
   core.port = {
     call(slot, ...args) {
       const strings = staged;
       staged = [];
       if (slot === core.TEXT_FIELD) return reportField(args, strings);
+      let reserved = 0;
+      if (slot === core.KEY && strings.length === 2 && core.isNativeFieldTarget(document.activeElement)) {
+        const id = Number(document.activeElement.getAttribute('data-fuju-field'));
+        if (args[1] === 0) reserved = reservation(id, strings[0], strings[1], args[4]);
+        args.push(id, reserved);
+      }
       sendCallback(slot, args, strings);
       if (slot === core.DROP) {
         const w = core.windows.get(args[0]) || core.popups.get(args[0]);
@@ -101,7 +119,7 @@
       if (slot === core.KEY && args[1] === 0 && strings[0] === 'Tab') holdKeys();
       if (slot === core.POINTER && args[1] === core.DOWN && holdAfterPointer) holdKeys();
       if (slot === core.POINTER) holdAfterPointer = false;
-      return slot === core.KEY && strings.length === 2 && keyPrevented(strings[0], strings[1], args[4]) ? 1 : 0;
+      return reserved || (slot === core.KEY && strings.length === 2 && keyPrevented(strings[0], strings[1], args[4])) ? 1 : 0;
     },
     writeStrings(strings) {
       staged = strings.slice();
@@ -135,8 +153,7 @@
     return s;
   }
 
-  // Keys on a field act in the field without asking the application, which leaves its editing keys to it: only Tab,
-  // which moves Fuju's focus, is kept from the browser.
+  // Unreserved editing keys stay in the native field. Tab moves the application's focus.
   function fieldKeyPrevented(code, key) {
     return code === 'Tab' || key === 'Tab';
   }
@@ -308,6 +325,7 @@
     }
     case FIELD_DESTROY:
       fieldStates.delete(id);
+      fieldShortcuts.delete(id);
       core.guard(() => core.destroyField(id));
       return null;
     case SYNCED:
@@ -454,6 +472,20 @@
     if (kind >= FIELD_CREATE && kind <= 29) return readField(dv, buffer, kind);
     if (kind >= 40 && kind <= 59) return services(buffer, kind);
     switch (kind) {
+    case FIELD_SHORTCUTS: {
+      const id = dv.getInt32(1, true), version = dv.getInt32(5, true), count = dv.getInt32(9, true);
+      const keys = [];
+      let at = 13;
+      for (let i = 0; i < count; ++i) {
+        const modifiers = dv.getUint8(at++), physical = dv.getUint8(at++);
+        const [key, end] = readString(dv, at);
+        keys.push({ modifiers, physical, key });
+        at = end;
+      }
+      if (keys.length) fieldShortcuts.set(id, { version, keys });
+      else fieldShortcuts.delete(id);
+      return null;
+    }
     case APPLICATION:
       host.dispatchEvent(new CustomEvent('fuju:message', { bubbles: true, detail: new Uint8Array(buffer, 1) }));
       return null;

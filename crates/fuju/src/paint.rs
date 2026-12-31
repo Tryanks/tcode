@@ -1,6 +1,7 @@
 //! Coordinates are logical pixels. Colors hold straight alpha in sRGB.
 use crate::{Field, NodeId};
 use std::sync::Arc;
+mod color;
 mod geometry;
 pub use geometry::*;
 mod vector;
@@ -53,6 +54,29 @@ impl Rect {
             width,
             height,
         }
+    }
+    pub fn at(origin: Point, size: Size) -> Self {
+        Self::new(origin.x, origin.y, size.width, size.height)
+    }
+    pub fn from_corners(a: Point, b: Point) -> Self {
+        Self::new(
+            a.x.min(b.x),
+            a.y.min(b.y),
+            (a.x - b.x).abs(),
+            (a.y - b.y).abs(),
+        )
+    }
+    pub fn center(self) -> Point {
+        Point::new(self.x + self.width * 0.5, self.y + self.height * 0.5)
+    }
+    pub fn top_right(self) -> Point {
+        Point::new(self.right(), self.y)
+    }
+    pub fn bottom_right(self) -> Point {
+        Point::new(self.right(), self.bottom())
+    }
+    pub fn bottom_left(self) -> Point {
+        Point::new(self.x, self.bottom())
     }
     pub fn origin(self) -> Point {
         Point::new(self.x, self.y)
@@ -224,12 +248,44 @@ impl Color {
         Self::rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
     }
 }
+/// A four-byte OpenType feature and its numeric parameter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(C)]
+pub struct FontFeature {
+    pub tag: [u8; 4],
+    pub value: u32,
+}
+
+impl FontFeature {
+    /// Select digits of equal width when the face provides them.
+    pub const TABULAR_NUMBERS: Self = Self::new(*b"tnum", 1);
+    pub const fn new(tag: [u8; 4], value: u32) -> Self {
+        Self { tag, value }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Font {
     pub family: Arc<str>,
     pub size: f32,
     pub weight: u16,
     pub italic: bool,
+    /// Preferred families to try before the system fallback.
+    pub fallbacks: Arc<[Arc<str>]>,
+    pub features: Arc<[FontFeature]>,
+}
+impl Font {
+    pub fn with_fallbacks(
+        mut self,
+        families: impl IntoIterator<Item = impl Into<Arc<str>>>,
+    ) -> Self {
+        self.fallbacks = families.into_iter().map(Into::into).collect();
+        self
+    }
+    pub fn with_features(mut self, features: impl Into<Arc<[FontFeature]>>) -> Self {
+        self.features = features.into();
+        self
+    }
 }
 impl Default for Font {
     fn default() -> Self {
@@ -238,6 +294,8 @@ impl Default for Font {
             size: 14.,
             weight: 400,
             italic: false,
+            fallbacks: Arc::default(),
+            features: Arc::default(),
         }
     }
 }

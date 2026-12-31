@@ -78,6 +78,7 @@ impl Typeface {
             size,
             weight: self.weight,
             italic: self.italic,
+            ..Default::default()
         }
     }
 

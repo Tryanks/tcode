@@ -18,6 +18,7 @@ pub struct Preferences {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WindowInfo {
+    pub convention: crate::EditingConvention,
     pub size: Size,
     pub scale: f32,
     /// Safe area and on-screen keyboard insets both start at the window edges.
@@ -34,6 +35,7 @@ impl Default for WindowInfo {
     fn default() -> Self {
         Self {
             size: Size::new(800., 600.),
+            convention: Default::default(),
             scale: 1.,
             safe_area: Edges::ZERO,
             keyboard: Edges::ZERO,
@@ -120,6 +122,15 @@ impl WindowHandle {
     }
     pub fn language(self) -> Read<String> {
         self.language.read()
+    }
+    /// Dispatch an action at the current focus after earlier queued changes.
+    pub fn action(self, cx: &mut Cx, action: impl std::any::Any) {
+        self.dispatch(cx, Box::new(action));
+    }
+
+    pub fn dispatch(self, cx: &mut Cx, action: Box<dyn std::any::Any>) {
+        self.requests
+            .update(cx, |q| q.push(ui::Request::FocusAction(action)));
     }
     pub fn request(self, cx: &mut Cx, request: WindowRequest) {
         self.requests

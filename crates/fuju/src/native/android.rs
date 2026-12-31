@@ -32,24 +32,33 @@ pub(crate) fn with_activity<T>(
     class: &str,
     op: impl FnOnce(&mut JNIEnv, &JObject, jni::objects::JClass) -> Result<T>,
 ) -> Option<T> {
-    use jni::objects::{JClass, JValue};
     with_context(|env, _| {
         let raw = activity.activity_as_ptr() as jni::sys::jobject;
         // The AndroidApp keeps this borrowed global reference alive throughout
         // this call. No local frame takes ownership of the global.
         let host = unsafe { &*std::ptr::from_ref(&raw).cast::<JObject<'static>>() };
-        let loader = env
-            .call_method(host, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
-            .l()?;
-        let name = env.new_string(class)?;
-        let class = env
-            .call_method(
-                loader,
-                "loadClass",
-                "(Ljava/lang/String;)Ljava/lang/Class;",
-                &[JValue::Object(&name)],
-            )?
-            .l()?;
-        op(env, host, JClass::from(class))
+        let class = load_class(env, host, class)?;
+        op(env, host, class)
     })
+}
+
+pub(super) fn load_class<'a>(
+    env: &mut JNIEnv<'a>,
+    host: &JObject,
+    class: &str,
+) -> Result<jni::objects::JClass<'a>> {
+    use jni::objects::{JClass, JValue};
+    let loader = env
+        .call_method(host, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
+        .l()?;
+    let name = env.new_string(class)?;
+    let class = env
+        .call_method(
+            loader,
+            "loadClass",
+            "(Ljava/lang/String;)Ljava/lang/Class;",
+            &[JValue::Object(&name)],
+        )?
+        .l()?;
+    Ok(JClass::from(class))
 }

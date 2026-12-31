@@ -8,6 +8,8 @@ pub fn build() {
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
         native.file("src/apple/keyboard.m");
+    } else {
+        native.file("src/apple/input.m");
     }
     native
         .files([

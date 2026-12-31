@@ -61,7 +61,7 @@ impl App {
         self.tree.borrow().nodes.get(id)?.text_geometry()
     }
     pub fn text_system(&self) -> &dyn TextSystem {
-        self.fonts.as_ref()
+        &self.fonts
     }
 }
 impl View<'_> {

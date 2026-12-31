@@ -196,13 +196,7 @@ impl App {
     /// Menu and command invocations follow the same logical focus chain as keys.
     pub fn action<A: 'static>(&mut self, action: A) -> bool {
         self.flush();
-        let root = self.tree.borrow().root;
-        let handled = self.action_inner(
-            self.focus
-                .or_else(|| self.focus_stack.last().map(|p| p.0))
-                .unwrap_or(root),
-            &action,
-        );
+        let handled = self.action_inner(self.action_target(), &action);
         self.flush();
         handled
     }
@@ -212,13 +206,86 @@ impl App {
         self.flush();
         handled
     }
+    fn action_target(&self) -> NodeId {
+        self.focus
+            .or_else(|| self.focus_stack.last().map(|p| p.0))
+            .unwrap_or_else(|| self.tree.borrow().root)
+    }
+
+    /// Whether a handler for this type exists along the current focus path.
+    /// A handler may still decline a particular value.
+    pub fn has_action<A: 'static>(&mut self) -> bool {
+        self.flush();
+        self.path(Some(self.action_target())).iter().any(|&id| {
+            let t = self.tree.borrow();
+            let node = &t.nodes[id];
+            node.effective_enabled
+                && node
+                    .actions
+                    .iter()
+                    .any(|h| h.ty == std::any::TypeId::of::<A>())
+        })
+    }
+
     fn action_inner(&mut self, id: NodeId, action: &dyn std::any::Any) -> bool {
-        self.path(Some(id)).into_iter().any(|id| {
+        let path = self.path(Some(id));
+        let mut visit = |&id: &NodeId, capture: bool| {
             let mut t = self.tree.borrow_mut();
             let n = &mut t.nodes[id];
-            self.rt
-                .run(n.scope, |cx| n.actions.iter_mut().any(|f| f(cx, action)))
-        })
+            if !n.effective_enabled || n.actions.is_empty() {
+                return false;
+            }
+            self.rt.run(n.scope, |cx| {
+                cx.key = self.key.clone();
+                n.actions.iter_mut().any(|h| {
+                    h.capture == capture && h.ty == action.type_id() && (h.handle)(cx, action)
+                })
+            })
+        };
+        path.iter().rev().any(|id| visit(id, true)) || path.iter().any(|id| visit(id, false))
+    }
+
+    #[cfg(feature = "remote-web")]
+    pub(crate) fn captured_shortcuts(&self, id: NodeId) -> Vec<Shortcut> {
+        let mut keys = Vec::new();
+        for ancestor in self.path(Some(id)).into_iter().rev() {
+            let t = self.tree.borrow();
+            let node = &t.nodes[ancestor];
+            if !node.effective_enabled {
+                continue;
+            }
+            keys.extend(
+                node.captured_keys
+                    .iter()
+                    .rev()
+                    .filter(|k| k.enabled)
+                    .map(|k| k.shortcut.clone()),
+            );
+        }
+        keys
+    }
+
+    fn shortcut(&mut self, id: NodeId, target: NodeId) -> bool {
+        if self.pointer.prevent {
+            return false;
+        }
+        let Some(key) = &self.key else { return false };
+        let action = {
+            let t = self.tree.borrow();
+            let node = &t.nodes[id];
+            if !node.effective_enabled {
+                return false;
+            }
+            let Some(binding) = node.shortcuts.iter().rev().find(|b| {
+                b.enabled
+                    && b.shortcut.matches_press(key, t.editing_convention)
+                    && (b.action.is_none() || !key.repeat || b.shortcut.repeat)
+            }) else {
+                return false;
+            };
+            binding.action.clone()
+        };
+        action.is_none_or(|a| self.action_inner(target, a.as_ref()))
     }
     pub(super) fn path(&self, mut node: Option<NodeId>) -> Vec<NodeId> {
         let tree = self.tree.borrow();
@@ -285,6 +352,7 @@ impl App {
     }
     pub(super) fn send(&mut self, id: NodeId, event: &Event, capture: bool) -> bool {
         let mut tree = self.tree.borrow_mut();
+        let convention = tree.editing_convention;
         let Some(n) = tree.nodes.get_mut(id) else {
             return false;
         };
@@ -311,11 +379,29 @@ impl App {
         let scroll_to = self.pointer.scroll_target;
         let handled = self.rt.run(n.scope, |cx| {
             cx.input = Some(info);
+            if matches!(event, Event::Key { .. }) {
+                cx.key = self.key.clone();
+            }
             cx.prevent = *prevented;
             let event = event.local(n.world);
             let mut dispatch = |cx: &mut Cx| {
                 if capture {
-                    return n.capture.iter_mut().any(|f| f(cx, &event));
+                    if n.capture.iter_mut().any(|f| f(cx, &event)) {
+                        return true;
+                    }
+                    if let Some(input) = cx.key_input()
+                        && let Some(binding) = n
+                            .captured_keys
+                            .iter_mut()
+                            .rev()
+                            .find(|k| k.enabled && k.shortcut.matches_press(input, convention))
+                    {
+                        if !input.repeat || binding.shortcut.repeat {
+                            (binding.handler)(cx)
+                        }
+                        return true;
+                    }
+                    return false;
                 }
                 if n.events.iter_mut().any(|f| f(cx, &event)) {
                     return true;
@@ -330,6 +416,9 @@ impl App {
                     return false;
                 }
                 if let Some(editor) = &mut n.editor {
+                    if cx.key_input().is_some_and(|key| key.ime_action.is_some()) {
+                        return false;
+                    }
                     if matches!(event, Event::PointerMove(_)) && self.pressed != Some(id) {
                         return false;
                     }
@@ -387,7 +476,10 @@ impl App {
         self.pointer.capture = None;
         let handled = (!matches!(event, Event::Scroll { .. })
             && path.iter().rev().any(|&id| self.send(id, event, true)))
-            || path.iter().any(|&id| self.send(id, event, false));
+            || path.iter().any(|&id| {
+                self.send(id, event, false)
+                    || matches!(event, Event::Key { down: true, .. }) && self.shortcut(id, path[0])
+            });
         self.pointer.target = None;
         let prevented = self.pointer.prevent;
         self.pointer.prevent = false;
@@ -566,11 +658,59 @@ impl App {
         event: Event,
         write: impl FnOnce(String) -> bool,
     ) -> bool {
+        let input = match &event {
+            Event::Key {
+                key,
+                down,
+                modifiers,
+                repeat,
+            } => Some(KeyInput {
+                key: key.clone(),
+                down: *down,
+                modifiers: *modifiers,
+                repeat: *repeat,
+                ..Default::default()
+            }),
+            _ => None,
+        };
+        self.dispatch_input(event, input, write)
+    }
+
+    /// Route a physical key without inserting its prospective text. The
+    /// host delivers committed text separately in Event::Text.
+    pub fn key_input(&mut self, input: KeyInput) -> bool {
+        let mut copied = None;
+        let handled = self.key_input_with_clipboard(input, |text| {
+            copied = Some(text);
+            true
+        });
+        if copied.is_some() {
+            self.clipboard = copied;
+        }
+        handled
+    }
+
+    pub fn key_input_with_clipboard(
+        &mut self,
+        input: KeyInput,
+        write: impl FnOnce(String) -> bool,
+    ) -> bool {
+        self.dispatch_input(input.event(), Some(input), write)
+    }
+
+    fn dispatch_input(
+        &mut self,
+        event: Event,
+        input: Option<KeyInput>,
+        write: impl FnOnce(String) -> bool,
+    ) -> bool {
         self.flush();
+        self.key = input.map(std::rc::Rc::new);
         let paste = matches!(&event, Event::Key { key, modifiers, down: true, .. }
             if self.editing_convention().command(key, *modifiers) == Some(TextCommand::Paste));
-        let handled =
-            self.dispatch(event) || paste && self.dispatch(Event::TextCommand(TextCommand::Paste));
+        let handled = self.dispatch(event);
+        self.key = None;
+        let handled = handled || paste && self.dispatch(Event::TextCommand(TextCommand::Paste));
         if let Some((id, op)) = self.transfer.take() {
             // No tree or runtime borrow crosses the platform call. Dispatch
             // stopped at the editor and structural updates are still queued.
@@ -592,6 +732,19 @@ impl App {
     }
     fn dispatch(&mut self, event: Event) -> bool {
         self.input_started(&event);
+        // Until the input method commits, even a capture listener must not
+        // submit the form or dismiss a popup on a composition key.
+        if let Event::Key {
+            key, down: true, ..
+        } = &event
+            && let Some(id) = self.focus
+            && self.composing(id)
+        {
+            if key == "Escape" {
+                self.apply_edit_inner(id, TextEdit::Cancel);
+            }
+            return true;
+        }
         let root = self.tree.borrow().root;
         let target = match &event {
             Event::PointerDown { position, .. }
@@ -834,6 +987,9 @@ impl App {
                 }
                 ui::Request::Hold(id) => self.hold(id),
                 ui::Request::Fling(id, serial, delta) => self.inertia(id, serial, delta),
+                ui::Request::FocusAction(action) => {
+                    self.action_inner(self.action_target(), action.as_ref());
+                }
                 ui::Request::Action(id, action) if self.available(id) && self.in_scope(id) => {
                     self.action_inner(id, action.as_ref());
                 }

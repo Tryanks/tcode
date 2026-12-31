@@ -3,6 +3,9 @@
 use super::{Cx, Runtime, ScopeId};
 use std::{
     collections::BTreeMap,
+    pin::Pin,
+    sync::{Arc, Mutex},
+    task::{Context, Poll, Waker},
     time::{Duration, Instant},
 };
 
@@ -28,8 +31,116 @@ struct Entry {
     callback: Option<Callback>,
 }
 
+struct Alarms {
+    manual: Option<Instant>,
+    wall: Option<std::time::SystemTime>,
+    next: u64,
+    pending: BTreeMap<(Instant, u64), Waker>,
+}
+
+#[derive(Clone)]
+pub struct Clock(Arc<Mutex<Alarms>>);
+
+impl Default for Clock {
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new(Alarms {
+            manual: None,
+            wall: None,
+            next: 0,
+            pending: BTreeMap::new(),
+        })))
+    }
+}
+
+impl Clock {
+    pub fn now(&self) -> Instant {
+        self.0.lock().unwrap().manual.unwrap_or_else(Instant::now)
+    }
+
+    pub fn wall_time(&self) -> std::time::SystemTime {
+        self.0
+            .lock()
+            .unwrap()
+            .wall
+            .unwrap_or_else(std::time::SystemTime::now)
+    }
+
+    pub fn sleep(&self, duration: Duration) -> impl Future<Output = ()> + use<> {
+        Delay {
+            clock: self.clone(),
+            deadline: self.now() + duration,
+            registered: None,
+        }
+    }
+
+    fn next(&self) -> Option<Duration> {
+        let alarms = self.0.lock().unwrap();
+        let (&(deadline, _), _) = alarms.pending.first_key_value()?;
+        Some(deadline.saturating_duration_since(alarms.manual.unwrap_or_else(Instant::now)))
+    }
+
+    fn step(&self, now: Instant, manual: Option<Duration>) {
+        let mut alarms = self.0.lock().unwrap();
+        alarms.manual = manual.map(|dt| alarms.manual.unwrap_or(now) + dt);
+        alarms.wall = manual.map(|dt| alarms.wall.unwrap_or_else(std::time::SystemTime::now) + dt);
+        let at = alarms.manual.unwrap_or(now);
+        let mut ready = Vec::new();
+        while alarms
+            .pending
+            .first_key_value()
+            .is_some_and(|((deadline, _), _)| *deadline <= at)
+        {
+            ready.push(alarms.pending.pop_first().unwrap().1);
+        }
+        drop(alarms);
+        for waiter in ready {
+            waiter.wake()
+        }
+    }
+}
+
+struct Delay {
+    clock: Clock,
+    deadline: Instant,
+    registered: Option<u64>,
+}
+
+impl Future for Delay {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        let this = self.get_mut();
+        let mut alarms = this.clock.0.lock().unwrap();
+        if this.deadline <= alarms.manual.unwrap_or_else(Instant::now) {
+            return Poll::Ready(());
+        }
+        let id = *this.registered.get_or_insert_with(|| {
+            alarms.next += 1;
+            alarms.next
+        });
+        alarms
+            .pending
+            .insert((this.deadline, id), cx.waker().clone());
+        Poll::Pending
+    }
+}
+
+impl Drop for Delay {
+    fn drop(&mut self) {
+        if let Some(id) = self.registered {
+            self.clock
+                .0
+                .lock()
+                .unwrap()
+                .pending
+                .remove(&(self.deadline, id));
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Timers {
+    pub(super) clock: Clock,
     entries: BTreeMap<u64, Entry>,
     next: u64,
 }
@@ -71,6 +182,7 @@ impl Runtime {
                 e.delay
                     .saturating_sub(now.saturating_duration_since(e.last))
             })
+            .chain(self.timers.clock.next())
             .min()
     }
 
@@ -84,10 +196,12 @@ impl Runtime {
     }
     fn step(&mut self, manual: Option<Duration>) {
         self.flush();
-        if self.is_failed() || self.timers.entries.is_empty() {
+        if self.is_failed() {
             return;
         }
         let now = Instant::now();
+        self.timers.clock.step(now, manual);
+        self.flush();
         let mut ready = Vec::new();
         for (&id, e) in &mut self.timers.entries {
             let elapsed = manual.unwrap_or_else(|| now.saturating_duration_since(e.last));
@@ -126,6 +240,18 @@ impl Cx<'_> {
             delay,
             Box::new(move |cx, _| {
                 run.take().unwrap()(cx);
+                false
+            }),
+        )
+    }
+    pub fn next_window_frame(&mut self, f: impl FnOnce(&mut Cx) + 'static) -> Timer {
+        let root = self.tx.runtime.root();
+        let mut f = Some(f);
+        self.tx.runtime.schedule(
+            root,
+            Duration::ZERO,
+            Box::new(move |cx, _| {
+                f.take().unwrap()(cx);
                 false
             }),
         )

@@ -198,6 +198,8 @@ pub(crate) struct Node {
     pub tab_index: i32,
     pub selected: bool,
     pub actions: Vec<ActionHandler>,
+    pub shortcuts: Vec<Binding>,
+    pub captured_keys: Vec<CapturedKey>,
     pub drag_source: Option<crate::app::DragSource>,
     pub events: Vec<Handler>,
     pub watches_outside: bool,
@@ -258,6 +260,8 @@ pub(crate) struct Node {
     pub painted_as_field: bool,
     pub interaction: Option<State<Interaction>>,
     pub geometry: Option<State<Geometry>>,
+    pub observed: Option<compose::Observed>,
+    pub child_bounds: Option<(State<Vec<Rect>>, compose::ObservedChildren)>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Interaction {
@@ -268,6 +272,7 @@ pub struct Interaction {
     pub focus_visible: bool,
 }
 pub(crate) struct Tree {
+    pub fonts: crate::TextContext,
     empty_text: Rc<TextLayout>,
     pub editing_convention: EditingConvention,
     pub requests: State<Vec<Request>>,
@@ -285,6 +290,7 @@ pub(crate) struct Tree {
 impl Tree {
     pub fn new(scope: ScopeId, requests: State<Vec<Request>>, window: WindowHandle) -> TreeRef {
         let mut tree = Tree {
+            fonts: crate::TextContext::new(),
             empty_text: Rc::default(),
             editing_convention: Default::default(),
             requests,
@@ -333,6 +339,8 @@ impl Tree {
             tab_index: Default::default(),
             selected: false,
             actions: vec![],
+            shortcuts: vec![],
+            captured_keys: vec![],
             drag_source: None,
             events: vec![],
             watches_outside: false,
@@ -393,6 +401,8 @@ impl Tree {
             painted_as_field: false,
             interaction: None,
             geometry: None,
+            observed: None,
+            child_bounds: None,
         });
         if let Some(parent) = parent {
             self.nodes[parent].children.push(id)
@@ -1062,6 +1072,8 @@ impl View<'_> {
         })
     }
 }
+mod compose;
+pub use compose::{Branch, Presentation};
 mod canvas;
 pub(crate) use canvas::LocalPaint;
 mod list;
@@ -1074,29 +1086,8 @@ mod popup;
 use popup::Overlay;
 pub use popup::{Placement, PopupAlign, PopupMode, PopupOptions};
 
-pub(crate) type ActionHandler = Box<dyn FnMut(&mut Cx, &dyn std::any::Any) -> bool>;
-impl View<'_> {
-    /// Register an action on the path from the focused element to the window.
-    pub fn on_action<A: 'static>(
-        self,
-        mut handle: impl FnMut(&mut Cx, &A) -> bool + 'static,
-    ) -> Self {
-        self.modify(|n| {
-            n.actions.push(Box::new(move |cx, a| {
-                a.downcast_ref::<A>().is_some_and(|a| handle(cx, a))
-            }))
-        })
-    }
-    pub fn on_shortcut(
-        self,
-        key: impl Into<String>,
-        mods: Modifiers,
-        mut f: impl FnMut(&mut Cx) + 'static,
-    ) -> Self {
-        let key = key.into();
-        self.on_event(move |cx,event|if matches!(event,Event::Key{key:k,modifiers,down:true,..} if k.eq_ignore_ascii_case(&key)&&*modifiers==mods){f(cx);true}else{false})
-    }
-}
+mod shortcuts;
+use shortcuts::{ActionHandler, Binding, CapturedKey};
 
 /// Last arranged window-space rectangles and logical scroll offsets.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -1116,6 +1107,7 @@ pub(crate) enum Request {
     ScrollBy(NodeId, Point),
     List(NodeId, ListRequest),
     Action(NodeId, Box<dyn std::any::Any>),
+    FocusAction(Box<dyn std::any::Any>),
     Hold(u64),
     Fling(NodeId, u64, Point),
     Blur(NodeId),
@@ -1133,7 +1125,7 @@ impl Target {
         self.id
     }
     /// Send a typed action after the handler's borrow is released.
-    pub fn action(self, cx: &mut Cx, action: impl 'static + std::any::Any) {
+    pub fn action(self, cx: &mut Cx, action: impl std::any::Any) {
         self.requests
             .update(cx, |q| q.push(Request::Action(self.id, Box::new(action))))
     }
@@ -1172,5 +1164,11 @@ impl View<'_> {
             .geometry
             .get_or_insert_with(|| self.rt.state(self.scope, Geometry::default()))
             .read()
+    }
+}
+
+impl Ui<'_> {
+    pub fn text_context(&self) -> crate::TextContext {
+        self.tree.borrow().fonts.clone()
     }
 }
