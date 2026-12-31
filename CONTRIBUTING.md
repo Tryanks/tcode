@@ -89,26 +89,19 @@ is derived from it. **Process** is how to build, check and submit work.
    sees it; and no SLA is promised. Current status
    and plan: [#376](https://github.com/Tryanks/tcode/issues/376).
 
-6. **Upstream for behaviour; the look is Tcode's own.** gpui-base and
-   gpui-kit are the infrastructure for behaviour. Everything they provide on
-   top of GPUI — selection, scrolling, positioning, dismissal, focus, motion,
-   virtual lists, form controls — is used as it is before anything of the
-   kind is written in Tcode, and Tcode never re-derives a primitive's rules
-   locally. Where gpui-base demonstrably cannot meet the need, Tcode builds
-   what is missing — a primitive reimplemented, a behaviour default
-   overridden, or an element gpui-base does not have — and the site carries
-   an upstream marker naming that gap: a one-line `// upstream: #<issue>`
-   comment pointing at an issue in this repository that describes it. A site
-   without one gets one when it is next touched. The site and its marker are
-   removed once gpui-base closes the gap. How the interface looks
-   is Tcode's to design and develop, not gpui-base's defaults: its type
-   scale, spacing, radii, elevation, colours and motion timing, the
-   components it composes from those primitives, and which form each kind of
-   information takes. Tcode gives gpui-base's theme tokens its own values so
-   upstream components follow them, rather than restyling each use. What the
-   interface does and how it looks is the maintainer's call, and a primitive
-   gpui-base lacks is never a reason to leave an effect out, make it instant,
-   or settle for less.
+6. **Fuju.rs is Tcode's own UI core.** Tcode maintains Fuju.rs in
+   `crates/fuju` as first-party code. Native windows and browser pages
+   share its retained UI, layout, drawing and input model. Common behaviour
+   such as focus, selection, scrolling, positioning, dismissal, motion and
+   virtual lists has one implementation in the core. Use it across the
+   application and extend it there when it falls short.
+
+   Tcode designs and builds its controls and product views in `crates/ui`.
+   Its theme owns type, spacing, radii, elevation, colours and motion timing.
+   Complex components such as Markdown and the terminal can draw on the
+   original Fuju implementations. The maintainer decides what the interface
+   does and how it looks. Where a primitive is missing, build it and deliver
+   the full interaction and effect.
 
 7. **Code and tests are the only source of truth.** This section is the only
    maintainer-authored text; comments, issues and other documents are derived
@@ -116,7 +109,7 @@ is derived from it. **Process** is how to build, check and submit work.
    carries four kinds of comment and no others: a `SAFETY` note (or `# Safety`
    doc) for an `unsafe` block or function, a licence or attribution notice,
    text that becomes part of what a model sees (a tool or schema
-   description), and an upstream marker (Principle 6, and step 5 of handling
+   description), and an upstream marker (Principle 8, and step 5 of handling
    a dependency's problem). What else a comment would say is said by names,
    types and tests, or in the pull request; any other comment is deleted when
    touched. A constraint drafted by an AI is
@@ -390,7 +383,7 @@ Work through these in order; each step ends before the next begins.
    repository when it outlives one — the cause, the evidence and the impact
    from step 2. Principle 8 governs anything beyond this repository.
 5. **Carry it.** Handle the problem inside Tcode at the owner of the affected
-   behaviour, with an upstream marker (Principle 6) pointing at the issue from
+   behaviour, with a one-line `// upstream: #<issue>` marker pointing at the issue from
    step 4, or leave it in place when step 2 found no real impact.
 
 ### When a test fails, or is met on the way

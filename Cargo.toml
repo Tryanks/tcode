@@ -19,6 +19,7 @@ members = [
     "crates/computer-use-mcp",
     "crates/visualize-mcp",
     "crates/terminal-mcp",
+    "crates/fuju",
     "crates/ui",
     "crates/app",
     "crates/ios",

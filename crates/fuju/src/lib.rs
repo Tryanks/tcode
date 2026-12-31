@@ -1,0 +1,55 @@
+//! Fuju — a retained user interface with scope-owned state.
+//! See the examples for a complete native and remote application.
+#![deny(unsafe_op_in_unsafe_fn)]
+pub mod reactive;
+pub use reactive::*;
+mod animation;
+pub use animation::*;
+mod paint;
+pub use paint::*;
+mod event;
+pub use event::*;
+mod text;
+pub use text::*;
+mod ui;
+pub use ui::*;
+mod app;
+pub use app::*;
+mod edit;
+pub use edit::{
+    EditingConvention, Editor, FieldOptions, InputPurpose, Movement, TextBoundaries, TextCommand,
+    TextEdit, TextInputState, TextSelection, byte_to_utf16, utf16_to_byte,
+};
+pub use taffy;
+#[cfg(all(feature = "native", target_vendor = "apple"))]
+pub mod apple;
+#[cfg(all(feature = "native", any(target_os = "linux", target_os = "android")))]
+pub mod gpu;
+#[cfg(feature = "native")]
+mod instances;
+#[cfg(feature = "native")]
+pub mod native;
+#[cfg(feature = "remote-web")]
+pub mod remote;
+#[cfg(feature = "webview")]
+pub mod webview;
+#[cfg(all(feature = "native", target_os = "windows"))]
+pub mod win;
+pub mod prelude {
+    #[cfg(any(feature = "native", feature = "remote-web"))]
+    pub use crate::Typeface;
+    pub use crate::{
+        AccessAction, Accessibility, Affine, Affinity, App, BoxShadow, Brush, Button, Canvas,
+        ClipShape, ClipboardFormat, CloseDecision, Color, ColorScheme, Corners, Cursor, Cx,
+        DragData, DragPhase, Easing, Edges, EditingConvention, Element, Event, FieldOptions,
+        FillRule, Font, Geometry, GradientStop, Image, ImageFit, ImageOptions, Input, InputPurpose,
+        Invalidate, Keyed, LayoutChildren, Limits, LineCap, LineJoin, LinearGradient, ListAlign,
+        ListInfo, ListPosition, LiveRegion, Modifiers, Movement, NodeId, Orientation, Paint,
+        PaintTarget, Path, Placement, Point, PointerEvents, PointerKind, PopupAlign, PopupMode,
+        PopupOptions, Preferences, Read, Rect, Reply, Role, Rx, ScrollSource, SemanticNode, Size,
+        State, Stroke, Target, TextAlign, TextBoundaries, TextCommand, TextDirection, TextEdit,
+        TextGeometry, TextHit, TextInput, TextInputState, TextLayout, TextOptions, TextSelection,
+        TextSpan, TextStyle, TextSystem, Toggle, Touch, Ui, ValueRange, Vector, Verb, View,
+        WindowHandle, WindowInfo, WindowRequest, bind,
+    };
+}

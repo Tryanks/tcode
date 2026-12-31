@@ -1,0 +1,11 @@
+Fuju.rs
+Copyright 2027 Tryanks
+
+Tcode maintains this source in crates/fuju, starting from
+https://github.com/Tryanks/Fuju.rs/tree/bd96f301e9cdad8d6e3874bf4d12abbb72024927.
+
+Based on Fuju (https://github.com/eimsound/Fuju), Copyright 2026 Tryanks,
+licensed under the Apache License, Version 2.0.
+The remote browser client and protocol support derive from Tryanks.Fuju.Web
+(https://github.com/Tryanks/Fuju.Web), Copyright 2026 Tryanks, Apache-2.0,
+which includes browser code derived from Fuju.

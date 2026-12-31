@@ -1,0 +1,127 @@
+[package]
+name = "fuju"
+version = "0.1.0"
+edition = "2024"
+description = "A retained Rust UI core for native windows and remote browser sessions"
+license = "Apache-2.0"
+repository = "https://github.com/Tryanks/tcode"
+publish = false
+
+[features]
+default = ["native"]
+native = [
+    "dep:ttf-parser",
+    "dep:raw-window-handle",
+    "dep:bytemuck",
+    "dep:cc",
+    "dep:winit",
+    "dep:arboard",
+    "dep:clipboard-win",
+    "dep:wgpu",
+    "dep:windows",
+    "dep:windows-core",
+    "dep:pollster",
+    "dep:image",
+    "dep:ndk-sys",
+    "dep:jni",
+    "dep:ndk-context",
+    "dep:zbus",
+    "dep:futures-lite",
+    "dep:async-channel",
+    "dep:accesskit",
+    "dep:accesskit_winit",
+]
+webview = ["native", "dep:wry", "dep:gtk", "dep:gdkx11", "dep:serde_json", "dep:webkit2gtk", "dep:cairo-rs", "dep:webview2-com", "dep:http"]
+remote-web = ["dep:ttf-parser", "dep:futures-channel", "dep:tungstenite", "dep:mio", "dep:getrandom", "dep:serde_json", "dep:cosmic-text"]
+svg = ["dep:resvg"]
+
+[dependencies]
+http = { version = "1", optional = true }
+slotmap = "1.1"
+taffy = "0.15.1"
+unicode-segmentation = "1.13"
+unicode-linebreak = "0.1"
+unicode-bidi = "0.3.18"
+tiny-skia = "0.12"
+ttf-parser = { version = "0.25", optional = true, default-features = false, features = ["std", "variable-fonts"] }
+resvg = { version = "0.50", optional = true, default-features = false }
+tungstenite = { version = "0.30", optional = true }
+getrandom = { version = "0.4", optional = true }
+mio = { version = "1.2", features = ["os-poll", "net"], optional = true }
+futures-channel = { version = "0.3", optional = true }
+serde_json = { version = "1", optional = true }
+raw-window-handle = { version = "0.6", optional = true }
+bytemuck = { version = "1.25", features = ["derive"], optional = true }
+winit = { version = "0.30", features = ["android-native-activity"], optional = true }
+accesskit = { version = "0.24", optional = true }
+accesskit_winit = { version = "0.32", optional = true }
+
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+arboard = { version = "3", optional = true, default-features = false, features = ["wayland-data-control"] }
+
+[target.'cfg(not(any(target_os = "linux", target_os = "android")))'.dependencies]
+cosmic-text = { version = "0.19", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "3.7", optional = true, default-features = false, features = ["image-data"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
+gdkx11 = { version = "0.18", optional = true }
+gtk = { version = "0.18", optional = true }
+webkit2gtk = { version = "2", optional = true }
+cairo-rs = { version = "0.18", features = ["png"], optional = true }
+zbus = { version = "5", optional = true, default-features = false, features = ["async-io"] }
+futures-lite = { version = "2", optional = true }
+async-channel = { version = "2", optional = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+ndk-context = { version = "0.1", optional = true }
+jni = { version = "0.21", optional = true }
+ndk-sys = { version = "0.6", optional = true, features = ["bitmap"] }
+image = { version = "0.25", default-features = false, optional = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+cosmic-text = "0.19"
+wgpu = { version = "30", default-features = false, features = ["std", "vulkan", "gles", "wgsl"], optional = true }
+pollster = { version = "0.4", optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+clipboard-win = { version = "5.5", optional = true }
+webview2-com = { version = "0.39", optional = true }
+windows-core = { version = "0.62", optional = true }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Accessibility",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+], optional = true }
+
+[target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "ios", target_os = "linux"))'.dependencies]
+wry = { version = "0.57", optional = true }
+
+[build-dependencies]
+cc = { version = "1", optional = true }
+
+[[example]]
+name = "desktop"
+required-features = ["native"]
+
+[[example]]
+name = "browser"
+required-features = ["remote-web"]
+
+[[example]]
+name = "webview"
+required-features = ["webview"]
