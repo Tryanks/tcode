@@ -619,14 +619,6 @@ impl PreviewPanel {
 
 impl Render for PreviewPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.store.read(cx).preview_browser_settings().enabled {
-            return v_flex().size_full().child(material::empty_state(
-                crate::icon::Icon::new(IconName::EyeOff),
-                tr!("browser.disabled_panel"),
-                "",
-                cx,
-            ));
-        }
         let active = self.active_key(cx);
         let current_url = active
             .as_ref()
