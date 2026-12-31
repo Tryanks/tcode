@@ -51,17 +51,69 @@ Windows builds are unsigned.
 
 ## Linux
 
-Tcode needs ALSA, Fontconfig, the Wayland/X11 client libraries, libgbm and a
-Vulkan loader with a working Vulkan driver:
+One command installs the latest release for your account, without `sudo`, and
+the same command updates it:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Tryanks/tcode/main/install.sh | sh
+```
+
+It needs `curl` or `wget`; with `wget`, start it with
+`wget -qO- https://raw.githubusercontent.com/Tryanks/tcode/main/install.sh | sh`.
+[`install.sh`](../install.sh) downloads the package for your processor, checks
+it against the release's `SHA256SUMS.txt`, and puts the program in
+`~/.local/bin` and its launcher entry and icon under `~/.local/share`. It
+changes nothing when the release cannot run on your system, and prints the
+packages to install when libraries are missing. It does not edit your shell's
+startup files: when `~/.local/bin` is not on your `PATH`, it prints the line to
+add. For [`tcode-headless`](remote.md#run-tcode-without-the-desktop-app), the
+server without a window, add `--headless`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Tryanks/tcode/main/install.sh | sh -s -- --headless
+```
+
+On Arch Linux you can install the AUR package `tcode-bin` instead.
+
+### Uninstalling
+
+Quit Tcode, then:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Tryanks/tcode/main/install.sh | sh -s -- --uninstall
+```
+
+This removes `tcode` and `tcode-headless` from `~/.local/bin`, the launcher
+entry, the icon and the **Open at login** entry, also when you extracted the
+archive there yourself. Your threads and settings stay in `~/.tcode`. To delete
+them too, add `--purge`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Tryanks/tcode/main/install.sh | sh -s -- --uninstall --purge
+```
+
+`--purge` asks first, because `~/.tcode` also holds the worktrees of your
+threads, with any work in them you have not committed. Your projects, your agent
+CLIs, a data directory you chose yourself, and the connections Tcode added to
+Zed's settings are left alone.
+
+### Requirements
+
+Tcode needs glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40), ALSA,
+Fontconfig, the Wayland/X11 client libraries, libgbm and a Vulkan loader with a
+working Vulkan driver:
 
 ```sh
 # Debian / Ubuntu
-sudo apt install libasound2 libfontconfig1 libgbm1 libwayland-client0 \
-  libxkbcommon0 libxkbcommon-x11-0 libvulkan1 mesa-vulkan-drivers
+sudo apt install libasound2t64 libfontconfig1 libgbm1 libwayland-client0 \
+  libx11-6 libxkbcommon0 libxkbcommon-x11-0 libvulkan1 mesa-vulkan-drivers
+# Fedora
+sudo dnf install alsa-lib fontconfig mesa-libgbm libwayland-client libX11 \
+  libxkbcommon libxkbcommon-x11 vulkan-loader mesa-vulkan-drivers
 # Arch Linux (also install your GPU's Vulkan driver: vulkan-radeon,
 # vulkan-intel or nvidia-utils)
-sudo pacman -S --needed alsa-lib fontconfig mesa wayland libxkbcommon \
-  libxkbcommon-x11 vulkan-icd-loader
+sudo pacman -S --needed alsa-lib fontconfig mesa wayland libx11 \
+  libxkbcommon libxkbcommon-x11 vulkan-icd-loader
 ```
 
 The side-panel preview browser is optional and needs WebKitGTK 4.1 (it brings
@@ -76,6 +128,8 @@ sudo pacman -S --needed webkit2gtk-4.1    # Arch Linux
 On a Wayland session the preview runs WebKitGTK on a nested compositor of its
 own (experimental; it needs `XDG_RUNTIME_DIR`). Start Tcode with
 `WAYLAND_DISPLAY` unset to embed it through XWayland instead.
+
+### Installing by hand
 
 Extract the archive into a directory you own
 (`mkdir -p ~/.local && cp -R bin share ~/.local/`) so Tcode can replace itself
