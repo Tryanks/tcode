@@ -1235,8 +1235,9 @@ impl PullRequestView {
                     kids!(
                         row,
                         div()
+                            .min_w_0()
                             .opacity(failing)
-                            .child(fade_text(t!("files.rest_failed"))),
+                            .child(t!("files.rest_failed")),
                         Button::new("pr-files-rest-retry")
                             .outline_xs()
                             .label(t!("detail.retry"))

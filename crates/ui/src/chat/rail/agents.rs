@@ -382,7 +382,7 @@ fn row(
                 } else {
                     cx.theme().muted_foreground
                 })
-                .child(fade_text(preview.clone()))
+                .child(preview.clone())
         },
     );
     let origin = ss!("rail-agent-{}", line.key);

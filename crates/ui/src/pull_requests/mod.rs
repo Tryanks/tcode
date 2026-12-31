@@ -1810,7 +1810,7 @@ impl PullRequestsPanel {
                     } => kids!(crate::material::card(cx)
                         .flex_row()
                         .items_center()
-                        .text_xs_tok(cx), div().flex_1().child(text.clone()), if *credential => Button::new(ss!("pr-settings-{host}"))
+                        .text_xs_tok(cx), div().grow_min().child(text.clone()), if *credential => Button::new(ss!("pr-settings-{host}"))
                                     .ghost_xs()
                                     .label(t!("open_settings"))
                                     .on_click(|_, window, cx| {

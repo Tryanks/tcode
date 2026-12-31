@@ -147,7 +147,9 @@ impl RenderOnce for Checkbox {
                 crate::motion::focus_ring::corners(radius),
                 cx,
             ))
-            .when_some(label, |this, label| this.child(div().child(label)))
+            .when_some(label, |this, label| {
+                this.child(div().min_w_0().child(label))
+            })
             .children(self.children)
     }
 }

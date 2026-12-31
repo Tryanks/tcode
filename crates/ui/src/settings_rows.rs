@@ -609,12 +609,12 @@ pub(crate) fn select_menu<T: Clone + 'static>(
                     .cursor_pointer();
                     let item = if let Some(description) = option.description {
                         item.items_start().child(kids!(
-                            v_flex().flex_1().gap_0p5(),
+                            v_flex().grow_min().gap_0p5(),
                             div().child(label),
                             crate::typography::secondary(description, compact, cx)
                         ))
                     } else {
-                        item.child(div().flex_1().child(label))
+                        item.child(div().grow_min().child(label))
                     };
                     item.child_if(option.selected, || Icon::new(IconName::Check))
                         .on_click(move |_, window, cx| {

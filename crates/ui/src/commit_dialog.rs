@@ -205,7 +205,9 @@ impl Render for CommitDialog {
                             .text_title(cx)
                             .text_color(cx.theme().warning_foreground),
                         Icon::new(IconName::TriangleAlert),
-                        fade_text(tr!("git.commit.default_warning_title"))
+                        div()
+                            .min_w_0()
+                            .child(tr!("git.commit.default_warning_title"))
                     ),
                     div()
                         .text_body(false, cx)

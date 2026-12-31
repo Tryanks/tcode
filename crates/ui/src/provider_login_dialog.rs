@@ -214,7 +214,7 @@ impl Render for ProviderLoginDialog {
             }
             Shown::Device(url, code) => kids!(
                 v_flex().gap_4(),
-                crate::fade_secondary(t!("device_instructions"), false, cx),
+                crate::typography::secondary(t!("device_instructions"), false, cx),
                 kids!(
                     h_flex().gap_2().items_center(),
                     div()

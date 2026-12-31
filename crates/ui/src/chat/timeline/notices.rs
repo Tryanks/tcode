@@ -460,21 +460,6 @@ impl TimelineView {
         ))
     }
 
-    pub(super) fn compose_said(
-        &self,
-        turn: usize,
-        said: notices::Said<'_>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let key = said.key.to_owned();
-        let expanded = self.expanded.contains(&key);
-        notices::said_line(
-            notices::Said { expanded, ..said },
-            cx.listener(move |this, _, _, cx| this.toggle_expanded(turn, &key, cx)),
-            &self.motion,
-        )
-    }
-
     pub(super) fn compose_model_change(
         &self,
         entry: &TimelineEntry,

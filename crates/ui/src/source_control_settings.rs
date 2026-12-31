@@ -227,12 +227,13 @@ pub(crate) fn connected_as(login: &str, name: Option<&str>, cx: &App) -> AnyElem
     let (before, after) = sentence.split_once(AT).unwrap_or((&sentence, ""));
     kids!(
         h_flex().flex_wrap(),
-        fade_text(before.to_owned()),
+        div().min_w_0().child(before.to_owned()),
         div()
+            .min_w_0()
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .fg(cx)
-            .child(fade_text(format!("@{login}"))),
-        fade_text(after.to_owned())
+            .child(format!("@{login}")),
+        div().min_w_0().child(after.to_owned())
     )
     .into_any_element()
 }
@@ -296,17 +297,17 @@ pub(crate) fn status_line(platform: &Platform, compact: bool, cx: &App) -> gpui:
     kids!(
         h_flex()
             .min_w_0()
-            .gap_1p5()
+            .flex_wrap()
+            .gap_x_1p5()
             .items_center()
             .text_secondary(compact, cx)
             .dbg(selector),
         ..dot(&standing, cx),
         div()
-            .flex_none()
+            .min_w_0()
             .text_color(standing.color(cx))
             .child(status_text(&standing, cx)),
-        div().flex_none().child("·"),
-        fade_box(detail)
+        div().min_w_0().child(format!("· {detail}"))
     )
 }
 

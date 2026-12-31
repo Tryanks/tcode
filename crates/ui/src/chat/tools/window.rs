@@ -309,7 +309,12 @@ pub(in crate::chat) fn tool_window(
         .w_full()
         .child(row)
         .when_some(error.filter(|_| !open), |window, error| {
-            window.child(div().w_full().pt_1().child(error_line(&key, error, cx)))
+            window.child(
+                div()
+                    .w_full()
+                    .pt_1()
+                    .child(error_line(&key, error, folds, cx)),
+            )
         })
         .children(detail)
         .context_menu(move |menu, _, cx| {
@@ -340,7 +345,7 @@ pub(in crate::chat) fn tool_window(
         .into_any_element()
 }
 
-fn error_line(key: &str, error: String, cx: &App) -> impl IntoElement {
+fn error_line(key: &str, error: String, folds: bool, cx: &App) -> impl IntoElement {
     let key = key.to_owned();
     div()
         .full_min()
@@ -350,7 +355,13 @@ fn error_line(key: &str, error: String, cx: &App) -> impl IntoElement {
         .text_color(cx.theme().danger_foreground)
         .mono(cx)
         .dbg(format!("tool-error-{key}"))
-        .child(fade_text(error))
+        .map(|line| {
+            if folds {
+                line.child(fade_text(error))
+            } else {
+                line.child(error)
+            }
+        })
 }
 
 #[allow(clippy::too_many_arguments)]

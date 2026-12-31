@@ -220,12 +220,12 @@ pub(crate) fn activity_line(
         let muted = theme.muted_foreground;
         let tint = tone.map_or(muted, |tone| tone.foreground(cx));
         let detail = detail.filter(|detail| !detail.trim().is_empty());
-        let whole = actor.is_none() && detail.is_some();
         let (before, after) = sentence.split_once(ACTOR).unwrap_or(("", &sentence));
         let mut said = h_flex()
             .min_w_0()
             .flex_shrink_1()
-            .gap_1()
+            .flex_wrap()
+            .gap_x_1()
             .items_center()
             .child_if(!before.trim().is_empty(), || {
                 div().flex_none().child(before.trim().to_owned())
@@ -239,39 +239,29 @@ pub(crate) fn activity_line(
             let link = thread_title(format!("activity-actor-{key}"), title, on_open, cx);
             said = with_machine(said, link, machine, cx);
         }
-        let after = after.trim().to_owned();
+        let suffix = detail
+            .as_deref()
+            .map(|detail| tr_s!("chat.detail_suffix", detail = one_line(detail)));
+        let after = format!("{}{}", after.trim(), suffix.as_deref().unwrap_or_default());
         let said = said.child_if(!after.is_empty(), || {
             div()
                 .min_w_0()
                 .flex_shrink_1()
                 .when(tone.is_some(), |text| text.text_color(tint))
-                .child(if whole {
-                    after.into_any_element()
-                } else {
-                    fade_text(after).into_any_element()
+                .when(suffix.is_some(), |text| {
+                    text.dbg(format!("activity-detail-{key}"))
                 })
-        });
-        let detail = detail.map(|detail| {
-            div()
-                .min_w_0()
-                .flex_shrink_1()
-                .when(whole, |text| text.flex_1())
-                .dbg(format!("activity-detail-{key}"))
-                .child(fade_text(tr_s!(
-                    "chat.detail_suffix",
-                    detail = one_line(&detail)
-                )))
+                .child(after)
         });
         let chevron = received.as_ref().map(|received| {
-            crate::widgets::Chevron::owned_icon(
+            let chevron = crate::widgets::Chevron::owned_icon(
                 &motion,
                 ss!("{key}-chevron"),
                 received.expanded,
                 window,
                 cx,
-            )
-            .flex_none()
-            .size(px(13.))
+            );
+            line_mark(chevron.size(px(13.)), cx)
         });
         let open = open.map(|on_open| {
             let label = SharedString::from(tr_s!("agents.open_child"));
@@ -297,15 +287,11 @@ pub(crate) fn activity_line(
                 .id_dbg(ss!("activity-{key}"))
                 .full_min()
                 .gap_1p5()
-                .items_center()
+                .items_start()
                 .text_xs_tok(cx)
                 .text_color(muted),
-            Icon::new(icon).flex_none().size(px(13.)).text_color(tint),
-            kids!(
-                h_flex().min_w_0().flex_shrink_1().items_center(),
-                said,
-                ..detail
-            ),
+            line_mark(Icon::new(icon).size(px(13.)).text_color(tint), cx),
+            said,
             ..chevron,
             div().flex_1(),
             ..open,
@@ -488,17 +474,14 @@ pub(crate) fn message_tags(entry_id: &str, tags: &[MessageTag], cx: &App) -> Any
 }
 
 pub(crate) fn rewind_failure(key: &str, label: String, cx: &App) -> AnyElement {
-    let tooltip = label.clone();
-    h_flex()
-        .id_dbg(ss!("rewind-failure-{key}"))
+    div()
+        .dbg(format!("rewind-failure-{key}"))
         .min_w_0()
         .flex_shrink_1()
         .px_1()
-        .items_center()
         .text_xs_tok(cx)
         .text_color(cx.theme().warning_foreground)
-        .child(fade_text(label))
-        .with_text_tooltip(tooltip)
+        .child(label)
         .into_any_element()
 }
 
@@ -507,99 +490,38 @@ pub(crate) struct Said<'a> {
     pub(crate) icon: IconName,
     pub(crate) tint: gpui::Hsla,
     pub(crate) message: &'a str,
-    pub(crate) body: Option<&'a str>,
-    pub(crate) expanded: bool,
 }
 
-pub(crate) fn said_line(
-    said: Said<'_>,
-    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    motion: &crate::motion::owned::Owned,
-) -> AnyElement {
+pub(crate) fn said_line(said: Said<'_>, motion: &crate::motion::owned::Owned) -> AnyElement {
     let Said {
         key,
         icon,
         tint,
         message,
-        body,
-        expanded,
     } = said;
     let key = key.to_owned();
-    let message = message.to_owned();
-    let detail = body.unwrap_or(&message).to_owned();
-    let multiline = detail.contains('\n');
+    let message = message.trim().to_owned();
     let motion = motion.clone();
-    let on_toggle = std::rc::Rc::new(on_toggle);
     crate::motion::Sampled::new(move |window, cx| {
-        let cut = window.use_keyed_state(ss!("{key}-cut"), cx, |_, _| false);
         let label = motion.cross_fade(
             ss!("{key}-label"),
-            message.clone(),
+            message,
             window,
             cx,
-            |message: &String, _, _| {
-                div()
-                    .clip_min()
-                    .child(fade_text(message.clone()).reporting_cut(cut.clone()))
-                    .into_any_element()
-            },
+            |message: &String, _, _| div().child(message.clone()).into_any_element(),
         );
-        let content = [
-            Icon::new(icon)
-                .flex_none()
-                .text_color(tint)
-                .into_any_element(),
-            div()
-                .min_w_0()
-                .flex_shrink_1()
-                .child(label)
-                .into_any_element(),
-        ];
-        let line_id = ss!("{key}-line");
-        let line = if *cut.read(cx) || multiline || expanded {
-            let on_toggle = on_toggle.clone();
-            crate::material::accessible_clickable(
-                h_flex(),
-                line_id.clone(),
-                Role::Button,
-                message.clone(),
-                cx,
-            )
-            .aria_expanded(expanded)
-            .cursor_pointer()
-            .on_click(move |event, window, cx| on_toggle(event, window, cx))
-            .min_w_0()
-            .flex_shrink_1()
-            .gap_1p5()
-            .items_center()
-            .children(content)
-            .into_any_element()
-        } else {
-            h_flex()
-                .id(line_id.clone())
-                .min_w_0()
-                .flex_shrink_1()
-                .gap_1p5()
-                .items_center()
-                .children(content)
-                .into_any_element()
-        };
-        let body = motion.fold_if(format!("{key}-fold"), expanded, window, cx, |_, cx| {
-            super::disclosure::disclosure_body(&key, &detail, cx)
-        });
         kids!(
-            v_flex()
-                .id_dbg(SharedString::from(key.clone()))
-                .w_full()
-                .gap_1(),
             h_flex()
+                .id_dbg(SharedString::from(key))
                 .w_full()
                 .justify_center()
+                .items_start()
+                .gap_1p5()
                 .px_4()
                 .text_xs_tok(cx)
-                .muted_fg(cx)
-                .child(line),
-            ..body
+                .muted_fg(cx),
+            line_mark(Icon::new(icon).text_color(tint), cx),
+            div().min_w_0().flex_shrink_1().child(label)
         )
         .into_any_element()
     })
@@ -615,19 +537,19 @@ pub(crate) fn alert_line(id: String, label: String, cx: &App) -> AnyElement {
             .items_start()
             .text_xs_tok(cx)
             .text_color(cx.theme().warning_foreground),
-        alert_mark(cx),
+        line_mark(Icon::new(IconName::TriangleAlert).xsmall(), cx),
         div().min_w_0().flex_1().child(label)
     )
     .into_any_element()
 }
 
-fn alert_mark(cx: &App) -> impl gpui::IntoElement {
+fn line_mark(icon: Icon, cx: &App) -> Div {
     div()
         .flex_none()
         .h(cx.theme().tokens.typography.xs.line_height)
         .flex()
         .items_center()
-        .child(Icon::new(IconName::TriangleAlert).xsmall())
+        .child(icon)
 }
 
 pub(crate) struct Expandable<'a> {
@@ -675,12 +597,8 @@ pub(crate) fn expandable_alert(
             .rounded(radius)
             .bg(fill)
             .on_click(on_toggle),
-            Icon::new(IconName::TriangleAlert).xsmall(),
-            div()
-                .min_w_0()
-                .flex_shrink_1()
-                .overflow_hidden()
-                .child(fade_text(label.clone())),
+            Icon::new(IconName::TriangleAlert).flex_none().xsmall(),
+            div().min_w_0().flex_shrink_1().child(label.clone()),
             crate::widgets::Chevron::new(ss!("{key}-chevron"), expanded)
                 .owned(&motion)
                 .text_color(warning)

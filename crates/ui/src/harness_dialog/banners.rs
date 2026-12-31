@@ -40,7 +40,7 @@ impl HarnessDialog {
                             ), crate::typography::code(command, cx), if !output.is_empty() => crate::typography::code(output, cx), {
                                 use crate::dsl::ParentUiExt as _;
                                 div().child_opt(description.doctor_command.clone(), |doctor| {
-                                    crate::fade_secondary(
+                                    crate::typography::secondary(
                                         tr!("providers.harness.doctor", command = doctor),
                                         false,
                                         cx,
@@ -233,7 +233,7 @@ impl HarnessDialog {
                 .border_color(cx.theme().border)
                 .bg(cx.theme().muted)
                 .pl_2(),
-            div().grow_clip().text_code(cx).child(fade_text(command)),
+            div().grow_min().py_1().text_code(cx).child(command),
             crate::widgets::copy::copy_button(
                 id,
                 copied,

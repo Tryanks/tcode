@@ -324,6 +324,7 @@ impl Composer {
             .pb(cx.theme().tokens.spacing.sm)
             .min_w_0()
             .gap_1p5()
+            .flex_wrap()
             .items_center()
             .text_secondary(self.compact, cx), kids!(h_flex()
                     .flex_none()
@@ -337,7 +338,7 @@ impl Composer {
                     .flex_shrink_1()
                     .font_medium()
                     .fg(cx)
-                    .child(fade_text(name.to_owned())), if !description.is_empty() => fade_flex(format!("· {description}")))
+                    .child(name.to_owned()), if !description.is_empty() => div().min_w_0().child(format!("· {description}")))
     }
 
     pub(in super::super) fn respond(
