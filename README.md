@@ -140,8 +140,8 @@ connect, or send it the invitation link. An invitation admits one device and
 expires after five minutes; the link is the secret, so share it only with that
 device.
 
-**Use a server as the machine.** Download `tcode-headless` from
-[Releases](https://github.com/Tryanks/tcode/releases), install your agent CLIs
+**Use a server as the machine.**
+[Install `tcode-headless`](docs/remote.md#install-and-start) and your agent CLIs
 on the server, then:
 
 ```sh
@@ -189,12 +189,20 @@ iOS / iPadOS 27+ — and run it. [Installing Tcode](docs/install.md) lists each
 download, what it needs to run (on Linux, a Vulkan driver and a few system
 libraries) and how it is signed.
 
+On Linux, one command installs the latest release for your account:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Tryanks/tcode/main/install.sh | sh
+```
+
+Add `-s -- --headless` after `sh` for the server without a window, or
+`-s -- --uninstall` to [remove Tcode again](docs/install.md#uninstalling).
+
 **Updates.** Tcode checks its GitHub releases and installs only packages listed
 in the release's signed `tcode-release.json`. On Windows and Linux it downloads
 an update in the background, then installs it when you restart it from
-**Settings → Harnesses** or once nothing is running; on Linux, extract the
-archive into a directory you own (`mkdir -p ~/.local && cp -R bin share ~/.local/`)
-so Tcode can replace itself, or it asks for administrator permission. On macOS
+**Settings → Harnesses** or once nothing is running; a Linux install outside
+your home directory asks for administrator permission. On macOS
 it saves the new disk image to Downloads for you to install. The Android app
 downloads the new APK and asks Android to install it. The iOS app says when
 there is a new version and opens its download page. A package manager's

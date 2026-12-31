@@ -856,6 +856,13 @@ covers persistence, agent selection, login and `PUID`/`PGID` ownership.
 
 ### Install and start
 
+On Linux, this command does steps 1 and 2
+([what it installs and how to remove it](install.md#linux)):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Tryanks/tcode/main/install.sh | sh -s -- --headless
+```
+
 1. Download an archive from
    [Releases](https://github.com/Tryanks/tcode/releases). Names follow
    `tcode-headless-<version>-<platform>-<arch>`: Linux uses `.tar.gz`, macOS and

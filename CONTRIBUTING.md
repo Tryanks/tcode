@@ -299,7 +299,7 @@ and blocking work goes through `Host::unblock`. A new approved site carries an
 CI also runs `cargo machete` to catch unused dependencies, and checks iOS, Android
 and Web with `RUSTFLAGS='-D warnings'`. On Linux it also builds the browser
 bundle, runs Clippy on `tcode-headless --features web` (the container image's
-binary) and checks the container scripts and Compose files. On Windows it also
+binary) and checks the shell scripts and Compose files. On Windows it also
 runs Clippy on the speech engine built in for Windows on Arm. Use the commands in
 [the workflow](.github/workflows/ci.yml) and the tool versions in
 [`tool.sh`](.github/scripts/tool.sh) to reproduce those checks. Fix warnings
