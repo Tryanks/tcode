@@ -326,3 +326,52 @@ fn dismissing_a_menu_consumes_its_release_even_when_recomposed_before_up() {
         assert_eq!(app.update(|cx| releases.get(cx)), expected);
     }
 }
+
+#[test]
+fn tab_stays_inside_a_local_scope_until_it_is_removed() {
+    let mut trapped = None;
+    let mut app = App::new(|ui| {
+        let local = ui.state(true);
+        trapped = Some(local);
+        ui.compose(local, |branch, tab_scope| {
+            branch.node(
+                0,
+                Presentation {
+                    tab_scope,
+                    ..Default::default()
+                },
+                |_, _| {},
+                |branch| {
+                    branch.once(1, |ui| {
+                        ui.text("first").focusable().test_id("first");
+                        ui.text("last").focusable().test_id("last");
+                    });
+                },
+            );
+            branch.once(1, |ui| {
+                ui.text("outside").focusable().test_id("outside");
+            });
+        });
+    });
+    app.flush();
+    let first = app.find("first").unwrap();
+    let last = app.find("last").unwrap();
+    let outside = app.find("outside").unwrap();
+    let tab = |shift| fuju::Event::Key {
+        key: "Tab".into(),
+        down: true,
+        modifiers: fuju::Modifiers {
+            shift,
+            ..Default::default()
+        },
+        repeat: false,
+    };
+    app.focus(Some(last));
+    assert!(app.event(tab(false)));
+    assert_eq!(app.focused(), Some(first));
+    assert!(app.event(tab(true)));
+    assert_eq!(app.focused(), Some(last));
+    app.update(|cx| trapped.unwrap().set(cx, false));
+    assert!(app.event(tab(false)));
+    assert_eq!(app.focused(), Some(outside));
+}

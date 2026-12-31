@@ -19,6 +19,7 @@ type Notify = Arc<dyn Fn() + Send + Sync>;
 enum Work {
     Delivery(InboxId, Message),
     Poll(TaskId),
+    Painted(u64),
 }
 
 #[derive(Default)]
@@ -150,7 +151,27 @@ pub(super) struct Mailbox {
     draining: VecDeque<Work>,
 }
 
+/// Lets a locally polled future change the host deadline without keeping the
+/// runtime alive. Scheduling a deadline does not put a message in the queue.
+#[derive(Clone)]
+pub(super) struct Scheduler(Weak<Dispatch>);
+impl Scheduler {
+    pub(super) fn changed(&self) {
+        if let Some(d) = self.0.upgrade() {
+            let wake = d.queue.lock().unwrap().notify.clone();
+            if let Some(wake) = wake {
+                wake()
+            }
+        }
+    }
+}
 impl Mailbox {
+    pub(super) fn scheduler(&self) -> Scheduler {
+        Scheduler(Arc::downgrade(&self.dispatch))
+    }
+    pub(super) fn painted(&self, id: u64) {
+        self.dispatch.push(Work::Painted(id))
+    }
     pub(super) fn close(&self) {
         self.dispatch.closed.store(true, Ordering::Release);
     }
@@ -257,6 +278,7 @@ impl Runtime {
                         self.mailbox.inboxes.remove(key);
                     }
                 }
+                Work::Painted(id) => self.run_timer(id, std::time::Duration::ZERO),
                 Work::Poll(key) => {
                     let Some(task) = self.mailbox.tasks.get_mut(key) else {
                         continue;

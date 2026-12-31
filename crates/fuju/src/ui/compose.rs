@@ -17,6 +17,7 @@ pub struct Presentation {
     pub enabled: bool,
     pub focusable: bool,
     pub tab_index: i32,
+    pub tab_scope: bool,
     pub selected: bool,
     pub clickable: bool,
     pub pointer_events: PointerEvents,
@@ -62,6 +63,7 @@ impl Default for Presentation {
             enabled: true,
             focusable: false,
             tab_index: 0,
+            tab_scope: false,
             selected: false,
             clickable: false,
             pointer_events: PointerEvents::Auto,
@@ -159,6 +161,7 @@ impl Presentation {
             || n.access != self.access
             || n.enabled != self.enabled
             || n.focusable != self.focusable
+            || n.tab_scope != self.tab_scope
             || n.tab_index != self.tab_index
             || n.selected != self.selected
             || n.clickable != self.clickable
@@ -228,6 +231,7 @@ impl Presentation {
         n.enabled = self.enabled;
         n.focusable = self.focusable;
         n.tab_index = self.tab_index;
+        n.tab_scope = self.tab_scope;
         n.selected = self.selected;
         n.clickable = self.clickable;
         n.pointer_events = self.pointer_events;
@@ -437,11 +441,6 @@ impl View<'_> {
     }
 }
 
-impl Ui<'_> {
-    pub fn clock(&self) -> Clock {
-        self.rt.clock()
-    }
-}
 impl View<'_> {
     pub fn take_focus(&mut self) {
         let target = self.target();

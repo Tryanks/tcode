@@ -228,6 +228,7 @@ impl App {
     pub fn paint(&mut self, target: &mut dyn PaintTarget) {
         self.paint_snapshot(target);
         self.tree.borrow_mut().changed = std::mem::take(&mut self.retry_layout);
+        self.rt.frame_finished();
     }
     /// Visit the current frame without acknowledging a pending window redraw.
     /// This does not advance animation time or deliver frame callbacks.

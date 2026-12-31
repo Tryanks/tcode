@@ -206,6 +206,7 @@ pub(crate) struct Node {
     pub enabled: bool,
     pub focusable: bool,
     pub tab_index: i32,
+    pub tab_scope: bool,
     pub selected: bool,
     pub actions: Vec<ActionHandler>,
     pub shortcuts: Vec<Binding>,
@@ -353,6 +354,7 @@ impl Tree {
             enabled: true,
             focusable: false,
             tab_index: Default::default(),
+            tab_scope: false,
             selected: false,
             actions: vec![],
             shortcuts: vec![],
@@ -494,6 +496,16 @@ impl Ui<'_> {
     pub fn task(&mut self, f: impl Future<Output = ()> + 'static) {
         self.rt.task(self.scope, f);
     }
+    /// A weak, local clock for an asynchronous operation owned by this scope.
+    pub fn clock(&self) -> Clock {
+        self.rt.clock(self.scope)
+    }
+
+    /// Run on the UI turn after a primary frame has been drawn.
+    pub fn after_frame(&mut self, f: impl FnOnce(&mut Cx) + 'static) -> Timer {
+        self.rt.run(self.scope, |cx| cx.after_frame(f))
+    }
+
     /// A callback for the first frame of this scope.
     pub fn next_frame(&mut self, f: impl FnOnce(&mut Cx) + 'static) -> Timer {
         self.rt.run(self.scope, |cx| cx.next_frame(f))

@@ -10,7 +10,7 @@ mod input;
 mod keyed;
 mod tasks;
 mod time;
-pub use time::{Clock, Timer};
+pub use time::{Clock, Timer, Wait};
 
 pub use graph::Rx;
 pub use input::{Formula, Input, TextInput, bind};
@@ -57,6 +57,7 @@ struct Scope {
     values: Vec<ValueId>,
     observers: Vec<ObserverId>,
     tasks: HashSet<TaskId>,
+    clock_owner: OnceCell<Rc<()>>,
     inboxes: Vec<InboxId>,
     cleanup: Vec<Box<dyn FnOnce()>>,
 }
@@ -352,7 +353,7 @@ pub struct Runtime {
     scopes: SlotMap<OwnerId, Scope>,
     root: ScopeId,
     mailbox: Mailbox,
-    timers: time::Timers,
+    timers: Rc<time::Timers>,
     failed: Cell<bool>,
     flushing: bool,
     epoch: u64,
@@ -405,6 +406,7 @@ impl Runtime {
     pub fn mark_failed(&self) {
         self.failed.set(true);
         self.mailbox.close();
+        self.timers.close();
     }
 
     pub fn is_failed(&self) -> bool {
@@ -424,10 +426,6 @@ impl Runtime {
         assert!(!self.is_failed(), "runtime has failed");
         let result = catch_unwind(AssertUnwindSafe(|| f(self)));
         self.finish(result)
-    }
-
-    pub fn clock(&self) -> Clock {
-        self.timers.clock.clone()
     }
 
     pub fn root(&self) -> ScopeId {
@@ -488,6 +486,7 @@ impl Runtime {
         for id in data.observers {
             self.rx.graph.remove(id);
         }
+        drop(data.clock_owner);
         self.mailbox.cancel(data.tasks, data.inboxes);
         self.timers.cancel_scope(scope);
         for key in data.children {

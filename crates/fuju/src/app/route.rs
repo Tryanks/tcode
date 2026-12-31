@@ -627,6 +627,10 @@ impl App {
     }
     fn tab(&mut self, backwards: bool) -> bool {
         let t = self.tree.borrow();
+        let scope = self
+            .path(self.focus)
+            .into_iter()
+            .find(|&id| t.nodes[id].tab_scope);
         let mut order: Vec<_> = t
             .order
             .iter()
@@ -634,6 +638,7 @@ impl App {
             .filter(|&id| {
                 t.nodes[id].focusable
                     && t.nodes[id].tab_index >= 0
+                    && scope.is_none_or(|scope| self.path(Some(id)).contains(&scope))
                     && t.nodes[id].effective_enabled
                     && self.in_scope(id)
             })

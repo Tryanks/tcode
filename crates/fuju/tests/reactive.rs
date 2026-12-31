@@ -433,3 +433,56 @@ fn a_host_can_stop_one_runtime_and_leave_the_other_running() {
     assert!(closed.is_closed());
     assert!(!active.is_closed());
 }
+
+#[test]
+fn cancelling_a_sleep_or_its_clock_cannot_leave_a_deadline_or_reach_a_reused_owner() {
+    use std::{
+        task::{Context, Waker},
+        time::Duration,
+    };
+    let mut runtime = Runtime::new();
+    let root = runtime.root();
+    let owner = runtime.child(root);
+    let clock = runtime.clock(owner);
+    runtime.advance(Duration::ZERO);
+    let mut wait = Box::pin(clock.sleep(Duration::from_secs(30)));
+    assert!(
+        wait.as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending()
+    );
+    assert_eq!(runtime.next_wake(), Some(Duration::from_secs(30)));
+    drop(wait);
+    assert_eq!(runtime.next_wake(), None);
+
+    let observed = Rc::new(Cell::new(None));
+    let output = observed.clone();
+    let task_clock = clock.clone();
+    runtime.task(root, async move {
+        output.set(Some(task_clock.sleep(Duration::from_secs(3)).await));
+        assert_eq!(task_clock.next_frame().await, Err(Gone));
+    });
+    runtime.flush();
+    runtime.advance(Duration::from_secs(2));
+    assert_eq!(runtime.next_wake(), Some(Duration::from_secs(1)));
+    runtime.dispose(owner);
+    let replacement = runtime.child(root);
+    assert_ne!(replacement, owner);
+    runtime.flush();
+    assert_eq!(clock.elapsed(), Err(Gone));
+    assert_eq!(observed.get(), Some(Err(Gone)));
+    assert_eq!(runtime.next_wake(), None);
+}
+
+#[test]
+fn a_queued_post_paint_callback_can_still_be_cancelled() {
+    let mut runtime = Runtime::new();
+    let root = runtime.root();
+    let timer = runtime.run(root, |cx| {
+        cx.after_frame(|_| panic!("callback was cancelled"))
+    });
+    runtime.frame_finished();
+    runtime.run(root, |cx| assert!(timer.cancel(cx)));
+    runtime.flush();
+    assert_eq!(runtime.next_wake(), None);
+}

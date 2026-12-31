@@ -486,3 +486,40 @@ fn an_auxiliary_panel_and_a_passive_hint_share_a_locked_dialog() {
     assert!(app.peek(|rx| dialog.get(rx)));
     assert_eq!(app.focused(), Some(apply));
 }
+
+#[test]
+fn a_secondary_paint_does_not_complete_geometry_waiters() {
+    let step = Rc::new(Cell::new(0));
+    let trace = step.clone();
+    let mut app = App::new(|ui| {
+        let mut view = ui.column(|_| {}).size(128., 40.);
+        let bounds = view.geometry();
+        let clock = ui.clock();
+        let cb = trace.clone();
+        ui.after_frame(move |cx| {
+            assert_eq!(bounds.get(cx).bounds.size(), Size::new(128., 40.));
+            cb.set(cb.get() + 1);
+        });
+        ui.task(async move {
+            let t = clock.after_frame().await.unwrap();
+            assert_eq!(t, Duration::from_millis(17));
+            trace.set(trace.get() + 2);
+            let next = clock.next_frame().await.unwrap();
+            assert_eq!(next - t, Duration::from_millis(9));
+            trace.set(trace.get() + 4);
+        })
+    });
+    app.advance(Duration::from_millis(17));
+    let _ = app.snapshot();
+    app.flush();
+    assert_eq!(step.get(), 0);
+    let _ = app.scene();
+    assert_eq!(step.get(), 0);
+    app.flush();
+    assert_eq!(step.get(), 3);
+    assert!(app.needs_frame());
+    app.advance(Duration::from_millis(9));
+    let _ = app.scene();
+    assert_eq!(step.get(), 7);
+    assert!(app.next_wake().is_none());
+}
