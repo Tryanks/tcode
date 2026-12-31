@@ -256,6 +256,7 @@ pub(super) fn root_block_of(path: &str) -> Option<usize> {
 
 pub(super) struct ItemHeights {
     width: Option<Pixels>,
+    scale: f32,
     heights: Vec<Option<Pixels>>,
 }
 
@@ -263,6 +264,7 @@ impl ItemHeights {
     pub(super) fn new(count: usize) -> Self {
         Self {
             width: None,
+            scale: 0.,
             heights: vec![None; count],
         }
     }
@@ -278,6 +280,13 @@ impl ItemHeights {
 
     pub(super) fn reset(&mut self, count: usize) {
         self.splice(0, count);
+    }
+
+    fn at_scale(&mut self, scale: f32) {
+        if self.scale != scale {
+            self.scale = scale;
+            self.reset(self.heights.len());
+        }
     }
 
     pub(super) fn total(&self) -> Pixels {
@@ -460,6 +469,7 @@ impl Element for VirtualizedBlockList {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
+        self.heights.borrow_mut().at_scale(window.scale_factor());
         let Some(width) = self.heights.borrow().width else {
             let (items, item_layouts): (Vec<_>, Vec<_>) = self.measuring(
                 |measurement, cx| {
