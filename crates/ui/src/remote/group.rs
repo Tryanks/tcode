@@ -168,7 +168,7 @@ impl GroupSection {
     }
 
     fn offer(&self, machine: &GroupMachineInfo, latest: Option<&str>, cx: &App) -> Option<Offer> {
-        if machine.this_machine && !self.store.read(cx).is_remote() {
+        if machine.this_machine && self.store.read(cx).is_own() {
             return None;
         }
         let accepts = machine.accepts_updates != Some(false);
@@ -176,10 +176,10 @@ impl GroupSection {
     }
 
     fn row(&self, machine: &GroupMachineInfo, cx: &App) -> MachineRow {
-        let marked_this = if self.store.read(cx).is_remote() {
-            crate::machines::is_local(&machine.id, cx)
-        } else {
+        let marked_this = if self.store.read(cx).is_own() {
             machine.this_machine
+        } else {
+            crate::machines::is_local(&machine.id, cx)
         };
         let latest = self.store.read(cx).tcode_update_status().latest;
         let updates = self.updates.read(cx);

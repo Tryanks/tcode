@@ -5,8 +5,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ConnectionState,
-    pairing::{PairInvite, PairedHost},
+    pairing::{HostsChange, PairInvite, PairedHost},
 };
+
+pub const LOCAL_OUTBOX: &str = "local";
 
 pub type HostFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 
@@ -97,7 +99,7 @@ pub fn persistent_device_id(stored: Option<String>, store: impl FnOnce(&str)) ->
     id
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileFailure {
     pub file: String,
     pub error: String,
@@ -169,7 +171,7 @@ pub enum WorkspaceScope {
     All,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalGroup {
     pub id: String,
     pub name: String,
@@ -311,37 +313,35 @@ pub trait ClientHost: 'static {
     }
 
     fn load_hosts(&self) -> Result<Vec<PairedHost>, FileFailure>;
-    fn save_hosts(&self, hosts: &[PairedHost]) -> Result<(), FileFailure>;
+    fn change_hosts(&self, change: HostsChange) -> Result<(), FileFailure>;
 
     fn saved_hosts_changes(&self) -> Option<async_channel::Receiver<()>> {
         None
     }
 
     fn remember_host(&self, host: PairedHost) -> Result<(), FileFailure> {
-        let mut hosts = self.load_hosts()?;
-        crate::pairing::remember_host(&mut hosts, host);
-        self.save_hosts(&hosts)
+        self.change_hosts(HostsChange::Remember {
+            host: Box::new(host),
+        })
     }
 
     fn remove_host(&self, host_id: &str) -> Result<(), FileFailure> {
-        let mut hosts = self.load_hosts()?;
-        hosts.retain(|host| host.host_id != host_id);
-        self.save_hosts(&hosts)
+        self.change_hosts(HostsChange::Remove {
+            host_id: host_id.to_owned(),
+        })
     }
 
     fn stamp_connected(&self, host_id: &str, timestamp: u64) {
-        let stamped = self.load_hosts().and_then(|mut hosts| {
-            match hosts.iter_mut().find(|host| host.host_id == host_id) {
-                Some(host) => {
-                    host.last_connected_unix = Some(timestamp);
-                    self.save_hosts(&hosts)
-                }
-                None => Ok(()),
-            }
-        });
-        if let Err(error) = stamped {
+        if let Err(error) = self.change_hosts(HostsChange::Connected {
+            host_id: host_id.to_owned(),
+            unix: timestamp,
+        }) {
             log::error!("could not record machine connection: {error}");
         }
+    }
+
+    fn local_machine_name(&self) -> Option<String> {
+        None
     }
 
     fn local_machine_id(&self) -> Result<Option<String>, FileFailure> {
@@ -354,10 +354,6 @@ pub trait ClientHost: 'static {
 
     fn last_host_id(&self) -> Option<String>;
     fn set_last_host_id(&self, host_id: Option<&str>);
-
-    fn fixed_machine(&self) -> bool {
-        false
-    }
 
     fn pair(
         &self,

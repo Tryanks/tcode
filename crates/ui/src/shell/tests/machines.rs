@@ -585,7 +585,7 @@ fn a_member_that_closes_itself_to_the_group_leaves_until_it_opens_again(cx: &mut
         let mut hosts = client.load_hosts().unwrap();
         let known = hosts.iter_mut().find(|known| known.host_id == host.host_id);
         known.unwrap().enter_group(host.groups[0].clone());
-        client.save_hosts(&hosts).unwrap();
+        client.save_hosts(hosts);
         cx.run_until_parked();
         settle(cx);
     };
@@ -649,7 +649,7 @@ fn a_machine_paired_here_answers_for_itself_whatever_its_groups_heard(cx: &mut T
         let mut saved = client.load_hosts().unwrap();
         let host = saved.iter_mut().find(|host| host.host_id == id).unwrap();
         host.name.push('!');
-        client.save_hosts(&saved).unwrap();
+        client.save_hosts(saved);
         cx.run_until_parked();
         settle(cx);
     };

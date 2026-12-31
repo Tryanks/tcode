@@ -472,7 +472,7 @@ impl WorkspaceStore {
         let device_name = cx.observe(&device, |store, _, cx| {
             store.rename_preview_client(crate::device::DevicePreferences::device_name(cx))
         });
-        let remote = matches!(attachment, WorkspaceAttachment::Remote { .. });
+        let remote = host.is_remote();
         let (refused, refusals) = async_channel::unbounded();
         let (member_settings, member_settings_changes) = async_channel::unbounded();
         let mut store = Self {
@@ -905,8 +905,12 @@ impl WorkspaceStore {
         }
     }
 
+    pub fn is_own(&self) -> bool {
+        matches!(self.attachment, WorkspaceAttachment::Local)
+    }
+
     pub fn is_remote(&self) -> bool {
-        matches!(self.attachment, WorkspaceAttachment::Remote { .. })
+        self.host.is_remote()
     }
 
     pub(crate) fn host_takes(&self, takes: fn(&tcode_protocol::BuildVersion) -> bool) -> bool {

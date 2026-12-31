@@ -30,7 +30,6 @@ mod add;
 mod connection;
 mod group;
 mod invite;
-#[cfg(feature = "remote-hosting")]
 mod membership;
 mod qr;
 pub(crate) mod spaces;
@@ -63,15 +62,12 @@ crate::actions!(tcode_hosts =>
 
 pub(crate) fn local_machine_name(cx: &App) -> Option<String> {
     #[cfg(feature = "remote-hosting")]
-    {
-        cx.try_global::<RemoteController>()
-            .map(RemoteController::machine_name)
+    if let Some(controller) = cx.try_global::<RemoteController>() {
+        return Some(controller.machine_name());
     }
-    #[cfg(not(feature = "remote-hosting"))]
-    {
-        let _ = cx;
-        None
-    }
+    cx.try_global::<ClientAttachment>()?
+        .host()
+        .local_machine_name()
 }
 
 pub(crate) fn open_in_editor(path: &std::path::Path, cx: &App) -> Option<Result<(), String>> {
@@ -426,31 +422,7 @@ fn submit_actions(
 }
 
 fn own_machine(cx: &App) -> bool {
-    #[cfg(feature = "remote-hosting")]
-    {
-        cx.has_global::<RemoteController>()
-    }
-    #[cfg(not(feature = "remote-hosting"))]
-    {
-        let _ = cx;
-        false
-    }
-}
-
-fn own_interface(cx: &App) -> bool {
-    own_machine(cx) || cx.global::<ClientAttachment>().host().fixed_machine()
-}
-
-fn own_spaces(cx: &mut App) -> Option<Entity<spaces::Spaces>> {
-    #[cfg(feature = "remote-hosting")]
-    {
-        spaces::local(cx)
-    }
-    #[cfg(not(feature = "remote-hosting"))]
-    {
-        let _ = cx;
-        None
-    }
+    cx.global::<ClientAttachment>().can_attach_local()
 }
 
 fn roles_line(roles: tcode_protocol::MachineRoles) -> String {
@@ -521,12 +493,10 @@ pub struct RemotePanel {
     form: PairForm,
     pairing: bool,
     focus_invitation: bool,
-    fixed_machine: bool,
     hosts_scroll: ScrollHandle,
     pair_scroll: ScrollHandle,
     own_observer: spaces::SpacesObserver,
     followed: HashMap<gpui::EntityId, (Entity<spaces::Spaces>, Subscription)>,
-    #[cfg(feature = "remote-hosting")]
     considered: std::collections::HashSet<String>,
     motion: crate::motion::owned::Owned,
     updates: Entity<updates::MachineUpdates>,
@@ -541,7 +511,6 @@ impl RemotePanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let fixed_machine = cx.global::<ClientAttachment>().host().fixed_machine();
         let form = PairForm::new(window, cx);
         let updates = updates::MachineUpdates::shared(cx);
         let device_update = cx.global::<ClientAttachment>().host().app_update();
@@ -605,12 +574,10 @@ impl RemotePanel {
             form,
             pairing: false,
             focus_invitation: false,
-            fixed_machine,
             hosts_scroll: ScrollHandle::new(),
             pair_scroll: ScrollHandle::new(),
             own_observer: spaces::SpacesObserver::default(),
             followed: HashMap::new(),
-            #[cfg(feature = "remote-hosting")]
             considered: Default::default(),
             motion: Default::default(),
             updates,
@@ -635,7 +602,7 @@ impl RemotePanel {
     }
 
     fn follow(&mut self, store: &Entity<WorkspaceStore>, cx: &mut Context<Self>) {
-        if !store.read(cx).is_remote() {
+        if store.read(cx).is_own() {
             return;
         }
         let Some(spaces) = spaces::for_store(store, cx) else {
@@ -656,7 +623,6 @@ impl RemotePanel {
     }
 
     fn on_group_state(&mut self, cx: &mut Context<Self>) {
-        #[cfg(feature = "remote-hosting")]
         if own_machine(cx) {
             self.complete_memberships(cx);
         }
@@ -710,13 +676,30 @@ impl RemotePanel {
         self.select(scope, Some(HostKey::Remote(host_id.to_owned())), window, cx);
     }
 
+    fn own_spaces(&self, cx: &mut App) -> Option<Entity<spaces::Spaces>> {
+        #[cfg(feature = "remote-hosting")]
+        if let Some(spaces) = spaces::local(cx) {
+            return Some(spaces);
+        }
+        spaces::for_store(self.store_of(&HostKey::Local, cx)?, cx)
+    }
+
+    fn own_unavailable(&self, cx: &App) -> String {
+        match self.store_of(&HostKey::Local, cx) {
+            Some(store) if store.read(cx).is_remote() => tr_s!("spaces.detached"),
+            _ => tr_s!("spaces.not_hosting"),
+        }
+    }
+
     fn group_spaces(
         &self,
         hosts: &[PairedHost],
         group: &str,
         cx: &mut App,
     ) -> Vec<Entity<spaces::Spaces>> {
-        let own = own_spaces(cx).filter(|own| own.read(cx).in_group(group).is_some());
+        let own = self
+            .own_spaces(cx)
+            .filter(|own| own.read(cx).in_group(group).is_some());
         let members: Vec<_> = self
             .stores
             .iter()
@@ -771,7 +754,7 @@ impl RemotePanel {
     }
 
     fn update_offer(&self, host: &PairedHost, latest: Option<&str>, cx: &App) -> Option<Offer> {
-        if self.fixed_machine || host.space_id.is_some() || self.closed(host, None, cx) {
+        if host.space_id.is_some() || self.closed(host, None, cx) {
             return None;
         }
         let latest = latest?;
@@ -912,7 +895,7 @@ impl RemotePanel {
     }
 
     fn own(&mut self, cx: &mut Context<Self>) -> OwnMachine {
-        let spaces = own_spaces(cx);
+        let spaces = self.own_spaces(cx);
         self.own_observer.watch(spaces.as_ref(), cx);
         let (roles, groups) = spaces
             .map(|spaces| {
@@ -992,6 +975,7 @@ impl RemotePanel {
             .roles
             .map(roles_line)
             .into_iter()
+            .chain(self.own_link_down(cx))
             .chain(fact_lines(
                 vec![format!("Tcode {version}")],
                 standing,
@@ -1015,6 +999,16 @@ impl RemotePanel {
             }))
         })
         .into_any_element()
+    }
+
+    fn own_link_down(&self, cx: &App) -> Option<String> {
+        let store = self.store_of(&HostKey::Local, cx)?.read(cx);
+        let down = matches!(
+            store.connection_state(),
+            tcode_client::ConnectionState::Reconnecting { .. }
+                | tcode_client::ConnectionState::Offline { .. }
+        );
+        (store.is_remote() && down).then(|| connection_detail(store, cx))
     }
 
     fn local_controls(&self, compact: bool, cx: &mut Context<Self>) -> gpui::Div {
@@ -1216,8 +1210,7 @@ impl RemotePanel {
             }
             tcode_client::ConnectionState::Offline { .. } => None,
         });
-        let needs_pairing = reason == Some(tcode_client::ConnectionFailure::AuthenticationRejected)
-            && !self.fixed_machine;
+        let needs_pairing = reason == Some(tcode_client::ConnectionFailure::AuthenticationRejected);
         let (name, on) = match &host.space_name {
             Some(space) => (space.clone(), Some(host.title().to_owned())),
             None => (host.title().to_owned(), None),
@@ -1370,7 +1363,6 @@ impl RemotePanel {
             .filter(|(_, managed)| *managed)
             .map(|(group, _)| group.to_owned());
         let scope = group.map(|(group, _)| group.to_owned());
-        let hideable = !self.fixed_machine;
         quiet_action(Button::new_dbg(id), compact, cx)
             .icon(IconName::Ellipsis)
             .aria_label(ts!("actions", name = host.title()))
@@ -1397,15 +1389,13 @@ impl RemotePanel {
                             },
                         )
                     })
-                    .when(hideable, |menu| {
-                        menu.menu(
-                            t_if!(hidden, "show_here", "hide_here"),
-                            HideMachine {
-                                host_id: host_id.clone(),
-                                hidden: !hidden,
-                            },
-                        )
-                    });
+                    .menu(
+                        t_if!(hidden, "show_here", "hide_here"),
+                        HideMachine {
+                            host_id: host_id.clone(),
+                            hidden: !hidden,
+                        },
+                    );
                 let host_id = host_id.clone();
                 match removal.clone() {
                     Some(Removal::FromGroup(group)) => {
@@ -1450,10 +1440,12 @@ impl RemotePanel {
         let create = own_machine(cx).then(|| {
             outlined_action(Button::new_dbg("hosts-create-group"), compact, cx)
                 .label(t!("create_group"))
-                .on_click(cx.listener(|_, _, window, cx| match own_spaces(cx) {
-                    Some(spaces) => group::open_create(spaces, window, cx),
-                    None => window.notify_error(tr!("spaces.not_hosting"), cx),
-                }))
+                .on_click(
+                    cx.listener(|panel, _, window, cx| match panel.own_spaces(cx) {
+                        Some(spaces) => group::open_create(spaces, window, cx),
+                        None => window.notify_error(panel.own_unavailable(cx), cx),
+                    }),
+                )
         });
         Some(
             kids!(
@@ -1651,7 +1643,8 @@ impl RemotePanel {
     }
 
     fn on_unlink(&mut self, action: &Unlink, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(name), Some(spaces)) = (self.saved_title(&action.host_id, cx), own_spaces(cx))
+        let (Some(name), Some(spaces)) =
+            (self.saved_title(&action.host_id, cx), self.own_spaces(cx))
         else {
             return;
         };

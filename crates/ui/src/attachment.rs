@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gpui::{Global, Task};
 use tcode_client::HostLink;
-use tcode_client::host::{ClientHost, FileFailure, Transport, WorkspaceScope};
+use tcode_client::host::{ClientHost, FileFailure, LOCAL_OUTBOX, Transport, WorkspaceScope};
 use tcode_client::pairing::PairedHost;
 
 use crate::store::{HostKey, WorkspaceAttachment, WorkspaceStore};
@@ -73,6 +73,10 @@ impl Attachment {
         client: Rc<dyn ClientHost>,
         cx: &mut App,
     ) -> Result<Option<Self>, String> {
+        let networked = match (&target, &local) {
+            (AttachmentTarget::Local, Some(local)) => local.current_host.is_some(),
+            _ => true,
+        };
         let (transport, identity) = match &target {
             AttachmentTarget::Local => match local {
                 Some(local) => (local, WorkspaceAttachment::Local),
@@ -88,16 +92,16 @@ impl Attachment {
         };
         let storage = match &target {
             AttachmentTarget::Remote(host) => client.outbox_storage(&host.host_id),
-            AttachmentTarget::Local => client.outbox_storage("local"),
+            AttachmentTarget::Local => client.outbox_storage(LOCAL_OUTBOX),
         };
-        let link = if matches!(target, AttachmentTarget::Local) {
-            HostLink::new_local(transport.to_host, transport.from_host, transport.originals)
-        } else {
+        let link = if networked {
             HostLink::new_remote(transport.to_host, transport.from_host, transport.originals)
+        } else {
+            HostLink::new_local(transport.to_host, transport.from_host, transport.originals)
         };
         let mut unreadable_writes = 0;
         if let Some(storage) = storage {
-            if matches!(target, AttachmentTarget::Remote(_)) {
+            if networked {
                 link.set_connection_state(tcode_client::ConnectionState::Reconnecting {
                     attempt: 1,
                     reason: None,

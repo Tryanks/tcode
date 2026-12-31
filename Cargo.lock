@@ -12105,6 +12105,8 @@ dependencies = [
  "gpui-fast",
  "gpui-fast-web",
  "js-sys",
+ "log",
+ "serde",
  "serde_json",
  "tcode-client",
  "tcode-core",

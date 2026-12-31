@@ -1121,7 +1121,7 @@ impl ChatView {
 
     fn crumb_machine(&self, cx: &App) -> Option<SharedString> {
         let store = self.workspace_store.read(cx);
-        (store.is_remote() && crate::shell::several_hosts(cx)).then(|| store.host_title())
+        (!store.is_own() && crate::shell::several_hosts(cx)).then(|| store.host_title())
     }
 
     fn title_menu(

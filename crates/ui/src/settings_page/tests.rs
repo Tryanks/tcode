@@ -18,7 +18,6 @@ fn capabilities(
         hosting,
         local_permissions,
         remote_attachment,
-        fixed_machine: false,
         voice: false,
     }
 }

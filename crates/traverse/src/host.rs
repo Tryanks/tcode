@@ -1240,8 +1240,16 @@ impl HostingHandle {
 
     pub fn set_own_interfaces(&self, interfaces: OwnInterfaces) {
         #[cfg(feature = "native")]
-        if interfaces.window {
-            crate::native_host::ensure_window_device(&self.0.data_dir);
+        if (interfaces.window || interfaces.browser)
+            && crate::native_host::ensure_window_device(&self.0.data_dir)
+        {
+            self.0.refresh_this_machine();
+            let rosters: Vec<Roster> = {
+                let state = self.0.state.lock().unwrap();
+                let groups = state.identity.groups.iter();
+                groups.map(|group| group.state.roster()).collect()
+            };
+            self.0.write_local_hosts(&rosters);
         }
         *self.0.own_interfaces.lock().unwrap() = interfaces;
         self.0.hosting_changed.notify_one();

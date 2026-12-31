@@ -28,11 +28,12 @@ impl PageHost {
     }
 
     pub(super) fn own_page(cx: &mut TestAppContext) -> Self {
-        let host = Self::of_another_machine(cx);
-        let mut browser = TestHost::named("Safari", "browser");
-        browser.fixed_machine = true;
-        cx.update(|cx| crate::test_client::attach(Rc::new(browser), false, cx));
-        host
+        let page = ScriptedHost::own_page(cx);
+        cx.update(|cx| {
+            cx.set_reduce_motion(true);
+            crate::test_client::attach(Rc::new(TestHost::named("Safari", "browser")), true, cx)
+        });
+        Self(page)
     }
 
     pub(super) fn mount<'a, V: Render + 'static>(
@@ -286,8 +287,11 @@ impl ClientHost for Camera {
     fn load_hosts(&self) -> Result<Vec<PairedHost>, tcode_client::host::FileFailure> {
         self.device.load_hosts()
     }
-    fn save_hosts(&self, hosts: &[PairedHost]) -> Result<(), tcode_client::host::FileFailure> {
-        self.device.save_hosts(hosts)
+    fn change_hosts(
+        &self,
+        change: tcode_client::pairing::HostsChange,
+    ) -> Result<(), tcode_client::host::FileFailure> {
+        self.device.change_hosts(change)
     }
     fn last_host_id(&self) -> Option<String> {
         self.device.last_host_id()
@@ -318,29 +322,49 @@ impl ClientHost for Camera {
 }
 
 #[gpui::test]
-fn a_browser_page_joins_and_links_as_the_machine_that_serves_it(cx: &mut TestAppContext) {
+fn a_browser_page_is_the_window_of_the_machine_that_serves_it(cx: &mut TestAppContext) {
     use tcode_client::pairing::{PairInvite, pair_url};
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    let machine = linked("served-by", cx);
-    let mut browser = TestHost::named("Safari", "browser")
-        .with_hosts(vec![paired_host("served-by", "Build server")])
-        .with_last_host_id("served-by");
-    browser.fixed_machine = true;
-    let (panel, _, cx) = mount_hosts(Rc::new(browser), false, 393., cx);
+    let machine = ScriptedHost::own_page(cx);
+    let device = device_invite();
+    let paired = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = paired.clone();
+    let browser = TestHost {
+        machine: std::cell::RefCell::new((
+            Some("studio".into()),
+            vec![tcode_client::host::LocalGroup {
+                id: "home".into(),
+                name: "Home".into(),
+                direct: false,
+            }],
+        )),
+        ..TestHost::named("Safari", "browser")
+    }
+    .with_hosts(vec![saved_member("den", None)])
+    .with_pair_fn(move |invite, _| {
+        seen.borrow_mut().push(invite.clone());
+        Ok(invite.paired("Laptop".into()))
+    });
+    let (panel, requests, cx) = mount_hosts(Rc::new(browser), true, 1024., cx);
     panel.update(cx, |panel, cx| {
         panel.set_stores(vec![machine.store.clone()], cx)
     });
     draw_settled(cx);
+    say(&machine, hosting_a_group("studio", false, None));
+    draw_settled(cx);
+    crate::test_frames::assert_shown(
+        cx,
+        &[
+            "hosts-local",
+            "hosts-invite",
+            "hosts-create-group",
+            "host-group-home",
+            "host-group-local-home",
+            "host-den-in-home",
+        ],
+    );
+
     click(cx, "hosts-pair");
-    let device = device_invite();
-    let peer = PairInvite {
-        peer: true,
-        ..device.clone()
-    };
-    let group = PairInvite {
-        group: Some("AAECAwQFBgcICQoLDA0ODw".into()),
-        ..device.clone()
-    };
     let fill = |invite: &PairInvite, cx: &mut gpui::VisualTestContext| {
         cx.update(|window, cx| {
             panel.update(cx, |panel, cx| {
@@ -349,19 +373,11 @@ fn a_browser_page_joins_and_links_as_the_machine_that_serves_it(cx: &mut TestApp
         });
         draw_settled(cx);
     };
-    fill(&device, cx);
-    assert!(
-        cx.debug_bounds("hosts-pair-submit").is_none()
-            && cx.debug_bounds("hosts-pair-error").is_some(),
-        "a page cannot be paired with another machine, and says so"
-    );
-    fill(&peer, cx);
-    assert!(
-        cx.debug_bounds("hosts-pair-offer-Connect the two machines")
-            .is_some()
-    );
+    let group = PairInvite {
+        group: Some("AAECAwQFBgcICQoLDA0ODw".into()),
+        ..device.clone()
+    };
     fill(&group, cx);
-    assert!(cx.debug_bounds("hosts-pair-offer-Join group").is_some());
     machine.drain_outgoing();
     click(cx, "hosts-pair-submit");
     assert!(
@@ -373,6 +389,16 @@ fn a_browser_page_joins_and_links_as_the_machine_that_serves_it(cx: &mut TestApp
         )),
         "the machine that serves the page is asked to join"
     );
+
+    panel.update(cx, |panel, _| panel.form.restart());
+    fill(&device, cx);
+    click(cx, "hosts-pair-submit");
+    draw_settled(cx);
+    assert_eq!(*paired.borrow(), [device]);
+    assert!(matches!(
+        &requests.borrow()[..],
+        [.., HostRequest::Paired(_)]
+    ));
 }
 
 #[gpui::test]

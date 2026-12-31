@@ -106,7 +106,6 @@ struct SettingsCapabilities {
     hosting: bool,
     local_permissions: bool,
     remote_attachment: bool,
-    fixed_machine: bool,
     voice: bool,
 }
 
@@ -121,10 +120,7 @@ impl SettingsCapabilities {
             preview_backend: crate::preview_backend(),
             hosting,
             local_permissions: cfg!(all(feature = "local-permissions", target_os = "macos")),
-            remote_attachment: store.is_remote(),
-            fixed_machine: cx
-                .try_global::<crate::attachment::ClientAttachment>()
-                .is_some_and(|attachment| attachment.host().fixed_machine()),
+            remote_attachment: !store.is_own(),
             voice,
         }
     }
@@ -329,7 +325,7 @@ impl SettingsPage {
     }
 
     fn subject(&self, cx: &App) -> Subject {
-        if self.capabilities.fixed_machine || !self.capabilities.remote_attachment {
+        if !self.capabilities.remote_attachment {
             Subject::ThisMachine
         } else if self.window_state.read(cx).settings_host == Some(HostKey::Local) {
             Subject::ThisDevice

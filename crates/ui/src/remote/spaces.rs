@@ -118,9 +118,13 @@ impl Spaces {
         let name = match &self.host {
             #[cfg(feature = "remote-hosting")]
             SpacesHost::Local => super::local_machine_name(cx),
-            SpacesHost::Remote(store) => store
-                .upgrade()
-                .and_then(|store| store.read(cx).remote_host_name().map(str::to_owned)),
+            SpacesHost::Remote(store) => store.upgrade().and_then(|store| {
+                let store = store.read(cx);
+                match store.remote_host_name() {
+                    Some(name) => Some(name.to_owned()),
+                    None => super::local_machine_name(cx),
+                }
+            }),
         };
         name.filter(|name| !name.trim().is_empty())
             .unwrap_or_else(|| ts!("machine_unnamed"))
@@ -594,14 +598,14 @@ pub(crate) fn local(cx: &mut App) -> Option<Entity<Spaces>> {
 }
 
 pub(crate) fn for_store(store: &Entity<WorkspaceStore>, cx: &mut App) -> Option<Entity<Spaces>> {
+    #[cfg(feature = "remote-hosting")]
+    if store.read(cx).is_own()
+        && let Some(spaces) = local(cx)
+    {
+        spaces.update(cx, |spaces, cx| spaces.follow_projects(store, cx));
+        return Some(spaces);
+    }
     if !store.read(cx).is_remote() {
-        #[cfg(feature = "remote-hosting")]
-        {
-            let spaces = local(cx)?;
-            spaces.update(cx, |spaces, cx| spaces.follow_projects(store, cx));
-            return Some(spaces);
-        }
-        #[cfg(not(feature = "remote-hosting"))]
         return None;
     }
     if !store.read(cx).can_manage_host() {

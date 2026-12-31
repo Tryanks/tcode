@@ -1,4 +1,5 @@
 mod auth;
+mod machines;
 mod original;
 
 use std::collections::HashMap;
@@ -81,6 +82,7 @@ struct Shared {
     live: Mutex<HashMap<uuid::Uuid, usize>>,
     devices_changed: tokio::sync::watch::Sender<()>,
     update: Mutex<tcode_protocol::UpdateWay>,
+    machines: machines::Machines,
 }
 
 pub struct BrowserServer {
@@ -153,6 +155,7 @@ pub fn serve(mux: HostMux, config: BrowserConfig) -> io::Result<BrowserServer> {
         update: Mutex::new(tcode_protocol::UpdateWay::new(
             tcode_protocol::UpdateMode::NotifyOnly,
         )),
+        machines: machines::Machines::new(config.data_dir),
     });
     let accept_shared = shared.clone();
     let accept = runtime().spawn(async move {
@@ -259,6 +262,7 @@ where
 {
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/original") => original::serve(stream, request, shared).await,
+        ("GET" | "POST", "/machines") => machines::serve(stream, request, shared).await,
         ("GET", "/auth/state") => {
             let configured = shared.auth.lock().unwrap().password_configured();
             json_response(
@@ -398,6 +402,29 @@ where
     }
 }
 
+fn bearer(request: &Request) -> &str {
+    request
+        .headers
+        .get("authorization")
+        .and_then(|header| header.strip_prefix("Bearer "))
+        .unwrap_or_default()
+}
+
+fn same_origin(request: &Request) -> bool {
+    let Some(origin) = request.headers.get("origin") else {
+        return true;
+    };
+    url::Url::parse(origin).ok().is_some_and(|url| {
+        url.scheme() == "http"
+            && url.authority()
+                == request
+                    .headers
+                    .get("host")
+                    .map(String::as_str)
+                    .unwrap_or_default()
+    })
+}
+
 fn is_websocket_upgrade(request: &Request) -> bool {
     request
         .headers
@@ -416,6 +443,8 @@ struct Hello {
     protocol_version: u32,
     #[serde(default)]
     version: Option<tcode_protocol::BuildVersion>,
+    #[serde(default)]
+    machine: Option<Box<tcode_client::pairing::PairedHost>>,
 }
 
 struct Live {
@@ -521,6 +550,8 @@ where
         }
         shared.devices_changed.send_replace(());
     }
+    let changes = shared.machines.changes();
+    let mut told = shared.own_machines();
     let hello_ok = {
         let auth = shared.auth.lock().unwrap();
         serde_json::json!({
@@ -529,10 +560,14 @@ where
             "host_name": auth.host_name,
             "protocol_version": tcode_protocol::PROTOCOL_VERSION,
             "version": ours,
+            "machines": told,
         })
     };
     ws_send_json(&mut websocket, &hello_ok).await?;
     let _live = Live::new(shared.clone(), device);
+    if let Some(machine) = &hello.machine {
+        return machines::relay(&mut websocket, shared, device, &token, machine).await;
+    }
     let connection = shared.mux.attach(
         tcode_protocol::Principal::Full,
         shared.policy.for_peer(peer.protocol_version),
@@ -546,6 +581,7 @@ where
                 WebSocket(Option<Result<Message, tokio_tungstenite::tungstenite::Error>>),
                 Host(Result<String, async_channel::RecvError>),
                 Hosting,
+                Machines,
                 Ping,
                 Shutdown,
             }
@@ -553,6 +589,7 @@ where
                 message = websocket.next() => Input::WebSocket(message),
                 line = connection.from_host.recv() => Input::Host(line),
                 () = Following::changed(&mut following) => Input::Hosting,
+                Ok(()) = changes.recv() => Input::Machines,
                 _ = tokio::time::sleep(PING_INTERVAL) => Input::Ping,
                 _ = shared.shutdown.recv() => Input::Shutdown,
             };
@@ -606,6 +643,16 @@ where
                     follow.last = state.clone();
                     let event = crate::host::hosting_event(None, state);
                     ws_send_json(&mut websocket, &event).await?;
+                }
+                Input::Machines => {
+                    let machines = shared.own_machines();
+                    if machines != told {
+                        told = machines.clone();
+                        let line = tcode_client::page::PageLine {
+                            page: tcode_client::page::PageEvent::Machines(machines),
+                        };
+                        ws_send_json(&mut websocket, &line).await?;
+                    }
                 }
                 Input::Ping => {
                     if unanswered_pings >= 2 {
