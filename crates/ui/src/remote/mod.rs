@@ -1192,8 +1192,9 @@ impl RemotePanel {
         let store = self.remote_store(&host.host_id, cx);
         let reason = store
             .and_then(|store| connection_failure(store.read(cx).connection_state()))
-            .filter(|reason| {
-                *reason != tcode_client::ConnectionFailure::AccessClosed || closed_as_older(host)
+            .filter(|reason| match reason {
+                tcode_client::ConnectionFailure::AccessClosed => closed_as_older(host),
+                reason => !closed || reason.is_terminal(),
             });
         let offline = store.is_some_and(|store| {
             matches!(
@@ -1211,7 +1212,7 @@ impl RemotePanel {
                 Some(tr_s!("remote.state.connected"))
             }
             tcode_client::ConnectionState::Reconnecting { .. } => {
-                Some(tr_s!("remote.state.reconnecting"))
+                (!closed).then(|| tr_s!("remote.state.reconnecting"))
             }
             tcode_client::ConnectionState::Offline { .. } => None,
         });

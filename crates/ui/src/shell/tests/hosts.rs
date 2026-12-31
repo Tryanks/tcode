@@ -1099,6 +1099,50 @@ fn a_hosts_toast_names_it_and_its_operations_stay_its_own(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn clearing_the_toasts_takes_those_past_the_visible_ones_and_gives_the_keyboard_back(
+    cx: &mut TestAppContext,
+) {
+    use tcode_protocol::{RuntimeOperationId, RuntimeToast};
+    let _g = locale();
+    let (shell, host, cx) = mount_panes(cx);
+    let fail = |operation, cx: &mut VisualTestContext| {
+        send_toast(
+            &host,
+            RuntimeToast::AcpInstallFailed {
+                operation: RuntimeOperationId(operation),
+                name: format!("agent-{operation}"),
+                detail: "no network".into(),
+            },
+            cx,
+        );
+    };
+    let hover = |cx: &mut VisualTestContext| {
+        let toast = bounds("wide-toast", cx).center();
+        cx.simulate_mouse_move(toast, None, Default::default());
+        settle(cx);
+    };
+    fail(0, cx);
+    hover(cx);
+    assert!(
+        !bound("clear-notifications", cx),
+        "one toast has its own close button"
+    );
+    for operation in 1..6 {
+        fail(operation, cx);
+    }
+    hover(cx);
+    click("clear-notifications", cx);
+    for _ in 0..20 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+        settle(cx);
+    }
+    assert!(!bound("wide-toast", cx));
+    assert!(!bound("clear-notifications", cx));
+    assert_eq!(keyboard_pane(&shell, cx), Some(0));
+}
+
+#[gpui::test]
 fn a_hosts_tcode_update_toast_opens_its_about_page_and_stays_away_while_that_shows(
     cx: &mut TestAppContext,
 ) {

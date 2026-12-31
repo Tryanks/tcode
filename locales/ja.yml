@@ -1059,8 +1059,8 @@ computer_use:
 browser:
   section: "プレビュー"
   enable:
-    title: "プレビューを有効にする"
-    description: "プレビューパネルで埋め込みブラウザーを使い、スレッドにその自動操作ツールを提供します。"
+    title: "スレッドにプレビューの使用を許可"
+    description: "プレビューでページを開いて操作するツールをスレッドに提供します。オフにしても、プレビューパネルは自分で使えます。"
   home_url:
     title: "ホーム URL"
     description: "スレッドが URL を指定せずにプレビューを開いたときに読み込むページです。"
@@ -1068,8 +1068,7 @@ browser:
   allow_evaluate:
     title: "JavaScript の実行を許可"
     description: "preview_evaluate ツールがプレビュー内で JavaScript を実行できるようにします。"
-  disabled_panel: "プレビューは「設定 → プレビュー」でオフになっています。"
-  disabled_error: "埋め込みブラウザーは「設定 → プレビュー」で無効になっています。"
+  disabled_error: "「設定 → プレビュー」で、スレッドによるプレビューの使用が許可されていません。"
   evaluate_disabled_error: "preview_evaluate は「設定 → プレビュー」で無効になっています。"
 permissions:
   checking: "ホストの権限を確認中…"
@@ -2189,6 +2188,7 @@ git:
 dialog:
   ok: "OK"
 toast:
+  clear_all: "すべて消去"
   show_details: "詳細を表示"
   hide_details: "詳細を隠す"
   copy_error: "エラーをコピー"

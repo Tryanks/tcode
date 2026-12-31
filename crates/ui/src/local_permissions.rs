@@ -222,7 +222,7 @@ impl LocalPermissions {
                 .items_center()
                 .text_body(compact, cx),
             Icon::new(IconName::Info).text_color(cx.theme().warning_foreground),
-            div().flex_1().child(tr!("permissions.restart_banner")),
+            div().grow_min().child(tr!("permissions.restart_banner")),
             Button::new("perm-relaunch")
                 .outline_sm()
                 .label(tr!("permissions.relaunch"))

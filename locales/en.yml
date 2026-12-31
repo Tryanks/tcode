@@ -1059,8 +1059,8 @@ computer_use:
 browser:
   section: "PREVIEW"
   enable:
-    title: "Enable Preview"
-    description: "Use the embedded browser in the preview panel and give threads its automation tools."
+    title: "Let threads use Preview"
+    description: "Give threads the tools that open and operate pages in Preview. The Preview panel stays yours to use either way."
   home_url:
     title: "Home URL"
     description: "Page loaded when a thread opens Preview without naming a URL."
@@ -1068,8 +1068,7 @@ browser:
   allow_evaluate:
     title: "Allow JavaScript evaluation"
     description: "Let the preview_evaluate tool run JavaScript in Preview."
-  disabled_panel: "Preview is turned off in Settings → Preview."
-  disabled_error: "The embedded browser is disabled in Settings → Preview."
+  disabled_error: "Threads are not allowed to use Preview: it is turned off for them in Settings → Preview."
   evaluate_disabled_error: "preview_evaluate is disabled in Settings → Preview."
 permissions:
   checking: "Checking the machine's permissions…"
@@ -2189,6 +2188,7 @@ git:
 dialog:
   ok: "OK"
 toast:
+  clear_all: "Clear all"
   show_details: "Show details"
   hide_details: "Hide details"
   copy_error: "Copy error"

@@ -1247,8 +1247,7 @@ fn render_add_footer(dialog: &Entity<AddProjectDialog>, cx: &App) -> gpui::Div {
                 .min_w_0()
                 .flex_1()
                 .text_secondary(false, cx)
-                .overflow_hidden()
-                .child(fade_text(summary)),
+                .child(summary),
             actions
         )
     };

@@ -475,7 +475,7 @@ impl Desktop<'_> {
                                 .pl(px(24.))
                                 .min_w_0()
                                 .text_color(theme.muted_foreground)
-                                .child(fade_text(message.to_owned())),
+                                .child(message.to_owned()),
                         )
                     },
                 )
@@ -498,7 +498,7 @@ impl Desktop<'_> {
                     .flex_none()
                     .text_color(theme.muted_foreground)
                     .child(fade_text(tr!("tools.expect.label"))),
-                fade_box(condition.describe()),
+                div().min_w_0().child(condition.describe()),
                 div().flex_none().text_color(color).child(fade_text(label))
             )
             .into_any_element()

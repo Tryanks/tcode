@@ -1025,7 +1025,7 @@ impl PullRequestView {
             condition.fold(kids!(
                 h_flex().gap_1().items_center().text_secondary(compact, cx),
                 Icon::new(IconName::Unlink),
-                fade_text(tr!(condition.value))
+                div().min_w_0().child(tr!(condition.value))
             ))
         }))
         .into_any_element()

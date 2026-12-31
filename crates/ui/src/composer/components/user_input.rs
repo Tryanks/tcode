@@ -144,12 +144,18 @@ impl Composer {
             cx,
         )
         .cursor_pointer(), event_card::icon_tile(IconName::CircleQuestionMark, cx), div()
-                .flex_none()
-                .max_w_1_2()
-                .overflow_hidden()
                 .text_token(&cx.theme().tokens.typography.sm)
                 .font_medium()
-                .child(fade_text(title)), if question.optional => div()
+                .map(|text| {
+                    if expanded {
+                        text.min_w_0().flex_shrink_1().child(title)
+                    } else {
+                        text.flex_none()
+                            .max_w_1_2()
+                            .overflow_hidden()
+                            .child(fade_text(title))
+                    }
+                }), if question.optional => div()
                     .flex_none()
                     .text_secondary(self.compact, cx)
                     .child(t!("optional")), {
@@ -698,7 +704,7 @@ pub(crate) fn question_option_row(
         .grow_min()
         .gap_0p5(), h_flex()
                 .gap_1p5()
-                .items_center()
+                .items_start()
                 .when_some(number, |row, n| {
                     row.child(
                         div()
@@ -707,7 +713,7 @@ pub(crate) fn question_option_row(
                             .child(n.to_string()),
                     )
                 })
-                .child(div().child(option.label.clone())), if !option.description.is_empty() => crate::typography::secondary(
+                .child(div().grow_min().child(option.label.clone())), if !option.description.is_empty() => crate::typography::secondary(
                 option.description.clone(),
                 compact,
                 cx,

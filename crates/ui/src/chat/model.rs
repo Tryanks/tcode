@@ -1196,12 +1196,6 @@ pub(crate) fn disclosure_keys(content: &EntryContent, entry_id: &str) -> Vec<Str
         let key = hand_over_key(entry_id);
         return vec![received_key(&key), key];
     }
-    if matches!(
-        content,
-        EntryContent::Item(ItemContent::PlanModeEntered { reason: Some(_) })
-    ) {
-        return vec![format!("plan-mode-entered-{entry_id}")];
-    }
     user_notice(content).map_or_else(Vec::new, |notice| notice_keys(&notice, entry_id))
 }
 
@@ -1633,10 +1627,6 @@ pub(in crate::chat) mod tests {
                 && entry_ids(d) == ["exec-edit"]
                 && entry_ids(a) == ["review-read"]
         ));
-        assert_eq!(
-            disclosure_keys(&plan_flow[3].content, "enter-plan"),
-            vec!["plan-mode-entered-enter-plan"]
-        );
 
         let ctx_only = [
             command("cmd"),

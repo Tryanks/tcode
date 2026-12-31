@@ -9,7 +9,7 @@ mod svg;
 mod text;
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -186,7 +186,8 @@ struct Computed {
     after: HashMap<NodeId, ComputedStyle>,
     pictures: HashMap<NodeId, PictureOf>,
     svg_elements: HashMap<String, (NodeId, Range<usize>)>,
-    measures: RefCell<Option<HashMap<NodeId, Rc<[f32]>>>>,
+    measures: RefCell<HashMap<NodeId, Rc<[f32]>>>,
+    measured_at_scale: Cell<Option<f32>>,
     left_out: bool,
 }
 
@@ -221,7 +222,8 @@ impl Computed {
             pictures: HashMap::new(),
             svg_elements: HashMap::new(),
             left_out: false,
-            measures: RefCell::new(None),
+            measures: RefCell::default(),
+            measured_at_scale: Cell::new(None),
             root,
             theme: theme.clone(),
         };
@@ -332,14 +334,11 @@ impl Computed {
     }
 
     fn measured(&self, id: NodeId) -> Option<Rc<[f32]>> {
-        self.measures.borrow().as_ref()?.get(&id).cloned()
+        self.measures.borrow().get(&id).cloned()
     }
 
     fn set_measured(&self, id: NodeId, widths: Vec<f32>) {
-        self.measures
-            .borrow_mut()
-            .get_or_insert_default()
-            .insert(id, widths.into());
+        self.measures.borrow_mut().insert(id, widths.into());
     }
 
     fn picture(&self, id: NodeId) -> Option<&PictureOf> {
@@ -438,9 +437,10 @@ impl RenderOnce for HtmlView {
         let theme = Palette::of(cx.theme());
         let env = media_env(&theme, self.viewport_width.unwrap_or(fallback_width));
         let computed = self.state.update(cx, |state, _| state.computed(theme, env));
-        if computed.measures.borrow().is_none() {
+        let scale = Some(window.scale_factor());
+        if computed.measured_at_scale.replace(scale) != scale {
             let doc = self.state.read(cx).doc.clone();
-            computed.measures.replace(Some(HashMap::new()));
+            computed.measures.borrow_mut().clear();
             render::measure(&doc, &computed, env.viewport_width, window, cx);
         }
         let state = self.state.read(cx);
