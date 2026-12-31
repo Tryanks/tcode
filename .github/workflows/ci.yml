@@ -229,9 +229,9 @@ jobs:
       - name: Verify browser bundle initialization
         run: node crates/web/check_bundle.mjs
 
-      - name: Check the container scripts and Compose files
+      - name: Check the shell scripts and Compose files
         run: |
-          shellcheck .github/scripts/*.sh crates/headless/container/*.sh
+          shellcheck install.sh .github/scripts/*.sh crates/headless/container/*.sh
           for script in crates/headless/container/*.mjs; do node --check "$script"; done
           TCODE_PASSWORD=ci docker compose config --quiet
           docker compose -f crates/traverse-server/docker-compose.yml config --quiet
