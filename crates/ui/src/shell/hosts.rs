@@ -173,14 +173,10 @@ impl AppShell {
 
     fn with_device<R>(&self, cx: &App, f: impl FnOnce(&crate::workspace::Device<'_>) -> R) -> R {
         let preference = DevicePreferences::workspace(cx);
-        let fixed_machine = self.client.fixed_machine();
-        let last_host_id = fixed_machine.then(|| self.client.last_host_id()).flatten();
-        f(&self.machines.read(cx).device(
-            preference.as_ref(),
-            self.setup.local.is_some(),
-            fixed_machine,
-            last_host_id.as_deref(),
-        ))
+        f(&self
+            .machines
+            .read(cx)
+            .device(preference.as_ref(), self.setup.local.is_some()))
     }
 
     fn linked_targets(&self, cx: &App) -> Vec<AttachmentTarget> {
@@ -369,8 +365,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> bool {
         let host = store.read(cx).host_key();
-        if self.client.fixed_machine()
-            || !store.read(cx).closed_to_devices()
+        if !store.read(cx).closed_to_devices()
             || self.link_of(&host).is_none_or(|link| link.store != *store)
             || !self
                 .machines

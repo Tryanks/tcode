@@ -107,7 +107,7 @@ impl ScriptedSpace {
         cx.update(crate::test_client::init);
         let (to_host, requests) = async_channel::unbounded::<String>();
         let (replies, from_host) = async_channel::unbounded::<String>();
-        let link = tcode_client::HostLink::new(to_host, from_host);
+        let link = tcode_client::HostLink::new_remote(to_host, from_host, None);
         let scope = std::rc::Rc::new(std::cell::RefCell::new(Scope::Space {
             space_id: "space-one".into(),
             space_name: "Team".into(),
@@ -803,7 +803,7 @@ fn preview_reads_the_attachment_route_when_saved_hosts_are_stale(cx: &mut TestAp
     let (_incoming, from_host) = async_channel::unbounded();
     let store = cx.new(|cx| {
         WorkspaceStore::new_attached(
-            tcode_client::HostLink::new(to_host, from_host),
+            tcode_client::HostLink::new_remote(to_host, from_host, None),
             WorkspaceAttachment::Remote {
                 host_id: host.host_id.clone(),
                 host_name: host.name.clone(),

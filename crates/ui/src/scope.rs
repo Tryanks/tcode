@@ -49,11 +49,7 @@ impl ScopeView {
             })
             .cloned()
             .collect();
-        let choices = if device.fixed_machine {
-            Vec::new()
-        } else {
-            choices(device, &linked)
-        };
+        let choices = choices(device, &linked);
         let selected = selected(device, &linked, &choices);
         let in_scope = members(device, &linked, &selected);
         let here = linked.contains(&HostKey::Local);
@@ -484,8 +480,6 @@ mod tests {
                 local: case.local,
                 local_machine_id: Some("desk"),
                 local_groups: if case.local { &own_groups } else { &[] },
-                fixed_machine: false,
-                last_host_id: None,
             };
             let keys = |names: &[&str]| -> Vec<HostKey> {
                 names

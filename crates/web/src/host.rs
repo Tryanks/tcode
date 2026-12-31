@@ -1,24 +1,78 @@
+use tcode_client::ConnectionFailure;
 use tcode_client::host::{
     ClientHost, ClientPreferences, DeviceFailure, DeviceIdentity, DroppedFiles, FileFailure,
-    HostFuture, PickedEntry, PickedFile, Transport, persistent_device_id,
+    HostFuture, LocalGroup, PickedEntry, PickedFile, Transport, persistent_device_id,
 };
-use tcode_client::pairing::PairedHost;
+use tcode_client::page::PageCall;
+use tcode_client::pairing::{HostsChange, PairError, PairInvite, PairedHost};
 use tcode_client::speech::{
     HostSpeech, MicrophoneRecognizer, MicrophoneRecorder, ModelSpeech, VoiceRecorder,
 };
 use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
 
-#[derive(Default)]
+use crate::machines::Machines;
+use crate::transport::Peer;
+
 pub struct WebHost {
+    login: Login,
+    machines: Machines,
     dropped_files: Option<async_channel::Receiver<DroppedFiles>>,
 }
 
 impl WebHost {
-    pub(crate) fn with_dropped_files(dropped_files: async_channel::Receiver<DroppedFiles>) -> Self {
-        Self {
-            dropped_files: Some(dropped_files),
+    pub(crate) async fn sign_in(
+        dropped_files: Option<async_channel::Receiver<DroppedFiles>>,
+    ) -> Result<Self, String> {
+        let login = Login::saved()?.ok_or("not signed in")?;
+        let Some(machines) = Machines::fetch(login.token.clone()).await? else {
+            sign_in_again();
+            return Err("not signed in".into());
+        };
+        Ok(Self {
+            login,
+            machines,
+            dropped_files,
+        })
+    }
+
+    pub(crate) fn connect_own(&self) -> Transport {
+        crate::transport::connect(Peer::Own, self.machines.clone(), self.identity())
+    }
+
+    fn identity(&self) -> DeviceIdentity {
+        DeviceIdentity {
+            id: device_id(),
+            name: self.device_name(),
+            platform: self.device_platform(),
         }
     }
+}
+
+struct Login {
+    id: String,
+    token: String,
+}
+
+impl Login {
+    fn saved() -> Result<Option<Self>, String> {
+        let Some(id) = read_item(LOGIN_KEY).map_err(|error| error.to_string())? else {
+            return Ok(None);
+        };
+        let token = raw_hosts()
+            .map_err(|error| error.to_string())?
+            .iter()
+            .find(|record| record["host_id"].as_str() == Some(&id))
+            .and_then(|record| record["token"].as_str())
+            .map(str::to_owned);
+        Ok(token.map(|token| Self { id, token }))
+    }
+}
+
+pub(crate) fn sign_in_again() {
+    if let Some(storage) = storage() {
+        let _ = storage.remove_item(LOGIN_KEY);
+    }
+    let _ = window().location().reload();
 }
 
 pub(crate) fn window() -> web_sys::Window {
@@ -33,7 +87,9 @@ fn storage() -> Option<web_sys::Storage> {
     window().local_storage().ok().flatten()
 }
 
+const LOGIN_KEY: &str = "tcode.last_host";
 const HOSTS_KEY: &str = "tcode.hosts";
+const LAST_MACHINE_KEY: &str = "tcode.last_machine";
 const PREFERENCES_KEY: &str = "tcode.preferences";
 
 fn raw_hosts() -> Result<Vec<serde_json::Value>, FileFailure> {
@@ -43,14 +99,6 @@ fn raw_hosts() -> Result<Vec<serde_json::Value>, FileFailure> {
         }
         None => Ok(Vec::new()),
     }
-}
-
-fn paired_hosts() -> Result<Vec<PairedHost>, FileFailure> {
-    raw_hosts()?
-        .into_iter()
-        .map(serde_json::from_value)
-        .collect::<Result<_, _>>()
-        .map_err(|error| FileFailure::new(HOSTS_KEY, error))
 }
 
 fn preferences() -> Result<ClientPreferences, FileFailure> {
@@ -77,15 +125,6 @@ fn write_item(key: &str, json: &str) -> Result<(), FileFailure> {
     storage
         .set_item(key, json)
         .map_err(|error| FileFailure::new(key, js_error(error)))
-}
-
-pub(crate) fn token_for(host_id: &str) -> Option<String> {
-    raw_hosts()
-        .ok()?
-        .iter()
-        .find(|record| record["host_id"].as_str() == Some(host_id))
-        .and_then(|record| record["token"].as_str())
-        .map(str::to_owned)
 }
 
 fn user_agent() -> String {
@@ -159,66 +198,85 @@ impl ClientHost for WebHost {
         &self,
         host_id: &str,
     ) -> Option<std::sync::Arc<dyn tcode_client::outbox::Storage>> {
+        let host_id = match host_id {
+            tcode_client::host::LOCAL_OUTBOX => &self.login.id,
+            host_id => host_id,
+        };
         Some(std::sync::Arc::new(WebOutbox(format!(
             "tcode.outbox.{host_id}"
         ))))
     }
 
     fn load_hosts(&self) -> Result<Vec<PairedHost>, FileFailure> {
-        paired_hosts()
+        self.machines.hosts()
     }
 
-    fn save_hosts(&self, hosts: &[PairedHost]) -> Result<(), FileFailure> {
-        let existing = raw_hosts()?;
-        paired_hosts()?;
-        let records: Vec<serde_json::Value> = hosts
-            .iter()
-            .filter_map(|host| {
-                let mut record = serde_json::to_value(host).ok()?;
-                if let Some(fields) = existing
-                    .iter()
-                    .find(|record| record["host_id"].as_str() == Some(host.host_id.as_str()))
-                    .and_then(serde_json::Value::as_object)
-                {
-                    let record = record.as_object_mut()?;
-                    for (key, value) in fields {
-                        record.entry(key).or_insert_with(|| value.clone());
-                    }
-                }
-                Some(record)
-            })
-            .collect();
-        let json =
-            serde_json::to_string(&records).map_err(|error| FileFailure::new(HOSTS_KEY, error))?;
-        write_item(HOSTS_KEY, &json)
+    fn change_hosts(&self, change: HostsChange) -> Result<(), FileFailure> {
+        self.machines.change(change)
+    }
+
+    fn saved_hosts_changes(&self) -> Option<async_channel::Receiver<()>> {
+        Some(self.machines.watch())
+    }
+
+    fn local_machine_name(&self) -> Option<String> {
+        self.machines.told(|told| told.name.clone())
+    }
+
+    fn local_machine_id(&self) -> Result<Option<String>, FileFailure> {
+        Ok(self.machines.told(|told| told.id.clone()))
+    }
+
+    fn local_machine_groups(&self) -> Result<Vec<LocalGroup>, FileFailure> {
+        Ok(self.machines.told(|told| told.groups.clone()))
     }
 
     fn last_host_id(&self) -> Option<String> {
-        storage().and_then(|storage| storage.get_item("tcode.last_host").ok().flatten())
+        read_item(LAST_MACHINE_KEY).ok().flatten()
     }
 
     fn set_last_host_id(&self, host_id: Option<&str>) {
         if let Some(storage) = storage() {
             let _ = match host_id {
-                Some(id) => storage.set_item("tcode.last_host", id),
-                None => storage.remove_item("tcode.last_host"),
+                Some(id) => storage.set_item(LAST_MACHINE_KEY, id),
+                None => storage.remove_item(LAST_MACHINE_KEY),
             };
         }
     }
 
-    fn fixed_machine(&self) -> bool {
-        true
+    fn pair(
+        &self,
+        invite: PairInvite,
+        address: Option<std::net::IpAddr>,
+    ) -> HostFuture<'_, Result<PairedHost, PairError>> {
+        Box::pin(async move {
+            self.machines
+                .call(&PageCall::Pair { invite, address })
+                .await
+                .unwrap_or_else(|error| Err(PairError::Lost(error)))
+        })
+    }
+
+    fn request_update(
+        &self,
+        host: &PairedHost,
+        request: tcode_protocol::UpdateRequest,
+    ) -> HostFuture<'static, Result<tcode_protocol::UpdateReply, ConnectionFailure>> {
+        let machines = self.machines.clone();
+        let host = Box::new(host.clone());
+        Box::pin(async move {
+            machines
+                .call(&PageCall::Update { host, request })
+                .await
+                .unwrap_or_else(|error| Err(ConnectionFailure::Unreachable(Some(error))))
+        })
     }
 
     fn connect(&self, host: &PairedHost) -> Transport {
         crate::transport::connect(
-            host.clone(),
-            token_for(&host.host_id).unwrap_or_default(),
-            DeviceIdentity {
-                id: device_id(),
-                name: self.device_name(),
-                platform: self.device_platform(),
-            },
+            Peer::Machine(Box::new(host.clone())),
+            self.machines.clone(),
+            self.identity(),
         )
     }
 

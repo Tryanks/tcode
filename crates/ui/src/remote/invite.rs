@@ -9,11 +9,8 @@ crate::tr_scope!("hosts.invite.");
 
 #[derive(Clone, PartialEq)]
 pub(super) enum InviteTo {
-    #[cfg(feature = "remote-hosting")]
     Machine,
-    Group {
-        id: String,
-    },
+    Group { id: String },
 }
 
 struct Target {
@@ -85,7 +82,6 @@ impl InvitationView {
         cx.notify();
     }
 
-    #[cfg(feature = "remote-hosting")]
     fn closed(&self, cx: &App) -> Option<(Entity<Spaces>, tcode_protocol::MachineRoles)> {
         let target = self.target();
         if target.to != InviteTo::Machine {
@@ -96,7 +92,6 @@ impl InvitationView {
         roles.invisible.then(|| (spaces.clone(), roles))
     }
 
-    #[cfg(feature = "remote-hosting")]
     fn opening_row(&self, compact: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (spaces, closed) = self.closed(cx)?;
         let open = tcode_protocol::MachineRoles {
@@ -126,19 +121,12 @@ impl InvitationView {
         )
     }
 
-    #[cfg(not(feature = "remote-hosting"))]
-    fn opening_row(&self, _: bool, _: &mut Context<Self>) -> Option<AnyElement> {
-        None
-    }
-
     fn live(&self, cx: &App) -> Option<Live> {
-        #[cfg(feature = "remote-hosting")]
         if self.closed(cx).is_some() {
             return None;
         }
         let Target { to, machines, .. } = self.target();
         match to {
-            #[cfg(feature = "remote-hosting")]
             InviteTo::Machine => machines.iter().find_map(|spaces| {
                 let (link, remaining) = spaces.read(cx).invitation(cx)?;
                 Some(Live {
@@ -165,13 +153,11 @@ impl InvitationView {
     }
 
     fn issuer(&self, cx: &App) -> Option<(Entity<Spaces>, HostingAction)> {
-        #[cfg(feature = "remote-hosting")]
         if self.closed(cx).is_some() {
             return None;
         }
         let Target { to, machines, .. } = self.target();
         match to {
-            #[cfg(feature = "remote-hosting")]
             InviteTo::Machine => {
                 let spaces = machines.first()?.clone();
                 Some((spaces, HostingAction::NewInvitation))
@@ -386,31 +372,26 @@ impl RemotePanel {
     }
 
     pub(super) fn invite_here(&self, window: &mut Window, cx: &mut Context<Self>) {
-        #[cfg(feature = "remote-hosting")]
-        {
-            let Some(own) = own_spaces(cx) else {
-                window.notify_error(tr!("spaces.not_hosting"), cx);
-                return;
-            };
-            let groups: Vec<(String, String)> = own
-                .read(cx)
-                .groups()
-                .iter()
-                .filter(|group| !group.direct)
-                .map(|group| (group.id.clone(), group.name.clone()))
-                .collect();
-            let mut targets = vec![Target {
-                to: InviteTo::Machine,
-                label: t!("machine").into(),
-                detail: None,
-                machines: vec![own],
-            }];
-            for (id, name) in &groups {
-                targets.push(self.group_target(id, name, cx));
-            }
-            open_invitation(targets, window, cx);
+        let Some(own) = self.own_spaces(cx) else {
+            window.notify_error(self.own_unavailable(cx), cx);
+            return;
+        };
+        let groups: Vec<(String, String)> = own
+            .read(cx)
+            .groups()
+            .iter()
+            .filter(|group| !group.direct)
+            .map(|group| (group.id.clone(), group.name.clone()))
+            .collect();
+        let mut targets = vec![Target {
+            to: InviteTo::Machine,
+            label: t!("machine").into(),
+            detail: None,
+            machines: vec![own],
+        }];
+        for (id, name) in &groups {
+            targets.push(self.group_target(id, name, cx));
         }
-        #[cfg(not(feature = "remote-hosting"))]
-        let _ = (window, cx);
+        open_invitation(targets, window, cx);
     }
 }

@@ -19,6 +19,7 @@ native = [
 # The browser listener: static bundle, password login and `/ws` into the
 # same HostMux. Headless only.
 browser = [
+    "native",
     "dep:tokio-tungstenite",
     "dep:futures-util",
     "dep:base64",

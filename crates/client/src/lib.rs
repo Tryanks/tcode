@@ -6,6 +6,7 @@ pub mod original;
 pub mod outbox;
 pub use original::OriginalTransfer;
 pub mod outgoing;
+pub mod page;
 pub mod pairing;
 pub mod recovery;
 pub mod speech;
@@ -15,13 +16,15 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use serde::{Deserialize, Serialize};
 use tcode_core::settings::ProfileSettingsPatch;
 use tcode_protocol::{
     ClientMessage, ClientPayload, Command, CommandResponse, EventEnvelope, HostMessage,
     ProtocolError, Query, QueryResponse, Subscription, Topic, encode_line,
 };
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ConnectionState {
     Connected {
         path: Option<tcode_protocol::PathInfo>,
@@ -44,7 +47,8 @@ impl ConnectionState {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ConnectionFailure {
     Unreachable(Option<String>),
     Timeout,

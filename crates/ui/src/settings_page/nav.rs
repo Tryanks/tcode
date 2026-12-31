@@ -248,9 +248,6 @@ fn machine_tab(store: &Entity<WorkspaceStore>, cx: &mut App) -> MachineTab {
 fn machines(page: &Entity<SettingsPage>, cx: &mut App) -> Option<(Vec<MachineTab>, HostKey)> {
     let (hosts, shown) = {
         let page = page.read(cx);
-        if page.capabilities.fixed_machine {
-            return None;
-        }
         let shown = match page.subject(cx) {
             Subject::ThisDevice => HostKey::Local,
             Subject::ThisMachine | Subject::OtherMachine => page.store.read(cx).host_key(),

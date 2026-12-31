@@ -826,7 +826,6 @@ impl AppShell {
 
     pub(super) fn no_hosts(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         use crate::widgets::button::{Button, ButtonVariants as _};
-        let pairs = !self.client.fixed_machine();
         kids!(
             v_flex()
                 .dbg("no-hosts")
@@ -840,19 +839,22 @@ impl AppShell {
                 .text_secondary(self.compact(cx), cx)
                 .text_center()
                 .child(tr!("mobile.no_hosts_help")),
-            kids!(h_flex()
-            .gap_sm(cx), if pairs => Button::new_dbg("no-hosts-pair")
-                        .primary()
-                        .label(tr!("hosts.pair.page_title"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.go(Destination::Pair, cx);
-                        })), Button::new_dbg("no-hosts-machines")
+            kids!(
+                h_flex().gap_sm(cx),
+                Button::new_dbg("no-hosts-pair")
+                    .primary()
+                    .label(tr!("hosts.pair.page_title"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.go(Destination::Pair, cx);
+                    })),
+                Button::new_dbg("no-hosts-machines")
                     .ghost()
                     .outline()
                     .label(tr!("hosts.title"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.go(Destination::Hosts, cx);
-                    })))
+                    }))
+            )
         )
     }
 

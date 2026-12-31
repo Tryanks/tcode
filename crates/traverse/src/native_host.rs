@@ -7,7 +7,7 @@ use std::{
 use tcode_client::host::{
     ClientHost, ClientPreferences, DeviceFailure, FileFailure, HostFuture, PickedEntry, Transport,
 };
-use tcode_client::pairing::{PairInvite, PairedHost};
+use tcode_client::pairing::{HostsChange, PairInvite, PairedHost};
 
 use crate::{
     identity::DeviceIdentity,
@@ -130,12 +130,6 @@ impl NativeClientHost {
         }
     }
 
-    fn hosts_changed(&self) {
-        if let Some(Ok(device)) = self.device.get() {
-            device.hosts_changed();
-        }
-    }
-
     with_setters! {
         with_platform(platform: impl Into<String>) => platform = platform.into();
         with_qr_scanner(scanner: impl Fn() -> HostFuture<'static, Result<Option<String>, DeviceFailure>> + 'static) => qr_scanner = Box::new(scanner);
@@ -177,12 +171,6 @@ impl NativeClientHost {
             .map_err(io::Error::other)
             .and_then(|bytes| write_private(&self.data_dir, &self.prefs_path(), &bytes))
             .map_err(|error| FileFailure::new(PREFS_FILE, error))
-    }
-
-    fn finish_hosts(&self, res: io::Result<()>) -> Result<(), FileFailure> {
-        let out = res.map_err(|error| FileFailure::new(HOSTS_FILE, error));
-        self.hosts_changed();
-        out
     }
 }
 
@@ -271,34 +259,18 @@ impl ClientHost for NativeClientHost {
             .map_err(|error| FileFailure::new(HOSTS_FILE, error))
     }
 
-    fn save_hosts(&self, hosts: &[PairedHost]) -> Result<(), FileFailure> {
-        self.finish_hosts(crate::hosts::save_hosts(&self.data_dir, hosts))
+    fn change_hosts(&self, change: HostsChange) -> Result<(), FileFailure> {
+        let stamps = matches!(change, HostsChange::Connected { .. });
+        let changed = crate::hosts::update_hosts(&self.data_dir, |hosts| change.apply(hosts))
+            .map_err(|error| FileFailure::new(HOSTS_FILE, error));
+        if !stamps && let Some(Ok(device)) = self.device.get() {
+            device.hosts_changed();
+        }
+        changed
     }
 
     fn saved_hosts_changes(&self) -> Option<async_channel::Receiver<()>> {
         Some(crate::hosts::watch(&self.data_dir))
-    }
-
-    fn remember_host(&self, host: PairedHost) -> Result<(), FileFailure> {
-        self.finish_hosts(crate::hosts::update_hosts(&self.data_dir, |hosts| {
-            tcode_client::pairing::remember_host(hosts, host);
-        }))
-    }
-
-    fn remove_host(&self, host_id: &str) -> Result<(), FileFailure> {
-        self.finish_hosts(crate::hosts::update_hosts(&self.data_dir, |hosts| {
-            hosts.retain(|host| host.host_id != host_id);
-        }))
-    }
-
-    fn stamp_connected(&self, host_id: &str, timestamp: u64) {
-        if let Err(error) = crate::hosts::update_hosts(&self.data_dir, |hosts| {
-            if let Some(host) = hosts.iter_mut().find(|host| host.host_id == host_id) {
-                host.last_connected_unix = Some(timestamp);
-            }
-        }) {
-            log::error!("could not record machine connection: {error}");
-        }
     }
 
     fn local_machine_id(&self) -> Result<Option<String>, FileFailure> {
@@ -442,14 +414,16 @@ impl ClientHost for NativeClientHost {
     }
 }
 
-pub(crate) fn ensure_window_device(data_dir: &Path) {
+pub(crate) fn ensure_window_device(data_dir: &Path) -> bool {
     if data_dir.join(crate::identity::DEVICE_FILE).exists() {
-        return;
+        return false;
     }
     let window = NativeClientHost::new(data_dir.to_path_buf(), default_device_name());
     if let Err(error) = window.device_id() {
         log::error!("could not create this window's device identity: {error}");
+        return false;
     }
+    true
 }
 
 pub fn default_device_name() -> String {

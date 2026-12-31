@@ -218,7 +218,10 @@ pub(crate) fn menu(
                 let zed = of_host
                     .as_ref()
                     .and_then(|store| crate::remote::ZedEntry::of(store.read(cx), cx));
-                let here = matches!(project, Some((crate::store::HostKey::Local, _)));
+                let here = project.is_some()
+                    && of_host
+                        .as_ref()
+                        .is_some_and(|store| !store.read(cx).is_remote());
                 let root = project
                     .as_ref()
                     .map(|(_, project)| project.root.to_string_lossy().into_owned());

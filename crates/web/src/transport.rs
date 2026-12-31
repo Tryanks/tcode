@@ -7,12 +7,14 @@ use tcode_client::{
     heartbeat::{Heartbeat, Tick},
     host::{DeviceIdentity, LiveHost, Transport},
     outgoing::{OutgoingReceiver, subscription_key},
+    page::{PageEvent, PageLine},
     pairing::PairedHost,
     recovery::Backoff,
 };
 use wasm_bindgen::{JsCast as _, prelude::*};
 
 use crate::host::window;
+use crate::machines::Machines;
 
 enum Event {
     Open,
@@ -137,16 +139,35 @@ impl Drop for Socket {
     }
 }
 
-pub fn connect(host: PairedHost, token: String, device: DeviceIdentity) -> Transport {
+pub(crate) enum Peer {
+    Own,
+    Machine(Box<PairedHost>),
+}
+
+pub(crate) fn connect(peer: Peer, machines: Machines, device: DeviceIdentity) -> Transport {
     let (to_host, outgoing) = tcode_client::outgoing::channel();
     let (incoming, from_host) = async_channel::unbounded();
     let (state_tx, state) = async_channel::unbounded();
-    let originals = std::sync::Arc::new(BrowserOriginal(token.clone()));
-    let current_host = LiveHost::new(host);
+    let originals = std::sync::Arc::new(BrowserOriginal {
+        token: machines.token(),
+        machine: match &peer {
+            Peer::Own => None,
+            Peer::Machine(host) => Some(host.host_id.clone()),
+        },
+    });
+    let current_host = LiveHost::new(match &peer {
+        Peer::Own => machines.told(|told| {
+            let (id, name) = (told.id.clone(), told.name.clone());
+            PairedHost::named(id.unwrap_or_default(), name.unwrap_or_default())
+        }),
+        Peer::Machine(host) => (**host).clone(),
+    });
     let live = current_host.clone();
     wasm_bindgen_futures::spawn_local(async move {
         race(
-            connection_loop(token, device, &live, &outgoing, &incoming, &state_tx),
+            connection_loop(
+                &peer, &machines, device, &live, &outgoing, &incoming, &state_tx,
+            ),
             async {
                 race(incoming.closed(), state_tx.closed()).await;
             },
@@ -165,7 +186,10 @@ pub fn connect(host: PairedHost, token: String, device: DeviceIdentity) -> Trans
     }
 }
 
-struct BrowserOriginal(String);
+struct BrowserOriginal {
+    token: String,
+    machine: Option<String>,
+}
 struct AbortOriginal(web_sys::AbortController);
 impl Drop for AbortOriginal {
     fn drop(&mut self) {
@@ -179,7 +203,8 @@ impl tcode_client::original::OriginalOpener for BrowserOriginal {
         target: tcode_protocol::OriginalTarget,
     ) -> tcode_client::original::OriginalFuture<'static, tcode_client::original::OpenedOriginal>
     {
-        let token = self.0.clone();
+        let token = self.token.clone();
+        let machine = self.machine.as_deref().map(js_sys::encode_uri_component);
         Box::pin(async move {
             use tcode_client::original::{OpenedOriginal, error};
             let abort = AbortOriginal(web_sys::AbortController::new().map_err(js_error)?);
@@ -190,11 +215,11 @@ impl tcode_client::original::OriginalOpener for BrowserOriginal {
             let target = js_sys::encode_uri_component(&target)
                 .as_string()
                 .ok_or_else(|| error("invalid target"))?;
-            let request = web_sys::Request::new_with_str_and_init(
-                &format!("/original?target={target}"),
-                &init,
-            )
-            .map_err(js_error)?;
+            let mut url = format!("/original?target={target}");
+            if let Some(machine) = machine.and_then(|machine| machine.as_string()) {
+                url.push_str(&format!("&machine={machine}"));
+            }
+            let request = web_sys::Request::new_with_str_and_init(&url, &init).map_err(js_error)?;
             request
                 .headers()
                 .set("Authorization", &format!("Bearer {token}"))
@@ -329,13 +354,15 @@ async fn next(outgoing: &OutgoingReceiver, events: &Receiver<Event>) -> Input {
 }
 
 async fn connection_loop(
-    token: String,
+    peer: &Peer,
+    machines: &Machines,
     device: DeviceIdentity,
     live: &LiveHost,
     outgoing: &OutgoingReceiver,
     incoming: &Sender<String>,
     state: &Sender<ConnectionState>,
 ) {
+    let token = machines.token();
     let mut buffered = VecDeque::<String>::new();
     let mut backoff = Backoff::default();
     let mut delay = 0;
@@ -398,7 +425,7 @@ async fn connection_loop(
                         }
                     }
                     Input::Event(Event::Open) => {
-                        if socket.send(&browser_hello(&device, &token)).is_err() {
+                        if socket.send(&browser_hello(&device, &token, peer)).is_err() {
                             break;
                         }
                     }
@@ -425,10 +452,7 @@ async fn connection_loop(
                         };
                         if let Some(failure) = failure {
                             if failure == ConnectionFailure::AuthenticationRejected {
-                                if let Ok(Some(storage)) = crate::host::window().local_storage() {
-                                    let _ = storage.remove_item("tcode.last_host");
-                                }
-                                let _ = crate::host::window().location().reload();
+                                crate::host::sign_in_again();
                             }
                             if failure.is_terminal() {
                                 let _ =
@@ -447,11 +471,16 @@ async fn connection_loop(
                         {
                             return;
                         }
-                        live.authenticated(&PairedHost {
-                            version: theirs,
-                            ..live.snapshot()
-                        });
-                        let _ = state.try_send(ConnectionState::Syncing { path: None });
+                        if let Ok(told) = serde_json::from_value(hello["machines"].clone()) {
+                            machines.hear(told);
+                        }
+                        if matches!(peer, Peer::Own) {
+                            live.authenticated(&PairedHost {
+                                version: theirs,
+                                ..live.snapshot()
+                            });
+                            let _ = state.try_send(ConnectionState::Syncing { path: None });
+                        }
                         timer.take();
                         let mut failed = false;
                         while let Some(line) = buffered.front() {
@@ -473,7 +502,25 @@ async fn connection_loop(
                     Input::Event(Event::Text(line)) => {
                         heartbeat.received(now_ms());
                         timer = Some(Timer::new(15000, tx.clone()));
-                        if !connected {
+                        if let Some(event) = PageLine::read(&line) {
+                            match event {
+                                PageEvent::Machines(told) => machines.hear(told),
+                                PageEvent::Waiting => {}
+                                PageEvent::Link { state: link, host } => {
+                                    connected |= link.is_connected();
+                                    if let Some(host) = host {
+                                        live.authenticated(&host);
+                                    }
+                                    let ended = matches!(link, ConnectionState::Offline { .. });
+                                    let _ = state.try_send(link);
+                                    if ended {
+                                        return;
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                        if !connected && matches!(peer, Peer::Own) {
                             connected = true;
                             let _ = state.try_send(ConnectionState::Connected { path: None });
                         }
@@ -548,13 +595,18 @@ fn this_build() -> tcode_protocol::BuildVersion {
     tcode_protocol::BuildVersion::this_build(tcode_protocol::UpdateWay::default())
 }
 
-fn browser_hello(device: &DeviceIdentity, token: &str) -> String {
+fn browser_hello(device: &DeviceIdentity, token: &str, peer: &Peer) -> String {
+    let machine = match peer {
+        Peer::Own => None,
+        Peer::Machine(host) => Some(host),
+    };
     serde_json::json!({
         "type": "hello",
         "protocol_version": tcode_protocol::PROTOCOL_VERSION,
         "version": this_build(),
         "token": token,
         "device": {"name": device.name, "platform": device.platform},
+        "machine": machine,
     })
     .to_string()
 }

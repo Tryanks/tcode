@@ -14,7 +14,7 @@ use tcode_client::{
         PickedEntry, PickedFile, Transport,
     },
     outbox::Storage,
-    pairing::{HostGroup, PairError, PairInvite, PairedHost},
+    pairing::{HostGroup, HostsChange, PairError, PairInvite, PairedHost},
     speech::SpeechRecognizer,
 };
 use tcode_core::{
@@ -37,7 +37,6 @@ pub(crate) struct TestHost {
     pub name: String,
     pub id: String,
     pub platform: Option<String>,
-    pub fixed_machine: bool,
     pub supports_qr: bool,
     pub expect_host_id: Option<String>,
     pub speech: Option<Rc<dyn SpeechRecognizer>>,
@@ -131,7 +130,6 @@ impl Default for TestHost {
             name: "Desktop".into(),
             id: "desktop".into(),
             platform: None,
-            fixed_machine: false,
             supports_qr: false,
             expect_host_id: None,
             speech: None,
@@ -172,6 +170,13 @@ impl TestHost {
     pub(crate) fn with_hosts(self, hosts: Vec<PairedHost>) -> Self {
         *self.hosts.borrow_mut() = hosts;
         self
+    }
+
+    pub(crate) fn save_hosts(&self, hosts: Vec<PairedHost>) {
+        *self.hosts.borrow_mut() = hosts;
+        for watcher in self.watchers.borrow().iter() {
+            let _ = watcher.try_send(());
+        }
     }
 
     pub(crate) fn with_preferences(self, preferences: ClientPreferences) -> Self {
@@ -291,9 +296,6 @@ impl ClientHost for TestHost {
     fn device_platform(&self) -> Option<String> {
         self.platform.clone()
     }
-    fn fixed_machine(&self) -> bool {
-        self.fixed_machine
-    }
     fn supports_qr(&self) -> bool {
         self.supports_qr
     }
@@ -307,11 +309,10 @@ impl ClientHost for TestHost {
     fn load_hosts(&self) -> Result<Vec<PairedHost>, FileFailure> {
         Ok(self.hosts.borrow().clone())
     }
-    fn save_hosts(&self, hosts: &[PairedHost]) -> Result<(), FileFailure> {
-        *self.hosts.borrow_mut() = hosts.to_vec();
-        for watcher in self.watchers.borrow().iter() {
-            let _ = watcher.try_send(());
-        }
+    fn change_hosts(&self, change: HostsChange) -> Result<(), FileFailure> {
+        let mut hosts = self.load_hosts()?;
+        change.apply(&mut hosts);
+        self.save_hosts(hosts);
         Ok(())
     }
     fn saved_hosts_changes(&self) -> Option<async_channel::Receiver<()>> {
@@ -563,7 +564,7 @@ pub(crate) fn manual_store(
     cx.update(init);
     let (to_host, outgoing) = async_channel::unbounded();
     let (incoming, from_host) = async_channel::unbounded();
-    let link = HostLink::new(to_host, from_host);
+    let link = link_to(&attachment, to_host, from_host);
     let store = cx.new(|cx| WorkspaceStore::new_attached(link.clone(), attachment, None, None, cx));
     seed_full_scope(&store, &incoming, Vec::new(), cx);
     (store, outgoing, incoming, link)
@@ -583,7 +584,7 @@ fn unseeded_store(
     cx.update(init);
     let (to_host, outgoing) = async_channel::unbounded();
     let (incoming, from_host) = async_channel::unbounded();
-    let link = HostLink::new(to_host, from_host);
+    let link = link_to(&attachment, to_host, from_host);
     let pump_link = link.clone();
     let pump = cx
         .background_executor
@@ -591,6 +592,17 @@ fn unseeded_store(
     let store =
         cx.new(|cx| WorkspaceStore::new_attached(link.clone(), attachment, None, current_host, cx));
     (store, outgoing, incoming, link, pump)
+}
+
+fn link_to(
+    attachment: &WorkspaceAttachment,
+    to_host: async_channel::Sender<String>,
+    from_host: async_channel::Receiver<String>,
+) -> HostLink {
+    match attachment {
+        WorkspaceAttachment::Local => HostLink::new(to_host, from_host),
+        WorkspaceAttachment::Remote { .. } => HostLink::new_remote(to_host, from_host, None),
+    }
 }
 
 pub(crate) fn scripted_store(
@@ -691,6 +703,24 @@ impl ScriptedHost {
         }
     }
 
+    pub(crate) fn own_page(cx: &mut TestAppContext) -> Self {
+        cx.update(init);
+        let (to_host, outgoing) = async_channel::unbounded();
+        let (incoming, from_host) = async_channel::unbounded();
+        let link = HostLink::new_remote(to_host, from_host, None);
+        let store = cx.new(|cx| {
+            WorkspaceStore::new_attached(link.clone(), WorkspaceAttachment::Local, None, None, cx)
+        });
+        seed_full_scope(&store, &incoming, Vec::new(), cx);
+        Self {
+            store,
+            outgoing,
+            incoming,
+            link,
+            _pump: None,
+        }
+    }
+
     pub(crate) fn manual_unseeded(
         attachment: WorkspaceAttachment,
         cx: &mut TestAppContext,
@@ -698,7 +728,7 @@ impl ScriptedHost {
         cx.update(init);
         let (to_host, outgoing) = async_channel::unbounded();
         let (incoming, from_host) = async_channel::unbounded();
-        let link = HostLink::new(to_host, from_host);
+        let link = link_to(&attachment, to_host, from_host);
         let store =
             cx.new(|cx| WorkspaceStore::new_attached(link.clone(), attachment, None, None, cx));
         Self {
@@ -1333,8 +1363,11 @@ impl LiveHost {
             )
         };
         let connection = mux.attach(principal, policy);
-        let mut driver =
-            LocalHostDriver::from_link(HostLink::new(connection.to_host, connection.from_host));
+        let mut driver = LocalHostDriver::from_link(link_to(
+            &attachment,
+            connection.to_host,
+            connection.from_host,
+        ));
         let store = cx.new(|cx| {
             WorkspaceStore::new_attached(driver.link.clone(), attachment, None, None, cx)
         });

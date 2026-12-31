@@ -764,9 +764,8 @@ progress dialog is open, the dialog says how:
 **Moved to ‹machine›.**, **The move was cancelled.** or, after **Continue here
 anyway**, **Continuing here. If ‹machine› finished, the project is on both
 machines.** With no such dialog open, a notice says **‹project› moved to
-‹machine›**, with **Open** where the window has that machine open (a browser
-page shows one machine and has no **Open**), or **Move of ‹project› was
-cancelled**.
+‹machine›**, with **Open** where the window has that machine open, or **Move of
+‹project› was cancelled**.
 
 What a move could not clear away afterwards, on either machine (its parts, its
 temporary refs in the repository, what the other machine received), is
@@ -1226,9 +1225,16 @@ never enters the stack, however narrow it is.
 
 ### From a browser
 
+The page is the window of the machine that serves it. That machine is **This
+machine** in it, with the groups the machine is in, their other machines, its
+direct links and its shared spaces, as in a desktop's own window. Several
+people can have the page open at once, and each of them is at the machine.
+
 The browser client is for direct access: a tab on the machine itself, or on
-its LAN when you bind the listener there. It does not use Traverse and has no
-relay; to reach a machine from elsewhere, use the native app.
+its LAN when you bind the listener there. The page does not use Traverse and
+has no relay; to reach the machine from elsewhere, use the native app. The
+other machines are reached over Traverse by the machine that serves the page,
+which passes their connections on to the tab.
 
 1. Open the `Browser:` link printed by `tcode-headless`. By default the page is
    served on `http://127.0.0.1:47420/`, reachable only from the machine. To
@@ -1250,15 +1256,20 @@ relay; to reach a machine from elsewhere, use the native app.
    to this machine (browser · operating system, **LAN** while its tab is
    connected). **Remove** on a browser invalidates its token and closes its
    socket; that tab returns to the login form.
-5. The address is fixed to the page's origin: **Machines** lists the machine
-   that served the page and offers no way to add another, and the sidebar
-   shows that machine alone. Open another machine's URL to use that machine.
-   The page always uses the wide layout, however narrow the tab.
+5. **Machines** is the machine's own as well: it lists the machine's groups and
+   everything the machine is paired with, and **Add…** pairs the machine with
+   another or joins a group. To the other machines, whatever is done from the
+   page comes from the serving machine's window, one device however many tabs
+   are open. The page always uses the wide layout, however narrow the tab.
 
-The browser stores machines and tokens in this origin's `localStorage` under
-`tcode.hosts`, the last machine under `tcode.last_host`, its device id under
-`tcode.device_id` and pending writes under `tcode.outbox.<machine id>`.
-Clearing site data means you must log in with the password again. The page
+The machine keeps what it is paired with in its own `hosts.json`, so a machine
+added or removed in one tab is added or removed in all of them. The browser
+stores its login in this origin's `localStorage` under `tcode.hosts` and
+`tcode.last_host`, its device id under `tcode.device_id`, the last machine
+opened under `tcode.last_machine` and pending writes under
+`tcode.outbox.<machine id>`. Hidden machines and the choice in the threads list
+belong to the browser. Clearing site data means you must log in with the
+password again. The page
 and the listener ship together: the page's first message carries the same
 version native devices send, and a listener that page is too old or too new
 for says which side to update until the page is reloaded from the running
@@ -1270,8 +1281,8 @@ the page's scheme, so `https://` pages use `wss://`.
 
 ### Machines side by side
 
-A native window keeps a link to this machine, on a desktop, and to every saved
-machine ([`Device::linked`](../crates/ui/src/workspace.rs)), except:
+A window keeps a link to this machine, on a desktop or a browser page, and to
+every saved machine ([`Device::linked`](../crates/ui/src/workspace.rs)), except:
 
 - a machine hidden on this device;
 - a machine known only through groups that accepts nothing from any of them;

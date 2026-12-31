@@ -31,8 +31,14 @@ impl RemotePanel {
         }
     }
 
+    fn joined(&self, group: &str, cx: &App) -> bool {
+        self.client(cx)
+            .local_machine_groups()
+            .is_ok_and(|own| own.iter().any(|known| known.id == group))
+    }
+
     fn complete_membership(&self, member: Entity<Spaces>, group: String, cx: &mut Context<Self>) {
-        let Some(own) = own_spaces(cx) else {
+        let Some(own) = self.own_spaces(cx) else {
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -100,6 +106,7 @@ impl RemotePanel {
                         cx,
                     );
                 }
+                Err(_) if panel.joined(&group, cx) => {}
                 Err(error) => window.notify_error(tr_s!("group.failed", error = error), cx),
             });
         })

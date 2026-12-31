@@ -1,14 +1,18 @@
 use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use serde_json::{Value, json};
+use tcode_client::ConnectionState;
+use tcode_client::page::{OwnMachines, PageEvent, PageLine};
+use tcode_protocol::{GroupAction, HostingAction, OwnInterfaces};
 use tcode_traverse::browser::{BrowserConfig, serve};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::common::{TestDir, silent_host};
+use crate::common::{TestDir, invite_to_group, silent_host, start_host};
 use crate::real_host;
 
 fn dir(tag: &str) -> TestDir {
@@ -281,5 +285,85 @@ fn a_bind_beyond_loopback_needs_a_password_first() {
     configure_password(&dir.0, "secret password");
     let server = serve(silent.mux.clone(), lan()).unwrap();
     assert!(server.password_configured());
+    server.shutdown();
+}
+
+#[test]
+fn a_page_shows_its_machine_s_groups_and_reaches_their_members_as_its_window() {
+    let (nas_dir, desk_dir) = (dir("own-nas"), dir("own-desk"));
+    let nas = real_host::Machine::start(&nas_dir, "NAS");
+    nas.group(GroupAction::Create {
+        name: "Home".into(),
+    });
+    let silent = silent_host();
+    let desk = Arc::new(start_host(silent.mux.clone(), &desk_dir, "Desk", None));
+    desk.hosting(HostingAction::Group(GroupAction::Join {
+        link: invite_to_group(nas.host()),
+        address: Some("127.0.0.1".into()),
+        access: None,
+    }))
+    .unwrap();
+    desk.set_own_interfaces(OwnInterfaces {
+        window: false,
+        browser: true,
+    });
+    let desk_id = desk.endpoint_id();
+    nas.eventually("the page's device in the group", |state| {
+        let devices = state.group.iter().flat_map(|group| &group.devices);
+        devices
+            .filter(|device| device.window)
+            .any(|device| device.brought_by.as_ref() == Some(&desk_id))
+    });
+
+    configure_password(&desk_dir.0, "secret password");
+    let hosting = desk.clone();
+    let server = serve(
+        silent.mux.clone(),
+        BrowserConfig {
+            hosting: Some(Arc::new(move |action| hosting.hosting(action))),
+            ..config(desk_dir.0.clone())
+        },
+    )
+    .unwrap();
+    let addr = server.local_addr();
+    let token = login(addr, "secret password", "Chrome").1["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    tcode_traverse::block_on(async {
+        let (_own, reply) = Browser::hello(addr, hello(&token, "Chrome")).await;
+        let own: OwnMachines = serde_json::from_value(reply["machines"].clone()).unwrap();
+        assert_eq!((own.id, own.name.as_deref()), (Some(desk_id), Some("Desk")));
+        assert_eq!(own.groups[0].name, "Home");
+        let hosts = own.hosts.unwrap();
+        assert_eq!(hosts[0].host_id, nas.id(), "the member, and not itself");
+
+        let mut to_nas = hello(&token, "Chrome");
+        to_nas["machine"] = serde_json::to_value(&hosts[0]).unwrap();
+        let (mut one, _) = Browser::hello(addr, to_nas.clone()).await;
+        let (mut two, _) = Browser::hello(addr, to_nas).await;
+        for page in [&mut one, &mut two] {
+            loop {
+                let line = page.recv().await.to_string();
+                if let Some(PageEvent::Link { state, host }) = PageLine::read(&line)
+                    && matches!(state, ConnectionState::Syncing { .. })
+                {
+                    assert!(host.unwrap().version.is_some());
+                    break;
+                }
+            }
+            page.send(
+                json!({"id":7,"payload":{"type":"subscribe","content":{"topic":{"type":"index"}}}}),
+            )
+            .await;
+            loop {
+                let line = page.recv().await;
+                if line["content"]["request_id"] == 7 {
+                    assert_eq!(line["content"]["event"]["type"], "index_snapshot");
+                    break;
+                }
+            }
+        }
+    });
     server.shutdown();
 }

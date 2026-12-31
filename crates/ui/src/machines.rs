@@ -67,8 +67,6 @@ impl Directory {
         &'a self,
         preference: Option<&'a WorkspacePreference>,
         local: bool,
-        fixed_machine: bool,
-        last_host_id: Option<&'a str>,
     ) -> Device<'a> {
         Device {
             saved: &self.saved,
@@ -77,8 +75,6 @@ impl Directory {
             local,
             local_machine_id: self.local.as_deref(),
             local_groups: &self.local_groups,
-            fixed_machine,
-            last_host_id,
         }
     }
 
@@ -260,11 +256,11 @@ fn named_by_store(store: &WorkspaceStore, cx: &App) -> Option<String> {
 }
 
 pub(crate) fn host_title(store: &Entity<WorkspaceStore>, cx: &mut App) -> SharedString {
-    let (remote, full) = {
+    let (own, full) = {
         let store = store.read(cx);
-        (store.is_remote(), store.scope().is_full())
+        (store.is_own(), store.scope().is_full())
     };
-    if remote
+    if !own
         && full
         && let Some(name) = own_name(store, cx)
     {

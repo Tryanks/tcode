@@ -11,8 +11,6 @@ pub(crate) struct Device<'a> {
     pub local: bool,
     pub local_machine_id: Option<&'a str>,
     pub local_groups: &'a [LocalGroup],
-    pub fixed_machine: bool,
-    pub last_host_id: Option<&'a str>,
 }
 
 impl Device<'_> {
@@ -27,15 +25,6 @@ impl Device<'_> {
 
     pub(crate) fn linked(&self) -> Vec<AttachmentTarget> {
         let remote = |host: &PairedHost| AttachmentTarget::Remote(Box::new(host.clone()));
-        if self.fixed_machine {
-            return self
-                .last_host_id
-                .and_then(|id| self.saved(id))
-                .or(self.saved.first())
-                .map(remote)
-                .into_iter()
-                .collect();
-        }
         let order: Vec<&str> = self
             .preference
             .into_iter()

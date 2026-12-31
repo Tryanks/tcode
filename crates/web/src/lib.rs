@@ -3,14 +3,13 @@
 mod drop;
 mod host;
 mod keyboard;
+mod machines;
 mod microphone;
 mod transport;
 
 use std::{borrow::Cow, cell::RefCell, rc::Rc};
 
 use host::{WebHost, window};
-#[cfg(feature = "debug-exports")]
-use tcode_client::host::ClientHost as _;
 use wasm_bindgen::prelude::*;
 
 thread_local! {
@@ -85,7 +84,7 @@ pub async fn start(canvas_id: &str) -> Result<(), JsValue> {
     gpui_web::init_logging();
     prepare_canvas(canvas_id)?;
     let (dropped_tx, dropped_rx) = async_channel::unbounded();
-    let host = Rc::new(WebHost::with_dropped_files(dropped_rx));
+    let host = Rc::new(WebHost::sign_in(Some(dropped_rx)).await?);
     let platform = Rc::new(gpui_web::WebPlatform::new_with_backend_and_font_fallback(
         true,
         gpui_web::WebBackendPreference::Auto,
@@ -97,6 +96,7 @@ pub async fn start(canvas_id: &str) -> Result<(), JsValue> {
         .with_http_client(http_client)
         .with_assets(tcode_ui::assets::Assets)
         .run_embedded(|cx| {
+            let own = host.clone();
             let host: Rc<dyn tcode_client::host::ClientHost> = host;
             tcode_ui::run_shell(
                 cx,
@@ -120,7 +120,7 @@ pub async fn start(canvas_id: &str) -> Result<(), JsValue> {
                     setup: tcode_ui::ShellSetup {
                         initial: None,
                         initial_pairing_error: None,
-                        local: None,
+                        local: Some(Rc::new(move |_| Ok(own.connect_own()))),
                         local_failure: None,
                         local_settings: None,
                         restore_navigation: false,
@@ -152,18 +152,10 @@ pub async fn debug_connect() -> String {
     if !started {
         return serde_json::json!({"error":"call start first"}).to_string();
     }
-    let host = WebHost::default();
-    let saved = match host.load_hosts() {
-        Ok(saved) => saved,
-        Err(error) => return serde_json::json!({"error": error.to_string()}).to_string(),
+    let transport = match WebHost::sign_in(None).await {
+        Ok(host) => host.connect_own(),
+        Err(error) => return serde_json::json!({"error": error}).to_string(),
     };
-    let Some(paired) = host
-        .last_host_id()
-        .and_then(|id| saved.into_iter().find(|host| host.host_id == id))
-    else {
-        return serde_json::json!({"error":"not signed in"}).to_string();
-    };
-    let transport = host.connect(&paired);
     let _ = transport.to_host.try_send(
         r#"{"id":1,"payload":{"type":"subscribe","content":{"topic":{"type":"index"}}}}"#.into(),
     );

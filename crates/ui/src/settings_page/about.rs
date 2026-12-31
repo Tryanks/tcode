@@ -59,7 +59,7 @@ impl Updater {
         stores
             .iter()
             .map(|store| (store, store.read(cx)))
-            .find(|(_, store)| (host.fixed_machine() || !store.is_remote()) && store.may_operate())
+            .find(|(_, store)| store.is_own() && store.may_operate())
             .map(|(store, _)| Self::Machine(store.clone()))
             .or_else(|| host.app_update().map(Self::Device))
     }
@@ -261,7 +261,7 @@ impl SettingsPage {
         let device = device_update(cx);
         let (apart_from_machine, operates) = {
             let store = self.store.read(cx);
-            (store.is_remote(), store.may_operate())
+            (!store.is_own(), store.may_operate())
         };
         let shows_device = device.is_some() || apart_from_machine || !operates;
         if shows_device {

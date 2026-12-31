@@ -26,10 +26,7 @@ const INBOUND: [Inbound; 4] = [
 ];
 
 pub(super) fn own_interface(store: &Entity<WorkspaceStore>, cx: &App) -> bool {
-    !store.read(cx).is_remote()
-        || cx
-            .try_global::<super::ClientAttachment>()
-            .is_some_and(|attachment| attachment.host().fixed_machine())
+    store.read(cx).is_own()
 }
 
 pub(super) fn joining_access(roles: Option<MachineRoles>, open: bool) -> GroupAccess {

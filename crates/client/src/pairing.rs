@@ -136,6 +136,25 @@ impl HostGroup {
 }
 
 impl PairedHost {
+    pub fn named(host_id: String, name: String) -> Self {
+        Self {
+            host_id,
+            name,
+            space_id: None,
+            space_name: None,
+            traverse: Vec::new(),
+            relay: None,
+            addrs: Vec::new(),
+            last_connected_unix: None,
+            paired: true,
+            groups: Vec::new(),
+            departures: Vec::new(),
+            label: None,
+            icon: None,
+            version: None,
+        }
+    }
+
     pub fn title(&self) -> &str {
         self.label.as_deref().unwrap_or(&self.name)
     }
@@ -229,7 +248,8 @@ pub const TRAVERSE_OFF: &str = "off";
 pub const MAX_TRAVERSE: usize = 8;
 pub const MAX_LINK_LEN: usize = 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PairError {
     Invalid,
     Disabled,
@@ -262,6 +282,28 @@ impl std::fmt::Display for PairError {
 
 impl std::error::Error for PairError {}
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "change", rename_all = "snake_case")]
+pub enum HostsChange {
+    Remember { host: Box<PairedHost> },
+    Remove { host_id: String },
+    Connected { host_id: String, unix: u64 },
+}
+
+impl HostsChange {
+    pub fn apply(self, hosts: &mut Vec<PairedHost>) {
+        match self {
+            Self::Remember { host } => remember_host(hosts, *host),
+            Self::Remove { host_id } => hosts.retain(|host| host.host_id != host_id),
+            Self::Connected { host_id, unix } => {
+                if let Some(host) = hosts.iter_mut().find(|host| host.host_id == host_id) {
+                    host.last_connected_unix = Some(unix);
+                }
+            }
+        }
+    }
+}
+
 pub fn remember_host(hosts: &mut Vec<PairedHost>, mut host: PairedHost) {
     let known = hosts
         .iter()
@@ -286,7 +328,7 @@ pub fn remember_host(hosts: &mut Vec<PairedHost>, mut host: PairedHost) {
     hosts.push(host);
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairInvite {
     pub host_id: String,
     pub secret: String,
@@ -301,20 +343,10 @@ pub struct PairInvite {
 impl PairInvite {
     pub fn paired(&self, host_name: String) -> PairedHost {
         PairedHost {
-            host_id: self.host_id.clone(),
-            name: host_name,
             space_id: self.space.clone(),
-            space_name: None,
             traverse: self.traverse.clone(),
             relay: self.relay.clone(),
-            addrs: Vec::new(),
-            last_connected_unix: None,
-            paired: true,
-            groups: Vec::new(),
-            departures: Vec::new(),
-            label: None,
-            icon: None,
-            version: None,
+            ..PairedHost::named(self.host_id.clone(), host_name)
         }
     }
 }
