@@ -1059,8 +1059,8 @@ computer_use:
 browser:
   section: "预览"
   enable:
-    title: "启用预览"
-    description: "在预览面板中使用内嵌浏览器，并向线程开放其自动化工具。"
+    title: "允许线程使用预览"
+    description: "为线程提供在预览中打开和操作网页的工具。无论是否开启，你都可以自己使用预览面板。"
   home_url:
     title: "主页地址"
     description: "线程打开预览但没有指定网址时加载的页面。"
@@ -1068,8 +1068,7 @@ browser:
   allow_evaluate:
     title: "允许执行 JavaScript"
     description: "允许 preview_evaluate 工具在预览中运行 JavaScript。"
-  disabled_panel: "预览已在“设置 → 预览”中停用。"
-  disabled_error: "内嵌浏览器已在“设置 → 预览”中禁用。"
+  disabled_error: "“设置 → 预览”中未允许线程使用预览。"
   evaluate_disabled_error: "preview_evaluate 已在“设置 → 预览”中禁用。"
 permissions:
   checking: "正在检查主机权限…"

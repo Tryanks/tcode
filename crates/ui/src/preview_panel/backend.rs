@@ -213,7 +213,6 @@ impl PreviewPanel {
             window_state.palette_mounted() || window_state.page_dialog.is_some(),
             self.preview_tab_showing(cx)
                 && !self.covered
-                && self.store.read(cx).preview_browser_settings().enabled
                 && !yielding
                 && (!window_state.compact
                     || (!self.compact_overflow_open
