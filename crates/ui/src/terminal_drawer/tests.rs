@@ -145,6 +145,53 @@ fn grid_paint_preserves_column_boundaries_and_style() {
 }
 
 #[test]
+fn an_underline_includes_both_columns_of_the_last_wide_character() {
+    let state = model_with_styles(
+        vec![
+            cell('a', CellWidth::Narrow),
+            cell('中', CellWidth::Wide),
+            cell(' ', CellWidth::Spacer),
+            cell('b', CellWidth::Narrow),
+        ],
+        vec![TerminalStyle {
+            flags: CellFlags::UNDERLINE.bits(),
+            ..Default::default()
+        }],
+    );
+    let mut app = fuju::App::new(|ui| {
+        ui.element(TerminalRows {
+            grid: CellGrid {
+                width: 8.,
+                height: 18.,
+                palette: palette(),
+            },
+            data: layout_grid(&state, palette(), false, None, false, false),
+            cursor: false,
+            preedit: None,
+        })
+        .size(32., 18.);
+    });
+    let scene = app.scene();
+    let mut lines = Vec::new();
+    let mut text = Vec::new();
+    for draw in &scene.items {
+        match &draw.paint {
+            fuju::Paint::Text {
+                origin,
+                text: glyphs,
+                ..
+            } => text.push((origin.x, glyphs.as_ref())),
+            fuju::Paint::Quad { rect, .. } if rect.height == 1. => {
+                lines.push((rect.x, rect.right()))
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(text, [(0., "a中"), (24., "b")]);
+    assert_eq!(lines, [(0., 24.), (24., 32.)]);
+}
+
+#[test]
 fn cached_grid_paint_follows_rows_the_screen_scrolls() {
     let row = |ch| TerminalRow {
         cells: vec![cell(ch, CellWidth::Narrow)],

@@ -56,7 +56,8 @@ impl CellGrid {
     ) {
         let style = run.style;
         let color = terminal_color(if style.cursor { style.bg } else { style.fg }, self.palette);
-        let rect = self.rect(row, run.start_col, run.cell_count);
+        let columns = run.cell_count + usize::from(run.wide_tail);
+        let rect = self.rect(row, run.start_col, columns);
         let font = Font {
             italic: style.italic,
             weight: if style.bold { 700 } else { 400 },
@@ -64,7 +65,7 @@ impl CellGrid {
         };
         canvas.text(
             Point::new(rect.x, rect.y + baseline),
-            run.text.as_str(),
+            run.text.clone(),
             font,
             color,
         );
@@ -386,6 +387,9 @@ pub(super) fn layout_row(
             start_col,
             text: text.into(),
             cell_count,
+            wide_tail: state
+                .cell(row, start_col + cell_count - 1)
+                .is_some_and(|cell| cell.width == CellWidth::Wide),
             style,
         })
         .collect();

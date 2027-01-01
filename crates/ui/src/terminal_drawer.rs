@@ -252,8 +252,9 @@ pub(crate) struct GridTextStyle {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BatchedTextRun {
     pub(crate) start_col: usize,
-    pub(crate) text: SmolStr,
+    pub(crate) text: std::sync::Arc<str>,
     cell_count: usize,
+    wide_tail: bool,
     pub(crate) style: GridTextStyle,
 }
 
