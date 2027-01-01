@@ -485,10 +485,12 @@ impl Tree {
             n.layout.visible = true;
             let size = Size::new(l.size.width, l.size.height);
             let y = list_y.unwrap_or(l.location.y);
+            let parent = world;
             world = world * Affine::translate(l.location.x, y) * n.transform;
             if let Some(adjust) = &n.adjust {
                 let mut arranged = Arrangement {
-                    inherited: travel,
+                    inherited: parent.point(Point::ZERO),
+                    placement_offset: travel,
                     size,
                     transform: world,
                     clip,

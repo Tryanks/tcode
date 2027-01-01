@@ -443,8 +443,9 @@ impl App {
             return false;
         }
         let mut inv = Invalidate::default();
-        let mut info = self.pointer.info(self.pressed, self.hover, id, capture);
-        info.bounds = n.bounds;
+        let mut info = self
+            .pointer
+            .info(self.pressed, self.hover, id, capture, n.bounds);
         if let Event::Drag { position, .. } = event {
             info.position = *position;
         }
@@ -1043,11 +1044,12 @@ impl App {
                     .find(|&id| {
                         let t = self.tree.borrow();
                         let n = &t.nodes[id];
-                        n.clickable
-                            || n.editor.is_some()
-                            || n.custom.is_some()
-                            || n.active.is_some()
-                            || n.interaction.is_some()
+                        n.pointer_events == PointerEvents::Auto
+                            && (n.clickable
+                                || n.editor.is_some()
+                                || n.custom.is_some()
+                                || n.active.is_some()
+                                || n.interaction.is_some())
                     })
                     .or(target);
                 if let Some(id) = self.pressed {
@@ -1190,6 +1192,7 @@ impl App {
                 ui::Request::ScrollMotion(id, serial, delta) => {
                     self.apply_motion(id, serial, delta)
                 }
+                ui::Request::After(f) => self.rt.run(self.rt.root(), f),
                 ui::Request::FocusAction(action) => {
                     self.action_inner(self.action_target(), action.as_ref());
                 }

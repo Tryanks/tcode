@@ -2,7 +2,7 @@
 use crate::{Field, NodeId};
 use std::sync::Arc;
 mod color;
-pub use color::Color;
+pub use color::{Color, ParseColorError};
 mod geometry;
 pub use geometry::*;
 mod vector;
@@ -26,8 +26,8 @@ impl std::ops::Add for Point {
 }
 impl std::ops::Mul<f32> for Point {
     type Output = Self;
-    fn mul(self, rhs: f32) -> Self {
-        Self::new(self.x * rhs, self.y * rhs)
+    fn mul(self, scale: f32) -> Self {
+        Self::new(self.x * scale, self.y * scale)
     }
 }
 impl std::ops::Neg for Point {

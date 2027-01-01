@@ -23,7 +23,6 @@ use desktop::Page;
 #[cfg(not(target_os = "android"))]
 type Configure =
     Rc<dyn for<'a> Fn(wry::WebViewBuilder<'a>) -> Result<wry::WebViewBuilder<'a>, String>>;
-
 #[cfg(not(target_os = "android"))]
 type Opened = Rc<dyn Fn(Result<Rc<wry::WebView>, String>)>;
 
@@ -302,6 +301,8 @@ impl View<'_> {
         self.try_configure_webview(move |builder| Ok(f(builder)))
     }
 
+    /// Configure the engine before the initial navigation. Returning an
+    /// error prevents creation. The same source is not retried every frame.
     #[cfg(not(target_os = "android"))]
     pub fn try_configure_webview(
         self,
@@ -315,13 +316,19 @@ impl View<'_> {
         self
     }
 
+    /// Receive the result of each engine creation attempt on the window
+    /// thread. An engine can exist before navigation finishes. Drop shared
+    /// references when the view leaves the window.
     #[cfg(not(target_os = "android"))]
-    pub fn on_webview_opened(self, f: impl Fn(Result<Rc<wry::WebView>, String>) + 'static) -> Self {
+    pub fn on_webview_opened(
+        self,
+        receive: impl Fn(Result<Rc<wry::WebView>, String>) + 'static,
+    ) -> Self {
         self.tree.borrow_mut().nodes[self.id]
             .webview
             .as_mut()
             .expect("expected a web view")
-            .opened = Some(Rc::new(f));
+            .opened = Some(Rc::new(receive));
         self
     }
 
@@ -531,7 +538,7 @@ impl WebViews {
     /// expires at the next synchronization or when the window closes.
     #[cfg(not(target_os = "android"))]
     pub fn engine(&self, id: NodeId) -> Option<&wry::WebView> {
-        self.pages.get(&id).map(|p| &*p.engine)
+        self.pages.get(&id).map(|p| p.engine.as_ref())
     }
 
     /// Synchronizes the engines to the last layout, after painting.
@@ -546,21 +553,38 @@ impl WebViews {
                 req.fail_commands("The web view is unavailable");
                 continue;
             }
+            #[cfg(not(target_os = "android"))]
+            let opening = req
+                .opened
+                .as_ref()
+                .filter(|_| !self.pages.contains_key(&req.id))
+                .cloned();
             if let Err(error) = self.apply(window, &mut req) {
                 req.fail_commands(&error);
                 self.pages.remove(&req.id);
                 self.failed.insert(req.id, req.source);
+                let handled = !req.listeners.0.is_empty();
                 #[cfg(not(target_os = "android"))]
-                if let Some(opened) = req.opened.take() {
-                    opened(Err(error.clone()));
-                    if req.listeners.0.is_empty() {
-                        continue;
-                    }
-                }
-                if req.listeners.0.is_empty() {
+                let handled = if let Some(receive) = opening {
+                    receive(Err(error.clone()));
+                    true
+                } else {
+                    handled
+                };
+                if !handled {
                     return Err(error);
                 }
                 req.listeners.emit(WebEvent::Error(error));
+            } else {
+                #[cfg(not(target_os = "android"))]
+                if let Some(receive) = opening {
+                    if let Some(page) = self.pages.get(&req.id) {
+                        receive(Ok(page.engine.clone()));
+                    } else if self.failed.contains_key(&req.id) {
+                        receive(Err("Navigation was blocked".into()));
+                    }
+                    // An unplaced view without a hidden size is still pending.
+                }
             }
         }
         Ok(())
@@ -607,10 +631,6 @@ impl WebViews {
                 };
                 #[cfg(not(target_os = "android"))]
                 let page = Page::open(window, bounds, req)?;
-                #[cfg(not(target_os = "android"))]
-                if let Some(opened) = req.opened.take() {
-                    opened(Ok(page.engine.clone()));
-                }
                 entry.insert(page)
             }
         };

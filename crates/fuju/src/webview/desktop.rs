@@ -105,6 +105,18 @@ pub(super) struct Page {
     bounds: Option<Bounds>,
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+impl Drop for Page {
+    fn drop(&mut self) {
+        if Rc::strong_count(&self.engine) > 1 {
+            #[cfg(target_os = "windows")]
+            let _ = self.engine.set_visible(false);
+            #[cfg(target_os = "linux")]
+            self.host.detach(&self.engine);
+        }
+    }
+}
+
 impl Page {
     pub(super) fn open(window: &Window, bounds: Bounds, req: &Request) -> Result<Self, String> {
         #[cfg(target_os = "linux")]

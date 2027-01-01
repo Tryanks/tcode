@@ -113,7 +113,7 @@ fn links_observe_the_same_transformed_geometry_as_the_pointer() {
             .on_event(move |cx, e| {
                 if matches!(e, Event::PointerDown { .. }) {
                     let info = cx.event_info().unwrap();
-                    hit.set(cx, info.text_hit);
+                    hit.set(cx, Some((info.current, info.bounds, info.text_hit)));
                 }
                 false
             });
@@ -129,7 +129,9 @@ fn links_observe_the_same_transformed_geometry_as_the_pointer() {
         button: Button::Primary,
         modifiers: Modifiers::default(),
     });
-    assert_eq!(app.peek(|rx| hit.get(rx).unwrap().offset), 4);
+    let (view, bounds, caret) = app.peek(|rx| hit.get(rx)).unwrap();
+    assert_eq!(Some(bounds), app.bounds(view));
+    assert_eq!(caret.unwrap().offset, 4);
     let scene = app.scene();
     let draw = &scene.items[0];
     let Paint::Text { origin, .. } = draw.paint else {

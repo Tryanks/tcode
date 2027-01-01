@@ -1252,6 +1252,7 @@ pub(crate) enum Request {
     List(NodeId, ListRequest),
     Action(NodeId, Box<dyn std::any::Any>),
     FocusAction(Box<dyn std::any::Any>),
+    After(Box<dyn FnOnce(&mut Cx)>),
     Hold(u64),
     ScrollMotion(NodeId, u64, Point),
     Blur(NodeId),

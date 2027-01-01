@@ -553,3 +553,66 @@ fn interrupting_a_swipe_with_a_pinch_ends_each_stream_once() {
         ]
     );
 }
+
+#[test]
+fn an_outside_press_consumes_the_whole_contact() {
+    let mut states = None;
+    let mut app = App::new(|ui| {
+        let open = ui.state(true);
+        let holds = ui.state(0);
+        states = Some((open, holds));
+        ui.text("underneath")
+            .size(100., 80.)
+            .on_activate(|_| panic!("a dismissal became a tap"))
+            .on_event(move |cx, e| {
+                if matches!(e, Event::LongPress { .. }) {
+                    holds.update(cx, |count| *count += 1);
+                    return true;
+                }
+                false
+            });
+        ui.show(open, move |ui| {
+            ui.text("another control")
+                .on_pointer_down_outside(move |cx, _, _| {
+                    open.set(cx, false);
+                    true
+                });
+        });
+    });
+    let (open, holds) = states.unwrap();
+    let p = Point::new(5., 5.);
+    for id in 1..=2 {
+        app.touch(id, Touch::Start, p);
+        app.advance(Duration::from_secs(1));
+        app.touch(id, Touch::End, p);
+        assert!(!app.peek(|rx| open.get(rx)));
+        assert_eq!(app.peek(|rx| holds.get(rx)), id - 1);
+    }
+}
+
+#[test]
+fn a_layout_that_only_hits_children_leaves_the_contact_with_the_pressed_child() {
+    struct Stack;
+    impl Element for Stack {}
+    let moves = Rc::new(RefCell::new(Vec::new()));
+    let mut app = App::new(|ui| {
+        let record = moves.clone();
+        ui.element_with_children(Stack, |ui| {
+            ui.row(|_| {}).size(80., 24.).on_event(move |_, event| {
+                if let Event::PointerMove(point) = event {
+                    record.borrow_mut().push(*point);
+                }
+                false
+            });
+        })
+        .pointer_events(PointerEvents::Children);
+    });
+    app.event(Event::PointerDown {
+        position: Point::new(5., 10.),
+        button: Button::Primary,
+        modifiers: Modifiers::default(),
+    });
+    let outside = Point::new(90., 10.);
+    app.event(Event::PointerMove(outside));
+    assert_eq!(*moves.borrow(), [outside]);
+}

@@ -99,33 +99,46 @@ impl Color {
     }
 }
 
-fn byte(fraction: f32) -> u8 {
-    (255. * fraction.clamp(0., 1.)).round() as u8
+/// A string did not contain three or four one- or two-digit hex channels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParseColorError;
+impl std::fmt::Display for ParseColorError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("expected #RGB, #RGBA, #RRGGBB or #RRGGBBAA")
+    }
+}
+impl std::error::Error for ParseColorError {}
+
+impl std::str::FromStr for Color {
+    type Err = ParseColorError;
+    /// Hexadecimal sRGB with optional trailing alpha and optional leading #.
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let digits = value.strip_prefix('#').unwrap_or(value);
+        if !matches!(digits.len(), 3 | 4 | 6 | 8) || !digits.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(ParseColorError);
+        }
+        let value = u32::from_str_radix(digits, 16).map_err(|_| ParseColorError)?;
+        Ok(match digits.len() {
+            6 => Self::hex(value),
+            8 => Self::hex_alpha(value),
+            n => {
+                let rgba = if n == 3 { value << 4 | 15 } else { value };
+                let channel = |shift: u32| ((rgba >> shift) & 15) as u8 * 17;
+                Self::rgba(channel(12), channel(8), channel(4), channel(0))
+            }
+        })
+    }
+}
+impl TryFrom<&str> for Color {
+    type Error = ParseColorError;
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        value.parse()
+    }
 }
 
-impl TryFrom<&str> for Color {
-    type Error = &'static str;
-    fn try_from(input: &str) -> Result<Self, Self::Error> {
-        let digits = input.strip_prefix('#').unwrap_or(input);
-        if !digits.as_bytes().iter().all(u8::is_ascii_hexdigit) {
-            return Err("invalid hex color");
-        }
-        let raw = u32::from_str_radix(digits, 16).map_err(|_| "invalid hex color")?;
-        match digits.len() {
-            6 => Ok(Self::hex(raw)),
-            8 => Ok(Self::hex_alpha(raw)),
-            3 | 4 => {
-                let rgba = if digits.len() == 3 {
-                    raw << 4 | 15
-                } else {
-                    raw
-                };
-                let byte = |n: u32| (((rgba >> n) & 15) * 17) as u8;
-                Ok(Self::rgba(byte(12), byte(8), byte(4), byte(0)))
-            }
-            _ => Err("invalid hex color length"),
-        }
-    }
+fn byte(fraction: f32) -> u8 {
+    (255. * fraction.clamp(0., 1.)).round() as u8
 }
 
 #[cfg(test)]
@@ -134,7 +147,10 @@ mod tests {
 
     #[test]
     fn palette_hue_changes_preserve_translucent_colors() {
-        let base = Color::hex_alpha(0x460a4680);
+        let base = Color::try_from("#460a4680").unwrap();
+        assert_eq!(base, Color::hex_alpha(0x460a4680));
+        assert_eq!("#abc8".parse(), Ok(Color::hex_alpha(0xaabbcc88)));
+        assert_eq!("+abc".parse::<Color>(), Err(ParseColorError));
         let overlay = Color::rgb(40, 100, 220).alpha(0.5);
         assert_eq!(base.blend(overlay), Color::rgba(50, 70, 170, 192));
         let (h, s, l) = base.hsl();

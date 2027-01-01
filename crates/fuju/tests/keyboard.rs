@@ -11,7 +11,7 @@ fn bindings_follow_focus_and_keep_physical_and_logical_keys_separate() {
         let log = actions.clone();
         let primary = Shortcut::primary("a");
         ui.root()
-            .bind_key(primary.clone(), Invoke("window"))
+            .bind_command(primary.clone(), Rc::new(Invoke("window")))
             .on_shortcut("F3", Modifiers::default(), move |cx| {
                 enabled.set(cx, false);
             });
@@ -64,13 +64,15 @@ fn bindings_follow_focus_and_keep_physical_and_logical_keys_separate() {
     assert_eq!(app.focused(), app.find("terminal"));
     app.focus(app.find("editor"));
     app.set_editing_convention(EditingConvention::Apple);
+    assert_eq!(app.window_info().convention, EditingConvention::Apple);
     assert!(!app.key_input(input.clone()));
     input.modifiers = Modifiers {
         meta: true,
         ..Default::default()
     };
     assert!(app.key_input(input));
-    assert!(app.action(Invoke("menu")));
+    let window = app.window();
+    app.update(|cx| window.dispatch(cx, Box::new(Invoke("menu"))));
     assert_eq!(
         *actions.borrow(),
         [

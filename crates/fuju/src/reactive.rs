@@ -95,27 +95,48 @@ impl Value {
     }
 }
 
-type LocalSlot<T> = PhantomData<(Rc<()>, fn(T) -> T)>;
-
+/// A subscription point for a model whose storage and mutation live outside
+/// the runtime. Call track while reading the model, and invalidate after
+/// writes, including removal. Ordinary state does both automatically.
+///
+/// One dependency can have readers in a single runtime at a time. The last
+/// reader releases its subscription table, even if the model outlives the UI.
 #[derive(Default)]
-pub struct Dependency(OnceCell<(u64, Rc<Signal>)>);
+pub struct Dependency {
+    current: std::cell::RefCell<(u64, std::rc::Weak<Signal>)>,
+}
 
 impl Dependency {
+    /// Include this model in the current computation's dependencies.
+    #[track_caller]
     pub fn track(&self, rx: &Rx) {
-        if rx.tracking() {
-            let (world, signal) = self.0.get_or_init(|| (rx.world, Rc::default()));
-            rx.check(*world);
-            rx.track(signal);
+        if !rx.tracking() {
+            return;
         }
+        let mut current = self.current.borrow_mut();
+        let signal = if let Some(signal) = current.1.upgrade() {
+            rx.check(current.0);
+            signal
+        } else {
+            let signal = Rc::new(Signal::default());
+            *current = (rx.world, Rc::downgrade(&signal));
+            signal
+        };
+        rx.track(&signal);
     }
 
-    pub fn invalidate(&self, tx: &mut Tx<'_>) {
-        if let Some((world, signal)) = self.0.get() {
-            tx.check(*world);
-            tx.runtime.changed(signal);
+    /// Schedule readers and make lazy projections see the new value immediately.
+    #[track_caller]
+    pub fn invalidate(&self, tx: &mut Tx) {
+        let current = self.current.borrow();
+        if let Some(signal) = current.1.upgrade() {
+            tx.check(current.0);
+            tx.runtime.changed(&signal);
         }
     }
 }
+
+type LocalSlot<T> = PhantomData<(Rc<()>, fn(T) -> T)>;
 
 /// A read-only reference to a local value. Copying this handle never copies
 /// the value or extends its lifetime. Use `try_with` when the owner can go away.

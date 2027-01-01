@@ -383,11 +383,20 @@ impl App {
         scene
     }
     pub fn find(&self, key: &str) -> Option<NodeId> {
-        self.tree
-            .borrow()
-            .nodes
+        let tree = self.tree.borrow();
+        tree.order
             .iter()
-            .find_map(|(id, n)| (n.key == key).then_some(id))
+            .rev()
+            .copied()
+            .find(|&id| {
+                let node = &tree.nodes[id];
+                node.key == key && !node.viewport.is_empty()
+            })
+            .or_else(|| {
+                tree.nodes
+                    .iter()
+                    .find_map(|(id, n)| (n.key == key).then_some(id))
+            })
     }
     pub fn bounds(&self, id: NodeId) -> Option<Rect> {
         self.tree

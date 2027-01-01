@@ -98,13 +98,10 @@ impl WindowSpec {
         Ok(Self::mount(title, load_faces(faces)?, build))
     }
     fn mount(title: impl Into<String>, fonts: Fonts, build: impl FnOnce(&mut Ui)) -> Self {
-        let app = App::with_text_system(fonts.clone(), build);
+        let mut app = App::with_text_system(fonts.clone(), |_| {});
         #[cfg(target_vendor = "apple")]
-        let app = {
-            let mut app = app;
-            app.set_editing_convention(EditingConvention::Apple);
-            app
-        };
+        app.set_editing_convention(EditingConvention::Apple);
+        App::mount(&mut app, build);
         Self {
             app,
             fonts,

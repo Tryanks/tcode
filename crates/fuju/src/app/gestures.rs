@@ -87,11 +87,12 @@ impl Pointers {
         hovered: Option<NodeId>,
         id: NodeId,
         capture: bool,
+        bounds: Rect,
     ) -> EventInfo {
         EventInfo {
             target: self.target.unwrap_or(id),
             current: id,
-            bounds: Rect::default(),
+            bounds,
             text_hit: None,
             capture,
             position: self.position,
@@ -107,9 +108,6 @@ impl Pointers {
 
 fn distance(p: Point) -> f32 {
     p.x.hypot(p.y)
-}
-fn times(p: Point, v: f32) -> Point {
-    Point::new(p.x * v, p.y * v)
 }
 
 impl App {
@@ -421,13 +419,13 @@ impl App {
         self.pointer.present = !matches!(phase, Touch::Cancel | Touch::End);
         self.pointer.modifiers = Modifiers::default();
         self.pointer.source = ScrollSource::Touch;
-        let hit = self
+        let mut hit = self
             .hit_test(position)
             .filter(|&n| self.in_scope(n) && self.available(n));
         if phase == Touch::Start && self.pointer.primary.is_none() {
             self.cancel_scroll();
             self.set_hover(None);
-            let claimed = self.route(
+            let mut claimed = self.route(
                 &self.path(hit),
                 &Event::Touch {
                     id,
@@ -446,7 +444,19 @@ impl App {
                         modifiers: Modifiers::default(),
                     },
                 );
-                if let Some(scope) =
+                if self.pointer.dismissed_button == Some(Button::Primary) {
+                    self.pointer.dismissed_button = None;
+                    claimed = true;
+                    let cancelled = self.path(hit.take());
+                    self.route(
+                        &cancelled,
+                        &Event::Touch {
+                            id,
+                            phase: Touch::Cancel,
+                            position,
+                        },
+                    );
+                } else if let Some(scope) =
                     hit.and_then(|n| self.tree.borrow().nodes.get(n).map(|n| n.scope))
                 {
                     let queue = self.tree.borrow().requests;
@@ -570,8 +580,8 @@ impl App {
                             self.route(&self.path(Some(node)), &Event::Scroll { position, delta });
                             let dt = at.saturating_duration_since(primary.at).as_secs_f32();
                             if dt > 0.001 {
-                                let v = times(delta, dt.recip());
-                                primary.velocity = times(v, (8000. / distance(v)).min(1.));
+                                let v = delta * dt.recip();
+                                primary.velocity = v * (8000. / distance(v)).min(1.);
                             }
                         }
                     } else if primary.pan.is_none() {
@@ -734,7 +744,7 @@ impl App {
         let delta = angle - pair.angle;
         pair.rotation += delta.sin().atan2(delta.cos());
         pair.angle = angle;
-        let center = times(first.last + pair.point, 0.5);
+        let center = (first.last + pair.point) * 0.5;
         let scale = distance(vec) / pair.span;
         let ending = matches!(phase, Touch::End | Touch::Cancel);
         if let Some(node) = self.pointer.pinch_target

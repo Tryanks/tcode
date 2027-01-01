@@ -235,6 +235,16 @@ impl Host {
             self.window().hide();
         }
     }
+    pub fn detach(&self, engine: &WebView) {
+        self.show(engine, None);
+        let page = engine.webview();
+        if let Some(container) = page
+            .parent()
+            .and_then(|p| p.downcast::<gtk::Container>().ok())
+        {
+            container.remove(&page);
+        }
+    }
     pub fn navigate(&self) {
         if let Self::Painted(layer) = self {
             layer.link.reset();
@@ -253,7 +263,7 @@ impl Drop for Host {
             layer.link.enabled.set(false);
             layer.link.reset();
         }
-        // The Wry WebView is dropped first. No later method may access the window.
+        // The Wry child has been dropped or detached from this window.
         unsafe {
             self.window().destroy();
         }

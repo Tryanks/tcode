@@ -63,7 +63,7 @@ impl App {
             let pointer = self.window().pointer();
             self.scroll_motion(pan.target, move |cx, dt| {
                 let speed = pointer.get(cx).map(|p| pan.speed(p)).unwrap_or_default();
-                (times(speed, dt.as_secs_f32().min(0.05)), true)
+                (speed * dt.as_secs_f32().min(0.05), true)
             });
         }
     }
@@ -83,8 +83,8 @@ impl App {
     pub(super) fn fling(&mut self, node: NodeId, mut velocity: Point) {
         self.scroll_motion(node, move |_, dt| {
             let retain = (-5.8 * dt.as_secs_f32()).exp();
-            let delta = times(velocity, (1. - retain) / 5.8);
-            velocity = times(velocity, retain);
+            let delta = velocity * ((1. - retain) / 5.8);
+            velocity = velocity * retain;
             (delta, distance(velocity) > 12.)
         });
     }

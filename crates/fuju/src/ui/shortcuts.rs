@@ -127,15 +127,6 @@ impl View<'_> {
         self
     }
 
-    pub fn bind_command(self, shortcut: Shortcut, action: Rc<dyn Any>) -> Self {
-        self.modify(|node| {
-            node.shortcuts.push(Binding {
-                shortcut,
-                action: Some(action),
-                enabled: true,
-            })
-        })
-    }
     /// Offer a typed action to the focused path when a key reaches this view.
     pub fn bind_key(self, shortcut: Shortcut, action: impl std::any::Any) -> Self {
         self.bind_key_when(shortcut, true, action)
@@ -147,6 +138,19 @@ impl View<'_> {
         enabled: impl Input<bool>,
         action: impl std::any::Any,
     ) -> Self {
+        self.bind_command_when(shortcut, enabled, Rc::new(action))
+    }
+    /// Bind an existing command from a heterogeneous key map. Its concrete
+    /// type is preserved for dispatch and shortcut discovery.
+    pub fn bind_command(self, shortcut: Shortcut, action: Rc<dyn std::any::Any>) -> Self {
+        self.bind_command_when(shortcut, true, action)
+    }
+    fn bind_command_when(
+        self,
+        shortcut: Shortcut,
+        enabled: impl Input<bool>,
+        action: Rc<dyn std::any::Any>,
+    ) -> Self {
         let (tree, id) = (self.tree.clone(), self.id);
         let index = {
             let mut tree = tree.borrow_mut();
@@ -154,7 +158,7 @@ impl View<'_> {
             bindings.push(Binding {
                 shortcut,
                 enabled: false,
-                action: Some(Rc::new(action)),
+                action: Some(action),
             });
             bindings.len() - 1
         };

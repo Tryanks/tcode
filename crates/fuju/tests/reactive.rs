@@ -486,3 +486,65 @@ fn a_queued_post_paint_callback_can_still_be_cancelled() {
     runtime.flush();
     assert_eq!(runtime.next_wake(), None);
 }
+
+#[test]
+fn an_external_change_wakes_the_window_and_drops_unused_subscriptions() {
+    let wakeups = Arc::new(AtomicUsize::new(0));
+    let mut rt = Runtime::new();
+    rt.set_waker({
+        let wakeups = wakeups.clone();
+        move || {
+            wakeups.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let root = rt.root();
+    let owner = rt.child(root);
+    let value = Rc::new(Cell::new(0));
+    let source = Rc::new(Dependency::default());
+    let derived = rt.memo(owner, {
+        let value = value.clone();
+        let source = source.clone();
+        move |rx| {
+            source.track(rx);
+            value.get() * 2
+        }
+    });
+    let results = Rc::new(RefCell::new(Vec::new()));
+    rt.bind::<i32>(owner, derived, {
+        let results = results.clone();
+        move |value| results.borrow_mut().push(value)
+    });
+    rt.flush();
+    wakeups.store(0, Ordering::SeqCst);
+    rt.run(owner, |cx| {
+        for n in 1..=3 {
+            value.set(n);
+            source.invalidate(cx);
+            assert_eq!(derived.get(cx), n * 2);
+        }
+    });
+    assert_eq!(wakeups.load(Ordering::SeqCst), 1);
+    rt.flush();
+    assert_eq!(*results.borrow(), [0, 6]);
+    rt.dispose(owner);
+    rt.run(root, |cx| source.invalidate(cx));
+    assert!(!rt.has_pending());
+}
+
+#[test]
+fn a_window_frame_outlives_the_view_requesting_it() {
+    let mut rt = Runtime::new();
+    let root = rt.root();
+    let owner = rt.child(root);
+    let done = rt.state(root, false);
+    rt.run(owner, |cx| {
+        cx.next_frame(|_| panic!("disposed frame"));
+        cx.next_window_frame(move |cx| {
+            assert_eq!(cx.scope(), root);
+            done.set(cx, true);
+        });
+    });
+    rt.dispose(owner);
+    rt.tick();
+    assert!(rt.peek(|rx| done.get(rx)));
+}

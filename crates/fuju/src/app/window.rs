@@ -18,13 +18,14 @@ pub struct Preferences {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WindowInfo {
-    pub convention: crate::EditingConvention,
     pub size: Size,
     pub scale: f32,
     /// Safe area and on-screen keyboard insets both start at the window edges.
     pub safe_area: Edges,
     pub keyboard: Edges,
     pub preferences: Preferences,
+    /// Keyboard and text editing conventions of the client displaying this window.
+    pub convention: EditingConvention,
     pub focused: bool,
     pub fullscreen: bool,
     pub maximized: bool,
@@ -35,11 +36,11 @@ impl Default for WindowInfo {
     fn default() -> Self {
         Self {
             size: Size::new(800., 600.),
-            convention: Default::default(),
             scale: 1.,
             safe_area: Edges::ZERO,
             keyboard: Edges::ZERO,
             preferences: Preferences::default(),
+            convention: EditingConvention::default(),
             focused: true,
             fullscreen: false,
             maximized: false,
@@ -191,11 +192,16 @@ impl WindowHandle {
     pub fn action(self, cx: &mut Cx, action: impl std::any::Any) {
         self.dispatch(cx, Box::new(action));
     }
-
+    /// Dispatch a command that has already been boxed by a menu or command palette.
     pub fn dispatch(self, cx: &mut Cx, action: Box<dyn std::any::Any>) {
         self.requests
             .update(cx, |q| q.push(ui::Request::FocusAction(action)));
     }
+    pub fn after_requests(self, cx: &mut Cx, then: impl FnOnce(&mut Cx) + 'static) {
+        self.requests
+            .update(cx, |q| q.push(ui::Request::After(Box::new(then))));
+    }
+
     pub fn request(self, cx: &mut Cx, request: WindowRequest) {
         self.requests
             .update(cx, |q| q.push(ui::Request::Window(request)));
@@ -356,6 +362,9 @@ impl App {
             let mut tree = self.tree.borrow_mut();
             tree.layout_dirty |= next.size != old.size;
             tree.changed = true;
+        }
+        if next.convention != old.convention {
+            self.apply_convention(next.convention);
         }
         self.publish_info(next);
         if next.focused != old.focused {

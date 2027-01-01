@@ -379,14 +379,14 @@ impl Cx<'_> {
     }
     fn once(
         &mut self,
-        scope: ScopeId,
+        owner: ScopeId,
         phase: Phase,
         delay: Duration,
         f: impl FnOnce(&mut Cx) + 'static,
     ) -> Timer {
         let mut run = Some(f);
         self.tx.runtime.schedule(
-            scope,
+            owner,
             phase,
             delay,
             Box::new(move |cx, _| {
@@ -399,11 +399,13 @@ impl Cx<'_> {
     pub fn after(&mut self, delay: Duration, f: impl FnOnce(&mut Cx) + 'static) -> Timer {
         self.once(self.scope, Phase::Tick, delay, f)
     }
-    pub fn next_window_frame(&mut self, f: impl FnOnce(&mut Cx) + 'static) -> Timer {
-        self.once(self.tx.runtime.root(), Phase::Tick, Duration::ZERO, f)
-    }
     pub fn next_frame(&mut self, f: impl FnOnce(&mut Cx) + 'static) -> Timer {
         self.after(Duration::ZERO, f)
+    }
+    /// Schedule work for the whole window, even when the requesting view
+    /// unmounts before the next tick. Capture only window-lived or weak data.
+    pub fn next_window_frame(&mut self, f: impl FnOnce(&mut Cx) + 'static) -> Timer {
+        self.once(self.tx.runtime.root(), Phase::Tick, Duration::ZERO, f)
     }
     /// Run on the next turn after the primary paint finishes.
     pub fn after_frame(&mut self, f: impl FnOnce(&mut Cx) + 'static) -> Timer {

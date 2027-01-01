@@ -220,6 +220,7 @@ pub enum PointerEvents {
 pub struct EventInfo {
     pub target: NodeId,
     pub current: NodeId,
+    /// Border box of the current handler in window coordinates, like `position`.
     pub bounds: Rect,
     /// Nearest caret in the current text node, including editor scroll.
     pub text_hit: Option<crate::TextHit>,

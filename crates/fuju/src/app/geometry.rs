@@ -105,8 +105,11 @@ pub struct ChildGeometry {
 /// A final adjustment after measurement. Transforms affect the whole
 /// subtree, including drawing, input, text geometry and native surfaces.
 pub struct Arrangement {
-    pub inherited: Point,
+    pub placement_offset: Point,
     pub(super) size: Size,
+    /// Origin inherited from the parent in window coordinates, including
+    /// ancestor placement and scrolling, before this box's layout offset.
+    pub inherited: Point,
     /// Maps the local border box into the window.
     pub transform: Affine,
     /// Rectangular clip in window coordinates. An adjustment can narrow
