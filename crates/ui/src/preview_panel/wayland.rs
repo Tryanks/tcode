@@ -171,6 +171,7 @@ pub(super) fn open(
     });
     host.views.borrow_mut().insert(id, Rc::downgrade(&view));
     let webkit = raw.webview();
+    wayland_nest::redraw_webkit_on_scale_change(&webkit);
     let pointed = Rc::downgrade(&view);
     webkit.connect_mouse_target_changed(move |_, hit, _| {
         let Some(view) = pointed.upgrade() else {

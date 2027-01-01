@@ -8,7 +8,7 @@ mod toolkit;
 
 pub use keys::{evdev_key, modifier};
 pub use server::{Nest, Paste};
-pub use toolkit::run_gtk;
+pub use toolkit::{redraw_webkit_on_scale_change, run_gtk};
 
 const TITLE_PREFIX: &str = "tcode-nest:";
 

@@ -47,6 +47,28 @@ impl Nest {
     }
 }
 
+// upstream: #1430
+pub fn redraw_webkit_on_scale_change(webview: &webkit2gtk::WebView) {
+    use webkit2gtk::WebViewExt as _;
+
+    // SAFETY: The GTK thread has initialized WebKit and the query takes no arguments.
+    if unsafe { webkit2gtk::ffi::webkit_get_minor_version() } >= 54 {
+        return;
+    }
+    webview.connect_scale_factor_notify(|view| {
+        let background = view.background_color();
+        let mut adjacent = background;
+        let step = 1. / 255.;
+        adjacent.set_red(if background.red() < 0.5 {
+            background.red() + step
+        } else {
+            background.red() - step
+        });
+        view.set_background_color(&adjacent);
+        view.set_background_color(&background);
+    });
+}
+
 pub async fn run_gtk() -> Infallible {
     let (requests, waits) = std::sync::mpsc::channel::<(Vec<libc::pollfd>, c_int)>();
     let (answers, woken) = async_channel::bounded::<Vec<libc::pollfd>>(1);

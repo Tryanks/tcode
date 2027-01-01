@@ -80,6 +80,7 @@ impl Page {
         window.set_title(&VIEW.title());
         window.set_decorated(false);
         let webview = webkit2gtk::WebView::new();
+        wayland_nest::redraw_webkit_on_scale_change(&webview);
         let (title_changed, titles) = async_channel::unbounded();
         webview.connect_title_notify(move |_| {
             let _ = title_changed.try_send(());
