@@ -1,19 +1,19 @@
+use crate::session::WeakModel;
 use crate::ui_prelude::*;
-use gpui::WeakEntity;
 
-pub(crate) struct WidthFrame<V> {
-    view: WeakEntity<V>,
-    width: Option<Pixels>,
-    hand: fn(&mut V, Pixels),
+pub(crate) struct WidthFrame<V: 'static> {
+    view: WeakModel<V>,
+    width: Option<f32>,
+    hand: fn(&mut V, f32),
 }
 
-impl<V: Render> WidthFrame<V> {
+impl<V: Component> WidthFrame<V> {
     pub(crate) fn new(
-        view: WeakEntity<V>,
-        hand: fn(&mut V, Pixels),
-        cx: &mut gpui::App,
-    ) -> Entity<Self> {
-        cx.new(|_| Self {
+        view: WeakModel<V>,
+        hand: fn(&mut V, f32),
+        cx: &mut crate::session::ClientUi,
+    ) -> Model<Self> {
+        cx.model(|_| Self {
             view,
             width: None,
             hand,
@@ -21,21 +21,23 @@ impl<V: Render> WidthFrame<V> {
     }
 }
 
-impl<V: Render> Render for WidthFrame<V> {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (frame, view, hand) = (cx.weak_entity(), self.view.clone(), self.hand);
-        gpui::container_query(move |size, _, cx| {
-            let Some(view) = view.upgrade() else {
-                return div().size_full().into_any_element();
-            };
-            let handed = frame
-                .update(cx, |frame, _| frame.width.replace(size.width))
-                .ok()
-                .flatten();
-            if handed != Some(size.width) {
-                view.update(cx, |view, _| hand(view, size.width));
-            }
-            view.into_any_element()
-        })
+impl<V: Component> Component for WidthFrame<V> {
+    fn view(&mut self, _: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
+        let (frame, view, hand) = (cx.weak(), self.view.clone(), self.hand);
+        block()
+            .fill()
+            .on_layout(move |bounds, _, cx| {
+                let handed = frame
+                    .update(cx, |frame, _| frame.width.replace(bounds.width))
+                    .ok()
+                    .flatten();
+                if handed != Some(bounds.width) {
+                    let _ = view.update(cx, |view, cx| {
+                        hand(view, bounds.width);
+                        cx.changed();
+                    });
+                }
+            })
+            .child(self.view.upgrade())
     }
 }

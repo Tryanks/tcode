@@ -1,6 +1,6 @@
 use crate::ui_prelude::*;
 
-use gpui::Role;
+use fuju::Role;
 
 use super::RailView;
 
@@ -12,7 +12,7 @@ struct Shown {
     watched: Vec<(String, Named)>,
 }
 
-fn shown(rail: &RailView, cx: &App) -> Option<Shown> {
+fn shown(rail: &RailView, cx: &ClientUi) -> Option<Shown> {
     let session_id = rail.session_id.as_deref()?;
     let store = rail.workspace_store.read(cx);
     let watched: Vec<_> = store
@@ -30,15 +30,15 @@ fn shown(rail: &RailView, cx: &App) -> Option<Shown> {
     (source.is_some() || !watched.is_empty()).then_some(Shown { source, watched })
 }
 
-pub(super) fn present(rail: &RailView, cx: &App) -> bool {
+pub(super) fn present(rail: &RailView, cx: &ClientUi) -> bool {
     shown(rail, cx).is_some()
 }
 
 pub(super) fn body(
     rail: &RailView,
-    _window: &mut Window,
-    cx: &mut Context<RailView>,
-) -> Option<AnyElement> {
+    _window: &mut Surface,
+    cx: &mut ModelCx<RailView>,
+) -> Option<Widget> {
     let Shown { source, watched } = rail
         .motion
         .keep_last("rail-thread-shown", shown(rail, cx))?;
@@ -52,7 +52,7 @@ pub(super) fn body(
             cx,
         )
         .dbg("fork-origin")
-        .into_any_element()
+        .widget()
     });
     let session_id = rail.session_id.clone();
     let watches = watched.into_iter().map(|(watched_id, (title, thread_id))| {
@@ -64,7 +64,7 @@ pub(super) fn body(
                 .ghost_xs()
                 .icon(IconName::EyeOff)
                 .aria_tooltip(tr!("chat.rail_stop_watching"))
-                .on_click(cx.listener(move |rail, _, _, cx| {
+                .on_activate(cx.handler(move |rail, _, _, cx| {
                     let (session_id, watched_id) = (session_id.clone(), watched_id.clone());
                     rail.workspace_store.update(cx, |store, _| {
                         store.stop_watching_threads(session_id, vec![watched_id])
@@ -72,49 +72,47 @@ pub(super) fn body(
                 }))
         });
         kids!(
-            h_flex().full_min().gap_1().items_center(),
-            div()
+            hstack().full_min().gap(4.0).items_center(),
+            block()
                 .grow_min()
                 .child(row(row_id, IconName::Eye, label, thread_id, cx)),
             ..stop
         )
-        .into_any_element()
+        .widget()
     });
-    Some(kids!(v_flex().full_min(), ..fork, ..watches).into_any_element())
+    Some(kids!(vstack().full_min(), ..fork, ..watches).widget())
 }
 
 fn row(
-    id: SharedString,
+    id: SmolStr,
     icon: IconName,
     label: String,
     thread_id: Option<String>,
-    cx: &mut Context<RailView>,
-) -> crate::material::Clickable<gpui::Div> {
+    cx: &mut ModelCx<RailView>,
+) -> crate::scene::Block {
     let radius = crate::material::radius_card(cx);
     let opens = thread_id.is_some();
     kids!(
-        crate::material::accessible_clickable(h_flex(), id, Role::Button, label.clone(), cx)
-            .relative()
+        crate::material::accessible_clickable(hstack(), id, Role::Button, label.clone(), cx)
             .full_min()
-            .px_1()
-            .py_1()
-            .gap_1p5()
+            .pad_x(4.0)
+            .pad_y(4.0)
+            .gap(6.0)
             .items_center()
-            .rounded(radius)
+            .round(radius)
             .text_body(false, cx)
             .when(!opens, |row| row.muted_fg(cx))
             .when(opens, |row| {
-                row.cursor_pointer()
-                    .child(crate::material::row_hover(radius, cx))
+                row.pointer().child(crate::material::row_hover(radius, cx))
             }),
-        div()
-            .flex_none()
+        block()
+            .fixed()
             .muted_fg(cx)
             .child(crate::icon::Icon::new(icon).xsmall()),
-        fade_flex(SharedString::from(label))
+        fade_flex(SmolStr::from(label))
     )
     .when_some(thread_id, |row, thread_id| {
-        row.on_click(cx.listener(move |rail, _, _, cx| {
+        row.on_activate(cx.handler(move |rail, _, _, cx| {
             let thread_id = thread_id.clone();
             rail.workspace_store
                 .update(cx, |store, cx| store.show_thread(thread_id, cx));

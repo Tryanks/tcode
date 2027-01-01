@@ -4,14 +4,14 @@ crate::tr_scope!("sidebar.");
 impl SessionsSidebar {
     pub(super) fn render_app_row(
         &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> impl IntoWidget {
         let traffic_lights = crate::window_caption::traffic_light_inset(window, cx);
         window_drag_area(
             "sidebar-app-row-drag",
             bar("sidebar-app-row", Bar::Strip, false, cx)
-                .when(traffic_lights > px(0.), |strip| strip.pl(traffic_lights)),
+                .when(traffic_lights > 0., |strip| strip.pad_left(traffic_lights)),
             window,
             cx,
         )
@@ -19,42 +19,41 @@ impl SessionsSidebar {
         .spacer()
     }
 
-    pub(super) fn render_search_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let shortcut = crate::widgets::kbd::Kbd::new(gpui::Keystroke {
-            modifiers: gpui::Modifiers::secondary_key(cx),
+    pub(super) fn render_search_row(&self, cx: &mut ModelCx<Self>) -> impl IntoWidget {
+        let shortcut = crate::widgets::kbd::Kbd::new(fuju::KeyInput {
+            modifiers: cx.primary_modifier(),
             key: "k".into(),
-            key_char: None,
+            ..Default::default()
         });
-        div().flex_none().px_2().pb_1().child(
+        block().fixed().pad_x(8.0).pad_bottom(4.0).child(
             self.search_field("sidebar-search", t!("search").into(), false, cx)
-                .child(div().flex_none().child(shortcut)),
+                .child(block().fixed().child(shortcut)),
         )
     }
 
     pub(super) fn search_field(
         &self,
         id: &'static str,
-        label: SharedString,
+        label: SmolStr,
         compact: bool,
-        cx: &mut Context<Self>,
-    ) -> crate::material::Clickable<gpui::Div> {
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         let theme = cx.theme();
         let (fill, hover, placeholder) = (theme.muted, theme.list_hover, theme.muted_foreground);
         let gap = theme.tokens.spacing.sm;
         let radius = crate::material::radius_input(cx);
         kids!(
-            crate::material::accessible_clickable(h_flex(), id, Role::Button, label.clone(), cx)
+            crate::material::accessible_clickable(hstack(), id, Role::Button, label.clone(), cx)
                 .dbg(id)
-                .relative()
-                .h(px(crate::material::input_height(compact)))
-                .px(crate::material::selectable_row_inset(compact))
+                .height(crate::material::input_height(compact))
+                .pad_x(crate::material::selectable_row_inset(compact))
                 .gap(gap)
                 .items_center()
-                .rounded(radius)
-                .bg(fill)
+                .round(radius)
+                .background(fill)
                 .text_body(compact, cx)
-                .text_color(placeholder)
-                .cursor_pointer()
+                .ink(placeholder)
+                .pointer()
                 .when(compact, |field| field.active(|s| s.opacity(0.8)))
                 .child(crate::motion::hover_layer(
                     None,
@@ -63,11 +62,11 @@ impl SessionsSidebar {
                     radius,
                     crate::material::HOVER.into(),
                 ))
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_activate(cx.handler(|this, _, _, cx| {
                     this.window_state
                         .update(cx, |state, cx| state.open_palette(cx));
                 })),
-            Icon::new(IconName::Search).flex_none(),
+            Icon::new(IconName::Search).fixed(),
             fade_flex(label)
         )
     }
@@ -75,7 +74,7 @@ impl SessionsSidebar {
     pub(super) fn render_layout_toggle(
         &self,
         layout: SidebarLayout,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> Button {
         let tooltip = match layout {
             SidebarLayout::Flat => t!("layout_grouped"),
@@ -88,7 +87,7 @@ impl SessionsSidebar {
             self.compact(cx),
         )
         .aria_label(tooltip)
-        .on_click(move |_, _, cx| {
+        .on_activate(move |_, _, cx| {
             let next = match layout {
                 SidebarLayout::Flat => SidebarLayout::Grouped,
                 SidebarLayout::Grouped => SidebarLayout::Flat,
@@ -97,7 +96,7 @@ impl SessionsSidebar {
         })
     }
 
-    pub(super) fn add_project_button(&self, cx: &mut Context<Self>) -> Button {
+    pub(super) fn add_project_button(&self, cx: &mut ModelCx<Self>) -> Button {
         Button::new("add-project")
             .ghost_xs()
             .compact()
@@ -105,7 +104,7 @@ impl SessionsSidebar {
             .tooltip(t!("add_project"))
     }
 
-    pub(super) fn render_projects_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_projects_header(&self, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let sole = self
             .sole_host()
             .map(|host| (host.key.clone(), host.store.clone()));
@@ -114,11 +113,11 @@ impl SessionsSidebar {
             .justify_end()
             .children(
                 self.scope_dropdown(cx)
-                    .map(|scopes| div().flex_1().min_w_0().child(scopes)),
+                    .map(|scopes| block().grow().min_width(0.0).child(scopes)),
             )
             .child(
                 kids!(
-                    h_flex().gap_xxs(cx),
+                    hstack().gap_xxs(cx),
                     ..sole.as_ref().map(|(_, store)| {
                         let sort_label =
                             crate::settings::project_sort_label(store.read(cx).project_sort());
@@ -128,7 +127,7 @@ impl SessionsSidebar {
                             .compact()
                             .icon(IconName::SortAscending)
                             .tooltip(t!("sort", mode = sort_label))
-                            .on_click(move |_, _, cx| {
+                            .on_activate(move |_, _, cx| {
                                 sort.update(cx, |store, cx| {
                                     store.cycle_project_sort(cx);
                                 });
@@ -146,10 +145,10 @@ impl SessionsSidebar {
                                 .compact()
                                 .icon(IconName::Plus)
                                 .tooltip(t!("quick_chat"))
-                                .on_click(move |_, _, cx| {
+                                .on_activate(move |_, _, cx| {
                                     quick_chat.update(cx, |store, cx| store.start_scratch_draft(cx))
                                 }),
-                            self.add_project_button(cx).on_click(cx.listener(
+                            self.add_project_button(cx).on_activate(cx.handler(
                                 move |this, _, window, cx| this.add_project(&host, window, cx),
                             ))
                         )
@@ -158,7 +157,7 @@ impl SessionsSidebar {
             )
     }
 
-    fn start_flat_thread(&self, cx: &mut Context<Self>) {
+    fn start_flat_thread(&self, cx: &mut ModelCx<Self>) {
         let target = match self.project_scope() {
             Some(filter) => crate::store::DraftTarget {
                 host: filter.host.clone(),
@@ -188,9 +187,9 @@ impl SessionsSidebar {
 
     pub(super) fn render_flat_header(
         &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> impl IntoWidget {
         let sectioned = self.sectioned();
         let active_filter = self.project_scope().cloned();
         let filter_icon_color = crate::motion::step(
@@ -217,7 +216,7 @@ impl SessionsSidebar {
         let filter_button = Button::new("filter-sidebar-project")
             .ghost_xs()
             .compact()
-            .icon(Icon::new(IconName::Folder).text_color(filter_icon_color))
+            .icon(Icon::new(IconName::Folder).ink(filter_icon_color))
             .tooltip(t!("filter_project"))
             .dropdown_menu(move |menu, _window, _cx| {
                 let mut menu = menu.menu_with_check(
@@ -265,7 +264,7 @@ impl SessionsSidebar {
                     .compact()
                     .icon(IconName::Plus)
                     .tooltip(tooltip)
-                    .on_click(cx.listener(|this, _, _, cx| this.start_flat_thread(cx)))
+                    .on_activate(cx.handler(|this, _, _, cx| this.start_flat_thread(cx)))
             });
 
         let full: Vec<_> = hosts
@@ -279,10 +278,10 @@ impl SessionsSidebar {
                 let host = host.clone();
                 Some(
                     self.add_project_button(cx)
-                        .on_click(cx.listener(move |this, _, window, cx| {
+                        .on_activate(cx.handler(move |this, _, window, cx| {
                             this.add_project(&host, window, cx)
                         }))
-                        .into_any_element(),
+                        .widget(),
                 )
             }
             _ => Some(
@@ -292,7 +291,7 @@ impl SessionsSidebar {
                             menu.menu(title.clone(), AddProject(host.clone()))
                         })
                     })
-                    .into_any_element(),
+                    .widget(),
             ),
         };
 
@@ -301,10 +300,10 @@ impl SessionsSidebar {
             .justify_end()
             .children(
                 self.scope_dropdown(cx)
-                    .map(|scopes| div().flex_1().min_w_0().child(scopes)),
+                    .map(|scopes| block().grow().min_width(0.0).child(scopes)),
             )
             .child(kids!(
-                h_flex().gap_xxs(cx),
+                hstack().gap_xxs(cx),
                 filter_button,
                 self.render_layout_toggle(SidebarLayout::Flat, cx),
                 ..new_thread,
@@ -318,9 +317,9 @@ impl SessionsSidebar {
         group: &ProjectGroup,
         flags: &HashMap<String, ThreadFlags>,
         collapsed: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Widget {
         let Some(store) = self.store_of(host) else {
             return crate::empty();
         };
@@ -348,9 +347,8 @@ impl SessionsSidebar {
         } else {
             ts!("project", name = name.clone())
         };
-        let new_thread_label: SharedString =
-            t_if!(quick_chat, "quick_chat", "create_thread").into();
-        let plus_id = gpui::ElementId::from(ss!("new-thread-{name_id}"));
+        let new_thread_label: SmolStr = t_if!(quick_chat, "quick_chat", "create_thread").into();
+        let plus_id = crate::scene::ViewKey::from(ss!("new-thread-{name_id}"));
         let (plus_focus, plus_focused) =
             crate::motion::focus_ring::focus_reveal(&plus_id, true, window, cx);
         let hover = self
@@ -360,16 +358,16 @@ impl SessionsSidebar {
             crate::motion::shown_if(ss!("project-unread-{name_id}"), has_unread, window, cx).map(
                 |shown| {
                     shown.fade(
-                        div()
+                        block()
                             .opacity(1. - hover)
-                            .child(div().size(px(6.)).rounded_full().bg(cx.theme().primary)),
+                            .child(block().size(6.).pill().background(cx.theme().primary)),
                     )
                 },
             );
         let header = kids!(
             selectable_row(
                 crate::material::accessible_clickable(
-                    h_flex(),
+                    hstack(),
                     ss!("project-header-{name_id}"),
                     Role::Button,
                     header_label,
@@ -386,8 +384,8 @@ impl SessionsSidebar {
                 format!("project-header-{name_id}")
             })
             .text_body(false, cx)
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .pointer()
+            .on_activate(cx.handler(move |this, _, _, cx| {
                 this.toggle_project(&header_toggle, cx);
             })),
             collapse_chevron(
@@ -397,7 +395,7 @@ impl SessionsSidebar {
             crate::project_icon::artwork(store.read(cx).image_host(), &group.project, 16.,),
             sidebar_label(name)
                 .font_medium()
-                .text_color(cx.theme().sidebar_foreground),
+                .ink(cx.theme().sidebar_foreground),
             ..self.shared_badge(&project, window, cx),
             ..unread_dot
         )
@@ -406,12 +404,12 @@ impl SessionsSidebar {
             header.child(
                 Button::new(plus_id)
                     .dbg(format!("new-thread-{name_id}"))
-                    .track_focus(&plus_focus)
+                    .focus_target(&plus_focus)
                     .ghost_xs()
                     .icon(crate::muted_icon(IconName::Plus, cx))
                     .aria_tooltip(new_thread_label)
                     .opacity(hover)
-                    .on_click(move |_, _, cx| {
+                    .on_activate(move |_, _, cx| {
                         cx.stop_propagation();
                         let cwd = plus_cwd.clone();
                         let project_id = plus_project_id.clone();
@@ -427,7 +425,7 @@ impl SessionsSidebar {
         });
         let header = self.track_hover(header, &group_key);
         if quick_chat {
-            return header.into_any_element();
+            return header.widget();
         }
         let moving = store.read(cx).project_move(&project.project_id).cloned();
         let move_line =
@@ -441,21 +439,21 @@ impl SessionsSidebar {
             })
             .touch(false)
             .reveals(&self.hover, group_key)
-            .into_any_element();
+            .widget();
         match move_line {
-            Some(line) => kids!(v_flex().w_full(), header, line).into_any_element(),
+            Some(line) => kids!(vstack().fill_width(), header, line).widget(),
             None => header,
         }
     }
 
     pub(super) fn render_project_move(
         &self,
-        store: &Entity<WorkspaceStore>,
+        store: &Model<WorkspaceStore>,
         project: &ProjectKey,
         name_id: &str,
         status: &tcode_protocol::ProjectMoveStatus,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Widget {
         let machine =
             crate::machines::machine_in_groups(std::slice::from_ref(store), &status.machine, cx)
                 .name;
@@ -466,17 +464,17 @@ impl SessionsSidebar {
         );
         let open = project.clone();
         kids!(
-            v_flex()
+            vstack()
                 .id_dbg(ss!("project-move-{name_id}"))
                 .role(Role::Button)
                 .aria_label(line.clone())
-                .w_full()
-                .pl(px(THREAD_INDENT))
-                .pr_2()
-                .pb_1()
-                .gap_1()
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, window, cx| {
+                .fill_width()
+                .pad_left(THREAD_INDENT)
+                .pad_right(8.0)
+                .pad_bottom(4.0)
+                .gap(4.0)
+                .pointer()
+                .on_activate(cx.handler(move |this, _, window, cx| {
                     if let Some(store) = this.store_of(&open.host) {
                         crate::move_project_dialog::open_progress(
                             store,
@@ -490,7 +488,7 @@ impl SessionsSidebar {
             crate::move_project_dialog::status_bar(ss!("project-move-bar-{name_id}"), status, cx,)
                 .xsmall()
         )
-        .into_any_element()
+        .widget()
     }
 
     pub(super) fn render_host_caption(
@@ -498,9 +496,9 @@ impl SessionsSidebar {
         host: &HostKey,
         collapsed: bool,
         first: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Widget {
         let Some(store) = self.store_of(host) else {
             return crate::empty();
         };
@@ -532,7 +530,7 @@ impl SessionsSidebar {
         let compact = self.compact(cx);
         let id = host.name();
         let group = format!("host-{id}");
-        let menu_id = gpui::ElementId::from(ss!("host-menu-{id}"));
+        let menu_id = crate::scene::ViewKey::from(ss!("host-menu-{id}"));
         let (menu_focus, menu_focused) =
             crate::motion::focus_ring::focus_reveal(&menu_id, true, window, cx);
         let reveal = if compact {
@@ -541,7 +539,7 @@ impl SessionsSidebar {
             self.hover_progress(&group, window, cx).max(menu_focused)
         };
         let menu = Button::new(menu_id)
-            .track_focus(&menu_focus)
+            .focus_target(&menu_focus)
             .ghost_xs()
             .icon(crate::muted_icon(IconName::Ellipsis, cx))
             .aria_label(tr!("hosts.actions", name = title.clone()))
@@ -555,44 +553,45 @@ impl SessionsSidebar {
         let toggle = host.clone();
         let spacing = &cx.theme().tokens.spacing;
         let (above, inset) = if compact {
-            (spacing.md, px(COMPACT_PAGE_INSET))
+            (spacing.md, COMPACT_PAGE_INSET)
         } else {
             (spacing.xs, spacing.sm)
         };
-        let above = if first { px(0.) } else { above };
+        let above = if first { 0. } else { above };
         let caption = kids!(
             crate::material::accessible_clickable(
-                h_flex(),
+                hstack(),
                 ss!("host-caption-{id}"),
                 Role::Button,
                 t!("host", name = title.clone()),
                 cx,
             )
             .dbg(format!("host-caption-{id}"))
-            .w_full()
+            .fill_width()
             .items_center()
             .gap(spacing.xs)
-            .px(inset)
+            .pad_x(inset)
             .text_caption(cx)
             .aria_expanded(!collapsed)
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_host(&toggle, cx))),
-            div().min_w_0().overflow_hidden().child(fade_text(title)),
+            .pointer()
+            .on_activate(cx.handler(move |this, _, _, cx| this.toggle_host(&toggle, cx))),
+            block().min_width(0.0).clip().child(fade_text(title)),
             collapse_chevron(open, cx)
                 .xsmall()
                 .opacity(reveal.max(1. - open)),
             ..mark,
-            div().flex_1(),
-            div()
-                .flex_none()
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            block().grow(),
+            block()
+                .fixed()
+                .on_press(crate::scene::PointerButton::Primary, |_, _, cx| cx
+                    .stop_propagation())
                 .child(menu)
         );
-        div()
-            .w_full()
-            .pt(above)
+        block()
+            .fill_width()
+            .pad_top(above)
             .child(self.track_hover(caption, &group))
-            .into_any_element()
+            .widget()
     }
 
     pub(super) fn render_grouped_row(
@@ -600,12 +599,12 @@ impl SessionsSidebar {
         index: usize,
         row: &GroupedListRow,
         lists: &[HostLists],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let item = v_flex().w_full().px_2().when(
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Widget {
+        let item = vstack().fill_width().pad_x(8.0).when(
             index > 0 && matches!(row, GroupedListRow::Project { .. }),
-            |item| item.pt(px(2.)),
+            |item| item.pad_top(2.),
         );
         let project = |host: &usize, group: &usize| {
             let of = &lists[*host];
@@ -620,7 +619,7 @@ impl SessionsSidebar {
                     window,
                     cx,
                 ))
-                .into_any_element(),
+                .widget(),
             GroupedListRow::Project {
                 host,
                 group,
@@ -635,17 +634,17 @@ impl SessionsSidebar {
                     window,
                     cx,
                 ))
-                .into_any_element()
+                .widget()
             }
             GroupedListRow::Thread(row) => {
                 let Some(of) = lists.iter().find(|of| of.host == row.host) else {
-                    return item.into_any_element();
+                    return item.widget();
                 };
                 item.child({
                     let thread = self.render_thread(row, &of.flags, window, cx);
                     drag_ghost::slot(arrange::thread_slot(&row.name), thread, window, cx)
                 })
-                .into_any_element()
+                .widget()
             }
             GroupedListRow::ToggleThreads {
                 host,
@@ -660,23 +659,27 @@ impl SessionsSidebar {
                     project_id: project.id.clone(),
                 };
                 item.child(
-                    div().w_full().pl(px(THREAD_INDENT)).py_1().child(
-                        Button::new_dbg(ss!("show-more-{name}"))
-                            .text()
-                            .text_secondary(self.compact(cx), cx)
-                            .px_2()
-                            .py_1()
-                            .label(label.clone())
-                            .aria_expanded(*expanded)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if !this.expanded_groups.remove(&toggle) {
-                                    this.expanded_groups.insert(toggle.clone());
-                                }
-                                cx.notify();
-                            })),
-                    ),
+                    block()
+                        .fill_width()
+                        .pad_left(THREAD_INDENT)
+                        .pad_y(4.0)
+                        .child(
+                            Button::new_dbg(ss!("show-more-{name}"))
+                                .text()
+                                .text_secondary(self.compact(cx), cx)
+                                .pad_x(8.0)
+                                .pad_y(4.0)
+                                .label(label.clone())
+                                .aria_expanded(*expanded)
+                                .on_activate(cx.handler(move |this, _, _, cx| {
+                                    if !this.expanded_groups.remove(&toggle) {
+                                        this.expanded_groups.insert(toggle.clone());
+                                    }
+                                    cx.changed();
+                                })),
+                        ),
                 )
-                .into_any_element()
+                .widget()
             }
             GroupedListRow::Settled { host, group, count } => {
                 let (of, project) = project(host, group);
@@ -685,7 +688,7 @@ impl SessionsSidebar {
                     project_id: project.id.clone(),
                 });
                 item.child(self.render_settled_header(&shelf, *count, None, window, cx))
-                    .into_any_element()
+                    .widget()
             }
             GroupedListRow::SettledMore { host, group, count } => {
                 let (of, project) = project(host, group);
@@ -694,12 +697,12 @@ impl SessionsSidebar {
                     project_id: project.id.clone(),
                 });
                 item.child(self.render_settled_more(&shelf, *count, cx))
-                    .into_any_element()
+                    .widget()
             }
             GroupedListRow::Hint(hint) => item
-                .pb_2()
+                .pad_bottom(8.0)
                 .child(empty_row(hint.clone(), cx))
-                .into_any_element(),
+                .widget(),
         }
     }
 
@@ -745,10 +748,10 @@ impl SessionsSidebar {
     }
 }
 
-pub(super) fn view_only_mark(id: SharedString, compact: bool, cx: &App) -> impl IntoElement {
-    div()
-        .flex_none()
-        .dbg(id.as_ref())
+pub(super) fn view_only_mark(id: SmolStr, compact: bool, cx: &ClientUi) -> impl IntoWidget {
+    block()
+        .fixed()
+        .dbg(id.as_str())
         .text_secondary(compact, cx)
         .child(tr!("machines.access.mark"))
 }

@@ -6,7 +6,9 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use base64::Engine as _;
-use gpui::{Hsla, RenderImage, Size, SvgRenderer, Task, size};
+use fuju::{Color, Size};
+
+use crate::session::Task;
 
 use super::HtmlState;
 use super::color::{hsla_to_css, parse_color_for_mode};
@@ -15,7 +17,7 @@ use super::raster::{self, Picture, Recent};
 
 const MAX_SVG_BYTES: usize = 4 * 1024 * 1024;
 
-const UNSIZED: Size<f32> = Size {
+const UNSIZED: Size = Size {
     width: 480.0,
     height: 240.0,
 };
@@ -23,7 +25,7 @@ const UNSIZED: Size<f32> = Size {
 #[derive(Clone)]
 pub(crate) enum RasterState {
     Ready(Picture),
-    Failed(SharedString),
+    Failed(SmolStr),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -33,7 +35,7 @@ pub(crate) struct RasterKey {
 }
 
 impl RasterKey {
-    pub(crate) fn svg(content: u64, natural: Size<f32>, shown: f32) -> (Self, f32) {
+    pub(crate) fn svg(content: u64, natural: Size, shown: f32) -> (Self, f32) {
         let step = if shown.is_finite() && shown > 0.0 {
             2f32.powf(shown.log2().ceil())
         } else {
@@ -60,7 +62,7 @@ thread_local! {
         }));
 }
 
-type Drawn = Result<(Arc<RenderImage>, Size<Pixels>), SharedString>;
+type Drawn = Result<(Arc<crate::scene::Frames>, Size), SmolStr>;
 
 #[derive(Default)]
 pub(crate) struct MediaSlots {
@@ -105,8 +107,8 @@ impl MediaSlots {
     pub(crate) fn ensure(
         &mut self,
         key: RasterKey,
-        draw: impl FnOnce(&SvgRenderer) -> Drawn + Send + 'static,
-        cx: &mut Context<HtmlState>,
+        draw: impl FnOnce() -> Drawn + Send + 'static,
+        cx: &mut ModelCx<HtmlState>,
     ) {
         if self.resolved.contains_key(&key) || self.in_flight.contains_key(&key) {
             return;
@@ -115,38 +117,37 @@ impl MediaSlots {
             self.resolved.insert(key, recent);
             return;
         }
-        let renderer = cx.svg_renderer();
-        let drawing = cx
-            .background_executor()
-            .spawn(async move { draw(&renderer) });
+        let drawing = crate::session::background(async move { draw() });
         let task = cx.spawn(async move |this, cx| {
             let drawn = drawing.await;
             let _ = this.update(cx, |state, cx| {
                 let outcome = match drawn {
-                    Ok((image, size)) => RasterState::Ready(Picture::new(image, size, cx)),
+                    Ok((image, size)) => RasterState::Ready(Picture::new(image, size)),
                     Err(error) => RasterState::Failed(error),
                 };
                 RECENT.with(|recent| recent.borrow_mut().insert(key, outcome.clone()));
                 state.media.in_flight.remove(&key);
                 state.media.resolved.insert(key, outcome);
-                cx.notify();
+                cx.changed();
             });
         });
         self.in_flight.insert(key, task);
     }
 }
 
-fn failed(error: impl std::fmt::Display) -> SharedString {
+fn failed(error: impl std::fmt::Display) -> SmolStr {
     tr_s!("html.picture_failed", error = error).into()
 }
 
-pub(crate) fn draw_svg(xml: &str, scale: f32, renderer: &SvgRenderer) -> Drawn {
-    raster::rasterize(xml.as_bytes(), scale, renderer).map_err(failed)
+pub(crate) fn draw_svg(xml: &str, scale: f32) -> Drawn {
+    raster::rasterize(xml.as_bytes(), scale)
+        .map(|(image, size)| (Arc::new(image), size))
+        .map_err(failed)
 }
 
 pub(crate) struct PreparedSvg {
     pub(crate) xml: String,
-    pub(crate) natural: Size<f32>,
+    pub(crate) natural: Size,
 }
 
 impl PreparedSvg {
@@ -156,7 +157,7 @@ impl PreparedSvg {
 }
 
 pub(crate) struct SvgPage<'a> {
-    pub(crate) color: Hsla,
+    pub(crate) color: Color,
     pub(crate) vars: &'a Vars,
     pub(crate) dark: bool,
     pub(crate) font_sans: &'a str,
@@ -465,7 +466,7 @@ pub(crate) fn data_image_content(src: &str) -> u64 {
     crate::hash_key(&("data-img", src))
 }
 
-pub(crate) fn draw_data_image(data_uri: &str, renderer: &SvgRenderer) -> Drawn {
+pub(crate) fn draw_data_image(data_uri: &str) -> Drawn {
     let (meta, payload) = data_uri
         .strip_prefix("data:")
         .and_then(|rest| rest.split_once(','))
@@ -483,7 +484,7 @@ pub(crate) fn draw_data_image(data_uri: &str, renderer: &SvgRenderer) -> Drawn {
         let svg = String::from_utf8(bytes).map_err(failed)?;
         let svg = without_external_references(&svg);
         let natural = extract_svg_dimensions(&svg);
-        return draw_svg(&svg, raster::scale(natural, 1.0), renderer);
+        return draw_svg(&svg, raster::scale(natural, 1.0));
     }
 
     let reader = || {
@@ -495,13 +496,11 @@ pub(crate) fn draw_data_image(data_uri: &str, renderer: &SvgRenderer) -> Drawn {
     if w as f32 * h as f32 > raster::MAX_PIXELS {
         return Err(tr_s!("html.image_too_large", width = w, height = h).into());
     }
-    let mut bgra = reader()?.decode().map_err(failed)?.into_rgba8();
-    for pixel in bgra.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-    }
-    let frame = image::Frame::new(bgra);
-    let render_image = Arc::new(RenderImage::new(vec![frame]));
-    Ok((render_image, size(px(w as f32), px(h as f32))))
+    let image = reader()?.decode().map_err(failed)?.into_rgba8();
+    let render_image = Arc::new(crate::scene::Frames::still(
+        fuju::Image::rgba(w, h, image.into_raw()).map_err(failed)?,
+    ));
+    Ok((render_image, fuju::Size::new(w as f32, h as f32)))
 }
 
 fn without_external_references(svg: &str) -> String {
@@ -605,19 +604,19 @@ fn open_tag_end(svg: &str) -> Option<usize> {
     None
 }
 
-pub(crate) fn extract_svg_dimensions(svg: &str) -> Size<f32> {
+pub(crate) fn extract_svg_dimensions(svg: &str) -> Size {
     let open = open_tag_end(svg).map_or(svg, |gt| &svg[..gt]);
     let attr_w = read_svg_attr(open, "width").and_then(parse_svg_number);
     let attr_h = read_svg_attr(open, "height").and_then(parse_svg_number);
     let vb = read_svg_attr(open, "viewBox").and_then(parse_viewbox);
 
     let natural = match (attr_w, attr_h, vb) {
-        (Some(w), Some(h), _) => size(w, h),
-        (Some(w), None, Some((vw, vh))) => size(w, w * (vh / vw)),
-        (None, Some(h), Some((vw, vh))) => size(h * (vw / vh), h),
-        (_, _, Some((vw, vh))) => size(vw, vh),
-        (Some(w), _, _) => size(w, w * 0.6),
-        (_, Some(h), _) => size(h * 1.5, h),
+        (Some(w), Some(h), _) => fuju::Size::new(w, h),
+        (Some(w), None, Some((vw, vh))) => fuju::Size::new(w, w * (vh / vw)),
+        (None, Some(h), Some((vw, vh))) => fuju::Size::new(h * (vw / vh), h),
+        (_, _, Some((vw, vh))) => fuju::Size::new(vw, vh),
+        (Some(w), _, _) => fuju::Size::new(w, w * 0.6),
+        (_, Some(h), _) => fuju::Size::new(h * 1.5, h),
         _ => UNSIZED,
     };
     let drawable = |side: f32| side.is_finite() && side >= 1.0;
@@ -735,9 +734,10 @@ mod tests {
 
     use super::RasterState;
     use crate::html::tests::show;
-    use gpui::{ImageSource, TestAppContext, px};
 
-    fn pixels(html: &str, cx: &mut TestAppContext) -> Vec<u8> {
+    use crate::test_frames::TestPage;
+
+    fn pixels(html: &str, cx: &mut TestPage) -> Vec<u8> {
         let (host, cx) = show(html, cx);
         let state = host.read_with(cx, |host, _| host.state.clone());
         let source = state.read_with(cx, |state, _| {
@@ -747,27 +747,16 @@ mod tests {
                 _ => panic!("the visual draws one picture"),
             }
         });
-        let ImageSource::Custom(lease) = source else {
-            panic!("a picture is leased to what draws it");
-        };
-        let leased = Rc::new(RefCell::new(None));
-        let painted = leased.clone();
-        cx.draw(
-            gpui::Point::default(),
-            gpui::size(px(8.0), px(8.0)),
-            |_, _| {
-                gpui::canvas(
-                    |_, _, _| {},
-                    move |_, _, window, cx| *painted.borrow_mut() = lease(window, cx),
-                )
-            },
-        );
-        let image = leased.take().unwrap().unwrap();
-        image.as_bytes(0).unwrap().to_vec()
+        let image = cx
+            .update(|window, cx| source.resolve(window, cx))
+            .unwrap()
+            .unwrap();
+        image.poster().pixels.to_vec()
     }
 
-    #[gpui::test]
-    fn an_svg_draws_what_another_defines(cx: &mut TestAppContext) {
+    #[test]
+    fn an_svg_draws_what_another_defines() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let red = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
         let gradient =
             r##"<linearGradient id="red"><stop stop-color="#ff0000"/></linearGradient>"##;
@@ -794,7 +783,7 @@ mod tests {
                 <svg width="0" height="0" style="position:absolute">{defined}</svg>
                 <svg width="8" height="8">{drawn}</svg>"##
             );
-            let pixels = pixels(&html, &mut cx.new_app());
+            let pixels = pixels(&html, &mut crate::test_frames::TestPage::new());
             assert!(
                 pixels.chunks(4).all(|pixel| pixel == [0, 0, 255, 255]),
                 "{html}: {pixels:?}"
@@ -802,8 +791,9 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn svg_series_inherit_their_own_colour_from_page_rules(cx: &mut TestAppContext) {
+    #[test]
+    fn svg_series_inherit_their_own_colour_from_page_rules() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let html = r##"<style>#plot .first{color:#fff} #plot .second{color:#000}</style>
             <div id="plot"><svg width="8" height="8">
                 <g class="first" fill="currentColor"><rect width="8" height="4"/></g>
@@ -814,8 +804,9 @@ mod tests {
         assert_eq!(&drawn[drawn.len() - 4..], &[0, 0, 0, 255]);
     }
 
-    #[gpui::test]
-    fn an_svg_is_painted_in_a_colour_css_mixes(cx: &mut TestAppContext) {
+    #[test]
+    fn an_svg_is_painted_in_a_colour_css_mixes() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let html = r##"<svg width="8" height="8"><rect width="8" height="8"
             fill="color-mix(in srgb, #ffffff 50%, transparent)"/></svg>"##;
         let drawn = pixels(html, cx);
@@ -827,8 +818,9 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn an_svg_draws_no_file_it_names(cx: &mut TestAppContext) {
+    #[test]
+    fn an_svg_draws_no_file_it_names() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let mut png = std::io::Cursor::new(Vec::new());
         image::RgbaImage::from_pixel(8, 8, image::Rgba([255, 0, 0, 255]))
             .write_to(&mut png, image::ImageFormat::Png)
@@ -858,7 +850,7 @@ mod tests {
         ];
         let blank = |pixels: &[u8]| pixels.iter().all(|byte| *byte == 0);
         for html in named {
-            let mut cx = cx.new_app();
+            let mut cx = crate::test_frames::TestPage::new();
             let (host, vcx) = show(&html, &mut cx);
             let state = host.read_with(vcx, |host, _| host.state.clone());
             let failed = state.read_with(vcx, |state, _| {
@@ -869,7 +861,7 @@ mod tests {
                 )
             });
             assert!(
-                failed || blank(&pixels(&html, &mut cx.new_app())),
+                failed || blank(&pixels(&html, &mut crate::test_frames::TestPage::new())),
                 "{html} drew the file"
             );
         }

@@ -1,7 +1,8 @@
 use crate::ui_prelude::*;
 use std::{cell::Cell, rc::Rc};
 
-use gpui::{ClickEvent, RenderOnce, Role, Toggled};
+use crate::scene::{Activation, Control};
+use fuju::Role;
 
 use crate::motion::{GlideState, SizeGlide, owned::Owned, reflow::Reflow};
 use crate::widgets::input::InputState;
@@ -11,45 +12,49 @@ pub const FIELD_WIDTH: f32 = 240.;
 pub const CONTENT_MAX_WIDTH: f32 = 768.;
 
 pub(crate) fn content_column(
-    column: gpui::Div,
+    column: crate::scene::Block,
     compact: bool,
     motion: &Owned,
-    window: &mut Window,
-    cx: &App,
-) -> gpui::Div {
+    window: &mut Surface,
+    cx: &ClientUi,
+) -> crate::scene::Block {
     let spacing = &cx.theme().tokens.spacing;
     let inset = motion.transition(
         "content-inset",
         if compact {
-            px(crate::material::COMPACT_PAGE_INSET)
+            crate::material::COMPACT_PAGE_INSET
         } else {
             spacing.xl
         },
         window,
         cx,
     );
-    h_flex()
-        .w_full()
+    hstack()
+        .fill_width()
         .justify_center()
-        .px(inset)
-        .py(spacing.xl)
-        .child(column.w(px(CONTENT_MAX_WIDTH)).max_w_full())
+        .pad_x(inset)
+        .pad_y(spacing.xl)
+        .child(
+            column
+                .width(CONTENT_MAX_WIDTH)
+                .max_width(crate::scene::fraction(1.)),
+        )
 }
 
 pub(crate) fn content_header(
     id: &'static str,
-    title: impl IntoElement,
+    title: impl IntoWidget,
     close_id: &'static str,
-    close_label: impl Into<SharedString>,
-    state: &Entity<crate::window_state::WindowState>,
-    cx: &App,
-) -> gpui_base::Toolbar {
+    close_label: impl Into<SmolStr>,
+    state: &Model<crate::window_state::WindowState>,
+    cx: &ClientUi,
+) -> crate::scene::Block {
     let state = state.clone();
     crate::material::bar(id, crate::material::Bar::Strip, false, cx)
-        .pl(cx.theme().tokens.spacing.xl)
+        .pad_left(cx.theme().tokens.spacing.xl)
         .child(title)
         .child(
-            crate::widgets::button::close_button(close_id, close_label).on_click(
+            crate::widgets::button::close_button(close_id, close_label).on_activate(
                 move |_, _, cx| {
                     state.update(cx, |state, cx| state.back(cx));
                 },
@@ -58,49 +63,49 @@ pub(crate) fn content_header(
 }
 
 pub fn settings_group(
-    caption: impl Into<SharedString>,
-    rows: Vec<AnyElement>,
-    cx: &App,
-) -> gpui::Div {
+    caption: impl Into<SmolStr>,
+    rows: Vec<Widget>,
+    cx: &ClientUi,
+) -> crate::scene::Block {
     kids!(
-        v_flex(),
+        vstack(),
         crate::material::group_caption(caption, cx),
         crate::material::group(cx).children(rows)
     )
 }
 
-pub fn grouped_keyed<T: Clone + 'static, C: std::borrow::BorrowMut<App>, E: IntoElement>(
-    id: impl Into<gpui::ElementId>,
-    items: impl IntoIterator<Item = (SharedString, T)>,
-    window: &mut Window,
+pub fn grouped_keyed<T: Clone + 'static, C: std::borrow::BorrowMut<ClientUi>, E: IntoWidget>(
+    id: impl Into<crate::scene::ViewKey>,
+    items: impl IntoIterator<Item = (SmolStr, T)>,
+    window: &mut Surface,
     cx: &mut C,
-    mut build: impl FnMut(&SharedString, &T, &mut Window, &mut C) -> E,
-) -> AnyElement {
+    mut build: impl FnMut(&SmolStr, &T, &mut Surface, &mut C) -> E,
+) -> Widget {
     crate::motion::keyed(id, items, window, cx, |key, value, window, cx| {
         let row = build(key, value, window, cx);
-        hairlined(row, std::borrow::Borrow::<App>::borrow(&*cx))
+        hairlined(row, std::borrow::Borrow::<ClientUi>::borrow(&*cx))
     })
-    .render(v_flex().w_full().mt(px(-1.)))
+    .render(vstack().fill_width().margin_top(-1.))
 }
 
-pub fn hairlined(row: impl IntoElement, cx: &App) -> AnyElement {
+pub fn hairlined(row: impl IntoWidget, cx: &ClientUi) -> Widget {
     kids!(
-        v_flex().w_full(),
-        crate::material::row_hairline(px(crate::material::CARD_INSET), cx,),
+        vstack().fill_width(),
+        crate::material::row_hairline(crate::material::CARD_INSET, cx,),
         row
     )
-    .into_any_element()
+    .widget()
 }
 
-pub fn footnote(text: impl Into<SharedString>, compact: bool, cx: &App) -> gpui::Div {
-    div()
-        .pl(px(crate::material::CARD_INSET))
-        .pt(cx.theme().tokens.spacing.sm)
+pub fn footnote(text: impl Into<SmolStr>, compact: bool, cx: &ClientUi) -> crate::scene::Block {
+    block()
+        .pad_left(crate::material::CARD_INSET)
+        .pad_top(cx.theme().tokens.spacing.sm)
         .text_secondary(compact, cx)
         .child(text.into())
 }
 
-pub fn external_link(id: impl Into<SharedString>, label: SharedString, url: String) -> Button {
+pub fn external_link(id: impl Into<SmolStr>, label: SmolStr, url: String) -> Button {
     Button::new(id.into())
         .ghost_xs()
         .icon(IconName::ExternalLink)
@@ -109,17 +114,20 @@ pub fn external_link(id: impl Into<SharedString>, label: SharedString, url: Stri
 }
 
 pub fn row_labels(
-    title: impl Into<SharedString>,
-    description: Option<SharedString>,
-    reset: impl Into<Option<AnyElement>>,
+    title: impl Into<SmolStr>,
+    description: Option<SmolStr>,
+    reset: impl Into<Option<Widget>>,
     compact: bool,
-    cx: &App,
-) -> gpui::Div {
+    cx: &ClientUi,
+) -> crate::scene::Block {
     kids!(
-        v_flex().w_full().grow_min().gap_0p5(),
+        vstack().fill_width().grow_min().gap(2.0),
         kids!(
-            h_flex().min_w_0().items_center(),
-            div().min_w_0().text_body(compact, cx).child(title.into()),
+            hstack().min_width(0.0).items_center(),
+            block()
+                .min_width(0.0)
+                .text_body(compact, cx)
+                .child(title.into()),
             ..reset.into()
         ),
         ..description.map(|desc| crate::typography::secondary(desc, compact, cx))
@@ -127,27 +135,26 @@ pub fn row_labels(
 }
 
 pub fn reset_action(
-    id: impl Into<gpui::ElementId>,
+    id: impl Into<crate::scene::ViewKey>,
     overridden: bool,
-    on_reset: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
+    on_reset: impl Fn(&Activation, &mut Surface, &mut ClientUi) + 'static,
+) -> Widget {
     ResetAction {
         id: id.into(),
         overridden,
         on_reset: Rc::new(on_reset),
     }
-    .into_any_element()
+    .widget()
 }
 
-#[derive(IntoElement)]
 struct ResetAction {
-    id: gpui::ElementId,
+    id: crate::scene::ViewKey,
     overridden: bool,
     on_reset: crate::widgets::button::ClickHandler,
 }
 
-impl RenderOnce for ResetAction {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl Control for ResetAction {
+    fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
         let Some(shown) =
             crate::motion::shown_if((self.id.clone(), "reset"), self.overridden, window, cx)
         else {
@@ -157,14 +164,14 @@ impl RenderOnce for ResetAction {
         let on_reset = self.on_reset;
         let selector = self.id.to_string();
         shown.fade(
-            div().pl_1().child(
+            block().pad_left(4.0).child(
                 Button::new(self.id)
                     .dbg(selector)
                     .ghost_xs()
                     .icon(IconName::Undo)
                     .tooltip(label.clone())
                     .aria_label(label)
-                    .on_click(move |event, window, cx| {
+                    .on_activate(move |event, window, cx| {
                         cx.stop_propagation();
                         on_reset(event, window, cx);
                     }),
@@ -173,7 +180,7 @@ impl RenderOnce for ResetAction {
     }
 }
 
-pub fn row_frame(compact: bool, cx: &App) -> gpui::Div {
+pub fn row_frame(compact: bool, cx: &ClientUi) -> crate::scene::Block {
     if compact {
         crate::material::group_row_stacked(cx)
     } else {
@@ -185,14 +192,14 @@ pub(crate) struct FlipRow {
     reflow: Reflow,
     height: GlideState,
     field: GlideState,
-    fill: Rc<Cell<Pixels>>,
-    own: Rc<Cell<Pixels>>,
-    id: SharedString,
-    inset: Pixels,
+    fill: Rc<Cell<f32>>,
+    own: Rc<Cell<f32>>,
+    id: SmolStr,
+    inset: f32,
     compact: bool,
 }
 
-pub(crate) fn flip_row(motion: &Owned, id: impl Into<SharedString>, compact: bool) -> FlipRow {
+pub(crate) fn flip_row(motion: &Owned, id: impl Into<SmolStr>, compact: bool) -> FlipRow {
     let id = id.into();
     let reflow = motion.reflow(id.clone(), u64::from(compact));
     flip_row_with(motion, id, reflow, compact)
@@ -201,20 +208,20 @@ pub(crate) fn flip_row(motion: &Owned, id: impl Into<SharedString>, compact: boo
 #[cfg(feature = "remote-hosting")]
 pub(crate) fn flip_row_in(
     motion: &Owned,
-    id: impl Into<SharedString>,
+    id: impl Into<SmolStr>,
     compact: bool,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) -> FlipRow {
     let id = id.into();
     let reflow = motion.reflow_in(id.clone(), u64::from(compact), window, cx);
     FlipRow {
-        inset: Pixels::ZERO,
+        inset: 0.0,
         ..flip_row_with(motion, id, reflow, compact)
     }
 }
 
-fn flip_row_with(motion: &Owned, id: SharedString, reflow: Reflow, compact: bool) -> FlipRow {
+fn flip_row_with(motion: &Owned, id: SmolStr, reflow: Reflow, compact: bool) -> FlipRow {
     FlipRow {
         id: id.clone(),
         reflow,
@@ -222,7 +229,7 @@ fn flip_row_with(motion: &Owned, id: SharedString, reflow: Reflow, compact: bool
         field: motion.glide_state(format!("{id}-field")),
         fill: motion.keep(format!("{id}-fill")),
         own: motion.keep(format!("{id}-own")),
-        inset: px(crate::material::CARD_INSET) * 2.,
+        inset: (crate::material::CARD_INSET) * 2.,
         compact,
     }
 }
@@ -232,20 +239,20 @@ impl FlipRow {
         self.compact
     }
 
-    pub(crate) fn frame(&self, cx: &App) -> gpui::Div {
+    pub(crate) fn frame(&self, cx: &ClientUi) -> crate::scene::Block {
         row_frame(self.compact, cx)
     }
 
-    pub(crate) fn part(&self, key: &'static str, child: impl IntoElement) -> AnyElement {
+    pub(crate) fn part(&self, key: &'static str, child: impl IntoWidget) -> Widget {
         self.reflow.part(key, child)
     }
 
     pub(crate) fn row(
         &self,
-        labels: impl IntoElement,
-        control: impl IntoElement,
-        cx: &App,
-    ) -> gpui::Div {
+        labels: impl IntoWidget,
+        control: impl IntoWidget,
+        cx: &ClientUi,
+    ) -> crate::scene::Block {
         kids!(
             self.frame(cx),
             self.part("labels", labels),
@@ -253,11 +260,11 @@ impl FlipRow {
         )
     }
 
-    pub(crate) fn field(&self, field: impl IntoElement, cx: &App) -> gpui::Div {
+    pub(crate) fn field(&self, field: impl IntoWidget, cx: &ClientUi) -> crate::scene::Block {
         self.glide_field(
             field,
-            (self.fill.get(), |frame| frame.w_full()),
-            (px(FIELD_WIDTH), |frame| frame.w(px(FIELD_WIDTH))),
+            (self.fill.get(), |frame| frame.fill_width()),
+            (FIELD_WIDTH, |frame| frame.width(FIELD_WIDTH)),
             cx,
         )
     }
@@ -265,102 +272,101 @@ impl FlipRow {
     #[cfg(feature = "remote-hosting")]
     pub(crate) fn field_among(
         &self,
-        field: impl IntoElement,
-        beside: Pixels,
-        cx: &App,
-    ) -> gpui::Div {
+        field: impl IntoWidget,
+        beside: f32,
+        cx: &ClientUi,
+    ) -> crate::scene::Block {
         self.glide_field(
             field,
-            (self.fill.get() - beside, |frame| frame.flex_1()),
-            (px(FIELD_WIDTH), |frame| frame.w(px(FIELD_WIDTH))),
+            (self.fill.get() - beside, |frame| frame.grow()),
+            (FIELD_WIDTH, |frame| frame.width(FIELD_WIDTH)),
             cx,
         )
     }
 
-    pub(crate) fn stretch(&self, control: impl IntoElement, cx: &App) -> gpui::Div {
+    pub(crate) fn stretch(&self, control: impl IntoWidget, cx: &ClientUi) -> crate::scene::Block {
         let frame = self.glide_field(
             control,
-            (self.fill.get(), |frame| frame.w_full()),
+            (self.fill.get(), |frame| frame.fill_width()),
             (self.own.get(), |frame| frame),
             cx,
         );
         let compact = self.compact;
         let (own, state) = (self.own.clone(), self.field.clone());
-        gpui_base::ElementExt::on_prepaint(frame, move |bounds, _, cx| {
-            if !compact && !state.moving(cx.background_executor().now()) {
-                own.set(bounds.size.width);
+        crate::scene::Interactive::on_layout(frame, move |bounds, _, cx| {
+            if !compact && !state.moving(cx.clock().now()) {
+                own.set(bounds.width);
             }
         })
     }
 
     fn glide_field(
         &self,
-        field: impl IntoElement,
-        compact: (Pixels, fn(gpui::Div) -> gpui::Div),
-        inline: (Pixels, fn(gpui::Div) -> gpui::Div),
-        cx: &App,
-    ) -> gpui::Div {
+        field: impl IntoWidget,
+        compact: (f32, fn(crate::scene::Block) -> crate::scene::Block),
+        inline: (f32, fn(crate::scene::Block) -> crate::scene::Block),
+        cx: &ClientUi,
+    ) -> crate::scene::Block {
         let (target, at_rest) = if self.compact { compact } else { inline };
         let width = self
             .field
-            .toward(
-                u64::from(self.compact),
-                gpui::size(target, Pixels::ZERO),
-                cx,
-            )
+            .toward(u64::from(self.compact), fuju::Size::new(target, 0.0), cx)
             .width;
         let state = self.field.clone();
         let id = self.id.clone();
-        let drawn = div()
+        let drawn = block()
             .dbg(format!("{id}-field"))
-            .when(width != target && target > Pixels::ZERO, |drawn| {
-                drawn.flex_none().w(width)
+            .when(width != target && target > 0.0, |drawn| {
+                drawn.fixed().width(width)
             })
             .child(field);
-        let drawn = gpui_base::ElementExt::on_prepaint(drawn, move |bounds, window, _| {
-            state.painted_at(bounds.size, window)
+        let drawn = crate::scene::Interactive::on_layout(drawn, move |bounds, window, _| {
+            state.painted_at(bounds.size(), window)
         });
-        at_rest(div()).max_w_full().child(drawn)
+        at_rest(block())
+            .max_width(crate::scene::fraction(1.))
+            .child(drawn)
     }
 
-    pub(crate) fn render(self, row: impl IntoElement) -> AnyElement {
+    pub(crate) fn render(self, row: impl IntoWidget) -> Widget {
         let fill = self.fill.clone();
         let inset = self.inset;
-        let row =
-            gpui_base::ElementExt::on_prepaint(div().w_full().child(row), move |bounds, _, _| {
-                fill.set(bounds.size.width - inset);
-            });
+        let row = crate::scene::Interactive::on_layout(
+            block().fill_width().child(row),
+            move |bounds, _, _| {
+                fill.set(bounds.width - inset);
+            },
+        );
         SizeGlide::new(&self.height, self.reflow.render(row))
             .on_change(u64::from(self.compact))
-            .into_any_element()
+            .widget()
     }
 }
 
-type ToggleHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
+type ToggleHandler = Rc<dyn Fn(&bool, &mut Surface, &mut ClientUi)>;
 
-#[derive(IntoElement)]
 pub struct ToggleRow {
-    id: SharedString,
-    title: SharedString,
-    description: Option<SharedString>,
-    note: Option<SharedString>,
-    error: Option<SharedString>,
+    id: SmolStr,
+    title: SmolStr,
+    description: Option<SmolStr>,
+    note: Option<SmolStr>,
+    error: Option<SmolStr>,
     checked: bool,
     compact: bool,
     disabled: bool,
     flat: bool,
-    reset: Option<AnyElement>,
-    accessory: Option<AnyElement>,
+    reset: Option<Widget>,
+    accessory: Option<Widget>,
     on_toggle: ToggleHandler,
 }
 
 impl ToggleRow {
     pub fn new(
-        id: impl Into<SharedString>,
-        title: impl Into<SharedString>,
+        id: impl Into<SmolStr>,
+        title: impl Into<SmolStr>,
         checked: bool,
         compact: bool,
-        on_toggle: impl Fn(&bool, &mut Window, &mut App) + 'static,
+        on_toggle: impl Fn(&bool, &mut Surface, &mut ClientUi) + 'static,
     ) -> Self {
         Self {
             id: id.into(),
@@ -379,13 +385,13 @@ impl ToggleRow {
     }
 
     crate::builders!(opt_str => pub description);
-    crate::builders!(val => pub note(Option<SharedString>), pub error(Option<SharedString>), pub accessory(Option<AnyElement>), pub disabled(bool));
+    crate::builders!(val => pub note(Option<SmolStr>), pub error(Option<SmolStr>), pub accessory(Option<Widget>), pub disabled(bool));
     crate::builders!(flag => pub flat);
-    crate::builders!(into => pub reset(impl Into<Option<AnyElement>>));
+    crate::builders!(into => pub reset(impl Into<Option<Widget>>));
 }
 
-impl RenderOnce for ToggleRow {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl Control for ToggleRow {
+    fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
         let Self {
             id,
             title,
@@ -401,7 +407,7 @@ impl RenderOnce for ToggleRow {
             on_toggle,
         } = self;
         let focus = window
-            .use_keyed_state(ss!("{id}-focus"), cx, |_, cx| {
+            .local(ss!("{id}-focus"), cx, |_, cx| {
                 cx.focus_handle().tab_stop(true).tab_index(0)
             })
             .read(cx)
@@ -419,7 +425,7 @@ impl RenderOnce for ToggleRow {
         kids!(
             crate::material::accessible_clickable(
                 if flat {
-                    crate::material::flat_row(h_flex().items_center(), compact, cx)
+                    crate::material::flat_row(hstack().items_center(), compact, cx)
                 } else {
                     crate::material::group_row(cx)
                 },
@@ -429,28 +435,28 @@ impl RenderOnce for ToggleRow {
                 cx,
             )
             .dbg(selector)
-            .track_focus(&focus)
+            .focus_target(&focus)
             .aria_toggled(if checked {
-                Toggled::True
+                fuju::Toggle::On
             } else {
-                Toggled::False
+                fuju::Toggle::Off
             })
             .when(!disabled, |row| {
-                row.cursor_pointer()
-                    .capture_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                row.pointer()
+                    .capture_key_down(move |event: &fuju::KeyInput, window, cx| {
                         if !row_focus.is_focused(window) {
                             return;
                         }
-                        if event.keystroke.key == "space"
-                            && !event.is_held
-                            && !event.keystroke.modifiers.modified()
+                        if event.key == " "
+                            && !event.repeat
+                            && event.modifiers == Default::default()
                         {
                             window.prevent_default();
                             cx.stop_propagation();
                             key_toggle(&!checked, window, cx);
                         }
                     })
-                    .on_click(move |_, window, cx| on_toggle(&!checked, window, cx))
+                    .on_activate(move |_, window, cx| on_toggle(&!checked, window, cx))
             }),
             labels
                 .children(note.map(|note| {
@@ -458,13 +464,13 @@ impl RenderOnce for ToggleRow {
                 }))
                 .children(error.map(|error| {
                     error.fold(
-                        div()
+                        block()
                             .text_secondary(compact, cx)
-                            .text_color(cx.theme().danger_foreground)
+                            .ink(cx.theme().danger_foreground)
                             .child(error.value.clone()),
                     )
                 })),
-            ..accessory.map(|accessory| div().flex_none().child(accessory)),
+            ..accessory.map(|accessory| block().fixed().child(accessory)),
             Switch::new(id)
                 .checked(checked)
                 .disabled(disabled)
@@ -473,13 +479,13 @@ impl RenderOnce for ToggleRow {
     }
 }
 
-pub fn dropdown_trigger(id: &'static str, label: impl Into<SharedString>, cx: &App) -> Button {
+pub fn dropdown_trigger(id: &'static str, label: impl Into<SmolStr>, cx: &ClientUi) -> Button {
     Button::new(id).dbg(id).ghost_outline_compact().child(kids!(
-        h_flex()
-            .w(px(160.))
+        hstack()
+            .width(160.)
             .items_center()
             .justify_between()
-            .gap_2(),
+            .gap(8.0),
         fade_flex(label.into()),
         crate::muted_icon(IconName::ChevronDown, cx)
     ))
@@ -490,34 +496,34 @@ const SELECT_MENU_MAX_HEIGHT: f32 = 360.;
 #[derive(Clone)]
 pub struct SelectRowOption<T> {
     pub value: T,
-    pub id: SharedString,
-    pub label: SharedString,
-    pub description: Option<SharedString>,
+    pub id: SmolStr,
+    pub label: SmolStr,
+    pub description: Option<SmolStr>,
     pub selected: bool,
 }
 
-type OnSelect<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
+type OnSelect<T> = Rc<dyn Fn(T, &mut Surface, &mut ClientUi)>;
 
 pub(crate) struct SelectRow<T> {
     trigger_id: &'static str,
-    popover_id: gpui::ElementId,
-    menu_id: gpui::ElementId,
+    popover_id: crate::scene::ViewKey,
+    menu_id: crate::scene::ViewKey,
     menu_width: f32,
-    title: SharedString,
-    description: Option<SharedString>,
-    selected_label: SharedString,
+    title: SmolStr,
+    description: Option<SmolStr>,
+    selected_label: SmolStr,
     options: Vec<SelectRowOption<T>>,
-    reset: Option<AnyElement>,
+    reset: Option<Widget>,
     on_select: OnSelect<T>,
 }
 
 impl<T: Clone + 'static> SelectRow<T> {
     pub(crate) fn new(
         trigger_id: &'static str,
-        title: impl Into<SharedString>,
-        selected_label: impl Into<SharedString>,
+        title: impl Into<SmolStr>,
+        selected_label: impl Into<SmolStr>,
         options: Vec<SelectRowOption<T>>,
-        on_select: impl Fn(T, &mut Window, &mut App) + 'static,
+        on_select: impl Fn(T, &mut Surface, &mut ClientUi) + 'static,
     ) -> Self {
         Self {
             trigger_id,
@@ -532,11 +538,11 @@ impl<T: Clone + 'static> SelectRow<T> {
             on_select: Rc::new(on_select),
         }
     }
-    crate::builders!(into => pub(crate) popover_id(impl Into<gpui::ElementId>), pub(crate) menu_id(impl Into<gpui::ElementId>));
+    crate::builders!(into => pub(crate) popover_id(impl Into<crate::scene::ViewKey>), pub(crate) menu_id(impl Into<crate::scene::ViewKey>));
     crate::builders!(val => pub(crate) menu_width(f32));
     crate::builders!(opt_str => pub(crate) description);
-    crate::builders!(into => pub(crate) reset(impl Into<Option<AnyElement>>));
-    pub(crate) fn render_with(self, row: FlipRow, cx: &App) -> AnyElement {
+    crate::builders!(into => pub(crate) reset(impl Into<Option<Widget>>));
+    pub(crate) fn render_with(self, row: FlipRow, cx: &ClientUi) -> Widget {
         let compact = row.compact();
         let on_select = self.on_select;
         let trigger = dropdown_trigger(self.trigger_id, self.selected_label, cx);
@@ -563,31 +569,31 @@ impl<T: Clone + 'static> SelectRow<T> {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn select_menu<T: Clone + 'static>(
     trigger: Button,
-    popover_id: impl Into<gpui::ElementId>,
-    menu_id: impl Into<gpui::ElementId>,
+    popover_id: impl Into<crate::scene::ViewKey>,
+    menu_id: impl Into<crate::scene::ViewKey>,
     menu_width: f32,
-    menu_label: SharedString,
+    menu_label: SmolStr,
     options: Vec<SelectRowOption<T>>,
     compact: bool,
-    on_select: impl Fn(T, &mut Window, &mut App) + 'static,
-    cx: &App,
+    on_select: impl Fn(T, &mut Surface, &mut ClientUi) + 'static,
+    cx: &ClientUi,
 ) -> crate::widgets::Popover {
     let on_select = Rc::new(on_select);
     let menu_id = menu_id.into();
     crate::material::overlay_popover(popover_id, cx)
         .trigger(trigger)
         .content(move |_, _, cx| {
-            v_flex()
+            vstack()
                 .id(menu_id.clone())
                 .role(Role::Menu)
                 .aria_label(menu_label.clone())
-                .p_1()
-                .min_w(px(menu_width))
-                .max_h(px(SELECT_MENU_MAX_HEIGHT))
+                .pad(4.0)
+                .min_width(menu_width)
+                .max_height(SELECT_MENU_MAX_HEIGHT)
                 .overflow_y_scroll_area()
-                .gap_0p5()
+                .gap(2.0)
                 .children(options.clone().into_iter().map(|option| {
-                    let popover = cx.entity();
+                    let popover = cx.owner();
                     let on_select = on_select.clone();
                     let label = option.label.clone();
                     let selector = option.id.clone();
@@ -604,20 +610,20 @@ pub(crate) fn select_menu<T: Clone + 'static>(
                     )
                     .dbg(selector)
                     .aria_selected(option.selected)
-                    .w_full()
+                    .fill_width()
                     .text_body(compact, cx)
-                    .cursor_pointer();
+                    .pointer();
                     let item = if let Some(description) = option.description {
                         item.items_start().child(kids!(
-                            v_flex().grow_min().gap_0p5(),
-                            div().child(label),
+                            vstack().grow_min().gap(2.0),
+                            block().child(label),
                             crate::typography::secondary(description, compact, cx)
                         ))
                     } else {
-                        item.child(div().grow_min().child(label))
+                        item.child(block().grow_min().child(label))
                     };
                     item.child_if(option.selected, || Icon::new(IconName::Check))
-                        .on_click(move |_, window, cx| {
+                        .on_activate(move |_, window, cx| {
                             on_select(option.value.clone(), window, cx);
                             popover.update(cx, |state, cx| state.dismiss(window, cx));
                         })
@@ -626,13 +632,14 @@ pub(crate) fn select_menu<T: Clone + 'static>(
 }
 
 pub(crate) fn follow_input(
-    state: &gpui::Entity<InputState>,
+    state: &crate::session::Model<InputState>,
     value: &str,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) -> bool {
     let input = state.read(cx);
-    if input.value() == value || gpui::Focusable::focus_handle(input, cx).is_focused(window) {
+    if input.value() == value || crate::scene::Focusable::focus_handle(input, cx).is_focused(window)
+    {
         return false;
     }
     let value = value.to_owned();

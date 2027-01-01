@@ -1,7 +1,8 @@
 use super::*;
 use crate::motion::drag_ghost;
-use gpui::{DragMoveEvent, KeystrokeEvent, MouseButton, WeakEntity, deferred};
-use gpui_base::dock::AnyDrag;
+use crate::scene::DragMove;
+use crate::scene::PointerButton;
+use crate::session::WeakModel;
 use tcode_core::thread_sort::{active_rank, order_key_between, plan_reorder, thread_section};
 
 const BOUNDARY_LABEL_HEIGHT: f32 = 18.;
@@ -15,15 +16,9 @@ pub(super) struct DraggedThread {
     arranges: bool,
     from: ThreadSection,
     scope: Option<ProjectKey>,
-    title: SharedString,
+    title: SmolStr,
     can_settle: bool,
     compact: bool,
-}
-
-pub(crate) fn thread_carried(item: &AnyDrag) -> Option<&ThreadKey> {
-    item.value()
-        .downcast_ref::<DraggedThread>()
-        .map(|dragged| &dragged.thread)
 }
 
 pub(super) struct ThreadDrag {
@@ -37,8 +32,7 @@ pub(super) struct ThreadDrag {
     over: Option<ThreadSection>,
     home: (Option<(ThreadSection, usize)>, Option<ThreadSection>),
     can_settle: bool,
-    auto_scroll: gpui_base::AutoScroll,
-    _escape: Subscription,
+    auto_scroll: crate::scroll::EdgeScroll,
 }
 
 pub(super) struct Landing {
@@ -145,18 +139,18 @@ fn moved<'a>(
     sections
 }
 
-pub(super) fn thread_slot(name: &str) -> SharedString {
+pub(super) fn thread_slot(name: &str) -> SmolStr {
     format!("thread-{name}").into()
 }
 
 fn carried_thread(
-    sidebar: &WeakEntity<SessionsSidebar>,
-    title: &SharedString,
+    sidebar: &WeakModel<SessionsSidebar>,
+    title: &SmolStr,
     compact: bool,
     lift: f32,
-    window: &mut Window,
-    cx: &mut App,
-) -> gpui::AnyElement {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> crate::scene::Widget {
     let action = sidebar
         .upgrade()
         .and_then(|sidebar| sidebar.read(cx).drag.as_ref()?.action());
@@ -167,30 +161,30 @@ fn carried_thread(
             window,
             cx,
             |action, _, cx| {
-                div()
+                block()
                     .text_secondary(true, cx)
-                    .text_color(cx.theme().primary)
+                    .ink(cx.theme().primary)
                     .children(action.map(DragAction::label).map(crate::widgets::fade_text))
-                    .into_any_element()
+                    .widget()
             },
         );
-        return drag_ghost::lifted(v_flex(), lift)
-            .w_full()
-            .h(px(super::row::PHONE_ROW_HEIGHT))
+        return drag_ghost::lifted(vstack(), lift)
+            .fill_width()
+            .height(super::row::PHONE_ROW_HEIGHT)
             .justify_center()
-            .px(px(super::row::PHONE_ROW_INSET))
-            .py(cx.theme().tokens.spacing.sm)
-            .rounded(crate::material::radius_overlay(cx))
-            .bg(cx.theme().list_active)
+            .pad_x(super::row::PHONE_ROW_INSET)
+            .pad_y(cx.theme().tokens.spacing.sm)
+            .round(crate::material::radius_overlay(cx))
+            .background(cx.theme().list_active)
             .child(
-                div()
+                block()
                     .text_body(true, cx)
                     .line_clamp(2)
                     .fg(cx)
                     .child(title.clone()),
             )
             .child(badge)
-            .into_any_element();
+            .widget();
     }
     let badge = crate::motion::cross_fade_part(
         "thread-drag-action",
@@ -201,43 +195,43 @@ fn carried_thread(
             let Some(action) = *action else {
                 return crate::empty();
             };
-            h_flex()
+            hstack()
                 .id("thread-drag-badge")
                 .role(Role::Status)
                 .aria_label(action.label())
-                .flex_none()
-                .h(px(20.))
-                .px(px(6.))
-                .gap_1()
+                .fixed()
+                .height(20.)
+                .pad_x(6.)
+                .gap(4.0)
                 .items_center()
-                .rounded(crate::material::radius_chip(cx))
-                .border_1()
+                .round(crate::material::radius_chip(cx))
+                .border(1.)
                 .border_color(cx.theme().primary.opacity(0.4))
-                .bg(cx.theme().primary.opacity(0.1))
+                .background(cx.theme().primary.opacity(0.1))
                 .text_token(&cx.theme().tokens.typography.xs)
                 .font_medium()
-                .text_color(cx.theme().primary)
+                .ink(cx.theme().primary)
                 .child(Icon::new(action.icon()))
                 .child(fade_text(action.label()))
-                .into_any_element()
+                .widget()
         },
     );
-    drag_ghost::lifted(super::row::desktop_row_surface(true, cx).flex_row(), lift)
-        .w_full()
-        .bg(cx.theme().list_active)
-        .text_color(cx.theme().sidebar_foreground)
+    drag_ghost::lifted(super::row::desktop_row_surface(true, cx).horizontal(), lift)
+        .fill_width()
+        .background(cx.theme().list_active)
+        .ink(cx.theme().sidebar_foreground)
         .child(sidebar_label(title.clone()).text_body(false, cx))
-        .child(div().flex_none().child(badge))
-        .into_any_element()
+        .child(block().fixed().child(badge))
+        .widget()
 }
 
 impl SessionsSidebar {
-    fn in_project_view(&self, cx: &App) -> bool {
+    fn in_project_view(&self, cx: &ClientUi) -> bool {
         crate::device::DevicePreferences::sidebar_layout(cx) == SidebarLayout::Grouped
             && self.window_state.read(cx).destination() != Destination::ArrangeThreads
     }
 
-    pub(super) fn list_scope(&self, cx: &App) -> Option<ProjectKey> {
+    pub(super) fn list_scope(&self, cx: &ClientUi) -> Option<ProjectKey> {
         if self.window_state.read(cx).destination() == Destination::ArrangeThreads {
             self.arrange_scope.clone()
         } else if self.compact(cx) {
@@ -251,7 +245,7 @@ impl SessionsSidebar {
         &self,
         host: &HostKey,
         scope: Option<&ProjectKey>,
-        cx: &App,
+        cx: &ClientUi,
     ) -> ThreadSections<(SessionMeta, bool)> {
         let (sessions, held) = self
             .store_of(host)
@@ -285,7 +279,7 @@ impl SessionsSidebar {
         &self,
         meta: &SessionMeta,
         state: &ThreadRowState,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<DraggedThread> {
         let store = self.store_of(&state.thread.host)?;
         let store = store.read(cx);
@@ -301,13 +295,13 @@ impl SessionsSidebar {
         })
     }
 
-    pub(super) fn drag_source<E: gpui::StatefulInteractiveElement>(
+    pub(super) fn drag_source<E: crate::scene::Interactive>(
         element: E,
         dragged: DraggedThread,
-        cx: &Context<Self>,
+        cx: &ModelCx<Self>,
     ) -> E {
-        let sidebar = cx.entity().downgrade();
-        element.on_drag(AnyDrag::new(dragged.clone()), move |_, grab, window, cx| {
+        let sidebar = cx.owner().downgrade();
+        element.drag_source(dragged.thread.clone(), move |_, grab, window, cx| {
             Self::begin_drag(sidebar.clone(), &dragged, grab, window, cx)
         })
     }
@@ -341,7 +335,7 @@ impl SessionsSidebar {
         host: &HostKey,
         sessions: &[String],
         taken: bool,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         if !self.landing.as_ref().is_some_and(|landing| {
             landing.thread.host == *host && sessions.contains(&landing.thread.session_id)
@@ -355,7 +349,7 @@ impl SessionsSidebar {
             }
             None => self.landing = None,
         }
-        cx.notify();
+        cx.changed();
     }
 
     pub(crate) fn dragged_session(&self) -> Option<&ThreadKey> {
@@ -363,24 +357,12 @@ impl SessionsSidebar {
     }
 
     fn begin_drag(
-        sidebar: WeakEntity<Self>,
+        sidebar: WeakModel<Self>,
         dragged: &DraggedThread,
-        grab: gpui::Point<Pixels>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Entity<drag_ghost::Carried> {
-        let escape = {
-            let sidebar = sidebar.clone();
-            cx.intercept_keystrokes(move |event: &KeystrokeEvent, window, cx| {
-                if event.keystroke.key == "escape"
-                    && sidebar
-                        .update(cx, |this, cx| this.cancel_drag(window, cx))
-                        .unwrap_or(false)
-                {
-                    cx.stop_propagation();
-                }
-            })
-        };
+        grab: fuju::Point,
+        window: &mut Surface,
+        cx: &mut ClientUi,
+    ) {
         let _ = sidebar.update(cx, |this, cx| {
             this.landing = None;
             let thread = &dragged.thread;
@@ -444,10 +426,9 @@ impl SessionsSidebar {
                 home: (gap, over),
                 can_settle: dragged.can_settle,
                 auto_scroll: Default::default(),
-                _escape: escape,
             });
             this.compact_model_dirty = true;
-            cx.notify();
+            cx.changed();
         });
         crate::haptics::threshold();
         let (title, compact) = (dragged.title.clone(), dragged.compact);
@@ -460,16 +441,7 @@ impl SessionsSidebar {
         )
     }
 
-    fn cancel_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.drag.take().is_none() {
-            return false;
-        }
-        cx.stop_active_drag(window);
-        cx.notify();
-        true
-    }
-
-    pub(super) fn clear_finished_drag(&mut self, cx: &App) {
+    pub(super) fn clear_finished_drag(&mut self, cx: &ClientUi) {
         if self.drag.is_some() && !cx.has_active_drag() {
             self.drag = None;
         }
@@ -505,19 +477,17 @@ impl SessionsSidebar {
 
     pub(super) fn drop_zone(
         &self,
-        element: gpui::Div,
+        element: crate::scene::Block,
         zone: DropZone,
         scope: Option<ProjectKey>,
-        cx: &Context<Self>,
-    ) -> gpui::Div {
-        element.on_drag_move::<AnyDrag>(cx.listener(
-            move |this, event: &DragMoveEvent<AnyDrag>, _, cx| {
-                if event.bounds.contains(&event.event.position) {
-                    let lower = event.event.position.y > event.bounds.center().y;
-                    this.drag_over(&zone, scope.as_ref(), lower, cx);
-                }
-            },
-        ))
+        cx: &ModelCx<Self>,
+    ) -> crate::scene::Block {
+        element.on_drag_move::<ThreadKey>(cx.handler(move |this, event: &DragMove, _, cx| {
+            if !event.leaving && event.bounds.contains(event.position) {
+                let lower = event.position.y > event.bounds.center().y;
+                this.drag_over(&zone, scope.as_ref(), lower, cx);
+            }
+        }))
     }
 
     fn drag_over(
@@ -525,7 +495,7 @@ impl SessionsSidebar {
         zone: &DropZone,
         scope: Option<&ProjectKey>,
         lower: bool,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(dragged) = self
             .drag
@@ -599,47 +569,42 @@ impl SessionsSidebar {
             drag.gap = gap;
             drag.over = over;
             self.compact_model_dirty = true;
-            cx.notify();
+            cx.changed();
         }
     }
 
-    pub(super) fn drag_left_list(
-        &mut self,
-        event: &DragMoveEvent<AnyDrag>,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn drag_left_list(&mut self, event: &DragMove, cx: &mut ModelCx<Self>) {
         let Some(drag) = self.drag.as_mut() else {
             return;
         };
-        if event.bounds.contains(&event.event.position) || (drag.gap, drag.over) == drag.home {
+        if !event.leaving && event.bounds.contains(event.position)
+            || (drag.gap, drag.over) == drag.home
+        {
             return;
         }
         (drag.gap, drag.over) = drag.home;
         self.compact_model_dirty = true;
-        cx.notify();
+        cx.changed();
     }
 
-    pub(super) fn drag_auto_scroll(
-        &mut self,
-        event: &DragMoveEvent<AnyDrag>,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn drag_auto_scroll(&mut self, event: &DragMove, cx: &mut ModelCx<Self>) {
         let Some(drag) = self.drag.as_mut() else {
             return;
         };
-        let position = event.event.position;
-        let delta = (event.bounds.left() <= position.x && position.x <= event.bounds.right())
-            .then(|| gpui_base::AutoScroll::compute_delta(position.y, event.bounds))
-            .flatten();
+        let position = event.position;
+        let delta =
+            (!event.leaving && event.bounds.x <= position.x && position.x <= event.bounds.right())
+                .then(|| crate::scroll::EdgeScroll::speed(position.y, event.bounds))
+                .flatten();
         drag.auto_scroll.set(delta, cx, |delta, this, cx| {
             if let Some(list) = this.drag_list(cx) {
                 list.scroll_by(delta);
-                cx.notify();
+                cx.changed();
             }
         });
     }
 
-    fn drag_list(&self, cx: &App) -> Option<ListState> {
+    fn drag_list(&self, cx: &ClientUi) -> Option<RowList> {
         self.drag.as_ref()?;
         Some(
             if self.window_state.read(cx).destination() == Destination::ArrangeThreads {
@@ -650,11 +615,11 @@ impl SessionsSidebar {
         )
     }
 
-    pub(super) fn drop_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn drop_thread(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(drag) = self.drag.take() else {
             return;
         };
-        cx.notify();
+        cx.changed();
         let gap = match (drag.over, drag.gap) {
             (Some(ThreadSection::Settled), _) => {
                 (drag.action() == Some(DragAction::Settle)).then(|| {
@@ -689,8 +654,8 @@ impl SessionsSidebar {
         to: ThreadSection,
         index: usize,
         scope: Option<&ProjectKey>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> bool {
         let id = thread.session_id.as_str();
         let Some(meta) = self
@@ -780,12 +745,12 @@ impl SessionsSidebar {
         true
     }
 
-    fn thread_meta(&self, thread: &ThreadKey, cx: &App) -> Option<SessionMeta> {
+    fn thread_meta(&self, thread: &ThreadKey, cx: &ClientUi) -> Option<SessionMeta> {
         let store = self.store_of(&thread.host)?;
         store.read(cx).thread_meta(&thread.session_id).cloned()
     }
 
-    pub(super) fn move_bounds(&self, thread: &ThreadKey, cx: &App) -> Option<(bool, bool)> {
+    pub(super) fn move_bounds(&self, thread: &ThreadKey, cx: &ClientUi) -> Option<(bool, bool)> {
         let meta = self.thread_meta(thread, cx)?;
         let section = thread_section(&meta);
         if section != ThreadSection::Pinned || self.in_project_view(cx) {
@@ -807,8 +772,8 @@ impl SessionsSidebar {
     pub(super) fn on_move(
         &mut self,
         action: &ThreadMove,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let thread = &action.0;
         let Some(meta) = self.thread_meta(thread, cx) else {
@@ -841,8 +806,8 @@ impl SessionsSidebar {
     pub(super) fn on_pin(
         &mut self,
         action: &ThreadPin,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let thread = &action.0;
         let Some(store) = self.store_of(&thread.host) else {
@@ -873,8 +838,8 @@ impl SessionsSidebar {
     pub(super) fn on_unpin(
         &mut self,
         action: &ThreadUnpin,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.unpin_thread(&action.0, window, cx);
     }
@@ -882,8 +847,8 @@ impl SessionsSidebar {
     pub(super) fn unpin_thread(
         &mut self,
         thread: &ThreadKey,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(meta) = self.thread_meta(thread, cx) else {
             return;
@@ -909,8 +874,8 @@ impl SessionsSidebar {
     pub(super) fn on_arrange(
         &mut self,
         action: &ThreadArrange,
-        _: &mut Window,
-        cx: &mut Context<Self>,
+        _: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.arrange_scope = (crate::device::DevicePreferences::sidebar_layout(cx)
             == SidebarLayout::Grouped)
@@ -931,9 +896,9 @@ impl SessionsSidebar {
         section: ThreadSection,
         empty: bool,
         scope: Option<ProjectKey>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Widget {
         let drag = self.drag.as_ref().filter(|drag| drag.scope == scope);
         let targeted = drag.map(|drag| drag.target(scope.as_ref()) == Some(section));
         let id = ss!("drag-boundary-{section:?}");
@@ -954,38 +919,34 @@ impl SessionsSidebar {
         let Some(target) = target else {
             return seam.unwrap_or_else(crate::empty);
         };
-        let color = gpui_base::animation::Lerp::lerp(
-            &cx.theme().sidebar_foreground,
-            &cx.theme().primary,
-            lit,
-        );
+        let color = crate::theme::mix(cx.theme().sidebar_foreground, cx.theme().primary, lit);
         let label = match section {
             ThreadSection::Pinned => tr!("sidebar.pinned"),
             _ => tr!("sidebar.active"),
         };
-        let target_row = div().w_full().py_1().child(
-            h_flex()
-                .h(px(EMPTY_TARGET_HEIGHT - 8.))
-                .px_2()
+        let target_row = block().fill_width().pad_y(4.0).child(
+            hstack()
+                .height(EMPTY_TARGET_HEIGHT - 8.)
+                .pad_x(8.0)
                 .items_center()
-                .rounded(crate::material::radius_chip(cx))
-                .border_1()
+                .round(crate::material::radius_chip(cx))
+                .border(1.)
                 .border_dashed()
                 .border_color(cx.theme().primary)
                 .text_caption(cx)
-                .text_color(color)
+                .ink(color)
                 .child(fade_text(label)),
         );
-        div()
-            .w_full()
+        block()
+            .fill_width()
             .child(self.drop_zone(
-                div().w_full().child(target.fold(target_row)),
+                block().fill_width().child(target.fold(target_row)),
                 DropZone::Start(section),
                 scope,
                 cx,
             ))
             .children(seam)
-            .into_any_element()
+            .widget()
     }
 
     fn render_seam_label(
@@ -993,47 +954,46 @@ impl SessionsSidebar {
         section: ThreadSection,
         lit: f32,
         shown: crate::motion::Shown<bool>,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Widget {
         let label = match section {
             ThreadSection::Pinned => tr!("sidebar.pinned"),
             _ => tr!("sidebar.active"),
         };
         let theme = cx.theme();
-        let rule =
-            gpui_base::animation::Lerp::lerp(&theme.border, &theme.primary.opacity(0.5), lit);
-        let text = gpui_base::animation::Lerp::lerp(&theme.muted_foreground, &theme.primary, lit);
-        div()
-            .relative()
-            .w_full()
-            .h_0()
-            .child(deferred(
-                div()
+        let rule = crate::theme::mix(theme.border, theme.primary.opacity(0.5), lit);
+        let text = crate::theme::mix(theme.muted_foreground, theme.primary, lit);
+        block()
+            .fill_width()
+            .height(0.0)
+            .child(
+                block()
+                    .pointer_events(fuju::PointerEvents::None)
                     .absolute()
-                    .top(px(-BOUNDARY_LABEL_HEIGHT / 2.))
-                    .left_0()
-                    .right_0()
+                    .top(-BOUNDARY_LABEL_HEIGHT / 2.)
+                    .left(0.0)
+                    .right(0.0)
                     .child(
                         shown.fade(
-                            h_flex()
-                                .w_full()
-                                .h(px(BOUNDARY_LABEL_HEIGHT))
-                                .gap_1()
+                            hstack()
+                                .fill_width()
+                                .height(BOUNDARY_LABEL_HEIGHT)
+                                .gap(4.0)
                                 .items_center()
-                                .child(div().flex_none().w_2().h(px(1.)).bg(rule))
+                                .child(block().fixed().width(8.0).height(1.).background(rule))
                                 .child(crate::material::semantic_chip(label, theme.muted, text, cx))
-                                .child(div().flex_1().h(px(1.)).bg(rule)),
+                                .child(block().grow().height(1.).background(rule)),
                         ),
                     ),
-            ))
-            .into_any_element()
+            )
+            .widget()
     }
 
     pub(crate) fn render_arrange(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Widget {
         self.clear_finished_drag(cx);
         let scope = self.arrange_scope.clone();
         let lists = self.thread_lists(cx);
@@ -1131,36 +1091,38 @@ impl SessionsSidebar {
         let projects = Rc::new(projects);
         let (sticky, sticky_projects) = (rows.clone(), projects.clone());
         let flip = self.arrange_flip.clone();
-        v_flex()
-            .size_full()
+        vstack()
+            .fill()
             .child(
-                div()
+                block()
                     .dbg("arrange-title")
-                    .flex_none()
-                    .px(px(COMPACT_PAGE_INSET))
-                    .pt(cx.theme().tokens.spacing.sm)
+                    .fixed()
+                    .pad_x(COMPACT_PAGE_INSET)
+                    .pad_top(cx.theme().tokens.spacing.sm)
                     .text_token(&cx.theme().tokens.typography.xl)
                     .font_semibold()
                     .child(fade_text(tr!("sidebar.arrange_title"))),
             )
             .child(
-                div()
-                    .flex_none()
-                    .px(px(COMPACT_PAGE_INSET))
-                    .py(cx.theme().tokens.spacing.sm)
+                block()
+                    .fixed()
+                    .pad_x(COMPACT_PAGE_INSET)
+                    .pad_y(cx.theme().tokens.spacing.sm)
                     .text_secondary(true, cx)
                     .child(tr!("sidebar.arrange_hint")),
             )
             .child(
-                div()
+                block()
                     .id("arrange-thread-list")
                     .grow_min_h()
                     .on_drop(
-                        cx.listener(|this, _: &AnyDrag, window, cx| this.drop_thread(window, cx)),
+                        cx.handler(|this, _: &ThreadKey, window, cx| this.drop_thread(window, cx)),
                     )
-                    .on_drag_move(cx.listener(|this, event: &DragMoveEvent<AnyDrag>, _, cx| {
-                        this.drag_auto_scroll(event, cx)
-                    }))
+                    .on_drag_move::<ThreadKey>(
+                        cx.handler(|this, event: &DragMove, _, cx| {
+                            this.drag_auto_scroll(event, cx)
+                        }),
+                    )
                     .child(crate::scroll::sticky_header(
                         "arrange-settled-sticky",
                         &self.arrange_list_state,
@@ -1181,7 +1143,7 @@ impl SessionsSidebar {
                                 flip.row(index, key, folded)
                             }),
                         )
-                        .size_full(),
+                        .fill(),
                         cx.processor(move |this, top: usize, window, cx| {
                             let section = shelf_section(&sticky, top, |row| {
                                 matches!(row, ArrangeRow::Thread(_))
@@ -1200,16 +1162,16 @@ impl SessionsSidebar {
                         }),
                     )),
             )
-            .into_any_element()
+            .widget()
     }
 
     fn render_arrange_row(
         &self,
         row: &ArrangeRow,
         projects: &HashMap<ProjectKey, String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Widget {
         let scope = self.arrange_scope.clone();
         let target = self
             .drag
@@ -1234,10 +1196,10 @@ impl SessionsSidebar {
                     _ => tr!("sidebar.active_count", count = count),
                 };
                 let color = caption_color(*section);
-                let caption = crate::material::list_caption(label.into_owned().into(), true, cx)
-                    .text_color(color);
+                let caption =
+                    crate::material::list_caption(label.into_owned().into(), true, cx).ink(color);
                 self.drop_zone(caption, DropZone::Start(*section), scope, cx)
-                    .into_any_element()
+                    .widget()
             }
             ArrangeRow::PinnedEmpty(empty) => {
                 let Some(shown) =
@@ -1247,18 +1209,18 @@ impl SessionsSidebar {
                 };
                 let row = crate::material::empty_row(tr!("sidebar.arrange_pinned_empty"), cx);
                 self.drop_zone(
-                    div().w_full().child(shown.fold(row)),
+                    block().fill_width().child(shown.fold(row)),
                     DropZone::Start(ThreadSection::Pinned),
                     scope,
                     cx,
                 )
-                .into_any_element()
+                .widget()
             }
             ArrangeRow::Settled(count) => {
                 let expanded = self.arrange_settled_expanded;
                 let color = caption_color(ThreadSection::Settled);
                 let header = crate::material::accessible_clickable(
-                    h_flex(),
+                    hstack(),
                     "arrange-settled",
                     Role::Button,
                     tr!("sidebar.settled"),
@@ -1266,15 +1228,15 @@ impl SessionsSidebar {
                 )
                 .aria_expanded(expanded)
                 .dbg("arrange-settled")
-                .w_full()
-                .h(px(bar_height(Bar::Section, true)))
+                .fill_width()
+                .height(bar_height(Bar::Section, true))
                 .gap_sm(cx)
-                .px(px(COMPACT_PAGE_INSET))
+                .pad_x(COMPACT_PAGE_INSET)
                 .items_center()
                 .text_caption(cx)
-                .text_color(color)
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _, _, cx| {
+                .ink(color)
+                .pointer()
+                .on_activate(cx.handler(|this, _, _, cx| {
                     this.arrange_settled_expanded = !this.arrange_settled_expanded;
                     if !this.arrange_settled_expanded {
                         let header = this
@@ -1283,12 +1245,17 @@ impl SessionsSidebar {
                             .position(|key| key == "settled");
                         keep_in_view(&this.arrange_list_state, header);
                     }
-                    cx.notify();
+                    cx.changed();
                 }))
-                .child(collapse_chevron(self.arrange_settled_fold, cx).text_color(color))
+                .child(collapse_chevron(self.arrange_settled_fold, cx).ink(color))
                 .child(fade_text(tr!("sidebar.settled_count", count = count)));
-                self.drop_zone(div().w_full().child(header), DropZone::Settled, scope, cx)
-                    .into_any_element()
+                self.drop_zone(
+                    block().fill_width().child(header),
+                    DropZone::Settled,
+                    scope,
+                    cx,
+                )
+                .widget()
             }
             ArrangeRow::Thread(listed) => {
                 let zone = DropZone::Row {
@@ -1296,13 +1263,13 @@ impl SessionsSidebar {
                     section: thread_section(&listed.meta),
                 };
                 let row = self.render_arrange_thread(listed, projects, cx);
-                let element = div().w_full().child(drag_ghost::slot(
+                let element = block().fill_width().child(drag_ghost::slot(
                     thread_slot(&listed.name),
                     row,
                     window,
                     cx,
                 ));
-                self.drop_zone(element, zone, scope, cx).into_any_element()
+                self.drop_zone(element, zone, scope, cx).widget()
             }
         }
     }
@@ -1311,8 +1278,8 @@ impl SessionsSidebar {
         &self,
         listed: &ListedThread,
         projects: &HashMap<ProjectKey, String>,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Widget {
         let Some(store) = self.store_of(&listed.host) else {
             return crate::empty();
         };
@@ -1342,19 +1309,19 @@ impl SessionsSidebar {
             format!("arrange-thread-{name}"),
         );
         let handle = crate::material::accessible_clickable(
-            div(),
+            block(),
             ss!("arrange-handle-{name}"),
             Role::Button,
             tr!("sidebar.arrange_handle", title = meta.title.clone()),
             cx,
         )
         .dbg(format!("arrange-handle-{name}"))
-        .flex_none()
-        .size(px(ARRANGE_HANDLE_SIZE))
+        .fixed()
+        .size(ARRANGE_HANDLE_SIZE)
         .center()
-        .cursor_grab()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(Icon::new(IconName::GripVertical).size(px(20.)).muted_fg(cx));
+        .cursor(fuju::Cursor::Grab)
+        .on_press(PointerButton::Primary, |_, _, cx| cx.stop_propagation())
+        .child(Icon::new(IconName::GripVertical).size(20.).muted_fg(cx));
         let handle = match self
             .dragged_thread(meta, &state, cx)
             .filter(|dragged| dragged.arranges)
@@ -1363,16 +1330,16 @@ impl SessionsSidebar {
             None => handle,
         };
         crate::material::list_row(ss!("arrange-row-{name}"), meta.title.clone().into(), cx)
-            .pr(cx.theme().tokens.spacing.xs)
+            .pad_right(cx.theme().tokens.spacing.xs)
             .child(
-                v_flex()
+                vstack()
                     .grow_min()
                     .gap_xxs(cx)
                     .child(
-                        div()
+                        block()
                             .text_body(true, cx)
                             .line_clamp(2)
-                            .text_color(if meta.is_settled() {
+                            .ink(if meta.is_settled() {
                                 cx.theme().muted_foreground
                             } else {
                                 cx.theme().foreground
@@ -1381,15 +1348,15 @@ impl SessionsSidebar {
                     )
                     .when_some(project, |column, project| {
                         column.child(
-                            div()
+                            block()
                                 .text_secondary(true, cx)
-                                .overflow_hidden()
+                                .clip()
                                 .child(fade_text(project)),
                         )
                     }),
             )
             .child(handle)
-            .into_any_element()
+            .widget()
     }
 }
 

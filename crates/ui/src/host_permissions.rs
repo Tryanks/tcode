@@ -1,11 +1,11 @@
+use crate::session::{Subscription, Task};
 use crate::ui_prelude::*;
-use gpui::{Subscription, Task};
 use tcode_core::permissions::{ComputerUsePermissions, PermissionGrant, PermissionKind};
 
 use crate::store::WorkspaceStore;
 
 pub(crate) struct HostPermissions {
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     result: Option<Result<ComputerUsePermissions, String>>,
     request: Option<Task<()>>,
     connected: bool,
@@ -13,7 +13,7 @@ pub(crate) struct HostPermissions {
     _connection: Subscription,
 }
 
-pub(crate) fn grant_chip(grant: PermissionGrant, cx: &App) -> gpui::Div {
+pub(crate) fn grant_chip(grant: PermissionGrant, cx: &ClientUi) -> crate::scene::Block {
     use crate::material::StatusTone;
     let (tone, label) = match grant {
         PermissionGrant::Full => (StatusTone::Success, tr!("permissions.granted")),
@@ -24,7 +24,7 @@ pub(crate) fn grant_chip(grant: PermissionGrant, cx: &App) -> gpui::Div {
 }
 
 impl HostPermissions {
-    pub(crate) fn new(store: Entity<WorkspaceStore>, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(store: Model<WorkspaceStore>, cx: &mut ModelCx<Self>) -> Self {
         let connected = store.read(cx).connection_state().is_connected();
         let connection = cx.observe(&store, |this, store, cx| {
             let connected = store.read(cx).connection_state().is_connected();
@@ -35,7 +35,7 @@ impl HostPermissions {
                 if connected {
                     this.refresh(cx);
                 }
-                cx.notify();
+                cx.changed();
             }
         });
         let mut panel = Self {
@@ -50,7 +50,7 @@ impl HostPermissions {
         panel
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    fn refresh(&mut self, cx: &mut ModelCx<Self>) {
         if !self.connected || self.request.is_some() {
             return;
         }
@@ -63,15 +63,15 @@ impl HostPermissions {
             let _ = this.update(cx, |this, cx| {
                 this.result = Some(result);
                 this.request = None;
-                cx.notify();
+                cx.changed();
             });
         }));
-        cx.notify();
+        cx.changed();
     }
 }
 
-impl Render for HostPermissions {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for HostPermissions {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let compact = crate::window_seam::window_is_compact(window, cx);
         let status = crate::motion::cross_fade(
             "host-permissions-status",
@@ -79,7 +79,7 @@ impl Render for HostPermissions {
             window,
             cx,
             |(result, connected), _, cx| {
-                let mut body = v_flex().w_full().gap_sm(cx).items_start();
+                let mut body = vstack().fill_width().gap_sm(cx).items_start();
                 match result {
                     Some(Ok(ComputerUsePermissions::MacOs(status))) => {
                         for (name, kind) in [
@@ -93,8 +93,8 @@ impl Render for HostPermissions {
                             ),
                         ] {
                             body = body.child(kids!(
-                                h_flex().w_full().gap_3().items_center(),
-                                div().grow_min().child(fade_text(tr!(name))),
+                                hstack().fill_width().gap(12.0).items_center(),
+                                block().grow_min().child(fade_text(tr!(name))),
                                 grant_chip(status.grant(kind), cx)
                             ));
                         }
@@ -120,8 +120,8 @@ impl Render for HostPermissions {
                     Some(Err(error)) => {
                         body = kids!(
                             body,
-                            div()
-                                .text_color(cx.theme().danger_foreground)
+                            block()
+                                .ink(cx.theme().danger_foreground)
                                 .child(tr!("permissions.check_failed")),
                             crate::typography::secondary(error.clone(), compact, cx)
                         );
@@ -134,15 +134,15 @@ impl Render for HostPermissions {
                         }));
                     }
                 }
-                body.into_any_element()
+                body.widget()
             },
         );
         let button = Button::new("host-permissions-recheck")
             .outline_sm()
             .label(tr!("permissions.recheck"))
             .disabled(!self.connected || self.request.is_some())
-            .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
-            .w_full();
+            .on_activate(cx.handler(|this, _, _, cx| this.refresh(cx)))
+            .fill_width();
         let flip = crate::settings_rows::flip_row(&self.motion, "host-permissions", compact);
         let row = kids!(
             crate::material::group_row_stacked(cx).text_body(compact, cx),
@@ -157,21 +157,22 @@ impl Render for HostPermissions {
 mod tests {
     use super::*;
     use crate::test_client::ScriptedHost;
-    use gpui::TestAppContext;
+    use crate::test_frames::TestPage;
     use tcode_client::ConnectionState;
     use tcode_protocol::{ClientPayload, ProtocolError, Query, QueryResponse, Subscription, Topic};
 
-    #[gpui::test]
-    fn host_grants_refresh_and_never_survive_disconnect_or_failed_recheck(cx: &mut TestAppContext) {
+    #[test]
+    fn host_grants_refresh_and_never_survive_disconnect_or_failed_recheck() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let host = ScriptedHost::remote("permission-host", "Agent Mac", cx);
         let baseline = || {
             host.seed_index(vec![], vec![]);
             host.seed_settings(Default::default());
         };
         baseline();
-        cx.run_until_parked();
-        let panel = cx.new(|cx| HostPermissions::new(host.store.clone(), cx));
-        cx.run_until_parked();
+        cx.flush();
+        let panel = cx.model(|cx| HostPermissions::new(host.store.clone(), cx));
+        cx.flush();
         let next_query = || {
             host.queries()
                 .into_iter()
@@ -194,7 +195,7 @@ mod tests {
                 }),
             )),
         );
-        cx.run_until_parked();
+        cx.flush();
         panel.read_with(cx, |panel, _| {
             assert_eq!(
                 panel.result,
@@ -208,21 +209,21 @@ mod tests {
             )
         });
         panel.update(cx, |panel, cx| panel.refresh(cx));
-        cx.run_until_parked();
+        cx.flush();
         let stale_id = next_query();
         host.link
             .set_connection_state(ConnectionState::Reconnecting {
                 attempt: 1,
                 reason: None,
             });
-        cx.run_until_parked();
+        cx.flush();
         reply(
             stale_id,
             Ok(QueryResponse::ComputerUsePermissions(
                 ComputerUsePermissions::NotRequired,
             )),
         );
-        cx.run_until_parked();
+        cx.flush();
         panel.read_with(cx, |panel, _| {
             assert!(
                 panel.result.is_none(),
@@ -231,7 +232,7 @@ mod tests {
         });
         host.link
             .set_connection_state(ConnectionState::Connected { path: None });
-        cx.run_until_parked();
+        cx.flush();
         let scope_request = host.drain_outgoing().into_iter().find_map(|msg| {
             matches!(
                 msg.payload,
@@ -250,24 +251,24 @@ mod tests {
             cx,
         );
         baseline();
-        cx.run_until_parked();
+        cx.flush();
         reply(
             next_query(),
             Ok(QueryResponse::ComputerUsePermissions(
                 ComputerUsePermissions::NotRequired,
             )),
         );
-        cx.run_until_parked();
+        cx.flush();
         panel.read_with(cx, |panel, _| {
             assert_eq!(panel.result, Some(Ok(ComputerUsePermissions::NotRequired)))
         });
         panel.update(cx, |panel, cx| panel.refresh(cx));
-        cx.run_until_parked();
+        cx.flush();
         reply(
             next_query(),
             Err(ProtocolError::new("unsupported", "old host")),
         );
-        cx.run_until_parked();
+        cx.flush();
         panel.read_with(cx, |panel, _| {
             assert_eq!(panel.result, Some(Err("old host".into())))
         });

@@ -1,4 +1,11 @@
 use crate::dsl::{DbgExt as _, StyledUiExt as _};
+use crate::motion::Interpolate;
+use crate::scene::{
+    Activation, Build as _, Container, Control, Decorate, Interactive, IntoWidget, Skin, ViewKey,
+    Widget, block,
+};
+use crate::scene::{Block, Input};
+use crate::session::{ClientUi, Surface};
 use crate::widgets::TooltipTrigger as _;
 use crate::{
     icon::Icon,
@@ -6,12 +13,8 @@ use crate::{
     theme::ActiveTheme as _,
     widgets::Spinner,
 };
-use gpui::{
-    AnyElement, App, ClickEvent, Corners, ElementId, InteractiveElement, Interactivity,
-    IntoElement, ParentElement, Pixels, RenderOnce, SharedString, StatefulInteractiveElement,
-    StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _, px,
-};
-use gpui_base::motion::Interpolate;
+use fuju::Corners;
+use smol_str::SmolStr;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -53,23 +56,23 @@ enum ButtonRounded {
     #[default]
     Medium,
     Chip,
-    Size(Pixels),
-    Corners(Corners<Pixels>),
+    Size(f32),
+    Corners(Corners),
 }
 
-impl From<Pixels> for ButtonRounded {
-    fn from(value: Pixels) -> Self {
+impl From<f32> for ButtonRounded {
+    fn from(value: f32) -> Self {
         Self::Size(value)
     }
 }
 
-#[derive(IntoElement)]
 pub struct Button {
-    id: ElementId,
-    base: gpui_base::Button,
+    id: ViewKey,
+    base: Block,
+    focusable: bool,
     icon: Option<Icon>,
-    label: Option<SharedString>,
-    children: Vec<AnyElement>,
+    label: Option<SmolStr>,
+    children: Vec<Widget>,
     disabled: bool,
     explains: bool,
     selected: bool,
@@ -83,24 +86,25 @@ pub struct Button {
     square: bool,
     loading: bool,
     size: Size,
-    tooltip: Option<SharedString>,
-    aria_label: Option<SharedString>,
-    on_click: Option<ClickHandler>,
+    tooltip: Option<SmolStr>,
+    aria_label: Option<SmolStr>,
+    on_activate: Option<ClickHandler>,
     on_hover: Option<super::ToggleHandler>,
     press_then: Option<super::popover::SheetToggle>,
-    focus: Option<gpui::FocusHandle>,
+    focus: Option<crate::session::Focus>,
     motion: Option<crate::motion::owned::Owned>,
 }
 
-pub(crate) type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+pub(crate) type ClickHandler = Rc<dyn Fn(&Activation, &mut Surface, &mut ClientUi)>;
 
 const CHIP_HEIGHT: f32 = 28.;
 
 impl Button {
-    pub fn new(id: impl Into<ElementId>) -> Self {
+    pub fn new(id: impl Into<ViewKey>) -> Self {
         let id = id.into();
         Self {
-            base: gpui_base::Button::new(id.clone()),
+            base: block().id(id.clone()),
+            focusable: true,
             id,
             icon: None,
             label: None,
@@ -120,22 +124,22 @@ impl Button {
             size: Size::Medium,
             tooltip: None,
             aria_label: None,
-            on_click: None,
+            on_activate: None,
             on_hover: None,
             press_then: None,
             focus: None,
             motion: None,
         }
     }
-    pub fn new_dbg(id: impl Into<SharedString>) -> Self {
+    pub fn new_dbg(id: impl Into<SmolStr>) -> Self {
         let id = id.into();
-        Self::new(id.clone()).dbg(id.as_ref())
+        Self::new(id.clone()).dbg(id.as_str())
     }
     crate::builders!(flag => pub outline, pub square, pub compact);
     crate::builders!(val => pub touch(bool), pub loading(bool), pub disabled(bool), pub selected(bool));
     crate::builders!(opt_str => pub label, pub tooltip, pub aria_label);
     crate::builders!(into into => pub icon(impl Into<Icon>));
-    crate::builders!(rc => pub on_click(impl Fn(&ClickEvent, &mut Window, &mut App) + 'static), pub on_hover(impl Fn(&bool, &mut Window, &mut App) + 'static));
+    crate::builders!(rc => pub on_activate(impl Fn(&Activation, &mut Surface, &mut ClientUi) + 'static), pub on_hover(impl Fn(&bool, &mut Surface, &mut ClientUi) + 'static));
     pub fn ghost_xs(self) -> Self {
         self.ghost().xsmall()
     }
@@ -163,37 +167,35 @@ impl Button {
     pub fn primary_sm(self) -> Self {
         self.primary().small()
     }
-    pub fn aria_tooltip(self, text: impl Into<SharedString>) -> Self {
+    pub fn aria_tooltip(self, text: impl Into<SmolStr>) -> Self {
         let text = text.into();
         self.aria_label(text.clone()).tooltip(text)
     }
-    pub fn unavailable(self, why: impl Into<SharedString>) -> Self {
+    pub fn unavailable(self, why: impl Into<SmolStr>) -> Self {
         let mut this = self.disabled(true).aria_tooltip(why);
         this.explains = true;
         this
     }
-    pub fn icon_tip(self, icon: impl Into<Icon>, tip: impl Into<SharedString>) -> Self {
+    pub fn icon_tip(self, icon: impl Into<Icon>, tip: impl Into<SmolStr>) -> Self {
         self.icon(icon).tooltip(tip)
     }
-    pub fn icon_aria_tip(self, icon: impl Into<Icon>, tip: impl Into<SharedString>) -> Self {
+    pub fn icon_aria_tip(self, icon: impl Into<Icon>, tip: impl Into<SmolStr>) -> Self {
         self.icon(icon).aria_tooltip(tip)
     }
     pub(crate) fn click<V: 'static>(
         self,
-        cx: &mut gpui::Context<V>,
-        handler: impl Fn(&mut V, &ClickEvent, &mut Window, &mut gpui::Context<V>) + 'static,
+        cx: &mut crate::session::ModelCx<V>,
+        handler: impl Fn(&mut V, &Activation, &mut Surface, &mut crate::session::ModelCx<V>) + 'static,
     ) -> Self {
-        self.on_click(cx.listener(handler))
+        self.on_activate(cx.handler(handler))
     }
     pub(crate) fn click_copy(self, text: impl Into<String>) -> Self {
         let text = text.into();
-        self.on_click(move |_, _, cx| {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()))
-        })
+        self.on_activate(move |_, _, cx| cx.copy_text(text.clone()))
     }
     pub(crate) fn click_url(self, url: impl Into<String>) -> Self {
         let url = url.into();
-        self.on_click(move |_, _, cx| cx.open_url(&url))
+        self.on_activate(move |_, _, cx| cx.open_url(&url))
     }
     pub fn touch_in_row(mut self, touch: bool) -> Self {
         self.touch = touch;
@@ -205,24 +207,28 @@ impl Button {
         self.rounded = ButtonRounded::Chip;
         self
     }
-    pub fn rounded(mut self, rounded: impl Into<Pixels>) -> Self {
+    pub fn rounded(mut self, rounded: impl Into<f32>) -> Self {
         self.rounded = ButtonRounded::Size(rounded.into());
         self
     }
-    pub fn rounded_corners(mut self, corners: Corners<Pixels>) -> Self {
+    pub fn rounded_corners(mut self, corners: Corners) -> Self {
         self.rounded = ButtonRounded::Corners(corners);
         self
     }
     pub fn focusable(mut self, focusable: bool) -> Self {
-        self.base = self.base.focusable(focusable);
+        self.focusable = focusable;
         self
     }
-    pub fn track_focus(mut self, handle: &gpui::FocusHandle) -> Self {
+    pub fn track_focus(mut self, handle: &crate::session::Focus) -> Self {
         self.focus = Some(handle.clone());
         self
     }
     pub(crate) fn motion(mut self, motion: &crate::motion::owned::Owned) -> Self {
         self.motion = Some(motion.scope(format!("button:{}", self.id)));
+        self
+    }
+    pub(crate) fn expanded(mut self, value: bool) -> Self {
+        self.selected |= value;
         self
     }
     pub(crate) fn press_action(mut self, then: super::popover::SheetToggle) -> Self {
@@ -238,15 +244,6 @@ impl ButtonVariants for Button {
     }
 }
 
-impl gpui_base::Selectable for Button {
-    fn selected(self, selected: bool) -> Self {
-        Button::selected(self, selected)
-    }
-    fn is_selected(&self) -> bool {
-        self.selected
-    }
-}
-
 impl Sizable for Button {
     fn with_size(mut self, size: impl Into<Size>) -> Self {
         self.size = size.into();
@@ -254,43 +251,26 @@ impl Sizable for Button {
     }
 }
 
-impl Styled for Button {
-    fn style(&mut self) -> &mut StyleRefinement {
+impl Decorate for Button {
+    fn style(&mut self) -> &mut Skin {
         self.base.style()
     }
 }
 
-impl ParentElement for Button {
-    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
-        self.children.extend(elements);
+impl Container for Button {
+    fn children_mut(&mut self) -> &mut Vec<crate::scene::Widget> {
+        &mut self.children
     }
 }
 
-impl InteractiveElement for Button {
-    fn interactivity(&mut self) -> &mut Interactivity {
-        self.base.interactivity()
+impl Interactive for Button {
+    fn input(&mut self) -> &mut Input {
+        self.base.input()
     }
 }
 
-impl StatefulInteractiveElement for Button {
-    fn on_a11y_action(
-        mut self,
-        action: gpui::accesskit::Action,
-        listener: impl FnMut(Option<&gpui::accesskit::ActionData>, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        if action == gpui::accesskit::Action::Click {
-            let listener = std::cell::RefCell::new(listener);
-            return self.press_action(Rc::new(move |window, cx| {
-                listener.borrow_mut()(None, window, cx);
-            }));
-        }
-        self.base = self.base.on_a11y_action(action, listener);
-        self
-    }
-}
-
-impl RenderOnce for Button {
-    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl Control for Button {
+    fn compose(mut self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
         let (is_hovered, hovered) = crate::motion::hovered(self.id.clone(), window, cx);
         let clocks = Clocks {
             id: self.id.clone(),
@@ -370,14 +350,14 @@ impl RenderOnce for Button {
             Size::Size(_) => Size::Medium,
             size => size,
         };
-        let fg = self.base.style().text.color.unwrap_or(fg);
-        let dimmed = self.base.style().opacity.unwrap_or(1.) * dimmed;
+        let fg = self.base.skin.props.color.unwrap_or(fg);
+        let dimmed = self.base.skin.props.opacity * dimmed;
         let (bg, border) = match (is_hovered, self.selected) {
             (true, _) => (hover, border),
             (false, true) => (theme.muted, theme.primary),
             (false, false) => (bg, border),
         };
-        let glide = |channel, colour, window: &mut Window, cx: &mut App| {
+        let glide = |channel, colour, window: &mut Surface, cx: &mut ClientUi| {
             clocks
                 .transition(channel, crate::motion::Colour(colour), window, cx)
                 .0
@@ -392,12 +372,12 @@ impl RenderOnce for Button {
         };
         let press = (!self.disabled
             && !self.loading
-            && (self.on_click.is_some() || self.press_then.is_some()))
+            && (self.on_activate.is_some() || self.press_then.is_some()))
         .then(|| {
-            let (on_click, then) = (self.on_click.clone(), self.press_then.clone());
-            move |_: Option<&gpui::accesskit::ActionData>, window: &mut Window, cx: &mut App| {
-                if let Some(on_click) = &on_click {
-                    on_click(&ClickEvent::default(), window, cx);
+            let (on_activate, then) = (self.on_activate, self.press_then);
+            move |event: &Activation, window: &mut Surface, cx: &mut ClientUi| {
+                if let Some(handler) = &on_activate {
+                    handler(event, window, cx);
                 }
                 if let Some(then) = &then {
                     then(window, cx);
@@ -410,12 +390,12 @@ impl RenderOnce for Button {
             let leaving = icon.clone();
             let mut current = Some(icon);
             let shown = glyph.clone();
-            let build = move |shown: &SharedString, _: &mut Window, _: &mut App| match current
+            let build = move |shown: &SmolStr, _: &mut Surface, _: &mut ClientUi| match current
                 .take()
                 .filter(|_| *shown == glyph)
             {
-                Some(icon) => icon.into_any_element(),
-                None => leaving.clone().path(shown.clone()).into_any_element(),
+                Some(icon) => icon.widget(),
+                None => leaving.clone().path(shown.clone()).widget(),
             };
             clocks.clock().cross_fade_part(
                 clocks.channel("icon"),
@@ -426,17 +406,17 @@ impl RenderOnce for Button {
                 build,
             )
         });
-        let content = gpui_base::h_flex()
-            .size_full()
+        let content = crate::scene::hstack()
+            .fill()
             .items_center()
             .justify_center()
-            .map(|this| match self.size {
-                Size::XSmall | Size::Small => this.gap_1(),
-                _ => this.gap_2(),
+            .map_view(|this| match self.size {
+                Size::XSmall | Size::Small => this.gap(4.0),
+                _ => this.gap(8.0),
             })
             .when_some(icon, |this, icon| {
                 this.child(
-                    crate::kids!(div().relative().flex_none(), icon, if spinning > 0. => div()
+                    crate::kids!(block().fixed(), icon, if spinning > 0. => block()
                                     .fill_abs()
                                     .center()
                                     .opacity(spinning)
@@ -449,58 +429,54 @@ impl RenderOnce for Button {
             .children(self.children);
         let button = self
             .base
-            .track_focus(&focus)
-            .disabled(self.disabled || self.loading)
-            .selected(self.selected)
-            .when_some(accessibility_label, |this, label| {
-                this.accessibility_label(label)
+            .role(fuju::Role::Button)
+            .when(self.focusable && !self.disabled && !self.loading, |this| {
+                this.focus_target(&focus)
             })
+            .when(press.is_some(), |this| this.pointer())
+            .disabled(self.disabled || self.loading)
+            .aria_selected(self.selected)
+            .when_some(accessibility_label, |this, label| this.aria_label(label))
             .opacity(dimmed)
-            .flex()
-            .flex_shrink_0()
+            .horizontal()
+            .flex_shrink(0.)
             .items_center()
             .justify_center()
-            .rounded_tl(corners.top_left)
-            .rounded_tr(corners.top_right)
-            .rounded_bl(corners.bottom_left)
-            .rounded_br(corners.bottom_right)
-            .when(self.chip, |this| this.h(px(CHIP_HEIGHT)).px_2())
+            .corners(corners)
+            .when(self.chip, |this| this.height(CHIP_HEIGHT).pad_x(8.0))
             .when(!self.chip && icon_only, |this| match self.size {
-                Size::XSmall => this.size_5(),
-                Size::Small => this.size_6(),
+                Size::XSmall => this.size(20.0),
+                Size::Small => this.size(24.0),
                 Size::Size(v) => this.size(v),
-                _ => this.size_8(),
+                _ => this.size(32.0),
             })
             .when(
                 !self.chip && !icon_only && !matches!(self.variant, ButtonVariant::Text),
                 |this| match self.size {
-                    Size::XSmall => this.h_5().px(px(6.)),
-                    Size::Small => this.h_6().px(px(10.)),
-                    Size::Size(v) => this.h(v).px(v * 0.2 + px(2.)),
-                    _ => this.h_8().px(if self.compact { px(10.) } else { px(12.) }),
+                    Size::XSmall => this.height(20.0).pad_x(6.),
+                    Size::Small => this.height(24.0).pad_x(10.),
+                    Size::Size(v) => this.height(v).pad_x(v * 0.2 + 2.),
+                    _ => this
+                        .height(32.0)
+                        .pad_x(if self.compact { 10. } else { 12. }),
                 },
             )
             .when(self.touch, |this| {
-                this.min_w(px(if self.touch_in_row {
+                this.min_width(if self.touch_in_row {
                     crate::material::TOUCH_ROW_ACTION_WIDTH
                 } else {
                     crate::material::TOUCH_TARGET
-                }))
-                .min_h(px(crate::material::TOUCH_TARGET))
+                })
+                .min_height(crate::material::TOUCH_TARGET)
             })
             .when(
                 matches!(self.variant, ButtonVariant::Default) || self.outline,
-                |this| this.border_1(),
+                |this| this.border(1.),
             )
             .border_color(border)
-            .bg(bg)
-            .text_color(fg)
-            .when_some(self.on_click, |this, handler| {
-                this.on_click(move |event, window, cx| handler(event, window, cx))
-            })
-            .when_some(press, |this, press| {
-                this.on_a11y_action(gpui::accesskit::Action::Click, press)
-            })
+            .background(bg)
+            .ink(fg)
+            .when_some(press, |this, f| this.on_activate(f))
             .on_hover({
                 let on_hover = self.on_hover;
                 move |is_hovered, window, cx| {
@@ -514,31 +490,30 @@ impl RenderOnce for Button {
             .when_some(self.tooltip, |this, text| {
                 this.with_tooltip_on(self.explains, move |_, _| super::Tooltip::new(text.clone()))
             });
-        crate::motion::focus_ring::Ringed::new(
-            button,
-            &focus,
-            crate::motion::focus_ring::corners_of(corners),
-            cx,
-        )
-        .opacity(dimmed)
+        crate::motion::focus_ring::Ringed::new(button, &focus, corners, cx).opacity(dimmed)
     }
 }
 
-pub(crate) fn close_button(id: &'static str, tooltip: impl Into<SharedString>) -> Button {
+pub(crate) fn close_button(id: &'static str, tooltip: impl Into<SmolStr>) -> Button {
     Button::new_dbg(id)
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_press(crate::scene::PointerButton::Primary, |_, _, cx| {
+            cx.stop_propagation()
+        })
         .ghost_sm_compact()
         .icon_aria_tip(crate::icon::IconName::Close, tooltip)
 }
 
-pub(crate) fn tinted(fill: gpui::Hsla, tint: gpui::Hsla) -> gpui::Hsla {
+pub(crate) fn tinted(fill: fuju::Color, tint: fuju::Color) -> fuju::Color {
     crate::motion::Colour(fill)
-        .interpolate(&crate::motion::Colour(gpui::Hsla { a: 1., ..tint }), tint.a)
+        .interpolate(
+            crate::motion::Colour(fuju::Color { a: 255, ..tint }),
+            f32::from(tint.a) / 255.,
+        )
         .0
 }
 
 struct Clocks {
-    id: ElementId,
+    id: ViewKey,
     motion: Option<crate::motion::owned::Owned>,
 }
 
@@ -547,16 +522,16 @@ impl Clocks {
         crate::motion::Clock::from(self.motion.as_ref())
     }
 
-    fn channel(&self, channel: &'static str) -> ElementId {
-        ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), channel.into())
+    fn channel(&self, channel: &'static str) -> ViewKey {
+        ViewKey::Child(std::sync::Arc::new(self.id.clone()), channel.into())
     }
 
     fn transition<T>(
         &self,
         channel: &'static str,
         target: T,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) -> T
     where
         T: Interpolate + PartialEq + 'static,

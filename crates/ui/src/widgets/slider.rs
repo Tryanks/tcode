@@ -1,7 +1,90 @@
+use crate::scene::{Control, Skin, fraction};
 use crate::ui_prelude::*;
-use gpui::{BoxShadow, Hsla, RenderOnce, StyleRefinement, hsla, point, relative};
-use gpui_base::slider::SliderState;
-use gpui_base::{SliderIndicator, SliderThumb, SliderTrack, StyledExt as _};
+use fuju::{AccessAction, Button, Event, Point, Rect, Role, ValueRange};
+use fuju::{BoxShadow, Color};
+
+type SetLevel = Box<dyn FnMut(usize, &mut ClientUi)>;
+
+pub(crate) struct SliderState {
+    max: usize,
+    value: usize,
+    bounds: Rect,
+    dragging: bool,
+    changed: SetLevel,
+}
+
+impl SliderState {
+    pub(crate) fn new(
+        max: usize,
+        value: usize,
+        changed: impl FnMut(usize, &mut ClientUi) + 'static,
+    ) -> Self {
+        Self {
+            max,
+            value,
+            bounds: Rect::default(),
+            dragging: false,
+            changed: Box::new(changed),
+        }
+    }
+    pub(crate) fn value(&self) -> usize {
+        self.value
+    }
+
+    fn point(&self, p: Point) -> usize {
+        let width = (self.bounds.width - END_INSET * 2.).max(1.);
+        let offset = (p.x - self.bounds.x - END_INSET) / width;
+        (self.max as f32 * offset.clamp(0., 1.)).round() as usize
+    }
+
+    fn handle(&mut self, event: &Event, cx: &mut ModelCx<Self>) {
+        let before = self.dragging;
+        let value = match event {
+            Event::PointerDown {
+                button: Button::Primary,
+                position,
+                ..
+            } => {
+                self.dragging = true;
+                cx.capture_pointer();
+                self.point(*position)
+            }
+            Event::PointerMove(position) if self.dragging => self.point(*position),
+            Event::PointerUp {
+                button: Button::Primary,
+                position,
+                ..
+            } if self.dragging => {
+                self.dragging = false;
+                self.point(*position)
+            }
+            Event::PointerCancel if self.dragging => {
+                self.dragging = false;
+                self.value
+            }
+            Event::Key {
+                key, down: true, ..
+            } => match key.as_str() {
+                "ArrowRight" | "ArrowUp" => self.value + 1,
+                "ArrowLeft" | "ArrowDown" => self.value.saturating_sub(1),
+                "Home" => 0,
+                "End" => self.max,
+                _ => return,
+            },
+            Event::Access(AccessAction::SetNumber(value)) => value.round() as usize,
+            _ => return,
+        }
+        .min(self.max);
+        cx.stop_propagation();
+        if self.value != value {
+            self.value = value;
+            (self.changed)(value, cx);
+            cx.changed();
+        } else if before != self.dragging {
+            cx.changed();
+        }
+    }
+}
 
 const TRACK_HEIGHT: f32 = 24.;
 const THUMB_SIZE: f32 = 28.;
@@ -9,30 +92,29 @@ const THUMB_PRESSED_SIZE: f32 = 32.;
 const TICK_SIZE: f32 = 4.;
 const END_INSET: f32 = TRACK_HEIGHT / 2. + 1.;
 
-#[derive(IntoElement)]
 pub struct Slider {
-    state: Entity<SliderState>,
-    style: StyleRefinement,
-    fill: Option<Hsla>,
+    state: Model<SliderState>,
+    style: Skin,
+    fill: Option<Color>,
     disabled: bool,
-    accessibility_label: Option<SharedString>,
+    accessibility_label: Option<SmolStr>,
 }
 
 impl Slider {
-    pub fn new(state: &Entity<SliderState>) -> Self {
+    pub(crate) fn new(state: &Model<SliderState>) -> Self {
         Self {
             state: state.clone(),
-            style: StyleRefinement::default(),
+            style: Skin::default(),
             fill: None,
             disabled: false,
             accessibility_label: None,
         }
     }
-    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+    pub fn aria_label(mut self, label: impl Into<SmolStr>) -> Self {
         self.accessibility_label = Some(label.into());
         self
     }
-    pub fn fill(mut self, color: impl Into<Hsla>) -> Self {
+    pub fn fill(mut self, color: impl Into<Color>) -> Self {
         self.fill = Some(color.into());
         self
     }
@@ -44,31 +126,31 @@ impl Slider {
 
 crate::impl_styled!(Slider => style);
 
-impl RenderOnce for Slider {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl Control for Slider {
+    fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
         let state = self.state.read(cx);
-        let (min, max, step) = (state.min_value(), state.max_value(), state.step_value());
-        let span = max - min;
-        let fraction = |value: f32| {
-            if span > 0. {
-                ((value - min) / span).clamp(0., 1.)
+        let steps = state.max;
+        let value = state.value;
+        let dragging = state.dragging;
+        let ratio = |i: usize| i as f32 / steps.max(1) as f32;
+        let target = ratio(value);
+        let entity_id = self.state.id();
+        let motion_id = |name: &'static str| ViewKey::from((name, entity_id));
+        let filled = crate::motion::transition(
+            motion_id("slider-fill"),
+            target,
+            crate::motion::Curve::new(if dragging {
+                std::time::Duration::ZERO
             } else {
-                0.
-            }
-        };
-        let target = fraction(state.value().end());
-        let steps = if step > 0. {
-            (span / step).round() as usize
-        } else {
-            0
-        };
-        let entity_id = self.state.entity_id();
-        let motion_id = |name: &'static str| ElementId::from((name, entity_id));
-        let filled = crate::motion::step(motion_id("slider-fill"), target, window, cx);
-        let raised = window.use_keyed_state(("slider-thumb-raised", entity_id), cx, |_, _| false);
+                crate::motion::STEP
+            }),
+            window,
+            cx,
+        );
+        let raised = window.local(("slider-thumb-raised", entity_id), cx, |_, _| false);
         let thumb_size = crate::motion::step(
             motion_id("slider-thumb-size"),
-            if *raised.read(cx) && !self.disabled {
+            if (*raised.read(cx) || dragging) && !self.disabled {
                 THUMB_PRESSED_SIZE
             } else {
                 THUMB_SIZE
@@ -87,109 +169,124 @@ impl RenderOnce for Slider {
         let fill = self.fill.unwrap_or(theme.primary);
         let foreground = theme.foreground;
         let ticks = (0..=steps).map(|index| {
-            let at = fraction(min + index as f32 * step);
-            div()
+            let at = ratio(index);
+            block()
                 .absolute()
-                .top(px((TRACK_HEIGHT - TICK_SIZE) / 2.))
-                .left(relative(at))
-                .ml(px(-TICK_SIZE / 2.))
-                .size(px(TICK_SIZE))
-                .rounded_full()
-                .bg(if at <= filled {
-                    hsla(0., 0., 1., 0.3)
+                .top((TRACK_HEIGHT - TICK_SIZE) / 2.)
+                .left(fraction(at))
+                .margin_left(-TICK_SIZE / 2.)
+                .size(TICK_SIZE)
+                .pill()
+                .background(if at <= filled {
+                    fuju::Color::hsla(0., 0., 1., 0.3)
                 } else {
                     foreground.opacity(0.35)
                 })
         });
         let rail = || {
-            div()
+            block()
                 .absolute()
-                .top_0()
-                .bottom_0()
-                .left(px(END_INSET))
-                .right(px(END_INSET))
+                .top(0.0)
+                .bottom(0.0)
+                .left(END_INSET)
+                .right(END_INSET)
         };
 
-        gpui_base::Slider::new(&self.state)
+        let layout = self.state.clone();
+        let state = self.state;
+        let focus = crate::motion::focus_ring::handle(&entity_id.into(), window, cx);
+        let mut slider = block().id(entity_id).role(Role::Slider);
+        slider.accessibility().range = Some(ValueRange {
+            min: 0.,
+            max: steps as f64,
+            value: value as f64,
+            step: 1.,
+        });
+        let slider = slider
+            .on_layout(move |bounds, _, cx| layout.update(cx, |state, _| state.bounds = bounds))
+            .when(!self.disabled, |this| {
+                this.focus_target(&focus)
+                    .pointer()
+                    .on_input(false, move |event, _, _, cx| {
+                        state.update(cx, |state, cx| state.handle(event, cx))
+                    })
+            })
             .when_some(self.accessibility_label, |this, label| {
-                this.accessibility_label(label)
+                this.aria_label(label)
             })
             .disabled(self.disabled)
-            .relative()
-            .w_full()
-            .h(px(THUMB_SIZE))
+            .fill_width()
+            .height(THUMB_SIZE)
             .refine_style(&self.style)
             .opacity(opacity)
             .child(kids!(
-                SliderTrack::new(&self.state)
+                block()
                     .disabled(self.disabled)
-                    .relative()
-                    .size_full()
-                    .flex()
+                    .fill()
+                    .horizontal()
                     .items_center()
-                    .when(!self.disabled, |this| this.cursor_pointer()),
+                    .when(!self.disabled, |this| this.pointer()),
                 kids!(
-                    div()
-                        .relative()
-                        .w_full()
-                        .h(px(TRACK_HEIGHT))
-                        .rounded_full()
-                        .overflow_hidden()
-                        .bg(foreground.opacity(0.1)),
+                    block()
+                        .fill_width()
+                        .height(TRACK_HEIGHT)
+                        .pill()
+                        .clip()
+                        .background(foreground.opacity(0.1)),
                     rail().child(
-                        div()
+                        block()
                             .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .left(px(-END_INSET))
-                            .right(relative(1. - filled))
-                            .rounded_l_full()
-                            .bg(fill),
+                            .top(0.0)
+                            .bottom(0.0)
+                            .left(-END_INSET)
+                            .right(fraction(1. - filled))
+                            .corners(fuju::Corners::new(END_INSET, 0., 0., END_INSET))
+                            .background(fill),
                     ),
                     rail().children(ticks)
                 ),
-                SliderIndicator::new(&self.state)
+                block()
                     .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(px(END_INSET))
-                    .right(px(END_INSET))
+                    .top(0.0)
+                    .bottom(0.0)
+                    .left(END_INSET)
+                    .right(END_INSET)
                     .child(
-                        SliderThumb::new(&self.state)
+                        block()
                             .disabled(self.disabled)
                             .absolute()
-                            .top(px((THUMB_SIZE - thumb_size) / 2.))
-                            .left(relative(filled))
-                            .ml(px(-thumb_size / 2.))
-                            .size(px(thumb_size))
-                            .rounded_full()
-                            .border(px(0.5))
+                            .top((THUMB_SIZE - thumb_size) / 2.)
+                            .left(fraction(filled))
+                            .margin_left(-thumb_size / 2.)
+                            .size(thumb_size)
+                            .pill()
+                            .border(0.5)
                             .border_color(foreground.opacity(0.15))
-                            .bg(gpui::white())
+                            .background(fuju::Color::WHITE)
                             .shadow(vec![BoxShadow {
-                                color: hsla(0., 0., 0., 0.1),
-                                offset: point(px(0.), px(0.)),
-                                blur_radius: px(2.),
-                                spread_radius: px(0.),
+                                color: fuju::Color::hsla(0., 0., 0., 0.1),
+                                offset: fuju::Point::new(0., 0.),
+                                blur: 2.,
+                                spread: 0.,
                                 inset: false,
                             }])
                             .when(!self.disabled, |this| {
-                                let (hover, release) = (raised.clone(), raised.clone());
                                 this.on_hover(move |hovered, _, cx| {
-                                    hover.update(cx, |raised, cx| {
-                                        *raised = *hovered;
-                                        cx.notify();
+                                    raised.update(cx, |raised, cx| {
+                                        if *raised != *hovered {
+                                            *raised = *hovered;
+                                            cx.changed();
+                                        }
                                     })
                                 })
-                                .on_mouse_up_out(
-                                    gpui::MouseButton::Left,
-                                    update_cb!(release => |raised, cx| {
-                                        *raised = false;
-                                        cx.notify();
-                                    }),
-                                )
                             }),
                     )
-            ))
+            ));
+        crate::motion::focus_ring::Ringed::new(
+            slider,
+            &focus,
+            fuju::Corners::all(THUMB_SIZE / 2.),
+            cx,
+        )
     }
 }

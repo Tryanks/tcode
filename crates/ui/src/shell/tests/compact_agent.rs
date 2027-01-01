@@ -1,4 +1,4 @@
-use gpui::TouchPhase::{Ended, Moved, Started};
+use fuju::Touch::{End, Move, Start};
 
 use super::*;
 
@@ -51,15 +51,15 @@ fn agent_brief(id: &str) -> &'static str {
     format!("callback-card-message-{id}-ask").leak()
 }
 
-fn swipe_edge(cx: &mut VisualTestContext) {
+fn swipe_edge(cx: &mut Driver) {
     touch_drag(
         cx,
         1,
         &[
-            (Started, 10., 300., 0),
-            (Moved, 100., 300., 200),
-            (Moved, 200., 300., 200),
-            (Ended, 200., 300., 10),
+            (Start, 10., 300., 0),
+            (Move, 100., 300., 200),
+            (Move, 200., 300., 200),
+            (End, 200., 300., 10),
         ],
     );
     settle(cx);
@@ -68,46 +68,39 @@ fn swipe_edge(cx: &mut VisualTestContext) {
 #[derive(Clone, Copy, Debug)]
 struct Reading {
     question: &'static str,
-    top: Pixels,
+    top: f32,
 }
 
 impl Reading {
-    fn assert_kept(&self, cx: &mut VisualTestContext) {
+    fn assert_kept(&self, cx: &mut Driver) {
         let question = bounds(self.question, cx);
         assert_eq!(question.top(), self.top, "the lead's scroll position");
     }
 }
 
-fn mount_lead_scrolled(
-    cx: &mut TestAppContext,
-) -> (
-    Entity<AppShell>,
-    MountedShell,
-    &mut VisualTestContext,
-    Reading,
-) {
+fn mount_lead_scrolled(cx: &mut TestPage) -> (Model<AppShell>, MountedShell, &mut Driver, Reading) {
     let (shell, host, cx) = mount_lead_with_agent(cx);
     as_mobile(cx);
     serve_long_lead(&host, "thread-1");
     await_restore_update(&shell, cx, |store, cx| {
         store.with_timeline_for(Some("thread-1"), |t| t.turns.len(), cx) == Some(24)
     });
-    cx.simulate_resize(size(px(WIDTH), px(852.)));
+    cx.resize(size(WIDTH, 852.));
     settle(cx);
     let chat = shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().chat(cx));
     let viewport = chat
         .read_with(cx, |c, _| c.timeline())
         .read_with(cx, |c, _| c.capture_viewport().unwrap());
-    cx.simulate_event(gpui::ScrollEvent {
+    cx.event(crate::scene::Wheel {
         position: viewport.center(),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(1000.))),
+        delta: gpui::ScrollDelta::Pixels(fuju::Point::new(0., 1000.)),
         ..Default::default()
     });
     settle(cx);
     let (question, top) = (0..24)
         .find_map(|index| {
             let selector: &'static str = format!("user-bubble-message-{index}").leak();
-            let bounds = cx.debug_bounds(selector)?;
+            let bounds = cx.bounds(selector)?;
             (bounds.top() >= viewport.top() && bounds.bottom() < viewport.bottom())
                 .then_some((selector, bounds.top()))
         })
@@ -115,22 +108,15 @@ fn mount_lead_scrolled(
     (shell, host, cx, Reading { question, top })
 }
 
-fn mount_lead_on_phone(
-    cx: &mut TestAppContext,
-) -> (Entity<AppShell>, MountedShell, &mut VisualTestContext) {
+fn mount_lead_on_phone(cx: &mut TestPage) -> (Model<AppShell>, MountedShell, &mut Driver) {
     let (shell, host, cx) = mount_lead_with_agent(cx);
     as_mobile(cx);
-    cx.simulate_resize(size(px(WIDTH), px(852.)));
+    cx.resize(size(WIDTH, 852.));
     settle(cx);
     (shell, host, cx)
 }
 
-fn open_agent_served(
-    shell: &Entity<AppShell>,
-    host: &MountedShell,
-    id: &str,
-    cx: &mut VisualTestContext,
-) {
+fn open_agent_served(shell: &Model<AppShell>, host: &MountedShell, id: &str, cx: &mut Driver) {
     open_agent_in(&store_of(shell, cx), id, None, cx);
     serve_agent(host, id);
     let owned = id.to_owned();
@@ -140,19 +126,20 @@ fn open_agent_served(
     settle(cx);
 }
 
-fn focused(shell: &Entity<AppShell>, cx: &mut VisualTestContext) -> Option<String> {
+fn focused(shell: &Model<AppShell>, cx: &mut Driver) -> Option<String> {
     page_id(shell, cx)
 }
 
-#[gpui::test]
-fn an_edge_swipe_from_an_agent_lands_on_its_lead_where_it_was_left(cx: &mut TestAppContext) {
+#[test]
+fn an_edge_swipe_from_an_agent_lands_on_its_lead_where_it_was_left() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _g = locale();
     let (shell, host, cx, reading) = mount_lead_scrolled(cx);
     open_agent_served(&shell, &host, "agent-1", cx);
-    assert!(cx.debug_bounds(agent_brief("agent-1")).is_some());
+    assert!(cx.bounds(agent_brief("agent-1")).is_some());
     swipe_edge(cx);
     assert_eq!(focused(&shell, cx).as_deref(), Some("thread-1"));
-    assert!(cx.debug_bounds(agent_brief("agent-1")).is_none());
+    assert!(cx.bounds(agent_brief("agent-1")).is_none());
     reading.assert_kept(cx);
     store_of(&shell, cx).read_with(cx, |s, _| {
         assert!(!s.is_thread_open("agent-1"));
@@ -160,8 +147,9 @@ fn an_edge_swipe_from_an_agent_lands_on_its_lead_where_it_was_left(cx: &mut Test
     });
 }
 
-#[gpui::test]
-fn a_lead_is_held_under_its_agent_until_the_reader_goes_elsewhere(cx: &mut TestAppContext) {
+#[test]
+fn a_lead_is_held_under_its_agent_until_the_reader_goes_elsewhere() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _g = locale();
     let (shell, host, cx) = mount_lead_on_phone(cx);
     open_agent_served(&shell, &host, "agent-1", cx);
@@ -182,8 +170,9 @@ fn a_lead_is_held_under_its_agent_until_the_reader_goes_elsewhere(cx: &mut TestA
     assert_eq!(dest(&shell, cx), Destination::Threads);
 }
 
-#[gpui::test]
-fn an_agent_opened_from_the_panels_stands_on_its_lead(cx: &mut TestAppContext) {
+#[test]
+fn an_agent_opened_from_the_panels_stands_on_its_lead() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _g = locale();
     let (shell, host, cx, reading) = mount_lead_scrolled(cx);
     shell.update(cx, |s, cx| s.go(Destination::Panel, cx));
@@ -195,8 +184,9 @@ fn an_agent_opened_from_the_panels_stands_on_its_lead(cx: &mut TestAppContext) {
     reading.assert_kept(cx);
 }
 
-#[gpui::test]
-fn an_agent_not_opened_from_its_lead_swipes_back_to_it(cx: &mut TestAppContext) {
+#[test]
+fn an_agent_not_opened_from_its_lead_swipes_back_to_it() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _g = locale();
     let (shell, host, cx) = mount_lead_on_phone(cx);
     click_settle("compact-back", cx);
@@ -222,7 +212,7 @@ fn serve_terminals(
     host: &MountedShell,
     id: &str,
     terminals: Vec<tcode_protocol::TerminalStatus>,
-    cx: &mut VisualTestContext,
+    cx: &mut Driver,
 ) {
     let mut status = session_status(id, std::path::Path::new(PANES_CWD));
     status.command_terminals = terminals;
@@ -230,12 +220,13 @@ fn serve_terminals(
     settle(cx);
 }
 
-#[gpui::test]
-fn an_ended_command_opens_from_the_pill_as_a_page_of_its_own(cx: &mut TestAppContext) {
+#[test]
+fn an_ended_command_opens_from_the_pill_as_a_page_of_its_own() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _g = locale();
     let (shell, host, cx) = mount_lead_on_phone(cx);
     serve_terminals(&host, "thread-1", vec![command_terminal(Some(3))], cx);
-    let open = |cx: &mut VisualTestContext| {
+    let open = |cx: &mut Driver| {
         click_settle("background-pill", cx);
         click_settle("terminal-row-7", cx);
     };
@@ -252,8 +243,9 @@ fn an_ended_command_opens_from_the_pill_as_a_page_of_its_own(cx: &mut TestAppCon
     assert!(!bound("background-pill", cx));
 }
 
-#[gpui::test]
-fn a_command_of_an_agent_beside_its_lead_opens_over_the_agent(cx: &mut TestAppContext) {
+#[test]
+fn a_command_of_an_agent_beside_its_lead_opens_over_the_agent() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _g = locale();
     let (shell, host, cx) = mount_lead_with_agent(cx);
     let store = store_of(&shell, cx);
@@ -273,8 +265,9 @@ fn a_command_of_an_agent_beside_its_lead_opens_over_the_agent(cx: &mut TestAppCo
     assert!(bound("chat-side-header", cx));
 }
 
-#[gpui::test]
-fn phone_message_index_jumps_and_returns_to_the_reading_position(cx: &mut TestAppContext) {
+#[test]
+fn phone_message_index_jumps_and_returns_to_the_reading_position() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _g = locale();
     let (shell, host, cx, reading) = mount_lead_scrolled(cx);
     click_settle("thread-message-directory", cx);
@@ -312,12 +305,12 @@ fn phone_message_index_jumps_and_returns_to_the_reading_position(cx: &mut TestAp
     answer("");
     settle(cx);
     click_settle("directory-search", cx);
-    cx.simulate_input("position 2");
-    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.type_text("position 2");
+    cx.advance(Duration::from_millis(200));
     draw(cx);
     answer("position 2");
     settle(cx);
-    assert!(bounds("message-mark-3", cx).right() <= px(WIDTH));
+    assert!(bounds("message-mark-3", cx).right() <= WIDTH);
     click_settle("message-mark-3", cx);
     let chat = shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().chat(cx));
     let viewport = chat

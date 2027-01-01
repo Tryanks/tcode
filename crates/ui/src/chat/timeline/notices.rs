@@ -10,9 +10,9 @@ use crate::chat::model::{
 use crate::chat::tools::{ElidedOutput, Whole, elided_control, terminal::typed_lines};
 use crate::material::{StatusTone, event_card::Received};
 use crate::provider_card::{profile_glyph, provider_glyph};
+use crate::scene::Activation;
 use crate::store::{Arrival, WorkspaceStore};
 use agent::{DualRelay, DualRole, ProviderKind};
-use gpui::ClickEvent;
 use tcode_core::control::action;
 
 const UNREADABLE_KEY: &str = "unreadable-records";
@@ -121,7 +121,7 @@ impl TimelineView {
         &self,
         turn: usize,
         read: impl FnOnce(&[Arc<TimelineEntry>]) -> R,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<R> {
         self.workspace_store.read(cx).with_timeline_for(
             self.session_id.as_deref(),
@@ -135,7 +135,12 @@ impl TimelineView {
         )
     }
 
-    pub(super) fn message_tags_of(&self, turn: usize, entry_id: &str, cx: &App) -> Vec<MessageTag> {
+    pub(super) fn message_tags_of(
+        &self,
+        turn: usize,
+        entry_id: &str,
+        cx: &ClientUi,
+    ) -> Vec<MessageTag> {
         self.turn_entries(
             turn,
             |entries| {
@@ -154,7 +159,7 @@ impl TimelineView {
         &self,
         checkpoint_id: &str,
         undo: bool,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<String> {
         let store = self.workspace_store.read(cx);
         let harness = store.harness_name_for(self.session_id.as_deref(), cx);
@@ -178,7 +183,7 @@ impl TimelineView {
             .flatten()
     }
 
-    fn actor_of(&self, control: &agent::ControlAction, cx: &App) -> Actor {
+    fn actor_of(&self, control: &agent::ControlAction, cx: &ClientUi) -> Actor {
         let named = self.named_thread(
             &control.actor_thread_id,
             control.actor_machine.as_deref(),
@@ -190,7 +195,7 @@ impl TimelineView {
             machine: named.machine,
             on_open: named.on_open.map(|on_open| {
                 Box::new(
-                    move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    move |event: &Activation, window: &mut Surface, cx: &mut ClientUi| {
                         on_open(event, window, cx)
                     },
                 ) as components::changed_files::ClickHandler
@@ -198,7 +203,7 @@ impl TimelineView {
         }
     }
 
-    fn told_in_turn(&self, turn: usize, cx: &App) -> bool {
+    fn told_in_turn(&self, turn: usize, cx: &ClientUi) -> bool {
         self.turn_entries(
             turn,
             |entries| {
@@ -216,8 +221,8 @@ impl TimelineView {
         &self,
         turn: usize,
         run: &[&TimelineEntry],
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+        cx: &mut ModelCx<Self>,
+    ) -> Option<Widget> {
         if let [entry] = run
             && let EntryContent::ControlAction(control) = &entry.content
             && let Some(terminal) = control.terminal
@@ -261,7 +266,7 @@ impl TimelineView {
         match lines.len() {
             0 => None,
             1 => lines.pop(),
-            _ => Some(v_flex().w_full().gap_2().children(lines).into_any_element()),
+            _ => Some(vstack().fill_width().gap(8.0).children(lines).widget()),
         }
     }
 
@@ -271,8 +276,8 @@ impl TimelineView {
         entry: &TimelineEntry,
         control: &agent::ControlAction,
         terminal: u64,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let text = control.text.as_deref();
         let received = text
             .filter(|text| {
@@ -312,8 +317,8 @@ impl TimelineView {
         &self,
         entry: &TimelineEntry,
         control: &agent::ControlAction,
-        cx: &App,
-    ) -> AnyElement {
+        cx: &ClientUi,
+    ) -> Widget {
         let store = self.workspace_store.read(cx);
         let sentence = match control.due {
             Some(due) => tr_s!(
@@ -349,8 +354,8 @@ impl TimelineView {
     fn actions_line(
         &self,
         shown: &[(&TimelineEntry, &agent::ControlAction)],
-        cx: &App,
-    ) -> Option<AnyElement> {
+        cx: &ClientUi,
+    ) -> Option<Widget> {
         let (first, _) = shown.first()?;
         let (last, latest) = shown.last()?;
         let own = self.session_id.as_deref();
@@ -420,8 +425,8 @@ impl TimelineView {
     pub(super) fn compose_unreadable_banner(
         &self,
         turn: usize,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+        cx: &mut ModelCx<Self>,
+    ) -> Option<Widget> {
         let lines = self
             .workspace_store
             .read(cx)
@@ -455,7 +460,7 @@ impl TimelineView {
                 texts: lines,
                 expanded: self.expanded.contains(UNREADABLE_KEY),
             },
-            cx.listener(move |this, _, _, cx| this.toggle_expanded(turn, UNREADABLE_KEY, cx)),
+            cx.handler(move |this, _, _, cx| this.toggle_expanded(turn, UNREADABLE_KEY, cx)),
             &self.motion,
         ))
     }
@@ -463,8 +468,8 @@ impl TimelineView {
     pub(super) fn compose_model_change(
         &self,
         entry: &TimelineEntry,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let EntryContent::ModelChanged { from, to, reason } = &entry.content else {
             unreachable!();
         };
@@ -537,7 +542,7 @@ impl TimelineView {
                 );
                 let store = self.workspace_store.clone();
                 let on_click: components::changed_files::ClickHandler =
-                    Box::new(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                    Box::new(move |_: &Activation, _: &mut Surface, cx: &mut ClientUi| {
                         let (session_id, from) = (session_id.clone(), from.clone());
                         store.update(cx, |store, _| match acp_agent_id.clone() {
                             Some(agent) => {
@@ -567,7 +572,7 @@ impl TimelineView {
         )
     }
 
-    pub(super) fn dual_worker(&self, cx: &App) -> Option<components::indicator::Worker> {
+    pub(super) fn dual_worker(&self, cx: &ClientUi) -> Option<components::indicator::Worker> {
         let store = self.workspace_store.read(cx);
         let dual = store
             .session_status_for(self.session_id.as_deref(), cx)?
@@ -586,9 +591,9 @@ impl TimelineView {
         &mut self,
         (turn, cwd): (usize, &Path),
         entry: &TimelineEntry,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let EntryContent::ProviderRelay {
             from_provider,
             to_provider,
@@ -648,9 +653,9 @@ impl TimelineView {
         entry: &TimelineEntry,
         dual: &DualRelay,
         moved: Option<RelayLine>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let EntryContent::ProviderRelay {
             from_provider,
             from_model,
@@ -693,8 +698,8 @@ impl TimelineView {
                         turn,
                     };
                     Received {
-                        on_copy: Some(std::rc::Rc::new(cx.listener(
-                            move |this, _: &ClickEvent, window, cx| {
+                        on_copy: Some(std::rc::Rc::new(cx.handler(
+                            move |this, _: &Activation, window, cx| {
                                 this.on_copy_whole_output(&copy, window, cx)
                             },
                         ))),

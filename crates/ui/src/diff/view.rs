@@ -6,12 +6,15 @@ use std::rc::Rc;
 
 use super::{RenderAppearance, view_toggles};
 use crate::highlight::HighlightTheme;
+use crate::scene::Decorate as _;
+use crate::scene::RunStyle;
+use crate::session::Subscription;
 use crate::widgets::Popover;
 use crate::widgets::input::{Input, InputState};
+use crate::widgets::popover::PopoverState;
 use crate::widgets::tabs::{TabBar, TabItem};
 use agent::FileChange;
-use gpui::{AvailableSpace, HighlightStyle, Role, Subscription, canvas, size};
-use gpui_base::{PopoverState, StyledExt as _};
+use fuju::Role;
 
 use super::list::{
     DiffList, DiffListHost, DiffSelectionMenu, FileMenu, GapState, LineSelection,
@@ -58,7 +61,7 @@ struct RenderFileContext<'a> {
     options: DiffOptions,
     theme: &'a HighlightTheme,
     colors: &'a DiffColors,
-    whitespace_style: &'a HighlightStyle,
+    whitespace_style: &'a RunStyle,
 }
 
 #[derive(Debug, Clone)]
@@ -170,14 +173,14 @@ struct GitPreviewOptions {
 }
 
 pub struct DiffPanel {
-    workspace_store: Entity<WorkspaceStore>,
-    window_state: Entity<WindowState>,
+    workspace_store: Model<WorkspaceStore>,
+    window_state: Model<WindowState>,
     session_id: Option<String>,
     lead: Option<String>,
     at_window_corner: bool,
-    plan: Entity<PlanPanel>,
-    pull_requests: Entity<crate::pull_requests::PullRequestsPanel>,
-    agents: Entity<AgentsPanel>,
+    plan: Model<PlanPanel>,
+    pull_requests: Model<crate::pull_requests::PullRequestsPanel>,
+    agents: Model<AgentsPanel>,
     ignore_ws: bool,
     show_invisibles: bool,
     scopes: HashMap<String, DiffScope>,
@@ -186,7 +189,7 @@ pub struct DiffPanel {
     git_preview: Option<GitPreview>,
     loading_key: Option<(String, DiffScope, Option<String>, u64, bool)>,
     render_loading_key: Option<RenderKey>,
-    comment_input: Option<Entity<InputState>>,
+    comment_input: Option<Model<InputState>>,
     observed_review_comments: Vec<ReviewComment>,
     motion: crate::motion::owned::Owned,
     tab_icons: Rc<std::cell::Cell<Option<bool>>>,
@@ -195,12 +198,12 @@ pub struct DiffPanel {
 
 impl DiffPanel {
     pub fn new(
-        workspace_store: Entity<WorkspaceStore>,
-        window_state: Entity<WindowState>,
+        workspace_store: Model<WorkspaceStore>,
+        window_state: Model<WindowState>,
         session_id: Option<String>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
-        let pull_requests = cx.new(|cx| {
+        let pull_requests = cx.model(|cx| {
             crate::pull_requests::PullRequestsPanel::new(
                 workspace_store.clone(),
                 window_state.clone(),
@@ -208,13 +211,14 @@ impl DiffPanel {
                 cx,
             )
         });
-        let plan = cx.new(|_| PlanPanel::new(workspace_store.clone(), session_id.clone()));
-        let agents = cx.new(|cx| AgentsPanel::new(workspace_store.clone(), session_id.clone(), cx));
+        let plan = cx.model(|_| PlanPanel::new(workspace_store.clone(), session_id.clone()));
+        let agents =
+            cx.model(|cx| AgentsPanel::new(workspace_store.clone(), session_id.clone(), cx));
         let subscriptions = vec![
             cx.observe(&workspace_store, |this, _, cx| {
                 this.sync_agents_shown(cx);
                 this.sync_review_comments(cx);
-                cx.notify();
+                cx.changed();
             }),
             cx.subscribe(&workspace_store, |this, _, change: &StoreChange, cx| {
                 if change.topic == crate::store::TopicKind::SessionStatus {
@@ -250,7 +254,7 @@ impl DiffPanel {
         panel
     }
 
-    fn sync_review_comments(&mut self, cx: &App) {
+    fn sync_review_comments(&mut self, cx: &ClientUi) {
         let comments = self
             .workspace_store
             .read(cx)
@@ -262,7 +266,7 @@ impl DiffPanel {
         }
     }
 
-    pub(crate) fn set_session(this: &Entity<Self>, session_id: Option<String>, cx: &mut App) {
+    pub(crate) fn set_session(this: &Model<Self>, session_id: Option<String>, cx: &mut ClientUi) {
         if this.read(cx).session_id == session_id {
             return;
         }
@@ -279,29 +283,29 @@ impl DiffPanel {
                 .agents
                 .update(cx, |agents, cx| agents.set_session(session_id, cx));
             panel.sync_agents_shown(cx);
-            cx.notify();
+            cx.changed();
         });
     }
 
-    pub(crate) fn set_lead(this: &Entity<Self>, lead: Option<String>, cx: &mut App) {
+    pub(crate) fn set_lead(this: &Model<Self>, lead: Option<String>, cx: &mut ClientUi) {
         if this.read(cx).lead != lead {
             this.update(cx, |panel, cx| {
                 panel.lead = lead;
-                cx.notify();
+                cx.changed();
             });
         }
     }
 
-    pub(crate) fn set_at_window_corner(this: &Entity<Self>, at_corner: bool, cx: &mut App) {
+    pub(crate) fn set_at_window_corner(this: &Model<Self>, at_corner: bool, cx: &mut ClientUi) {
         if this.read(cx).at_window_corner != at_corner {
             this.update(cx, |panel, cx| {
                 panel.at_window_corner = at_corner;
-                cx.notify();
+                cx.changed();
             });
         }
     }
 
-    fn sync_agents_shown(&mut self, cx: &mut Context<Self>) {
+    fn sync_agents_shown(&mut self, cx: &mut ModelCx<Self>) {
         let panel = self
             .workspace_store
             .read(cx)
@@ -314,20 +318,20 @@ impl DiffPanel {
         });
     }
 
-    pub(crate) fn share_scene(&mut self, scene: &crate::motion::Epoch, cx: &mut Context<Self>) {
+    pub(crate) fn share_scene(&mut self, scene: &crate::motion::Epoch, cx: &mut ModelCx<Self>) {
         self.motion = crate::motion::owned::Owned::in_scene(scene);
         self.pull_requests
             .update(cx, |pull_requests, cx| pull_requests.share_scene(scene, cx));
     }
 
-    fn turn_number(&self, session: &str, turn: usize, cx: &App) -> usize {
+    fn turn_number(&self, session: &str, turn: usize, cx: &ClientUi) -> usize {
         self.workspace_store
             .read(cx)
             .absolute_turn_for(Some(session), turn)
             + 1
     }
 
-    pub(crate) fn release(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn release(&mut self, cx: &mut ModelCx<Self>) {
         self.cache = None;
         self.git_preview = None;
         self.loading_key = None;
@@ -336,7 +340,7 @@ impl DiffPanel {
             .update(cx, |pull_requests, cx| pull_requests.release(cx));
     }
 
-    fn selected_scope(&self, session: &str, cx: &App) -> Option<DiffScope> {
+    fn selected_scope(&self, session: &str, cx: &ClientUi) -> Option<DiffScope> {
         self.scopes
             .get(session)
             .copied()
@@ -359,7 +363,7 @@ impl DiffPanel {
         &mut self,
         session: &str,
         scope: DiffScope,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let DiffScope::Turn(turn) = scope else {
             return;
@@ -406,7 +410,7 @@ impl DiffPanel {
         scope: DiffScope,
         base: Option<String>,
         options: GitPreviewOptions,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let runtime_scope = match scope {
             DiffScope::WorkingTree => GitDiffScope::WorkingTree,
@@ -450,7 +454,7 @@ impl DiffPanel {
                         result,
                     });
                     panel.loading_key = None;
-                    cx.notify();
+                    cx.changed();
                 }
             });
         })
@@ -464,7 +468,7 @@ impl DiffPanel {
         texts: Vec<GitFileText>,
         cwd: PathBuf,
         appearance: RenderAppearance,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         if self.render_loading_key.as_ref() == Some(&key) {
             return;
@@ -538,32 +542,30 @@ impl DiffPanel {
                 .zip(&fallback_texts)
                 .filter_map(|(change, text)| Some((change.path.clone(), text.clone()?)))
                 .collect();
-            let files = cx
-                .background_executor()
-                .spawn(async move {
-                    changes
-                        .iter()
-                        .enumerate()
-                        .map(|(index, change)| {
-                            render_file(
-                                change,
-                                texts.get(index),
-                                fallback_texts[index].as_ref(),
-                                RenderFileContext {
-                                    cwd: &cwd,
-                                    options: DiffOptions {
-                                        ignore_ws: key.ignore_ws,
-                                        show_invisibles: key.show_invisibles,
-                                    },
-                                    theme: &appearance.theme,
-                                    colors: &appearance.colors,
-                                    whitespace_style: &appearance.whitespace_style,
+            let files = crate::session::background(async move {
+                changes
+                    .iter()
+                    .enumerate()
+                    .map(|(index, change)| {
+                        render_file(
+                            change,
+                            texts.get(index),
+                            fallback_texts[index].as_ref(),
+                            RenderFileContext {
+                                cwd: &cwd,
+                                options: DiffOptions {
+                                    ignore_ws: key.ignore_ws,
+                                    show_invisibles: key.show_invisibles,
                                 },
-                            )
-                        })
-                        .unzip::<_, _, Vec<_>, Vec<_>>()
-                })
-                .await;
+                                theme: &appearance.theme,
+                                colors: &appearance.colors,
+                                whitespace_style: &appearance.whitespace_style,
+                            },
+                        )
+                    })
+                    .unzip::<_, _, Vec<_>, Vec<_>>()
+            })
+            .await;
             let (files, no_context) = files;
             let _ = this.update(cx, |panel, cx| {
                 if panel.render_loading_key.as_ref() == Some(&key) {
@@ -591,14 +593,14 @@ impl DiffPanel {
                     });
                     panel.render_loading_key = None;
                     panel.apply_pending_file_focus(&key.session, key.scope, cx);
-                    cx.notify();
+                    cx.changed();
                 }
             });
         })
         .detach();
     }
 
-    fn ensure_cache(&mut self, cx: &mut Context<Self>) -> bool {
+    fn ensure_cache(&mut self, cx: &mut ModelCx<Self>) -> bool {
         let pending_focus = self
             .workspace_store
             .read(cx)
@@ -730,7 +732,7 @@ impl DiffPanel {
             .is_some_and(|c| !c.list.files.is_empty())
     }
 
-    fn render_tab_strip(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_tab_strip(&self, window: &mut Surface, cx: &mut ModelCx<Self>) -> Widget {
         let chrome = self
             .workspace_store
             .read(cx)
@@ -748,7 +750,7 @@ impl DiffPanel {
         let store_close = self.workspace_store.clone();
         let session_expand = self.session_id.clone();
         let session_close = self.session_id.clone();
-        let select_tab = clone_move!(store = self.workspace_store, session_id = self.session_id => move |tab, cx: &mut App| {
+        let select_tab = clone_move!(store = self.workspace_store, session_id = self.session_id => move |tab, cx: &mut ClientUi| {
             store.update(cx, |store, cx| {
                 store.set_right_tab_for(session_id.as_deref(), tab, cx)
             });
@@ -778,18 +780,18 @@ impl DiffPanel {
                 .hairline(false)
                 .aria_label(t!("panel_tabs"))
                 .icon_only(icon_only)
-                .w_full()
+                .fill_width()
                 .item(
                     TabItem::new("diff-tab", ts!("title"))
                         .icon(IconName::File)
                         .selected(active == RightTab::Diff)
-                        .on_click(move |_, _, cx| select_diff(RightTab::Diff, cx)),
+                        .on_activate(move |_, _, cx| select_diff(RightTab::Diff, cx)),
                 )
                 .item(
                     TabItem::new("plan-tab", tr_s!("tasks.tab"))
                         .icon(IconName::Map)
                         .selected(active == RightTab::Plan)
-                        .on_click(move |_, _, cx| select_plan(RightTab::Plan, cx)),
+                        .on_activate(move |_, _, cx| select_plan(RightTab::Plan, cx)),
                 );
             let tabs = if let Some(listed) = agents {
                 tabs.item(
@@ -797,7 +799,7 @@ impl DiffPanel {
                         .icon(IconName::Bot)
                         .selected(active == RightTab::Agents)
                         .count(listed)
-                        .on_click(move |_, _, cx| select_agents(RightTab::Agents, cx)),
+                        .on_activate(move |_, _, cx| select_agents(RightTab::Agents, cx)),
                 )
             } else {
                 tabs
@@ -807,7 +809,7 @@ impl DiffPanel {
                     .icon(IconName::GitPullRequest)
                     .selected(active == RightTab::PullRequests)
                     .count(count)
-                    .on_click(move |_, _, cx| select_pr(RightTab::PullRequests, cx)),
+                    .on_activate(move |_, _, cx| select_pr(RightTab::PullRequests, cx)),
             )
         };
         let measured = self.tab_icons.get();
@@ -816,7 +818,7 @@ impl DiffPanel {
                 .transition("tab-icons", if icons { 1f32 } else { 0. }, window, cx)
         });
         let tab_icons = self.tab_icons.clone();
-        let panel = cx.entity_id();
+        let panel = cx.owner_id();
         let subject = {
             let store = self.workspace_store.read(cx);
             self.lead
@@ -836,65 +838,45 @@ impl DiffPanel {
                     material::chip_surface(cx.theme().secondary, cx.theme().foreground, cx)
                         .dbg("diff-subject")
                         .flex_shrink(1.)
-                        .min_w_0()
-                        .max_w(px(SUBJECT_WIDEST))
+                        .min_width(0.0)
+                        .max_width(SUBJECT_WIDEST)
                         .child(fade_box(label)),
                 )
             });
-        let tabs = canvas(
-            move |bounds, window, cx| {
-                let labelled = build_tabs(false).into_any_element().layout_as_root(
-                    size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
-                    window,
-                    cx,
-                );
-                let narrow = labelled.width > bounds.size.width;
-                if tab_icons.replace(Some(narrow)) != Some(narrow) {
-                    window.on_next_frame(move |_, cx| cx.notify(panel));
+        let shown = measured.unwrap_or(false);
+        let opacity = icons.unwrap_or(if shown { 1. } else { 0. });
+        let layer = |icon_only: bool| {
+            let opacity = if icon_only { opacity } else { 1. - opacity };
+            block()
+                .id(if icon_only {
+                    "tabs-icons"
+                } else {
+                    "tabs-labelled"
+                })
+                .opacity(opacity)
+                .disabled(icon_only != shown)
+                .when(icon_only != shown, |b| {
+                    b.pointer_events(fuju::PointerEvents::None)
+                })
+                .child(build_tabs(icon_only))
+        };
+        let tabs = block()
+            .layout_children(TabWidths)
+            .clip()
+            .child(layer(false))
+            .child(layer(true))
+            .on_children_layout(move |layers, _, cx| {
+                if let [full, available] = layers {
+                    let narrow = full.width > available.width + 0.25;
+                    if tab_icons.replace(Some(narrow)) != Some(narrow) {
+                        cx.redraw(panel);
+                    }
                 }
-                let shown = measured.unwrap_or(narrow);
-                let layers = match icons {
-                    Some(icons) if shown => vec![(false, 1. - icons), (true, icons)],
-                    Some(icons) => vec![(true, icons), (false, 1. - icons)],
-                    None => vec![(shown, 1.)],
-                };
-                layers
-                    .into_iter()
-                    .filter(|(_, opacity)| *opacity > 0.)
-                    .map(|(icon_only, opacity)| {
-                        let mut tabs = kids!(div()
-                            .id(if icon_only {
-                                "tabs-icons"
-                            } else {
-                                "tabs-labelled"
-                            })
-                            .relative()
-                            .size_full()
-                            .opacity(opacity), build_tabs(icon_only), if icon_only != shown => crate::motion::shield())
-                            .into_any_element();
-                        tabs.layout_as_root(
-                            size(
-                                AvailableSpace::Definite(bounds.size.width),
-                                AvailableSpace::Definite(bounds.size.height),
-                            ),
-                            window,
-                            cx,
-                        );
-                        tabs.prepaint_at(bounds.origin, window, cx);
-                        tabs
-                    })
-                    .collect::<Vec<_>>()
-            },
-            |_, layers, window, cx| {
-                for mut tabs in layers {
-                    tabs.paint(window, cx);
-                }
-            },
-        )
-        .grow_min()
-        .h(px(material::bar_height(material::Bar::Toolbar, false)))
-        .mb(px(-1.))
-        .self_end();
+            })
+            .grow_min()
+            .height(material::bar_height(material::Bar::Toolbar, false))
+            .margin_bottom(-1.)
+            .self_end();
         let kind = if hosts_caption {
             material::Bar::Strip
         } else {
@@ -902,12 +884,15 @@ impl DiffPanel {
         };
         kids!(
             material::bar_divider_below(material::bar("right-panel-header", kind, false, cx), cx)
-                .when(hosts_caption, |strip| strip.pr_0()),
+                .when(hosts_caption, |strip| strip.pad_right(0.0)),
             tabs,
             ..subject,
             window_caption::drag_region(crate::window_drag_area(
                 "right-panel-tabs-drag",
-                div().flex_none().w(cx.theme().tokens.spacing.sm).h_full(),
+                block()
+                    .fixed()
+                    .width(cx.theme().tokens.spacing.sm)
+                    .fill_height(),
                 window,
                 cx,
             )),
@@ -926,34 +911,34 @@ impl DiffPanel {
                 false,
             )
             .dbg("diff-expand")
-            .flex_none()
-            .on_click(update_cb!(store => |store, cx| {
+            .fixed()
+            .on_activate(update_cb!(store => |store, cx| {
                 store.toggle_diff_expanded_for(session_expand.as_deref(), cx);
             })),
             material::toolbar_icon_button("diff-close", IconName::Close, t!("close"), false)
                 .dbg("diff-close")
-                .flex_none()
-                .on_click(update_cb!(store_close => |store, cx| {
+                .fixed()
+                .on_activate(update_cb!(store_close => |store, cx| {
                     store.close_right_panel_for(session_close.as_deref(), cx);
                 })),
             ..hosts_caption.then(|| window_caption::caption_controls(window, cx))
         )
-        .into_any_element()
+        .widget()
     }
 
-    fn compact(&self, cx: &App) -> bool {
+    fn compact(&self, cx: &ClientUi) -> bool {
         self.window_state.read(cx).compact
     }
 
-    fn on_view_option(&mut self, option: &DiffViewOption, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_view_option(&mut self, option: &DiffViewOption, _: &mut Surface, cx: &mut ModelCx<Self>) {
         self.apply_view_option(*option, cx);
     }
 
     fn on_selection_menu(
         &mut self,
         action: &DiffSelectionMenu,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(list) = self.cache.as_ref().map(|cache| &cache.list) else {
             return;
@@ -965,21 +950,21 @@ impl DiffPanel {
             DiffSelectionMenu::CopyLines => {
                 let text = list.selected_lines();
                 if !text.is_empty() {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                    cx.copy_text(text);
                 }
             }
             DiffSelectionMenu::AddComment => self.start_comment(window, cx),
         }
     }
 
-    fn start_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_comment(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         self.comment_input =
-            Some(cx.new(|cx| InputState::new(window, cx).placeholder(t!("comment_placeholder"))));
+            Some(cx.model(|cx| InputState::new(window, cx).placeholder(t!("comment_placeholder"))));
         self.remeasure_lists();
-        cx.notify();
+        cx.changed();
     }
 
-    fn absolute_file_path(&self, file: &RenderedFile, cx: &App) -> String {
+    fn absolute_file_path(&self, file: &RenderedFile, cx: &ClientUi) -> String {
         let path = Path::new(&file.path);
         if path.is_absolute() {
             return file.path.clone();
@@ -994,7 +979,7 @@ impl DiffPanel {
         }
     }
 
-    fn apply_view_option(&mut self, option: DiffViewOption, cx: &mut Context<Self>) {
+    fn apply_view_option(&mut self, option: DiffViewOption, cx: &mut ModelCx<Self>) {
         match option {
             DiffViewOption::Split => {
                 self.workspace_store.update(cx, |store, cx| {
@@ -1017,10 +1002,10 @@ impl DiffPanel {
                 self.show_invisibles = !self.show_invisibles;
             }
         }
-        cx.notify();
+        cx.changed();
     }
 
-    fn render_toolbar(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_toolbar(&self, compact: bool, cx: &mut ModelCx<Self>) -> Widget {
         let active_state = self
             .workspace_store
             .read(cx)
@@ -1046,19 +1031,19 @@ impl DiffPanel {
             None => ts!("no_changes"),
         };
         let muted = cx.theme().muted_foreground;
-        let panel = cx.entity();
+        let panel = cx.owner();
         let session_selector = session.clone();
 
         let trigger = Button::new("diff-turn-select")
             .ghost_outline_compact()
             .child(kids!(
-                h_flex()
+                hstack()
                     .gap_sm(cx)
                     .items_center()
                     .text_body(compact, cx)
                     .font_medium(),
                 fade_text(label),
-                Icon::new(IconName::ChevronDown).text_color(muted)
+                Icon::new(IconName::ChevronDown).ink(muted)
             ));
 
         let selector =
@@ -1069,9 +1054,9 @@ impl DiffPanel {
                     let session_for = session_selector.clone();
                     let scope_row =
                         |id: &'static str,
-                         label: gpui::SharedString,
+                         label: smol_str::SmolStr,
                          scope: DiffScope,
-                         cx: &mut gpui::Context<gpui_base::PopoverState>| {
+                         cx: &mut crate::session::ModelCx<crate::widgets::popover::PopoverState>| {
                             let panel = panel_for.clone();
                             let session = session_for.clone();
                             kids!(menu_row(
@@ -1080,9 +1065,9 @@ impl DiffPanel {
                                 selected_scope == Some(scope),
                                 compact,
                                 cx,
-                            ), div().flex_1().child(fade_text(label)), if selected_scope == Some(scope) => Icon::new(IconName::Check))
-                            .on_click({
-                                let popover = cx.entity();
+                            ), block().grow().child(fade_text(label)), if selected_scope == Some(scope) => Icon::new(IconName::Check))
+                            .on_activate({
+                                let popover = cx.owner();
                                 move |_, window, cx| {
                                     panel.update(cx, |this, cx| {
                                         this.scopes.insert(session.clone(), scope);
@@ -1093,7 +1078,7 @@ impl DiffPanel {
                                                 cx,
                                             );
                                         });
-                                        cx.notify();
+                                        cx.changed();
                                     });
                                     popover.update(cx, |state, cx| state.dismiss(window, cx));
                                 }
@@ -1103,7 +1088,7 @@ impl DiffPanel {
                         let turns = turns.clone();
                         let panel = panel.clone();
                         let session = session_selector.clone();
-                        let popover = cx.entity();
+                        let popover = cx.owner();
                         crate::scroll::VirtualList::uniform(
                             "diff-turn-items",
                             turns.len(),
@@ -1111,7 +1096,7 @@ impl DiffPanel {
                                 range
                                     .map(|index| {
                                         let turn = turns[index];
-                                        div().pb_0p5().child(turn_row(
+                                        block().pad_bottom(2.0).child(turn_row(
                                             turn,
                                             selected_scope == Some(DiffScope::Turn(turn)),
                                             compact,
@@ -1124,23 +1109,23 @@ impl DiffPanel {
                                     .collect()
                             },
                         )
-                        .w_full()
-                        .min_h_0()
+                        .fill_width()
+                        .min_height(0.0)
                     });
-                    kids!(v_flex()
+                    kids!(vstack()
                         .id("diff-turn-list")
                         .role(Role::Menu)
                         .aria_label(t!("scope_menu"))
-                        .min_w(px(190.))
-                        .max_h(px(320.))
-                        .pt_1()
-                        .px_1()
-                        .pb(if turn_rows.is_some() {
+                        .min_width(190.)
+                        .max_height(320.)
+                        .pad_top(4.0)
+                        .pad_x(4.0)
+                        .pad_bottom(if turn_rows.is_some() {
                             cx.theme().tokens.spacing.xxs
                         } else {
                             cx.theme().tokens.spacing.xs
                         })
-                        .gap_0p5(), scope_row(
+                        .gap(2.0), scope_row(
                             "diff-scope-working",
                             t!("working_tree").into(),
                             DiffScope::WorkingTree,
@@ -1150,11 +1135,11 @@ impl DiffPanel {
                             t!("branch_changes").into(),
                             DiffScope::Branch,
                             cx,
-                        ), div()
-                                .flex_none()
-                                .px_2()
-                                .pt_2()
-                                .pb_1()
+                        ), block()
+                                .fixed()
+                                .pad_x(8.0)
+                                .pad_top(8.0)
+                                .pad_bottom(4.0)
                                 .text_caption(cx)
                                 .child(fade_text(t!("turns"))), ..turn_rows)
                 });
@@ -1182,7 +1167,7 @@ impl DiffPanel {
                         .and_then(|p| p.result.base.clone())
                 })
                 .unwrap_or_default();
-            let panel = cx.entity();
+            let panel = cx.owner();
             let session_base = session.clone();
             let current_label = current.clone();
             let current: Rc<str> = current.into();
@@ -1197,14 +1182,14 @@ impl DiffPanel {
                     let current = current.clone();
                     let panel = panel.clone();
                     let session = session_base.clone();
-                    let popover = cx.entity();
+                    let popover = cx.owner();
                     let branch_count = branches.len();
                     let widest = branches
                         .iter()
                         .enumerate()
                         .max_by_key(|(_, branch)| branch.chars().count())
                         .map_or(0, |(index, _)| index);
-                    div()
+                    block()
                         .id("diff-base-list")
                         .role(Role::Menu)
                         .aria_label(t!("base_branches"))
@@ -1219,7 +1204,7 @@ impl DiffPanel {
                                             let panel = panel.clone();
                                             let session = session.clone();
                                             let popover = popover.clone();
-                                            div().pb_0p5().child(base_row(
+                                            block().pad_bottom(2.0).child(base_row(
                                                 index,
                                                 branch,
                                                 *branch == *current,
@@ -1229,7 +1214,7 @@ impl DiffPanel {
                                                         this.bases.insert(session.clone(), chosen);
                                                         this.cache = None;
                                                         this.git_preview = None;
-                                                        cx.notify();
+                                                        cx.changed();
                                                     });
                                                     popover.update(cx, |state, cx| {
                                                         state.dismiss(window, cx)
@@ -1242,18 +1227,18 @@ impl DiffPanel {
                                 },
                             )
                             .width_from_row(widest)
-                            .min_w(px(180.))
-                            .max_h(px(280.))
-                            .pt_1()
-                            .px_1()
-                            .pb(if branch_count == 0 {
+                            .min_width(180.)
+                            .max_height(280.)
+                            .pad_top(4.0)
+                            .pad_x(4.0)
+                            .pad_bottom(if branch_count == 0 {
                                 cx.theme().tokens.spacing.xs
                             } else {
                                 cx.theme().tokens.spacing.xxs
                             }),
                         )
                 })
-                .into_any_element()
+                .widget()
         };
         let base_selector =
             crate::motion::sampled_fade_if("diff-base-selector", branch_scope, |_, _| {
@@ -1304,14 +1289,14 @@ impl DiffPanel {
                 toolbar = toolbar.child(
                     material::toolbar_icon_button(id, icon, label, false)
                         .selected(on)
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.apply_view_option(option, cx)),
+                        .on_activate(
+                            cx.handler(move |this, _, _, cx| this.apply_view_option(option, cx)),
                         ),
                 );
             }
             toolbar = toolbar.child(base_selector);
         }
-        toolbar.into_any_element()
+        toolbar.widget()
     }
 
     fn review_excerpt(&self, selection: &LineSelection) -> String {
@@ -1357,7 +1342,7 @@ impl DiffPanel {
         lines.join("\n")
     }
 
-    fn submit_comment(&mut self, cx: &mut Context<Self>) {
+    fn submit_comment(&mut self, cx: &mut ModelCx<Self>) {
         let Some(selection) = self
             .cache
             .as_ref()
@@ -1408,21 +1393,14 @@ impl DiffPanel {
         }
         self.comment_input = None;
         self.remeasure_lists();
-        cx.notify();
+        cx.changed();
     }
 
-    fn render_body(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_body(&self, window: &mut Surface, cx: &mut ModelCx<Self>) -> Widget {
         let loading = self.cache.is_none()
             && (self.loading_key.is_some() || self.render_loading_key.is_some());
         let fade = crate::motion::CrossFade::binary("diff-loading", !loading, window, cx).fill();
-        let column = |body: AnyElement| {
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .child(body)
-                .into_any_element()
-        };
+        let column = |body: Widget| block().fill().vertical().child(body).widget();
         let mut layers = Vec::new();
         if fade.shows(0) {
             layers.push((0, column(self.render_status(ts!("loading"), cx))));
@@ -1430,10 +1408,10 @@ impl DiffPanel {
         if !loading {
             layers.push((1, column(self.render_loaded(window, cx))));
         }
-        fade.render(layers).grow_min_h().w_full().into_any_element()
+        fade.render(layers).grow_min_h().fill_width().widget()
     }
 
-    fn render_loaded(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_loaded(&self, window: &mut Surface, cx: &mut ModelCx<Self>) -> Widget {
         let Some(cache) = self.cache.as_ref() else {
             if self.loading_key.is_some() || self.render_loading_key.is_some() {
                 return self.render_status(ts!("loading"), cx);
@@ -1448,14 +1426,14 @@ impl DiffPanel {
             let wrap = store.diff_word_wrap_for(self.session_id.as_deref());
             render_list(self, "diff-body", split, wrap, window, cx)
         };
-        let mut content = v_flex()
+        let mut content = vstack()
             .full_min_h()
-            .px(self.motion.transition(
+            .pad_x(self.motion.transition(
                 "page-inset",
                 if self.compact(cx) {
-                    px(material::COMPACT_PAGE_INSET)
+                    material::COMPACT_PAGE_INSET
                 } else {
-                    px(0.)
+                    0.
                 },
                 window,
                 cx,
@@ -1496,17 +1474,17 @@ impl DiffPanel {
             }
         }
 
-        content.into_any_element()
+        content.widget()
     }
 
-    fn render_status(&self, message: String, cx: &mut Context<Self>) -> AnyElement {
-        v_flex()
-            .flex_1()
+    fn render_status(&self, message: String, cx: &mut ModelCx<Self>) -> Widget {
+        vstack()
+            .grow()
             .items_center()
             .justify_center()
             .muted_fg(cx)
             .child(message)
-            .into_any_element()
+            .widget()
     }
 
     fn render_comment_ui(
@@ -1514,8 +1492,8 @@ impl DiffPanel {
         file: &str,
         old: Option<u32>,
         new: Option<u32>,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+        cx: &mut ModelCx<Self>,
+    ) -> Vec<Widget> {
         let mut rows = self
             .observed_review_comments
             .iter()
@@ -1529,24 +1507,23 @@ impl DiffPanel {
             .map(|comment| {
                 kids!(
                     material::card(cx)
-                        .flex_row()
+                        .horizontal()
                         .items_center()
-                        .min_w_full()
-                        .relative()
+                        .min_width(crate::scene::fraction(1.))
                         .font_family(cx.theme().font_family.clone())
                         .text_xs_tok(cx),
-                    div()
+                    block()
                         .absolute()
-                        .left(px(0.))
-                        .top(px(6.))
-                        .bottom(px(6.))
-                        .w(px(2.))
-                        .rounded_full()
-                        .bg(cx.theme().primary),
+                        .left(0.)
+                        .top(6.)
+                        .bottom(6.)
+                        .width(2.)
+                        .pill()
+                        .background(cx.theme().primary),
                     Icon::empty().path("icons/pencil.svg"),
                     comment.text.clone()
                 )
-                .into_any_element()
+                .widget()
             })
             .collect::<Vec<_>>();
         let selection = self
@@ -1565,26 +1542,26 @@ impl DiffPanel {
                 rows.push(
                     kids!(
                         material::card(cx)
-                            .min_w_full()
+                            .min_width(crate::scene::fraction(1.))
                             .font_family(cx.theme().font_family.clone()),
                         Input::new(input).appearance(false),
-                        h_flex().justify_end().child(
+                        hstack().justify_end().child(
                             Button::new("diff-submit-comment")
                                 .primary_sm()
                                 .label(t!("submit_comment"))
-                                .on_click(cx.listener(|this, _, _, cx| {
+                                .on_activate(cx.handler(|this, _, _, cx| {
                                     this.submit_comment(cx);
                                 })),
                         )
                     )
-                    .into_any_element(),
+                    .widget(),
                 );
             } else {
                 rows.push(super::list::selection_row(
                     "diff-add-comment",
                     t!("add_comment").into(),
                     None,
-                    cx.listener(|this, _, window, cx| {
+                    cx.handler(|this, _, window, cx| {
                         this.start_comment(window, cx);
                     }),
                     cx,
@@ -1594,30 +1571,30 @@ impl DiffPanel {
         rows
     }
 
-    fn render_empty(&self, cx: &mut Context<Self>) -> AnyElement {
-        v_flex()
+    fn render_empty(&self, cx: &mut ModelCx<Self>) -> Widget {
+        vstack()
             .dbg("diff-empty")
             .grow_min_h()
             .items_center()
             .justify_center()
-            .gap_1()
+            .gap(4.0)
             .child(
-                div()
+                block()
                     .text_body(self.compact(cx), cx)
                     .muted_fg(cx)
                     .child(t!("empty")),
             )
-            .into_any_element()
+            .widget()
     }
 }
 
 fn menu_row(
-    id: gpui::ElementId,
-    label: gpui::SharedString,
+    id: crate::scene::ViewKey,
+    label: smol_str::SmolStr,
     selected: bool,
     compact: bool,
-    cx: &App,
-) -> material::Clickable<gpui::Div> {
+    cx: &ClientUi,
+) -> Block {
     material::accessible_clickable(
         material::menu_item_frame(
             compact,
@@ -1630,27 +1607,27 @@ fn menu_row(
         cx,
     )
     .aria_selected(selected)
-    .flex_none()
-    .w_full()
+    .fixed()
+    .fill_width()
     .items_center()
     .text_body(compact, cx)
-    .cursor_pointer()
+    .pointer()
 }
 
 fn turn_row(
     turn: usize,
     selected: bool,
     compact: bool,
-    panel: &Entity<DiffPanel>,
+    panel: &Model<DiffPanel>,
     session: &str,
-    popover: &Entity<PopoverState>,
-    cx: &App,
-) -> impl IntoElement {
+    popover: &Model<PopoverState>,
+    cx: &ClientUi,
+) -> impl IntoWidget {
     let panel = panel.clone();
     let session = session.to_string();
     let popover = popover.clone();
     let number = panel.read(cx).turn_number(&session, turn, cx);
-    let label: gpui::SharedString = t!("turn", count = number).into();
+    let label: smol_str::SmolStr = t!("turn", count = number).into();
     kids!(menu_row(
         ("diff-turn-item", turn).into(),
         label.clone(),
@@ -1658,14 +1635,14 @@ fn turn_row(
         compact,
         cx,
     ), fade_flex(label), if selected => Icon::new(IconName::Check))
-    .on_click(move |_, window, cx| {
+    .on_activate(move |_, window, cx| {
         panel.update(cx, |this, cx| {
             this.scopes.insert(session.clone(), DiffScope::Turn(turn));
             this.cache = None;
             this.workspace_store.update(cx, |store, cx| {
                 store.select_diff_turn_for(this.session_id.as_deref(), turn, cx);
             });
-            cx.notify();
+            cx.changed();
         });
         popover.update(cx, |st, cx| st.dismiss(window, cx));
     })
@@ -1676,9 +1653,9 @@ fn base_row(
     branch: &str,
     selected: bool,
     compact: bool,
-    on_pick: impl Fn(String, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> impl IntoElement {
+    on_pick: impl Fn(String, &mut Surface, &mut ClientUi) + 'static,
+    cx: &ClientUi,
+) -> impl IntoWidget {
     let chosen = branch.to_string();
     kids!(menu_row(
         ("diff-base-item", index).into(),
@@ -1687,7 +1664,7 @@ fn base_row(
         compact,
         cx,
     ), fade_flex(branch.to_string()), if selected => Icon::new(IconName::Check))
-    .on_click(move |_, window, cx| on_pick(chosen.clone(), window, cx))
+    .on_activate(move |_, window, cx| on_pick(chosen.clone(), window, cx))
 }
 
 impl DiffListHost for DiffPanel {
@@ -1704,13 +1681,13 @@ impl DiffListHost for DiffPanel {
         file: usize,
         lines: Range<u32>,
         direction: ExpandDir,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         if let Some(list) = self.diff_list_mut() {
             list.expand(file, lines, direction);
         }
         self.comment_input = None;
-        cx.notify();
+        cx.changed();
     }
 
     fn gap_state(&self, file: usize, expandable: bool) -> GapState {
@@ -1725,7 +1702,7 @@ impl DiffListHost for DiffPanel {
         )
     }
 
-    fn file_menu(&self, file: usize, cx: &App) -> FileMenu {
+    fn file_menu(&self, file: usize, cx: &ClientUi) -> FileMenu {
         let path = self
             .diff_list()
             .and_then(|list| list.files.get(file))
@@ -1744,8 +1721,8 @@ impl DiffListHost for DiffPanel {
         file: usize,
         old: Option<u32>,
         new: Option<u32>,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+        cx: &mut ModelCx<Self>,
+    ) -> Vec<Widget> {
         let Some(path) = self
             .diff_list()
             .and_then(|list| list.files.get(file))
@@ -1756,13 +1733,13 @@ impl DiffListHost for DiffPanel {
         self.render_comment_ui(&path, old, new, cx)
     }
 
-    fn review_comment_menu(&self, _cx: &App) -> Option<(bool, gpui::SharedString)> {
+    fn review_comment_menu(&self, _cx: &ClientUi) -> Option<(bool, smol_str::SmolStr)> {
         Some((self.comment_input.is_none(), t!("add_comment").into()))
     }
 }
 
-impl Render for DiffPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for DiffPanel {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         self.ensure_cache(cx);
         let tab = self
             .workspace_store
@@ -1776,13 +1753,13 @@ impl Render for DiffPanel {
         let strip_layer = strip
             .shows(1)
             .then(|| (1, self.render_tab_strip(window, cx)));
-        let root = v_flex()
-            .size_full()
-            .min_w_0()
+        let root = vstack()
+            .fill()
+            .min_width(0.0)
             .fg(cx)
-            .on_action(cx.listener(Self::on_view_option))
-            .on_action(cx.listener(Self::on_selection_menu))
-            .child(div().flex_none().child(strip.render(strip_layer)));
+            .on_action(cx.handler(Self::on_view_option))
+            .on_action(cx.handler(Self::on_selection_menu))
+            .child(block().fixed().child(strip.render(strip_layer)));
         let layer = match tab {
             RightTab::Diff | RightTab::Preview => 0,
             RightTab::PullRequests => 1,
@@ -1790,7 +1767,7 @@ impl Render for DiffPanel {
             RightTab::Agents => 3,
         };
         let fade = crate::motion::CrossFade::new("right-tab-body", layer, 4, window, cx).fill();
-        let body = || v_flex().full_min_h();
+        let body = || vstack().full_min_h();
         let mut layers = Vec::new();
         if fade.shows(0) {
             layers.push((
@@ -1810,16 +1787,16 @@ impl Render for DiffPanel {
                     },
                     self.render_body(window, cx)
                 )
-                .into_any_element(),
+                .widget(),
             ));
         }
         for (index, view) in [
-            (1, self.pull_requests.clone().into_any_element()),
-            (2, self.plan.clone().into_any_element()),
-            (3, self.agents.clone().into_any_element()),
+            (1, self.pull_requests.clone().widget()),
+            (2, self.plan.clone().widget()),
+            (3, self.agents.clone().widget()),
         ] {
             if fade.shows(index) {
-                layers.push((index, body().child(view).into_any_element()));
+                layers.push((index, body().child(view).widget()));
             }
         }
         root.child(fade.render(layers).grow_min_h())
@@ -1834,10 +1811,10 @@ mod tests {
     use agent::FileChangeKind;
     use tcode_protocol::{ProtocolError, Query, QueryResponse};
 
-    fn test_panel(cx: &mut gpui::TestAppContext) -> (ScriptedHost, Entity<DiffPanel>) {
+    fn test_panel(cx: &mut crate::test_frames::TestPage) -> (ScriptedHost, Model<DiffPanel>) {
         let host = ScriptedHost::unseeded(crate::store::WorkspaceAttachment::Local, cx);
-        let ws = cx.new(|_| WindowState::default());
-        let panel = cx.new(|cx| DiffPanel::new(host.store.clone(), ws, None, cx));
+        let ws = cx.model(|_| WindowState::default());
+        let panel = cx.model(|cx| DiffPanel::new(host.store.clone(), ws, None, cx));
         (host, panel)
     }
 
@@ -1854,19 +1831,18 @@ mod tests {
 
     fn appearance() -> RenderAppearance {
         RenderAppearance {
-            theme: HighlightTheme::dark(gpui::white()),
+            theme: HighlightTheme::dark(fuju::Color::WHITE),
             colors: DiffColors {
-                added_word_bg: gpui::hsla(0.3, 0.8, 0.5, 0.3),
-                removed_word_bg: gpui::hsla(0., 0.8, 0.5, 0.28),
+                added_word_bg: fuju::Color::hsla(0.3, 0.8, 0.5, 0.3),
+                removed_word_bg: fuju::Color::hsla(0., 0.8, 0.5, 0.28),
             },
-            whitespace_style: HighlightStyle::default(),
+            whitespace_style: RunStyle::default(),
         }
     }
 
-    #[gpui::test]
-    fn supplied_added_text_and_binary_changes_render_without_fallback_reads(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    #[test]
+    fn supplied_added_text_and_binary_changes_render_without_fallback_reads() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let (host, panel) = test_panel(cx);
         panel.update(cx, |panel, cx| {
             panel.request_rendered_files(
@@ -1901,7 +1877,7 @@ mod tests {
                 cx,
             );
         });
-        cx.run_until_parked();
+        cx.flush();
         for (_, query) in host.queries() {
             assert!(
                 !matches!(query, Query::ReadFilePreview { .. }),
@@ -1923,8 +1899,9 @@ mod tests {
         });
     }
 
-    #[gpui::test]
-    fn an_oversized_fallback_preview_keeps_the_stored_patch(cx: &mut gpui::TestAppContext) {
+    #[test]
+    fn an_oversized_fallback_preview_keeps_the_stored_patch() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let (host, panel) = test_panel(cx);
         panel.update(cx, |panel, cx| {
             panel.request_rendered_files(
@@ -1943,7 +1920,7 @@ mod tests {
             )
         });
         loop {
-            cx.run_until_parked();
+            cx.flush();
             if panel.read_with(cx, |panel, _| panel.cache.is_some()) {
                 break;
             }
@@ -1993,8 +1970,8 @@ mod tests {
             diff: Some("@@ -1 +1 @@\n-fn old_value() {}\n+fn new_value() {}\n".into()),
         };
         let colors = DiffColors {
-            added_word_bg: gpui::hsla(0.3, 0.8, 0.5, 0.3),
-            removed_word_bg: gpui::hsla(0., 0.8, 0.5, 0.28),
+            added_word_bg: fuju::Color::hsla(0.3, 0.8, 0.5, 0.3),
+            removed_word_bg: fuju::Color::hsla(0., 0.8, 0.5, 0.28),
         };
 
         let (file, _) = render_file(
@@ -2007,9 +1984,9 @@ mod tests {
                     ignore_ws: false,
                     show_invisibles: false,
                 },
-                theme: &HighlightTheme::dark(gpui::white()),
+                theme: &HighlightTheme::dark(fuju::Color::WHITE),
                 colors: &colors,
-                whitespace_style: &HighlightStyle::default(),
+                whitespace_style: &RunStyle::default(),
             },
         );
 
@@ -2040,5 +2017,20 @@ mod tests {
                     .any(|(_, new)| *new == Some("fn new_value() {}"))
             );
         }
+    }
+}
+
+struct TabWidths;
+
+impl fuju::Element for TabWidths {
+    fn layout(&mut self, limits: fuju::Limits, children: &mut fuju::LayoutChildren) -> fuju::Size {
+        let natural = children.measure(0, fuju::Limits::UNBOUNDED);
+        let size = limits.constrain(natural);
+        let full = fuju::Size::new(size.width.max(natural.width), size.height);
+        children.measure(0, fuju::Limits::tight(full));
+        children.place(0, full.into());
+        children.measure(1, fuju::Limits::tight(size));
+        children.place(1, size.into());
+        size
     }
 }

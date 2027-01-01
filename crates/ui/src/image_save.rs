@@ -1,7 +1,6 @@
 use crate::ui_prelude::*;
 use std::{rc::Rc, sync::Arc};
 
-use gpui::{ClipboardItem, RenderImage};
 use tcode_client::host::ClientHost;
 use tcode_protocol::OriginalTarget;
 
@@ -15,7 +14,7 @@ use crate::store::{
 
 const SVG: &str = "image/svg+xml";
 
-pub(crate) fn copies(cx: &App) -> bool {
+pub(crate) fn copies(cx: &ClientUi) -> bool {
     cfg!(any(target_os = "macos", target_os = "windows")) && !crate::window_seam::is_mobile(cx)
 }
 
@@ -26,7 +25,7 @@ pub(crate) enum SavableImage {
         target: OriginalTarget,
     },
     Remote(RemoteImage),
-    Drawn(Arc<RenderImage>),
+    Drawn(Arc<crate::scene::Frames>),
 }
 
 impl SavableImage {
@@ -37,7 +36,7 @@ impl SavableImage {
         }
     }
 
-    pub(crate) fn encoded(self, cx: &App) -> Encoded {
+    pub(crate) fn encoded(self, cx: &ClientUi) -> Encoded {
         match self {
             Self::Original { host, target } => {
                 let host = HostImages::link(host, cx);
@@ -51,10 +50,8 @@ impl SavableImage {
             }
             Self::Remote(image) => image.encoded(cx),
             Self::Drawn(picture) => {
-                let paper = cx.theme().background.to_rgb();
-                let encoding = cx
-                    .background_executor()
-                    .spawn(async move { png(&picture, paper) });
+                let paper = cx.theme().background;
+                let encoding = crate::session::background(async move { png(&picture, paper) });
                 Box::pin(encoding)
             }
         }
@@ -68,7 +65,7 @@ pub(crate) fn original_title(target: &OriginalTarget, shown: &str) -> String {
     }
 }
 
-pub(crate) fn supported(cx: &App) -> bool {
+pub(crate) fn supported(cx: &ClientUi) -> bool {
     crate::save_file::supported(cx)
         || cx
             .global::<ClientAttachment>()
@@ -76,7 +73,7 @@ pub(crate) fn supported(cx: &App) -> bool {
             .supports_image_saving()
 }
 
-pub(crate) fn save(image: SavableImage, title: &str, window: &mut Window, cx: &mut App) {
+pub(crate) fn save(image: SavableImage, title: &str, window: &mut Surface, cx: &mut ClientUi) {
     let title = match &image {
         SavableImage::Original { target, .. } => original_title(target, title),
         SavableImage::Remote(_) | SavableImage::Drawn(_) => title.to_owned(),
@@ -85,46 +82,46 @@ pub(crate) fn save(image: SavableImage, title: &str, window: &mut Window, cx: &m
     window
         .spawn(cx, async move |cx| {
             let bytes = encoded.await;
-            let _ = cx.update(|window, cx| deliver(&title, bytes, window, cx));
+            let _ = cx.with_surface(|window, cx| deliver(&title, bytes, window, cx));
         })
         .detach();
 }
 
-pub(crate) fn copy(image: SavableImage, window: &mut Window, cx: &mut App) {
+pub(crate) fn copy(image: SavableImage, window: &mut Surface, cx: &mut ClientUi) {
     let encoded = image.encoded(cx);
-    let (renderer, scale) = (cx.svg_renderer(), window.scale_factor());
-    let paper = cx.theme().background.to_rgb();
-    let executor = cx.background_executor().clone();
+    let scale = window.scale_factor();
+    let paper = cx.theme().background;
     window
         .spawn(cx, async move |cx| {
             let copied = async {
                 let bytes = encoded.await?;
-                executor
-                    .spawn(async move { clipboard_png(bytes, &renderer, scale, paper) })
-                    .await
+                smol::unblock(move || clipboard_png(bytes, scale, paper)).await
             }
             .await;
-            let _ = cx.update(|window, cx| match copied {
-                Ok(png) => cx.write_to_clipboard(ClipboardItem::new_image(
-                    &gpui::Image::from_bytes(gpui::ImageFormat::Png, png),
-                )),
+            let _ = cx.with_surface(|window, cx| match copied {
+                Ok(png) => cx.copy_png(png, |ok, window, cx| {
+                    if !ok {
+                        window.notify_error(
+                            tr!(
+                                "errors.copy_image",
+                                error = tr!("errors.clipboard_unavailable")
+                            ),
+                            cx,
+                        );
+                    }
+                }),
                 Err(error) => window.notify_error(tr!("errors.copy_image", error = error), cx),
             });
         })
         .detach();
 }
 
-fn clipboard_png(
-    bytes: Vec<u8>,
-    renderer: &gpui::SvgRenderer,
-    scale: f32,
-    paper: gpui::Rgba,
-) -> Result<Vec<u8>, String> {
+fn clipboard_png(bytes: Vec<u8>, scale: f32, paper: fuju::Color) -> Result<Vec<u8>, String> {
     use image::ImageDecoder as _;
     match image::guess_format(&bytes) {
         Ok(image::ImageFormat::Png) => return Ok(bytes),
         Ok(_) => {}
-        Err(_) => return rasterized(&bytes, renderer, scale, paper),
+        Err(_) => return rasterized(&bytes, scale, paper),
     }
     let decoded = || {
         let mut decoder = image::ImageReader::new(std::io::Cursor::new(&bytes))
@@ -140,23 +137,16 @@ fn clipboard_png(
     decoded().map_err(|error| error.to_string())
 }
 
-fn rasterized(
-    svg: &[u8],
-    renderer: &gpui::SvgRenderer,
-    scale: f32,
-    paper: gpui::Rgba,
-) -> Result<Vec<u8>, String> {
-    let picture = renderer
-        .render_single_frame(svg, scale)
-        .map_err(|error| error.to_string())?;
+fn rasterized(svg: &[u8], scale: f32, paper: fuju::Color) -> Result<Vec<u8>, String> {
+    let (picture, _) = crate::html::raster::rasterize(svg, scale * crate::html::raster::SVG_SCALE)?;
     png(&picture, paper)
 }
 
 pub(crate) fn deliver(
     title: &str,
     bytes: Result<Vec<u8>, String>,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     match bytes {
         Ok(bytes) => {
@@ -179,18 +169,23 @@ pub(crate) fn deliver(
     }
 }
 
-fn to_photos(artifact: Artifact, host: Rc<dyn ClientHost>, window: &mut Window, cx: &mut App) {
+fn to_photos(
+    artifact: Artifact,
+    host: Rc<dyn ClientHost>,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) {
     let name = artifact.suggested_name.clone();
     let picture = (artifact.mime == SVG).then(|| {
-        let (renderer, scale) = (cx.svg_renderer(), window.scale_factor());
-        let paper = cx.theme().background.to_rgb();
+        let scale = window.scale_factor();
+        let paper = cx.theme().background;
         let title = std::path::Path::new(&name)
             .file_stem()
             .map(|stem| stem.to_string_lossy().into_owned())
             .unwrap_or_default();
         let svg = artifact.bytes.clone();
-        cx.background_executor().spawn(async move {
-            let png = rasterized(&svg, &renderer, scale, paper)?;
+        crate::session::background(async move {
+            let png = rasterized(&svg, scale, paper)?;
             Ok::<_, String>(self::artifact(&title, png))
         })
     });
@@ -207,7 +202,7 @@ fn to_photos(artifact: Artifact, host: Rc<dyn ClientHost>, window: &mut Window, 
                 Ok::<_, String>(artifact.suggested_name)
             }
             .await;
-            let _ = cx.update(|window, cx| match saved {
+            let _ = cx.with_surface(|window, cx| match saved {
                 Ok(name) => window.push_notification(
                     Notification::success(tr!("image_viewer.saved_to_photos", name = name)),
                     cx,
@@ -239,23 +234,25 @@ fn artifact(title: &str, bytes: Vec<u8>) -> Artifact {
     }
 }
 
-fn png(picture: &RenderImage, paper: gpui::Rgba) -> Result<Vec<u8>, String> {
+fn png(picture: &crate::scene::Frames, paper: fuju::Color) -> Result<Vec<u8>, String> {
     use image::ImageEncoder as _;
-    let size = picture.size(0);
-    let (width, height) = (size.width.0 as u32, size.height.0 as u32);
-    let bgra = picture.as_bytes(0).unwrap_or_default();
-    let rgb: Vec<u8> = bgra
+    let image = picture.poster();
+    let (width, height) = (image.width, image.height);
+    let rgb: Vec<u8> = image
+        .pixels
         .as_chunks::<4>()
         .0
         .iter()
         .flat_map(|pixel| {
             let alpha = pixel[3] as f32 / 255.;
             [
-                (pixel[2], paper.r),
+                (pixel[0], paper.r),
                 (pixel[1], paper.g),
-                (pixel[0], paper.b),
+                (pixel[2], paper.b),
             ]
-            .map(|(ink, paper)| (ink as f32 * alpha + paper * 255. * (1. - alpha)).round() as u8)
+            .map(|(ink, paper)| {
+                (ink as f32 * alpha + f32::from(paper) * (1. - alpha)).round() as u8
+            })
         })
         .collect();
     let mut bytes = Vec::new();

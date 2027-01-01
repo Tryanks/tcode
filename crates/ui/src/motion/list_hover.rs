@@ -6,7 +6,7 @@ use std::{
 };
 
 use crate::motion::Instant;
-use gpui::EntityId;
+use crate::session::ModelId;
 
 use super::{Curve, owned::Owned};
 
@@ -17,12 +17,12 @@ pub(crate) struct ListHover {
 }
 
 struct Hover {
-    hovered: Option<(SharedString, usize)>,
-    held: Vec<(SharedString, Weak<()>)>,
-    fading: HashSet<SharedString>,
+    hovered: Option<(SmolStr, usize)>,
+    held: Vec<(SmolStr, Weak<()>)>,
+    fading: HashSet<SmolStr>,
     fades: Owned,
     curve: Curve,
-    drawn_by: Vec<EntityId>,
+    drawn_by: Vec<ModelId>,
 }
 
 impl Hover {
@@ -36,13 +36,13 @@ impl Hover {
         self.is_held(item) || self.hovered.as_ref().is_some_and(|(held, _)| held == item)
     }
 
-    fn fade(&mut self, item: SharedString, from: f32, now: Instant) {
+    fn fade(&mut self, item: SmolStr, from: f32, now: Instant) {
         if self.fading.insert(item.clone()) {
             self.fades.seed(item, from, now);
         }
     }
 
-    fn drawn_in(&mut self, window: &Window) {
+    fn drawn_in(&mut self, window: &Surface) {
         let view = window.current_view();
         if !self.drawn_by.contains(&view) {
             self.drawn_by.push(view);
@@ -95,7 +95,7 @@ impl ListHover {
         hover
     }
 
-    pub(crate) fn hovered(&self) -> Option<SharedString> {
+    pub(crate) fn hovered(&self) -> Option<SmolStr> {
         let hover = self.hover();
         hover
             .held
@@ -108,8 +108,8 @@ impl ListHover {
 
     pub(crate) fn on_hover(
         &self,
-        item: impl Into<SharedString>,
-    ) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+        item: impl Into<SmolStr>,
+    ) -> impl Fn(&bool, &mut Surface, &mut ClientUi) + 'static {
         let (hover, item) = (self.clone(), item.into());
         super::pointer_hover(move |entered, window, cx| {
             let (previous, next) = {
@@ -140,12 +140,12 @@ impl ListHover {
 
     fn moved(
         &self,
-        previous: Option<SharedString>,
-        next: Option<SharedString>,
-        window: &mut Window,
-        cx: &mut App,
+        previous: Option<SmolStr>,
+        next: Option<SmolStr>,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) {
-        let now = cx.background_executor().now();
+        let now = cx.clock().now();
         let drawn_by = {
             let mut hover = self.hover();
             hover.release(now);
@@ -161,30 +161,30 @@ impl ListHover {
             window.refresh();
         }
         for view in drawn_by {
-            cx.notify(view);
+            cx.invalidate(view);
         }
     }
 
-    pub(crate) fn hold(&self, item: impl Into<SharedString>, cx: &App) -> HoverHold {
+    pub(crate) fn hold(&self, item: impl Into<SmolStr>, cx: &ClientUi) -> HoverHold {
         let item = item.into();
         let hold = Rc::new(());
         let mut hover = self.hover();
         if !hover.is_shown(&item) {
-            hover.fade(item.clone(), 0., cx.background_executor().now());
+            hover.fade(item.clone(), 0., cx.clock().now());
         }
         hover.held.push((item, Rc::downgrade(&hold)));
         HoverHold(hold)
     }
 
-    pub(crate) fn reveal(&self, item: &str, window: &mut Window, cx: &App) -> f32 {
+    pub(crate) fn reveal(&self, item: &str, window: &mut Surface, cx: &ClientUi) -> f32 {
         let mut hover = self.hover();
         hover.drawn_in(window);
-        hover.release(cx.background_executor().now());
+        hover.release(cx.clock().now());
         let target = if hover.is_shown(item) { 1f32 } else { 0. };
         if !hover.fading.contains(item) {
             return target;
         }
-        let key = SharedString::from(item.to_owned());
+        let key = SmolStr::from(item.to_owned());
         let (value, settled) = hover
             .fades
             .glide(key.clone(), target, &hover.curve, window, cx);
@@ -195,9 +195,9 @@ impl ListHover {
         value
     }
 
-    pub(crate) fn hitbox(&self, item: impl Into<SharedString>) -> gpui::Stateful<gpui::Div> {
-        use gpui::{InteractiveElement as _, StatefulInteractiveElement as _};
-        gpui::div()
+    pub(crate) fn hitbox(&self, item: impl Into<SmolStr>) -> crate::scene::Block {
+        use crate::scene::Interactive as _;
+        crate::scene::block()
             .id("list-hover-layer")
             .fill_abs()
             .on_hover(self.on_hover(item))
@@ -205,21 +205,21 @@ impl ListHover {
 
     pub(crate) fn layer(
         &self,
-        item: impl Into<SharedString>,
-        fill: gpui::Hsla,
-        radius: gpui::Pixels,
+        item: impl Into<SmolStr>,
+        fill: fuju::Color,
+        radius: f32,
     ) -> super::Sampled {
-        use gpui::{IntoElement as _, Styled as _, prelude::FluentBuilder as _};
+        use crate::scene::{Build as _, Decorate as _, IntoWidget as _};
         let (hover, item) = (self.clone(), item.into());
         super::Sampled::new(move |window, cx| {
             let reveal = hover.reveal(&item, window, cx);
             hover
                 .hitbox(item.clone())
-                .rounded(radius)
+                .round(radius)
                 .when(reveal > 0., |layer| {
-                    layer.bg(super::blend(fill.opacity(0.), fill, reveal))
+                    layer.background(super::blend(fill.opacity(0.), fill, reveal))
                 })
-                .into_any_element()
+                .widget()
         })
     }
 }

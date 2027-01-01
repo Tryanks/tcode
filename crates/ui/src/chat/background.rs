@@ -1,7 +1,8 @@
 use crate::motion::Instant;
+use crate::session::WeakModel;
 use crate::ui_prelude::*;
 use agent::{BackgroundKind, BackgroundStop, ScheduledWake};
-use gpui::{Role, WeakEntity};
+use fuju::Role;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -27,7 +28,11 @@ pub(in crate::chat) struct Background {
 }
 
 impl Background {
-    pub(in crate::chat) fn of(store: &WorkspaceStore, session_id: &str, cx: &App) -> Option<Self> {
+    pub(in crate::chat) fn of(
+        store: &WorkspaceStore,
+        session_id: &str,
+        cx: &ClientUi,
+    ) -> Option<Self> {
         let status = store.session_status_for(Some(session_id), cx)?;
         if status.background_tasks.is_empty()
             && status.scheduled_wakes.is_empty()
@@ -56,16 +61,16 @@ impl Background {
         })
     }
 
-    pub(in crate::chat) fn waited(&self, row: &BackgroundTaskStatus, cx: &App) -> Option<Duration> {
+    pub(in crate::chat) fn waited(
+        &self,
+        row: &BackgroundTaskStatus,
+        cx: &ClientUi,
+    ) -> Option<Duration> {
         let seen = self.stops_seen.get(&row.task.id)?;
-        Some(
-            cx.background_executor()
-                .now()
-                .saturating_duration_since(*seen),
-        )
+        Some(cx.clock().now().saturating_duration_since(*seen))
     }
 
-    pub(in crate::chat) fn summary(&self) -> SharedString {
+    pub(in crate::chat) fn summary(&self) -> SmolStr {
         let harness = self.harness_rows().next().is_some().then(|| {
             tr_s!(
                 "background.running",
@@ -143,7 +148,7 @@ impl Background {
 
 #[derive(Clone, PartialEq)]
 pub(in crate::chat) struct Pill {
-    pub(in crate::chat) label: SharedString,
+    pub(in crate::chat) label: SmolStr,
     pub(in crate::chat) mark: PillMark,
 }
 
@@ -168,29 +173,29 @@ pub(in crate::chat) fn scheduled(count: usize) -> Option<String> {
     (count > 0).then(|| tr_s!("background.scheduled", count = count))
 }
 
-pub(in crate::chat) type Leave = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(in crate::chat) type Leave = Rc<dyn Fn(&mut Surface, &mut ClientUi)>;
 
 pub(in crate::chat) type OpenedWakes = Rc<RefCell<HashSet<String>>>;
 
 #[derive(Clone)]
 pub(in crate::chat) struct Place {
-    pub(in crate::chat) store: Entity<WorkspaceStore>,
+    pub(in crate::chat) store: Model<WorkspaceStore>,
     pub(in crate::chat) session_id: String,
-    pub(in crate::chat) chat: WeakEntity<ChatView>,
+    pub(in crate::chat) chat: WeakModel<ChatView>,
     pub(in crate::chat) key: &'static str,
     pub(in crate::chat) highlight: Option<String>,
     pub(in crate::chat) touch: bool,
     pub(in crate::chat) leave: Option<Leave>,
-    pub(in crate::chat) redraw: Rc<dyn Fn(&mut App)>,
+    pub(in crate::chat) redraw: Rc<dyn Fn(&mut ClientUi)>,
     pub(in crate::chat) opened: OpenedWakes,
 }
 
 impl Place {
     pub(in crate::chat) fn go(
         &self,
-        window: &mut Window,
-        cx: &mut App,
-        then: impl FnOnce(&mut ChatView, &mut Window, &mut gpui::Context<ChatView>) + 'static,
+        window: &mut Surface,
+        cx: &mut ClientUi,
+        then: impl FnOnce(&mut ChatView, &mut Surface, &mut crate::session::ModelCx<ChatView>) + 'static,
     ) {
         if let Some(leave) = &self.leave {
             leave(window, cx);
@@ -205,7 +210,7 @@ impl Place {
 pub(in crate::chat) fn stops_any(
     store: &WorkspaceStore,
     session_id: Option<&str>,
-    cx: &App,
+    cx: &ClientUi,
 ) -> bool {
     session_id
         .and_then(|id| Background::of(store, id, cx))
@@ -213,13 +218,13 @@ pub(in crate::chat) fn stops_any(
 }
 
 pub(in crate::chat) fn stop_all(
-    store: &Entity<WorkspaceStore>,
+    store: &Model<WorkspaceStore>,
     session_id: Option<&str>,
     touch: bool,
     motion: &crate::motion::owned::Owned,
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<AnyElement> {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Option<Widget> {
     let names: Vec<String> = session_id
         .and_then(|id| Background::of(store.read(cx), id, cx))
         .iter()
@@ -233,7 +238,7 @@ pub(in crate::chat) fn stop_all(
         cx,
     )?;
     let (store, session_id) = (store.clone(), session_id.map(str::to_owned));
-    let ask = Rc::new(move |window: &mut Window, cx: &mut App| {
+    let ask = Rc::new(move |window: &mut Surface, cx: &mut ClientUi| {
         cx.stop_propagation();
         let (Some(session_id), false) = (session_id.clone(), names.is_empty()) else {
             return;
@@ -265,15 +270,15 @@ pub(in crate::chat) fn stop_all(
         .outline_xs()
         .text_secondary(false, cx)
         .label(tr!("background.stop_all"))
-        .on_click(clone_move!(ask => move |_, window, cx| ask(window, cx)));
-    let stop = div()
+        .on_activate(clone_move!(ask => move |_, window, cx| ask(window, cx)));
+    let stop = block()
         .id("background-stop-all-touch")
-        .flex_none()
+        .fixed()
         .when(touch, |hit| {
-            hit.flex()
+            hit.horizontal()
                 .items_center()
-                .min_h(px(crate::material::TOUCH_TARGET))
-                .on_click(move |_, window, cx| ask(window, cx))
+                .min_height(crate::material::TOUCH_TARGET)
+                .on_activate(move |_, window, cx| ask(window, cx))
         })
         .child(stop);
     Some(shown.fold_across(stop))
@@ -282,9 +287,9 @@ pub(in crate::chat) fn stop_all(
 pub(in crate::chat) fn body(
     background: &Background,
     place: &Place,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let rows = background
         .harness_rows()
         .map(|row| (ss!("{}-bg-{}", place.key, row.task.id), row.clone()));
@@ -295,14 +300,14 @@ pub(in crate::chat) fn body(
         cx,
         |_, row, window, cx| self::row(background, row, place, window, cx),
     )
-    .render(v_flex().full_min());
+    .render(vstack().full_min());
     let harness_rows = background.harness_rows().next().is_some();
     let no_stop = (harness_rows && !background.stop.stops()).then(|| {
-        div()
+        block()
             .dbg("background-no-stop")
-            .w_full()
-            .px_1()
-            .pt_1()
+            .fill_width()
+            .pad_x(4.0)
+            .pad_top(4.0)
             .text_secondary(place.touch, cx)
             .muted_fg(cx)
             .child(tr!(
@@ -312,14 +317,14 @@ pub(in crate::chat) fn body(
     });
     let terminals =
         command_terminals::present(place.store.read(cx), &place.session_id, cx).then(|| {
-            let title = div()
-                .px_1()
-                .pt_1()
+            let title = block()
+                .pad_x(4.0)
+                .pad_top(4.0)
                 .text_secondary(place.touch, cx)
                 .muted_fg(cx)
                 .child(fade_text(tr!("terminal.title")));
             let rows = command_terminals::rows(place, None, window, cx);
-            kids!(v_flex().full_min(), if harness_rows => title, rows)
+            kids!(vstack().full_min(), if harness_rows => title, rows)
         });
     let titled = harness_rows || terminals.is_some();
     let wakes = background
@@ -333,33 +338,33 @@ pub(in crate::chat) fn body(
         cx,
         |key, wake, window, cx| wake_row(key, wake, place, window, cx),
     )
-    .render(v_flex().full_min());
+    .render(vstack().full_min());
     let wakes_title = (titled && !background.wakes.is_empty()).then(|| {
-        div()
-            .px_1()
-            .pt_1()
+        block()
+            .pad_x(4.0)
+            .pad_top(4.0)
             .text_secondary(place.touch, cx)
             .muted_fg(cx)
             .child(fade_text(tr!("background.scheduled_title")))
     });
     kids!(
-        v_flex().full_min(),
+        vstack().full_min(),
         rows,
         ..no_stop,
         ..terminals,
         ..wakes_title,
         wakes
     )
-    .into_any_element()
+    .widget()
 }
 
 pub(in crate::chat) fn wake_row(
-    key: &SharedString,
+    key: &SmolStr,
     wake: &ScheduledWake,
     place: &Place,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let touch = place.touch;
     crate::time::redraw_each_minute(ss!("{key}-minute"), window, cx);
     let whole = place.opened.borrow().contains(&wake.id);
@@ -379,53 +384,53 @@ pub(in crate::chat) fn wake_row(
     let name = crate::chat::model::one_line(&wake.prompt);
     let label = format!("{name} · {when}");
     let radius = crate::material::radius_card(cx);
-    let prompt = div().w_full().text_body(touch, cx).fg(cx).map(|prompt| {
-        if whole {
-            prompt
-                .id(ss!("{key}-prompt"))
-                .max_h(px(WAKE_PROMPT_HEIGHT))
-                .overflow_y_scroll()
-                .whitespace_normal()
-                .child(wake.prompt.trim().to_owned())
-                .into_any_element()
-        } else {
-            prompt
-                .overflow_hidden()
-                .child(fade_text(name))
-                .into_any_element()
-        }
-    });
+    let prompt = block()
+        .fill_width()
+        .text_body(touch, cx)
+        .fg(cx)
+        .map_view(|prompt| {
+            if whole {
+                prompt
+                    .id(ss!("{key}-prompt"))
+                    .max_height(WAKE_PROMPT_HEIGHT)
+                    .overflow_y_scroll()
+                    .whitespace_normal()
+                    .child(wake.prompt.trim().to_owned())
+                    .widget()
+            } else {
+                prompt.clip().child(fade_text(name)).widget()
+            }
+        });
     let selector = key.to_string();
     kids!(
-        crate::material::accessible_clickable(h_flex(), ss!("{key}-row"), Role::Button, label, cx,)
+        crate::material::accessible_clickable(hstack(), ss!("{key}-row"), Role::Button, label, cx,)
             .aria_expanded(whole)
             .dbg(selector)
-            .relative()
             .full_min()
-            .px_1()
-            .py_1()
-            .gap_2()
+            .pad_x(4.0)
+            .pad_y(4.0)
+            .gap(8.0)
             .items_start()
-            .rounded(radius)
-            .cursor_pointer()
-            .when(touch, |row| row.min_h(px(crate::material::TOUCH_TARGET))),
+            .round(radius)
+            .pointer()
+            .when(touch, |row| row.min_height(crate::material::TOUCH_TARGET)),
         crate::material::row_hover(radius, cx),
-        div()
-            .flex_none()
-            .pt_0p5()
+        block()
+            .fixed()
+            .pad_top(2.0)
             .child(Icon::new(IconName::Clock).small().muted_fg(cx)),
         kids!(
-            v_flex().grow_clip(),
+            vstack().grow_clip(),
             prompt,
-            div()
-                .w_full()
-                .overflow_hidden()
+            block()
+                .fill_width()
+                .clip()
                 .text_secondary(touch, cx)
                 .muted_fg(cx)
                 .child(fade_text(when))
         )
     )
-    .on_click(
+    .on_activate(
         clone_move!(id = wake.id, opened = place.opened, redraw = place.redraw => move |_, _, cx| {
             let mut opened = opened.borrow_mut();
             if !opened.remove(&id) {
@@ -434,7 +439,7 @@ pub(in crate::chat) fn wake_row(
             redraw(cx);
         }),
     )
-    .into_any_element()
+    .widget()
 }
 
 const WAKE_PROMPT_HEIGHT: f32 = 160.;
@@ -472,8 +477,8 @@ fn wake_when_unanswered(
     row: &BackgroundTaskStatus,
     place: &Place,
     waited: Option<Duration>,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     let (Some(since), Some(waited)) = (row.stopping_since, waited) else {
         return;
@@ -484,10 +489,10 @@ fn wake_when_unanswered(
     }
     let redraw = place.redraw.clone();
     let id = ss!("{}-bg-wake-{}-{since}", place.key, row.task.id);
-    window.use_keyed_state(id, cx, move |window, cx| {
+    window.local(id, cx, move |window, cx| {
         cx.spawn_in(window, async move |_, cx| {
-            cx.background_executor().timer(left).await;
-            let _ = cx.update(|_, cx| redraw(cx));
+            cx.clock().sleep(left).await;
+            let _ = cx.with_surface(|_, cx| redraw(cx));
         })
     });
 }
@@ -495,9 +500,9 @@ fn wake_when_unanswered(
 pub(in crate::chat) fn wash(
     key: &str,
     highlighted: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<gpui::Hsla> {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Option<fuju::Color> {
     let accent = cx.theme().accent;
     crate::motion::shown_if(ss!("{key}-wash"), highlighted, window, cx)
         .map(|shown| accent.opacity(shown.progress()))
@@ -515,7 +520,7 @@ pub(in crate::chat) fn stop_button(place: &Place, key: &str, task_id: String) ->
     } else {
         button.icon(IconName::Square)
     };
-    button.on_click(move |_, _, cx| {
+    button.on_activate(move |_, _, cx| {
         cx.stop_propagation();
         store.update(cx, |store, _| {
             store.stop_background_task(session_id.clone(), Some(task_id.clone()))
@@ -529,9 +534,9 @@ pub(in crate::chat) fn controls(
     place: &Place,
     key: &str,
     elapsed: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let waited = background.waited(row, cx);
     let standing = Standing::of(row, waited);
     wake_when_unanswered(row, place, waited, window, cx);
@@ -550,10 +555,10 @@ pub(in crate::chat) fn controls(
             },
         );
         let harness = background.harness.clone();
-        div()
+        block()
             .id(ss!("{key}-elapsed-wrap"))
-            .flex_none()
-            .whitespace_nowrap()
+            .fixed()
+            .single_line()
             .child(clock)
             .when(first_seen, |clock| {
                 clock.with_text_tooltip(tr!("background.first_seen", harness = harness.as_str()))
@@ -569,15 +574,15 @@ pub(in crate::chat) fn controls(
             match standing {
                 Standing::Running | Standing::Unanswered => crate::empty(),
                 Standing::Stopping => kids!(
-                    h_flex().gap_1().items_center().whitespace_nowrap(),
+                    hstack().gap(4.0).items_center().single_line(),
                     Spinner::new().xsmall().color(theme.muted_foreground),
                     fade_text(tr!("background.stopping"))
                 )
-                .into_any_element(),
-                Standing::Ended => div()
-                    .whitespace_nowrap()
+                .widget(),
+                Standing::Ended => block()
+                    .single_line()
                     .child(fade_text(tr!("background.ended")))
-                    .into_any_element(),
+                    .widget(),
             }
         },
     );
@@ -599,7 +604,7 @@ pub(in crate::chat) fn controls(
                 "background.unanswered_detail",
                 harness = harness.as_str()
             ))
-            .on_click(move |_, window, cx| {
+            .on_activate(move |_, window, cx| {
                 cx.stop_propagation();
                 crate::composer::confirm_force_terminate(
                     &store,
@@ -611,9 +616,9 @@ pub(in crate::chat) fn controls(
             })
     });
     kids!(
-        h_flex()
-            .flex_none()
-            .gap_1()
+        hstack()
+            .fixed()
+            .gap(4.0)
             .items_center()
             .text_secondary(place.touch, cx)
             .muted_fg(cx),
@@ -622,16 +627,16 @@ pub(in crate::chat) fn controls(
         ..stop,
         ..force
     )
-    .into_any_element()
+    .widget()
 }
 
 fn row(
     background: &Background,
     row: &BackgroundTaskStatus,
     place: &Place,
-    window: &mut Window,
-    cx: &mut App,
-) -> impl gpui::IntoElement + use<> {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> impl crate::scene::IntoWidget + use<> {
     let standing = Standing::of(row, background.waited(row, cx));
     let task = &row.task;
     let id = task.id.clone();
@@ -652,56 +657,52 @@ fn row(
         })
         .flatten();
     let line = kids!(
-        h_flex()
+        hstack()
             .full_min()
-            .gap_2()
+            .gap(8.0)
             .items_center()
-            .when(place.touch, |line| line.min_h(px(44.))),
-        Icon::new(kind_icon(task.kind))
-            .small()
-            .flex_none()
-            .text_color(muted),
-        div()
+            .when(place.touch, |line| line.min_height(44.)),
+        Icon::new(kind_icon(task.kind)).small().fixed().ink(muted),
+        block()
             .grow_clip()
-            .map(|name| {
+            .map_view(|name| {
                 if task.kind == BackgroundKind::Command {
                     name.text_meta_mono(place.touch, cx)
                 } else {
                     name.text_body(place.touch, cx)
                 }
             })
-            .text_color(if standing == Standing::Ended {
+            .ink(if standing == Standing::Ended {
                 muted
             } else {
                 cx.theme().foreground
             })
-            .child(fade_text(SharedString::from(name.clone()))),
+            .child(fade_text(SmolStr::from(name.clone()))),
         controls
     );
     let item = task.item_id.clone();
     let place = place.clone();
     let selector = id.clone();
     kids!(
-        crate::material::accessible_clickable(v_flex(), ss!("{key}-row"), Role::Button, name, cx)
+        crate::material::accessible_clickable(vstack(), ss!("{key}-row"), Role::Button, name, cx)
             .dbg(format!("background-row-{selector}"))
-            .relative()
             .full_min()
-            .px_1()
-            .py_1()
-            .rounded(radius)
-            .when_some(wash, |row, wash| row.bg(wash))
+            .pad_x(4.0)
+            .pad_y(4.0)
+            .round(radius)
+            .when_some(wash, |row, wash| row.background(wash))
             .when(standing == Standing::Ended, |row| row.opacity(0.6)),
         crate::material::row_hover(radius, cx),
         line
     )
-    .map(|row| match (transcript, item) {
-        (Some(mirror), _) => row.cursor_pointer().on_click(move |_, window, cx| {
+    .map_view(|row| match (transcript, item) {
+        (Some(mirror), _) => row.pointer().on_activate(move |_, window, cx| {
             let mirror = mirror.clone();
             place.go(window, cx, move |chat, window, cx| {
                 chat.open_subagent(mirror, window, cx)
             });
         }),
-        (None, Some(item)) => row.cursor_pointer().on_click(move |_, window, cx| {
+        (None, Some(item)) => row.pointer().on_activate(move |_, window, cx| {
             let item = item.clone();
             place.go(window, cx, move |chat, window, cx| {
                 chat.locate_item(&item, window, cx)
@@ -737,7 +738,7 @@ fn transcript(store: &WorkspaceStore, lead: &str, item: &str) -> Option<String> 
 const POINTED_OUT: Duration = Duration::from_secs(4);
 
 impl ChatView {
-    pub(in crate::chat) fn background(&self, cx: &App) -> Option<Background> {
+    pub(in crate::chat) fn background(&self, cx: &ClientUi) -> Option<Background> {
         Background::of(
             self.workspace_store.read(cx),
             self.session_id.as_deref()?,
@@ -748,9 +749,9 @@ impl ChatView {
     pub(in crate::chat) fn background_place(
         &self,
         key: &'static str,
-        cx: &mut gpui::Context<Self>,
+        cx: &mut crate::session::ModelCx<Self>,
     ) -> Option<Place> {
-        let view = cx.entity().downgrade();
+        let view = cx.owner().downgrade();
         Some(Place {
             store: self.workspace_store.clone(),
             session_id: self.session_id.clone()?,
@@ -762,7 +763,7 @@ impl ChatView {
                 let _ = view.update(cx, |chat, cx| chat.set_background_open(false, cx));
             }))),
             redraw: Rc::new(move |cx| {
-                let _ = view.update(cx, |_, cx| cx.notify());
+                let _ = view.update(cx, |_, cx| cx.changed());
             }),
             opened: self.opened_wakes.clone(),
         })
@@ -771,18 +772,18 @@ impl ChatView {
     pub(in crate::chat) fn set_background_open(
         &mut self,
         open: bool,
-        cx: &mut gpui::Context<Self>,
+        cx: &mut crate::session::ModelCx<Self>,
     ) {
         if self.background_open != open {
             self.background_open = open;
-            cx.notify();
+            cx.changed();
         }
     }
 
     pub(in crate::chat) fn reveal_background(
         &mut self,
         item_id: String,
-        cx: &mut gpui::Context<Self>,
+        cx: &mut crate::session::ModelCx<Self>,
     ) {
         self.background_highlight = Some(item_id.clone());
         let highlight = self.background_highlight.clone();
@@ -796,17 +797,17 @@ impl ChatView {
                 chat.background_highlight = None;
                 chat.rail
                     .update(cx, |rail, cx| rail.highlight_background(None, cx));
-                cx.notify();
+                cx.changed();
             }
         }));
-        cx.notify();
+        cx.changed();
     }
 
     pub(in crate::chat) fn locate_item(
         &mut self,
         item_id: &str,
-        _: &mut Window,
-        cx: &mut gpui::Context<Self>,
+        _: &mut Surface,
+        cx: &mut crate::session::ModelCx<Self>,
     ) {
         self.timeline
             .update(cx, |timeline, cx| timeline.locate(item_id, cx));
@@ -815,11 +816,11 @@ impl ChatView {
     pub(in crate::chat) fn open_subagent(
         &mut self,
         mirror: String,
-        window: &mut Window,
-        cx: &mut gpui::Context<Self>,
+        window: &mut Surface,
+        cx: &mut crate::session::ModelCx<Self>,
     ) {
         let host = super::side::agent_host(
-            &cx.entity().downgrade(),
+            &cx.owner().downgrade(),
             None,
             self.session_id.is_some(),
             &self.window_state,
@@ -834,11 +835,11 @@ impl ChatView {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_frames::{Driver, TestPage};
     use agent::{
         AgentEvent, ItemStatus,
         test_support::{ev, item},
     };
-    use gpui::{AppContext as _, TestAppContext, VisualTestContext, px, size};
     use tcode_protocol::{Command, ServerEvent, Topic};
 
     use super::*;
@@ -875,19 +876,19 @@ mod tests {
     }
 
     fn backgrounded(
-        cx: &mut TestAppContext,
+        cx: &mut TestPage,
         tasks: Vec<BackgroundTaskStatus>,
         width: f32,
-    ) -> (ScriptedThread, Entity<ChatView>, &mut VisualTestContext) {
+    ) -> (ScriptedThread, Model<ChatView>, &mut Driver) {
         backgrounded_before(cx, tasks, width, 1)
     }
 
     fn backgrounded_before(
-        cx: &mut TestAppContext,
+        cx: &mut TestPage,
         tasks: Vec<BackgroundTaskStatus>,
         width: f32,
         ran: usize,
-    ) -> (ScriptedThread, Entity<ChatView>, &mut VisualTestContext) {
+    ) -> (ScriptedThread, Model<ChatView>, &mut Driver) {
         let mut events = vec![
             ev::turn_started("t1"),
             user_event("u1", "Start the dev server and the tests."),
@@ -913,11 +914,11 @@ mod tests {
         thread.status.background_tasks = tasks;
         thread.host.seed_status(thread.status.clone());
         let store = thread.store.clone();
-        let window_state = cx.new(|_| crate::window_state::WindowState::default());
+        let window_state = cx.model(|_| crate::window_state::WindowState::default());
         let (chat, cx) = add_chat_window_hosting_dialogs(cx, |window, cx| {
             ChatView::new(store, window_state, Some(THREAD.to_owned()), window, cx)
         });
-        cx.simulate_resize(size(px(width), px(900.)));
+        cx.resize(fuju::Size::new(width, 900.));
         cx.update(|_, cx| cx.set_reduce_motion(true));
         thread.deliver(cx);
         draw_settled(cx);
@@ -925,8 +926,9 @@ mod tests {
         (thread, chat, cx)
     }
 
-    #[gpui::test]
-    fn the_commands_card_fills_its_height_under_a_taller_row(cx: &mut TestAppContext) {
+    #[test]
+    fn the_commands_card_fills_its_height_under_a_taller_row() {
+        let cx = &mut crate::test_frames::TestPage::new();
         const RAN: usize = 80;
         let (_thread, _chat, cx) = backgrounded_before(
             cx,
@@ -934,8 +936,8 @@ mod tests {
             1_400.,
             RAN,
         );
-        let bounds = |cx: &mut VisualTestContext, selector: String| {
-            cx.debug_bounds(selector.clone().leak())
+        let bounds = |cx: &mut Driver, selector: String| {
+            cx.bounds(selector.clone().leak())
                 .unwrap_or_else(|| panic!("{selector} is drawn"))
         };
         let stopped = bounds(cx, "rail-command-call_1".into());
@@ -956,8 +958,9 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn background_work_is_one_list_whichever_way_it_is_reached(cx: &mut TestAppContext) {
+    #[test]
+    fn background_work_is_one_list_whichever_way_it_is_reached() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let (thread, _chat, cx) = backgrounded(
             cx,
             vec![
@@ -966,8 +969,8 @@ mod tests {
             ],
             1_400.,
         );
-        let row = |cx: &mut VisualTestContext, selector: &'static str| {
-            cx.debug_bounds(selector)
+        let row = |cx: &mut Driver, selector: &'static str| {
+            cx.bounds(selector)
                 .unwrap_or_else(|| panic!("the Commands card lists {selector}"))
         };
         let earlier = row(cx, "rail-command-call_1");
@@ -978,31 +981,31 @@ mod tests {
             "the work in the background comes before the latest turn's commands"
         );
         assert!(
-            cx.debug_bounds("background-pill").is_none(),
+            cx.bounds("background-pill").is_none(),
             "no pill beside the rail"
         );
         click(cx, "background-stop-98412");
         assert_eq!(stops(&thread), [Some("98412".to_owned())]);
-        assert!(cx.debug_bounds("background-link-call_1").is_none());
+        assert!(cx.bounds("background-link-call_1").is_none());
         click(cx, "rail-command-call_1");
         assert!(
-            cx.debug_bounds("background-link-call_1").is_some(),
+            cx.bounds("background-link-call_1").is_some(),
             "the row opens its call's window"
         );
 
-        cx.simulate_resize(size(px(900.), px(900.)));
+        cx.resize(fuju::Size::new(900., 900.));
         draw_settled(cx);
         assert!(
-            cx.debug_bounds("rail-command-call_1").is_none(),
+            cx.bounds("rail-command-call_1").is_none(),
             "no rail at this width"
         );
         assert!(
-            cx.debug_bounds("background-row-98413").is_none(),
+            cx.bounds("background-row-98413").is_none(),
             "the list is shut"
         );
         click(cx, "background-link-call_1");
         assert!(
-            cx.debug_bounds("background-row-98413").is_some(),
+            cx.bounds("background-row-98413").is_some(),
             "the call's window opens the list"
         );
         click(cx, "background-stop-98413");
@@ -1028,38 +1031,39 @@ mod tests {
         thread.host.seed_status(thread.status.clone());
     }
 
-    #[gpui::test]
-    fn a_command_terminal_offers_stop_on_a_harness_that_cannot_stop(cx: &mut TestAppContext) {
+    #[test]
+    fn a_command_terminal_offers_stop_on_a_harness_that_cannot_stop() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let (mut thread, chat, cx) = backgrounded(cx, Vec::new(), 1_400.);
         let watcher = task("98413", None, "cargo watch -x test");
         list_terminal(&mut thread, vec![watcher, host_row()]);
         draw_settled(cx);
-        assert!(cx.debug_bounds("rail-command-98413").is_some());
-        assert!(cx.debug_bounds("background-stop-98413").is_none());
+        assert!(cx.bounds("rail-command-98413").is_some());
+        assert!(cx.bounds("background-stop-98413").is_none());
         click(cx, "background-stop-terminal:7");
         assert_eq!(stops(&thread), [Some("terminal:7".to_owned())]);
 
         let window_state = chat.read_with(cx, |chat, _| chat.window_state.clone());
         window_state.update(cx, |state, cx| state.set_compact(true, cx));
-        cx.simulate_resize(size(px(393.), px(852.)));
+        cx.resize(fuju::Size::new(393., 852.));
         draw_settled(cx);
         click(cx, "background-pill");
-        assert!(cx.debug_bounds("background-no-stop").is_some());
-        assert!(cx.debug_bounds("background-stop-98413").is_none());
+        assert!(cx.bounds("background-no-stop").is_some());
+        assert!(cx.bounds("background-stop-98413").is_none());
         assert!(
-            cx.debug_bounds("background-row-terminal:7").is_none(),
+            cx.bounds("background-row-terminal:7").is_none(),
             "a command terminal is listed once"
         );
 
         list_terminal(&mut thread, vec![host_row()]);
         draw_settled(cx);
-        assert!(cx.debug_bounds("background-no-stop").is_none());
+        assert!(cx.bounds("background-no-stop").is_none());
         click(cx, "background-stop-terminal:7");
         assert_eq!(stops(&thread), [Some("terminal:7".to_owned())]);
 
         click(cx, "terminal-row-7");
         assert!(
-            cx.debug_bounds("terminal-row-7").is_none(),
+            cx.bounds("terminal-row-7").is_none(),
             "the sheet gives way to the terminal"
         );
         assert_eq!(
@@ -1068,10 +1072,9 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn a_space_without_terminals_is_offered_no_stop_for_a_command_terminal(
-        cx: &mut TestAppContext,
-    ) {
+    #[test]
+    fn a_space_without_terminals_is_offered_no_stop_for_a_command_terminal() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let (mut thread, _chat, cx) = backgrounded(cx, Vec::new(), 1_400.);
         let watcher = task("98413", None, "cargo watch -x test");
         let link = thread.host.link.clone();
@@ -1125,41 +1128,43 @@ mod tests {
         });
         thread.host.seed_status(thread.status.clone());
         draw_settled(cx);
-        assert!(cx.debug_bounds("background-stop-98413").is_some());
-        assert!(cx.debug_bounds("background-stop-all").is_some());
-        assert!(cx.debug_bounds("rail-command-terminal:7").is_none());
-        assert!(cx.debug_bounds("terminal-row-7").is_some());
-        assert!(cx.debug_bounds("terminal-row-close-7").is_none());
+        assert!(cx.bounds("background-stop-98413").is_some());
+        assert!(cx.bounds("background-stop-all").is_some());
+        assert!(cx.bounds("rail-command-terminal:7").is_none());
+        assert!(cx.bounds("terminal-row-7").is_some());
+        assert!(cx.bounds("terminal-row-close-7").is_none());
         assert!(
-            cx.debug_bounds("background-stop-terminal:7").is_none(),
+            cx.bounds("background-stop-terminal:7").is_none(),
             "a space without terminals is offered no stop its host refuses"
         );
         thread.status.background_tasks = vec![host_row()];
         thread.host.seed_status(thread.status.clone());
         draw_settled(cx);
-        assert!(cx.debug_bounds("terminal-row-7").is_some());
-        assert!(cx.debug_bounds("background-stop-all").is_none());
+        assert!(cx.bounds("terminal-row-7").is_some());
+        assert!(cx.bounds("background-stop-all").is_none());
     }
 
-    #[gpui::test]
-    fn an_unanswered_background_stop_is_counted_from_when_it_was_seen(cx: &mut TestAppContext) {
+    #[test]
+    fn an_unanswered_background_stop_is_counted_from_when_it_was_seen() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let mut stopping = task("98412", Some("call_1"), "npm run dev");
         stopping.stopping_since = Some(1);
         let (_thread, _chat, cx) = backgrounded(cx, vec![stopping], 1_400.);
         assert!(
-            cx.debug_bounds("background-force-terminate").is_none(),
+            cx.bounds("background-force-terminate").is_none(),
             "a stop just seen is not offered"
         );
-        cx.executor().advance_clock(crate::composer::UNANSWERED);
+        cx.advance(crate::composer::UNANSWERED);
         draw_settled(cx);
         assert!(
-            cx.debug_bounds("background-force-terminate").is_some(),
+            cx.bounds("background-force-terminate").is_some(),
             "offered after the wait"
         );
     }
 
-    #[gpui::test]
-    fn stop_all_stands_for_a_single_piece_and_asks(cx: &mut TestAppContext) {
+    #[test]
+    fn stop_all_stands_for_a_single_piece_and_asks() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let (thread, _chat, cx) = backgrounded(
             cx,
             vec![task("98412", Some("call_1"), "npm run dev")],
@@ -1170,8 +1175,9 @@ mod tests {
         assert!(stops(&thread).is_empty(), "nothing stops before the answer");
     }
 
-    #[gpui::test]
-    fn a_running_call_moves_to_the_background_where_the_harness_can(cx: &mut TestAppContext) {
+    #[test]
+    fn a_running_call_moves_to_the_background_where_the_harness_can() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let events = vec![
             ev::turn_started("t1"),
             user_event("u1", "Build it."),
@@ -1204,11 +1210,12 @@ mod tests {
         thread.set_running(true);
         thread.deliver(cx);
         draw_settled(cx);
-        assert!(cx.debug_bounds("move-to-background-call_2").is_none());
+        assert!(cx.bounds("move-to-background-call_2").is_none());
     }
 
-    #[gpui::test]
-    fn a_scheduled_wake_is_listed_with_nothing_running(cx: &mut TestAppContext) {
+    #[test]
+    fn a_scheduled_wake_is_listed_with_nothing_running() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let (mut thread, chat, cx) = backgrounded(cx, Vec::new(), 1_400.);
         thread.status.background_control = agent::ProviderKind::ClaudeCode.caps().background;
         thread.status.scheduled_wakes = vec![ScheduledWake {
@@ -1221,8 +1228,8 @@ mod tests {
         }];
         thread.host.seed_status(thread.status.clone());
         draw_settled(cx);
-        let height = |cx: &mut VisualTestContext, selector: &'static str| {
-            cx.debug_bounds(selector).expect(selector).size.height
+        let height = |cx: &mut Driver, selector: &'static str| {
+            cx.bounds(selector).expect(selector).size.height
         };
         let folded = height(cx, "rail-wake-w1");
         click(cx, "rail-wake-w1");
@@ -1231,14 +1238,14 @@ mod tests {
             "a click shows the whole prompt"
         );
 
-        cx.simulate_resize(size(px(900.), px(900.)));
+        cx.resize(fuju::Size::new(900., 900.));
         draw_settled(cx);
         click(cx, "background-pill");
         let folded = height(cx, "popover-wake-w1");
         click(cx, "popover-wake-w1");
         assert!(height(cx, "popover-wake-w1") > folded);
         assert!(
-            cx.debug_bounds("background-stop-all").is_none(),
+            cx.bounds("background-stop-all").is_none(),
             "a wake is nothing Tcode can stop"
         );
         let running = chat.read_with(cx, |chat, cx| {
@@ -1247,8 +1254,9 @@ mod tests {
         assert_eq!(running, Some(0));
     }
 
-    #[gpui::test]
-    fn the_output_of_a_background_command_is_read_while_it_is_on_screen(cx: &mut TestAppContext) {
+    #[test]
+    fn the_output_of_a_background_command_is_read_while_it_is_on_screen() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let (mut thread, _chat, cx) = backgrounded(
             cx,
             vec![task("98412", Some("call_1"), "npm run dev")],
@@ -1268,8 +1276,8 @@ mod tests {
                 .map(|(id, _)| id)
                 .collect()
         };
-        let wait = |cx: &mut VisualTestContext| {
-            cx.executor().advance_clock(Duration::from_secs(3));
+        let wait = |cx: &mut Driver| {
+            cx.advance(Duration::from_secs(3));
             draw_settled(cx);
         };
         wait(cx);
@@ -1289,7 +1297,7 @@ mod tests {
             )),
         );
         draw_settled(cx);
-        assert!(cx.debug_bounds("live-output-call_1").is_some());
+        assert!(cx.bounds("live-output-call_1").is_some());
 
         wait(cx);
         let second = reads(&thread);
@@ -1300,7 +1308,7 @@ mod tests {
         );
         draw_settled(cx);
         assert!(
-            cx.debug_bounds("live-output-call_1").is_some(),
+            cx.bounds("live-output-call_1").is_some(),
             "a failed read keeps the last text"
         );
 
@@ -1319,8 +1327,9 @@ mod tests {
         assert!(reads(&thread).is_empty(), "an ended command is not read");
     }
 
-    #[gpui::test]
-    fn a_run_from_earlier_history_is_listed_once_and_leads_to_its_card(cx: &mut TestAppContext) {
+    #[test]
+    fn a_run_from_earlier_history_is_listed_once_and_leads_to_its_card() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let (mut live, lead, (_commands, provider)) = live_turn(cx);
         let store = live.store.clone();
         let launch = [
@@ -1358,13 +1367,13 @@ mod tests {
         let mut late = crate::test_client::attach_mux(&live.mux());
         let store = late.workspace(cx);
         show_thread(&store, &mut late, &lead, cx);
-        let (_chat, cx) = open_shown(&store, &lead, size(px(1_400.), px(900.)), cx);
+        let (_chat, cx) = open_shown(&store, &lead, fuju::Size::new((1_400.), 900.), cx);
         late.settle_until(cx, "the rail's command", |cx| {
-            cx.debug_bounds("rail-command-call").is_some()
+            cx.bounds("rail-command-call").is_some()
         });
-        assert!(cx.debug_bounds("rail-run-run").is_some());
-        assert!(cx.debug_bounds("rail-agent-run:1").is_some());
-        assert!(cx.debug_bounds("rail-command-run").is_none());
+        assert!(cx.bounds("rail-run-run").is_some());
+        assert!(cx.bounds("rail-agent-run:1").is_some());
+        assert!(cx.bounds("rail-command-run").is_none());
 
         for event in [
             ev::updated(item::workflow_run(
@@ -1383,7 +1392,7 @@ mod tests {
             provider.try_send(event).unwrap();
         }
         late.settle_until(cx, "the run's next agent", |cx| {
-            cx.debug_bounds("rail-agent-run:2").is_some()
+            cx.bounds("rail-agent-run:2").is_some()
         });
         let holds_the_run = store.read_with(cx, |store, cx| {
             store.with_entries_for(
@@ -1394,12 +1403,12 @@ mod tests {
         });
         assert_eq!(holds_the_run, Some(false));
 
-        cx.simulate_resize(size(px(900.), px(900.)));
+        cx.resize(fuju::Size::new(900., 900.));
         draw_settled(cx);
         click(cx, "background-pill");
         click(cx, "background-row-run");
         late.settle_until(cx, "the run's card", |cx| {
-            cx.debug_bounds("run-card-run").is_some()
+            cx.bounds("run-card-run").is_some()
         });
     }
 }

@@ -1,4 +1,4 @@
-use gpui::{TestAppContext, VisualTestContext};
+use crate::test_frames::{Driver, TestPage};
 use tcode_protocol::{
     ClientPayload, Command, CommandResponse, Query, QueryResponse, ServerEvent, Topic,
 };
@@ -23,19 +23,18 @@ fn capabilities(
 }
 
 fn mount_page(
-    store: Entity<WorkspaceStore>,
-    cx: &mut TestAppContext,
-) -> (Entity<SettingsPage>, &mut VisualTestContext) {
-    let window_state = cx.new(|_| WindowState::default());
+    store: Model<WorkspaceStore>,
+    cx: &mut TestPage,
+) -> (Model<SettingsPage>, &mut Driver) {
+    let window_state = cx.model(|_| WindowState::default());
     crate::test_client::add_root_view(cx, move |window, cx| {
-        cx.new(|cx| SettingsPage::new(store, window_state, window, cx))
+        cx.model(|cx| SettingsPage::new(store, window_state, window, cx))
     })
 }
 
-#[gpui::test]
-fn archived_delete_uses_response_worktree_sharing_and_preserves_the_cleanup_choice(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn archived_delete_uses_response_worktree_sharing_and_preserves_the_cleanup_choice() {
+    let cx = &mut crate::test_frames::TestPage::new();
     use tcode_protocol::ArchivedSessions;
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
@@ -44,7 +43,7 @@ fn archived_delete_uses_response_worktree_sharing_and_preserves_the_cleanup_choi
         .update(cx, |store, cx| store.show_alone("live".into(), cx));
     let (page, cx) = mount_page(host.store.clone(), cx);
     page.update(cx, |page, cx| page.select_section(Section::Archived, cx));
-    cx.run_until_parked();
+    cx.flush();
     let mut archived_query = None;
     for message in host.drain_outgoing() {
         match message.payload {
@@ -80,7 +79,7 @@ fn archived_delete_uses_response_worktree_sharing_and_preserves_the_cleanup_choi
             revision: 0,
         })),
     );
-    cx.run_until_parked();
+    cx.flush();
     for (id, cleanup, remove_worktree) in [
         ("shared", false, false),
         ("remove", true, true),
@@ -91,12 +90,9 @@ fn archived_delete_uses_response_worktree_sharing_and_preserves_the_cleanup_choi
                 page.confirm_delete_archived(id, id, window, cx)
             });
             window.draw(cx).clear(cx);
-            window.dispatch_action(
-                Box::new(gpui_base::actions::Confirm { secondary: false }),
-                cx,
-            );
+            window.dispatch_action(Box::new(crate::shortcut::Confirm { secondary: false }), cx);
         });
-        cx.run_until_parked();
+        cx.flush();
         draw(cx);
         if cleanup {
             assert!(
@@ -106,14 +102,14 @@ fn archived_delete_uses_response_worktree_sharing_and_preserves_the_cleanup_choi
             cx.update(|window, cx| {
                 if remove_worktree {
                     window.dispatch_action(
-                        Box::new(gpui_base::actions::Confirm { secondary: false }),
+                        Box::new(crate::shortcut::Confirm { secondary: false }),
                         cx,
                     );
                 } else {
-                    window.dispatch_action(Box::new(gpui_base::actions::Cancel), cx);
+                    window.dispatch_action(Box::new(crate::shortcut::Cancel), cx);
                 }
             });
-            cx.run_until_parked();
+            cx.flush();
         }
         let commands = host.commands();
         let [(req_id, ref cmd)] = commands[..] else {
@@ -127,12 +123,13 @@ fn archived_delete_uses_response_worktree_sharing_and_preserves_the_cleanup_choi
             }
         );
         host.ack(req_id, Ok(CommandResponse::Unit));
-        cx.run_until_parked();
+        cx.flush();
     }
 }
 
-#[gpui::test]
-fn about_shows_the_hosts_storage_migration_only_while_it_runs(cx: &mut TestAppContext) {
+#[test]
+fn about_shows_the_hosts_storage_migration_only_while_it_runs() {
+    let cx = &mut crate::test_frames::TestPage::new();
     use tcode_protocol::{StorageMigration, Subscription};
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
@@ -164,14 +161,14 @@ fn about_shows_the_hosts_storage_migration_only_while_it_runs(cx: &mut TestAppCo
             ServerEvent::StorageMigrationReplaced(migration),
         ),
     };
-    let shown = |cx: &mut VisualTestContext| {
-        cx.run_until_parked();
+    let shown = |cx: &mut Driver| {
+        cx.flush();
         draw_settled(cx);
-        cx.debug_bounds("storage-migration").is_some()
+        cx.bounds("storage-migration").is_some()
     };
 
     page.update(cx, |page, cx| page.select_section(Section::About, cx));
-    cx.run_until_parked();
+    cx.flush();
     let request = follows(true).expect("About follows the migration");
     send(Some(request), None);
     assert!(!shown(cx), "no card while no migration runs");
@@ -191,12 +188,13 @@ fn about_shows_the_hosts_storage_migration_only_while_it_runs(cx: &mut TestAppCo
 
     cx.update(|window, _| window.activate_window());
     page.update(cx, |page, cx| page.select_section(Section::Threads, cx));
-    cx.run_until_parked();
+    cx.flush();
     assert!(follows(false).is_some(), "only About follows it");
 }
 
-#[gpui::test]
-fn about_shows_the_hosts_disk_usage_and_keeps_it_while_measuring_again(cx: &mut TestAppContext) {
+#[test]
+fn about_shows_the_hosts_disk_usage_and_keeps_it_while_measuring_again() {
+    let cx = &mut crate::test_frames::TestPage::new();
     use agent::ProviderKind;
     use tcode_protocol::{
         AccountDiskUsage, DiskUsage, DiskUsageState, ProviderDiskUsage, Subscription,
@@ -214,12 +212,12 @@ fn about_shows_the_hosts_disk_usage_and_keeps_it_while_measuring_again(cx: &mut 
             None => host.push(Topic::DiskUsage, ev),
         }
     };
-    let shown = |cx: &mut VisualTestContext, selectors: &[&'static str]| {
-        cx.run_until_parked();
+    let shown = |cx: &mut Driver, selectors: &[&'static str]| {
+        cx.flush();
         draw_settled(cx);
         selectors
             .iter()
-            .filter(|selector| cx.debug_bounds(selector).is_some())
+            .filter(|selector| cx.bounds(selector).is_some())
             .copied()
             .collect::<Vec<_>>()
     };
@@ -266,7 +264,7 @@ fn about_shows_the_hosts_disk_usage_and_keeps_it_while_measuring_again(cx: &mut 
     ];
 
     page.update(cx, |page, cx| page.select_section(Section::About, cx));
-    cx.run_until_parked();
+    cx.flush();
     let request = host
         .drain_outgoing()
         .into_iter()
@@ -316,8 +314,9 @@ fn about_shows_the_hosts_disk_usage_and_keeps_it_while_measuring_again(cx: &mut 
     );
 }
 
-#[gpui::test]
-fn about_acts_on_the_hosts_own_tcode_update(cx: &mut TestAppContext) {
+#[test]
+fn about_acts_on_the_hosts_own_tcode_update() {
+    let cx = &mut crate::test_frames::TestPage::new();
     use tcode_protocol::{
         ProvidersStatus, TcodeUpdateStatus, UpdateMode, UpdateProgress, UpdateWay,
     };
@@ -380,12 +379,12 @@ fn about_acts_on_the_hosts_own_tcode_update(cx: &mut TestAppContext) {
             })),
         );
         page.update(cx, |page, cx| page.select_section(Section::About, cx));
-        cx.run_until_parked();
+        cx.flush();
         draw_settled(cx);
         host.drain_outgoing();
-        let place = cx.debug_bounds(button).expect(button);
-        cx.simulate_click(place.center(), gpui::Modifiers::default());
-        cx.run_until_parked();
+        let place = cx.bounds(button).expect(button);
+        cx.click_at(place.center(), fuju::Modifiers::default());
+        cx.flush();
         let commands: Vec<_> = host
             .commands()
             .into_iter()
@@ -396,23 +395,25 @@ fn about_acts_on_the_hosts_own_tcode_update(cx: &mut TestAppContext) {
 }
 
 struct CompactSettingsProbe {
-    page: Entity<SettingsPage>,
+    page: Model<SettingsPage>,
 }
 
-impl Render for CompactSettingsProbe {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for CompactSettingsProbe {
+    fn view(&mut self, _: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         self.page
             .update(cx, |page, cx| page.render_compact_list(cx))
     }
 }
 
-#[gpui::test]
-fn settings_list_what_belongs_to_the_chosen_machine_or_this_device(cx: &mut TestAppContext) {
+#[test]
+fn settings_list_what_belongs_to_the_chosen_machine_or_this_device() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let host = ScriptedHost::local(cx);
     let store = host.store.clone();
-    let window_state = cx.new(|_| WindowState::default().with_compact(true));
-    let (probe, cx) = cx.add_window_view(|window, cx| {
-        let page = cx.new(|cx| SettingsPage::new(store.clone(), window_state.clone(), window, cx));
+    let window_state = cx.model(|_| WindowState::default().with_compact(true));
+    let (probe, cx) = cx.mount(|window, cx| {
+        let page =
+            cx.model(|cx| SettingsPage::new(store.clone(), window_state.clone(), window, cx));
         CompactSettingsProbe { page }
     });
     resize_phone(cx);
@@ -434,9 +435,9 @@ fn settings_list_what_belongs_to_the_chosen_machine_or_this_device(cx: &mut Test
         probe.update(cx, |probe, cx| {
             probe.page.update(cx, |page, cx| {
                 page.capabilities = capabilities(false, !remote, false, remote);
-                cx.notify();
+                cx.changed();
             });
-            cx.notify();
+            cx.changed();
         });
         draw(cx);
         for (sections, listed) in [
@@ -446,7 +447,7 @@ fn settings_list_what_belongs_to_the_chosen_machine_or_this_device(cx: &mut Test
         ] {
             for section in sections {
                 assert_eq!(
-                    cx.debug_bounds(section).is_some(),
+                    cx.bounds(section).is_some(),
                     listed,
                     "{section} with remote {remote} and {chosen:?} chosen"
                 );
@@ -464,15 +465,16 @@ fn settings_list_what_belongs_to_the_chosen_machine_or_this_device(cx: &mut Test
             .page
             .update(cx, |page, cx| page.open_section("browser", cx))
     });
-    cx.run_until_parked();
+    cx.flush();
     assert_eq!(
         window_state.read_with(cx, |state, _| state.destination()),
         crate::window_state::Destination::Settings
     );
 }
 
-#[gpui::test]
-fn the_activity_list_pages_and_filters_through_the_host(cx: &mut TestAppContext) {
+#[test]
+fn the_activity_list_pages_and_filters_through_the_host() {
+    let cx = &mut crate::test_frames::TestPage::new();
     use tcode_protocol::{
         ControlActivityEntry, ControlActivityFilter, ControlActivityPage, ControlActivityThread,
     };
@@ -480,9 +482,9 @@ fn the_activity_list_pages_and_filters_through_the_host(cx: &mut TestAppContext)
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     let host = ScriptedHost::local(cx);
     let (page, cx) = mount_page(host.store.clone(), cx);
-    cx.simulate_resize(gpui::size(px(1024.), px(3000.)));
-    let asked = |cx: &mut VisualTestContext| {
-        cx.run_until_parked();
+    cx.resize(fuju::Size::new(1024., 3000.));
+    let asked = |cx: &mut Driver| {
+        cx.flush();
         host.queries()
             .into_iter()
             .filter_map(|(id, q)| match q {
@@ -492,7 +494,7 @@ fn the_activity_list_pages_and_filters_through_the_host(cx: &mut TestAppContext)
             .next_back()
             .expect("the page asked the host")
     };
-    let answer = |id, total, cx: &mut VisualTestContext| {
+    let answer = |id, total, cx: &mut Driver| {
         let entry = ControlActivityEntry {
             target_thread_id: "target".into(),
             target_title: "Target".into(),
@@ -511,7 +513,7 @@ fn the_activity_list_pages_and_filters_through_the_host(cx: &mut TestAppContext)
                 actions: vec!["send_message".into()],
             })),
         );
-        cx.run_until_parked();
+        cx.flush();
         draw_settled(cx);
     };
 
@@ -522,36 +524,35 @@ fn the_activity_list_pages_and_filters_through_the_host(cx: &mut TestAppContext)
 
     answer(id, 1, cx);
     assert!(
-        cx.debug_bounds("control-activity-more").is_none(),
+        cx.bounds("control-activity-more").is_none(),
         "every match is listed"
     );
 
-    let refresh = cx.debug_bounds("control-activity-refresh").unwrap();
-    cx.simulate_click(refresh.center(), Default::default());
+    let refresh = cx.bounds("control-activity-refresh").unwrap();
+    cx.click_at(refresh.center(), Default::default());
     let (id, ..) = asked(cx);
     answer(id, 60, cx);
-    let more = cx
-        .debug_bounds("control-activity-more")
-        .expect("more match");
-    cx.simulate_click(more.center(), Default::default());
+    let more = cx.bounds("control-activity-more").expect("more match");
+    cx.click_at(more.center(), Default::default());
     let (id, limit, _) = asked(cx);
     assert_eq!(limit, 100);
     answer(id, 60, cx);
 
-    let thread = cx.debug_bounds("control-activity-thread").unwrap();
-    cx.simulate_click(thread.center(), Default::default());
+    let thread = cx.bounds("control-activity-thread").unwrap();
+    cx.click_at(thread.center(), Default::default());
     draw_settled(cx);
     let option = cx
-        .debug_bounds("control-activity-thread-Target")
+        .bounds("control-activity-thread-Target")
         .expect("the log's threads are offered");
-    cx.simulate_click(option.center(), Default::default());
+    cx.click_at(option.center(), Default::default());
     let (_, limit, filter) = asked(cx);
     assert_eq!(limit, 50, "a filter starts over at the first page");
     assert_eq!(filter.thread_id.as_deref(), Some("target"));
 }
 
-#[gpui::test]
-fn network_settings_are_shown_only_to_hosts_that_understand_them(cx: &mut TestAppContext) {
+#[test]
+fn network_settings_are_shown_only_to_hosts_that_understand_them() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     for (protocol, shown) in [(42, false), (43, true)] {
@@ -559,25 +560,26 @@ fn network_settings_are_shown_only_to_hosts_that_understand_them(cx: &mut TestAp
         host.seed_settings(tcode_core::settings::Settings::default());
         let (page, cx) = mount_page(host.store.clone(), cx);
         page.update(cx, |page, cx| page.select_section(Section::Network, cx));
-        cx.run_until_parked();
+        cx.flush();
         draw_settled(cx);
         assert_eq!(
-            cx.debug_bounds("settings-network-proxy-row").is_some(),
+            cx.bounds("settings-network-proxy-row").is_some(),
             shown,
             "{protocol}"
         );
     }
 }
 
-#[gpui::test]
-fn network_proxy_input_starts_empty_and_sends_its_edit_and_clear(cx: &mut TestAppContext) {
+#[test]
+fn network_proxy_input_starts_empty_and_sends_its_edit_and_clear() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     let host = ScriptedHost::local(cx);
     host.seed_settings(tcode_core::settings::Settings::default());
     let (page, cx) = mount_page(host.store.clone(), cx);
     page.update(cx, |page, cx| page.select_section(Section::Network, cx));
-    cx.run_until_parked();
+    cx.flush();
     draw_settled(cx);
     let commands = |host: &ScriptedHost| {
         host.commands()
@@ -594,11 +596,16 @@ fn network_proxy_input_starts_empty_and_sends_its_edit_and_clear(cx: &mut TestAp
             input.replace_all("http://127.0.0.1:7890", window, cx)
         });
     });
-    cx.run_until_parked();
+    cx.flush();
     assert!(commands(&host).is_empty());
-    cx.update(|window, cx| window.focus(&gpui::Focusable::focus_handle(proxy.read(cx), cx), cx));
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.focus(
+            &crate::scene::Focusable::focus_handle(proxy.read(cx), cx),
+            cx,
+        )
+    });
+    cx.keys("enter");
+    cx.flush();
     assert_eq!(
         commands(&host),
         [Command::PatchSettings {
@@ -614,11 +621,11 @@ fn network_proxy_input_starts_empty_and_sends_its_edit_and_clear(cx: &mut TestAp
         )))
         .unwrap();
     host.seed_settings(saved);
-    cx.run_until_parked();
+    cx.flush();
     draw_settled(cx);
-    let check = cx.debug_bounds("network-test-connection").unwrap();
-    cx.simulate_click(check.center(), Default::default());
-    cx.run_until_parked();
+    let check = cx.bounds("network-test-connection").unwrap();
+    cx.click_at(check.center(), Default::default());
+    cx.flush();
     let outgoing = host.drain_outgoing();
     assert_eq!(outgoing.len(), 1);
     assert_eq!(
@@ -626,15 +633,20 @@ fn network_proxy_input_starts_empty_and_sends_its_edit_and_clear(cx: &mut TestAp
         ClientPayload::Query(Query::TestUpdateConnection)
     );
     host.reply_query(outgoing[0].id, Ok(QueryResponse::UpdateConnectionVerified));
-    cx.run_until_parked();
+    cx.flush();
     cx.update(|window, cx| {
         proxy.update(cx, |input, cx| input.replace_all("", window, cx));
     });
-    cx.run_until_parked();
+    cx.flush();
     assert!(commands(&host).is_empty());
-    cx.update(|window, cx| window.focus(&gpui::Focusable::focus_handle(proxy.read(cx), cx), cx));
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.focus(
+            &crate::scene::Focusable::focus_handle(proxy.read(cx), cx),
+            cx,
+        )
+    });
+    cx.keys("enter");
+    cx.flush();
     assert_eq!(
         commands(&host),
         [Command::PatchSettings {
@@ -643,14 +655,14 @@ fn network_proxy_input_starts_empty_and_sends_its_edit_and_clear(cx: &mut TestAp
     );
 }
 
-#[gpui::test]
-fn editable_settings_wait_for_the_host_and_then_keep_the_user_edit(cx: &mut TestAppContext) {
+#[test]
+fn editable_settings_wait_for_the_host_and_then_keep_the_user_edit() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let host = ScriptedHost::local(cx);
     let store = host.store.clone();
-    let window_state = cx.new(|_| WindowState::default());
-    let (page, cx) = cx.add_window_view(|window, cx| {
-        SettingsPage::new(store.clone(), window_state.clone(), window, cx)
-    });
+    let window_state = cx.model(|_| WindowState::default());
+    let (page, cx) =
+        cx.mount(|window, cx| SettingsPage::new(store.clone(), window_state.clone(), window, cx));
 
     page.read_with(cx, |page, cx| {
         assert_eq!(
@@ -663,7 +675,7 @@ fn editable_settings_wait_for_the_host_and_then_keep_the_user_edit(cx: &mut Test
     let mut settings = tcode_core::settings::Settings::default();
     settings.browser.home_url = Some("https://host.example".into());
     host.seed_settings(settings.clone());
-    cx.run_until_parked();
+    cx.flush();
     page.read_with(cx, |page, cx| {
         assert_eq!(
             page.home_url_input.state.read(cx).value(),
@@ -678,11 +690,11 @@ fn editable_settings_wait_for_the_host_and_then_keep_the_user_edit(cx: &mut Test
             });
         });
     });
-    cx.run_until_parked();
+    cx.flush();
 
     settings.browser.home_url = Some("https://elsewhere.example".into());
     host.seed_settings(settings);
-    cx.run_until_parked();
+    cx.flush();
     assert_eq!(
         store.read_with(cx, |store, _| store.settings().browser.home_url.clone()),
         Some("https://elsewhere.example".into())
@@ -697,8 +709,9 @@ fn editable_settings_wait_for_the_host_and_then_keep_the_user_edit(cx: &mut Test
     });
 }
 
-#[gpui::test]
-fn an_attachment_limit_the_field_cannot_take_shows_the_one_in_effect(cx: &mut TestAppContext) {
+#[test]
+fn an_attachment_limit_the_field_cannot_take_shows_the_one_in_effect() {
+    let cx = &mut crate::test_frames::TestPage::new();
     use tcode_client::host::ClientHost as _;
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     cx.update(crate::test_client::init);
@@ -714,25 +727,22 @@ fn an_attachment_limit_the_field_cannot_take_shows_the_one_in_effect(cx: &mut Te
     cx.update(|window, _| window.activate_window());
     page.update(cx, |page, cx| page.select_section(Section::General, cx));
     draw_settled(cx);
-    assert!(
-        cx.debug_bounds("settings-remote-attachment-limit-row")
-            .is_some()
-    );
+    assert!(cx.bounds("settings-remote-attachment-limit-row").is_some());
     let in_effect = cx.update(|_, cx| remote_attachment_limit_value(cx));
     let field = page.read_with(cx, |page, _| {
         page.remote_attachment_limit_input.state.clone()
     });
-    let type_and_leave = |typed: &str, cx: &mut gpui::VisualTestContext| {
+    let type_and_leave = |typed: &str, cx: &mut crate::test_frames::Driver| {
         let row = cx
-            .debug_bounds("settings-remote-attachment-limit-row")
+            .bounds("settings-remote-attachment-limit-row")
             .expect("the limit's row is drawn");
-        cx.simulate_click(
-            gpui::point(row.right() - gpui::px(40.), row.center().y),
-            gpui::Modifiers::default(),
+        cx.click_at(
+            fuju::Point::new(row.right() - 40., row.center().y),
+            fuju::Modifiers::default(),
         );
         draw(cx);
-        cx.simulate_keystrokes("end backspace backspace backspace");
-        cx.simulate_input(typed);
+        cx.keys("end backspace backspace backspace");
+        cx.type_text(typed);
         draw(cx);
         cx.update(|window, cx| window.blur(cx));
         draw_settled(cx);
@@ -748,10 +758,9 @@ fn an_attachment_limit_the_field_cannot_take_shows_the_one_in_effect(cx: &mut Te
     assert_eq!(type_and_leave("12", cx), (Some(12), "12".to_owned()));
 }
 
-#[gpui::test]
-fn starting_in_the_tray_is_offered_only_while_launch_at_login_and_the_tray_are_both_on(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn starting_in_the_tray_is_offered_only_while_launch_at_login_and_the_tray_are_both_on() {
+    let cx = &mut crate::test_frames::TestPage::new();
     struct LoginItems(std::sync::atomic::AtomicBool);
     impl tcode_client::host::LaunchAtLogin for LoginItems {
         fn enabled(&self) -> bool {
@@ -777,12 +786,12 @@ fn starting_in_the_tray_is_offered_only_while_launch_at_login_and_the_tray_are_b
     let (page, cx) = mount_page(host.store.clone(), cx);
     page.update(cx, |page, cx| page.select_section(Section::General, cx));
     draw_settled(cx);
-    let switch = |row: &'static str, cx: &mut VisualTestContext| {
-        let row = cx.debug_bounds(row).expect("the switch is drawn");
-        cx.simulate_click(row.center(), gpui::Modifiers::default());
+    let switch = |row: &'static str, cx: &mut Driver| {
+        let row = cx.bounds(row).expect("the switch is drawn");
+        cx.click_at(row.center(), fuju::Modifiers::default());
         draw_settled(cx);
     };
-    let offered = |cx: &mut VisualTestContext| cx.debug_bounds("start-in-tray").is_some();
+    let offered = |cx: &mut Driver| cx.bounds("start-in-tray").is_some();
 
     assert!(!offered(cx));
     switch("launch-at-login", cx);
@@ -793,28 +802,26 @@ fn starting_in_the_tray_is_offered_only_while_launch_at_login_and_the_tray_are_b
     assert!(!offered(cx), "Tcode no longer opens at login");
 }
 
-#[gpui::test]
-fn the_glass_switch_makes_the_canvas_opaque_until_reset(cx: &mut TestAppContext) {
+#[test]
+fn the_glass_switch_makes_the_canvas_opaque_until_reset() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let host = ScriptedHost::local(cx);
     let device = Rc::new(crate::test_client::TestHost::default());
     let client = device.clone();
     let (page, cx) = crate::test_client::add_root_view(cx, move |window, cx| {
-        let state = cx.new(|cx| {
-            WindowState::for_window(gpui::WindowBackgroundAppearance::Blurred, window, cx)
-        });
+        let state = cx.model(|cx| WindowState::for_window(true));
         DevicePreferences::install(client, cx);
-        cx.new(|cx| SettingsPage::new(host.store.clone(), state, window, cx))
+        cx.model(|cx| SettingsPage::new(host.store.clone(), state, window, cx))
     });
     page.update(cx, |page, cx| page.select_section(Section::General, cx));
     draw_settled(cx);
-    let click = |id: &'static str, cx: &mut VisualTestContext| {
-        let bounds = cx.debug_bounds(id).expect("the control is visible");
-        cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+    let click = |id: &'static str, cx: &mut Driver| {
+        let bounds = cx.bounds(id).expect("the control is visible");
+        cx.click_at(bounds.center(), fuju::Modifiers::default());
         draw_settled(cx);
     };
-    let opaque =
-        |cx: &mut VisualTestContext| cx.update(|_, cx| crate::material::canvas(cx).a == 1.);
+    let opaque = |cx: &mut Driver| cx.update(|_, cx| crate::material::canvas(cx).a == 1.);
     assert!(!opaque(cx));
     click("glass-effect", cx);
     assert!(opaque(cx));
@@ -824,8 +831,9 @@ fn the_glass_switch_makes_the_canvas_opaque_until_reset(cx: &mut TestAppContext)
     assert!(!device.preferences.borrow().opaque_background);
 }
 
-#[gpui::test]
-fn a_view_only_machine_says_so_in_place_of_the_controls_it_refuses(cx: &mut TestAppContext) {
+#[test]
+fn a_view_only_machine_says_so_in_place_of_the_controls_it_refuses() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let host = ScriptedHost::unseeded(
         crate::store::WorkspaceAttachment::Remote {
             host_id: "studio".into(),
@@ -835,12 +843,12 @@ fn a_view_only_machine_says_so_in_place_of_the_controls_it_refuses(cx: &mut Test
     );
     crate::test_client::seed_scope_reply(&host.store, &host.incoming, 1, Vec::new(), true, cx);
     let (page, cx) = mount_page(host.store.clone(), cx);
-    let shown = |section: &'static str, cx: &mut VisualTestContext| {
+    let shown = |section: &'static str, cx: &mut Driver| {
         page.update(cx, |page, cx| page.open_section(section, cx));
         draw_settled(cx);
         (
-            cx.debug_bounds("delete-confirm").is_some(),
-            cx.debug_bounds("settings-unserved").is_some(),
+            cx.bounds("delete-confirm").is_some(),
+            cx.bounds("settings-unserved").is_some(),
         )
     };
     assert_eq!(shown("threads", cx), (false, true));

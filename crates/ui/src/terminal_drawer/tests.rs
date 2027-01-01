@@ -12,9 +12,9 @@ fn cell(ch: char, width: CellWidth) -> TerminalCell {
 
 fn palette() -> TerminalPalette {
     TerminalPalette {
-        foreground: rgb(0xffffff).into(),
-        background: rgb(0x000000).into(),
-        selection: rgb(0x336699).into(),
+        foreground: fuju::Color::hex(0xffffff).into(),
+        background: fuju::Color::hex(0x000000).into(),
+        selection: fuju::Color::hex(0x336699).into(),
     }
 }
 
@@ -42,9 +42,9 @@ fn shell_quotes_paths() {
 
 #[test]
 fn clipboard_shortcuts_are_platform_specific() {
-    let mods = |platform, control, shift| gpui::Modifiers {
-        platform,
-        control,
+    let mods = |platform, control, shift| fuju::Modifiers {
+        meta: platform,
+        ctrl: control,
         shift,
         ..Default::default()
     };

@@ -684,7 +684,7 @@ impl ToolView for Threads {
         }
     }
 
-    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
+    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Widget {
         let named = Named::of(call);
         let machine = string(call.input, "machine");
         let links = (!named.anchors.is_empty()).then(|| {
@@ -707,14 +707,14 @@ impl ToolView for Threads {
             });
             section(
                 &tr!("tools.threads_caption"),
-                h_flex().full_min().gap_2().flex_wrap().children(links),
+                hstack().full_min().gap(8.0).flex_wrap().children(links),
                 cx,
             )
-            .into_any_element()
+            .widget()
         });
         let carried = carried(call.input).map(|text| {
             let text = bounded_text(call.entry, "carried", text, false, Bound::HEAD, ctx);
-            section(&tr!("tools.message"), text, ctx.app()).into_any_element()
+            section(&tr!("tools.message"), text, ctx.app()).widget()
         });
         let output = (call.status != ItemStatus::InProgress)
             .then(|| output_section(call, Bound::HEAD, ctx))
@@ -737,28 +737,28 @@ fn thread_link(
     index: usize,
     label: String,
     target: MentionRef,
-    conversation: &gpui::Entity<crate::store::WorkspaceStore>,
-    cx: &gpui::App,
-) -> impl gpui::IntoElement {
+    conversation: &crate::session::Model<crate::store::WorkspaceStore>,
+    cx: &crate::session::ClientUi,
+) -> impl crate::scene::IntoWidget {
     let theme = cx.theme();
     let selector = format!("tool-thread-{call_id}-{index}");
     let url = crate::address::absolute(target.clone(), Some(conversation), cx).url();
     let conversation = conversation.clone();
     let accent = theme.accent;
-    div()
-        .id(SharedString::from(selector.clone()))
+    block()
+        .id(SmolStr::from(selector.clone()))
         .dbg(selector)
-        .flex_none()
-        .max_w(gpui::px(320.))
-        .overflow_hidden()
-        .px_1()
-        .rounded(crate::material::radius_chip(cx))
+        .fixed()
+        .max_width(320.)
+        .clip()
+        .pad_x(4.0)
+        .round(crate::material::radius_chip(cx))
         .text_secondary(false, cx)
         .child(fade_text(label))
-        .cursor_pointer()
-        .hover(move |link| link.bg(accent))
-        .text_color(theme.link)
-        .on_click(move |_, window, cx| {
+        .pointer()
+        .hover(move |link| link.background(accent))
+        .ink(theme.link)
+        .on_activate(move |_, window, cx| {
             crate::address::open_thread(&target, Some(&conversation), window, cx)
         })
         .context_menu(move |menu, _, _| menu.menu(tr_s!("tools.copy_link"), CopyText(url.clone())))

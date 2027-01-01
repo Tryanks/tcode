@@ -55,7 +55,7 @@ impl ToolView for Script<'_> {
         header.error(first_line(call.output.unwrap_or_default()))
     }
 
-    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
+    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Widget {
         let title = self.title.as_deref().unwrap_or(call.name.tool);
         let images = thumbnails_titled(call, title, ctx);
         let printed_anything = !call.output.unwrap_or_default().trim().is_empty();

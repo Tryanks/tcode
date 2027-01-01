@@ -3,10 +3,10 @@ use crate::motion::STEP;
 use crate::ui_prelude::*;
 use std::time::Duration;
 
-use gpui::{DragMoveEvent, EntityId, WeakEntity, relative};
-use gpui_base::{
-    FocusTrapElement as _, InteractiveElementExt as _, ResizeHandleContext, ResizeHandleState,
-};
+use crate::scene::Interactive as _;
+use crate::scene::fraction;
+use crate::session::WeakModel;
+use crate::widgets::split::{GripStatus, drag_band};
 
 use super::ChatView;
 use crate::conversation_ui::SideTarget;
@@ -16,12 +16,12 @@ use crate::motion::owned::Owned;
 use crate::store::WorkspaceStore;
 
 pub(crate) fn agent_host(
-    chat: &WeakEntity<ChatView>,
-    lead: Option<&WeakEntity<ChatView>>,
+    chat: &WeakModel<ChatView>,
+    lead: Option<&WeakModel<ChatView>>,
     shows_thread: bool,
-    window_state: &Entity<crate::window_state::WindowState>,
-    cx: &App,
-) -> Option<Entity<ChatView>> {
+    window_state: &Model<crate::window_state::WindowState>,
+    cx: &ClientUi,
+) -> Option<Model<ChatView>> {
     if window_state.read(cx).compact {
         return None;
     }
@@ -32,9 +32,9 @@ pub(crate) fn agent_host(
 }
 
 impl ChatView {
-    pub(super) fn agent_host(&self, cx: &mut Context<Self>) -> Option<Entity<ChatView>> {
+    pub(super) fn agent_host(&self, cx: &mut ModelCx<Self>) -> Option<Model<ChatView>> {
         agent_host(
-            &cx.entity().downgrade(),
+            &cx.owner().downgrade(),
             self.side_of.as_ref().map(|of| &of.lead),
             self.session_id.is_some(),
             &self.window_state,
@@ -43,7 +43,7 @@ impl ChatView {
     }
 }
 
-gpui::actions!(tcode_chat, [CloseSide]);
+crate::shortcut::commands!(tcode_chat, [CloseSide]);
 
 pub(crate) const SIDE_CONTEXT: &str = "ChatSide";
 
@@ -76,13 +76,13 @@ struct SideHost {
     target: SideTarget,
     lead: String,
     thread: Option<SideThread>,
-    terminal: Option<Entity<crate::terminal_drawer::TerminalDrawer>>,
-    origin: Option<SharedString>,
+    terminal: Option<Model<crate::terminal_drawer::TerminalDrawer>>,
+    origin: Option<SmolStr>,
 }
 
 struct SideThread {
-    chat: Entity<ChatView>,
-    frame: Entity<super::ChatFrame>,
+    chat: Model<ChatView>,
+    frame: Model<super::ChatFrame>,
     opened: bool,
 }
 
@@ -96,10 +96,10 @@ impl SideHost {
 }
 
 struct Expand {
-    origin: Option<SharedString>,
-    from: Option<(gpui::Bounds<gpui::Pixels>, gpui::Pixels)>,
-    held: Option<(gpui::Bounds<gpui::Pixels>, gpui::Pixels)>,
-    laid: Option<gpui::Bounds<gpui::Pixels>>,
+    origin: Option<SmolStr>,
+    from: Option<(fuju::Rect, f32)>,
+    held: Option<(fuju::Rect, f32)>,
+    laid: Option<fuju::Rect>,
     phase: ExpandPhase,
 }
 
@@ -221,15 +221,15 @@ pub(super) struct Side {
     leaving: Option<SideHost>,
     share: f32,
     slot: SideMode,
-    width: gpui::Pixels,
+    width: f32,
     sync_pending: bool,
     expand: Option<Expand>,
-    sheet_trap: gpui::FocusHandle,
-    pub(super) panel_focus: gpui::FocusHandle,
+    sheet_trap: crate::session::Focus,
+    pub(super) panel_focus: crate::session::Focus,
 }
 
 impl Side {
-    pub(super) fn new(cx: &mut App) -> Self {
+    pub(super) fn new(cx: &mut ClientUi) -> Self {
         Self {
             sheet_trap: cx.focus_handle(),
             panel_focus: cx.focus_handle(),
@@ -237,38 +237,29 @@ impl Side {
             leaving: None,
             share: SIDE_SHARE,
             slot: SideMode::Slot,
-            width: px(0.),
+            width: 0.,
             sync_pending: false,
             expand: None,
         }
     }
 }
 
-#[derive(Clone, Copy)]
-struct SideEdgeDrag(EntityId);
-
-impl Render for SideEdgeDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        gpui::Empty
-    }
-}
-
 #[derive(Default)]
 pub(super) struct SideFrame {
-    pub(super) card: Option<AnyElement>,
-    sheet: Option<AnyElement>,
+    pub(super) card: Option<Widget>,
+    sheet: Option<Widget>,
     slide: f32,
     opacity: f32,
-    scrim: Option<gpui::Hsla>,
-    below_card: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
+    scrim: Option<fuju::Color>,
+    below_card: std::rc::Rc<std::cell::Cell<f32>>,
 }
 
 #[derive(Clone, Copy)]
 struct Morphing {
-    from: Option<(gpui::Bounds<gpui::Pixels>, gpui::Pixels)>,
+    from: Option<(fuju::Rect, f32)>,
     growth: f32,
-    held: Option<(gpui::Bounds<gpui::Pixels>, gpui::Pixels)>,
-    laid: Option<gpui::Bounds<gpui::Pixels>>,
+    held: Option<(fuju::Rect, f32)>,
+    laid: Option<fuju::Rect>,
     surface: f32,
 }
 
@@ -295,20 +286,20 @@ impl Default for ExpandFrame {
 }
 
 pub(super) struct SideOf {
-    lead: WeakEntity<ChatView>,
+    lead: WeakModel<ChatView>,
     lead_session: String,
     mode: SideMode,
 }
 
 impl ChatView {
     fn new_side(
-        workspace_store: Entity<WorkspaceStore>,
-        window_state: Entity<crate::window_state::WindowState>,
-        lead: WeakEntity<ChatView>,
+        workspace_store: Model<WorkspaceStore>,
+        window_state: Model<crate::window_state::WindowState>,
+        lead: WeakModel<ChatView>,
         lead_session: String,
         session_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         let mut chat = Self::new(workspace_store, window_state, Some(session_id), window, cx);
         chat.timeline
@@ -326,7 +317,7 @@ impl ChatView {
         self.side_of.is_some()
     }
 
-    pub(super) fn show_agent_in_drawer(&mut self, agent: String, cx: &mut Context<Self>) {
+    pub(super) fn show_agent_in_drawer(&mut self, agent: String, cx: &mut ModelCx<Self>) {
         let shown = self.drawer_subject().map(str::to_owned);
         self.workspace_store.update(cx, |store, cx| {
             if shown.as_ref() != Some(&agent) {
@@ -334,15 +325,15 @@ impl ChatView {
             }
         });
         self.drawer_agent = Some(agent);
-        cx.notify();
+        cx.changed();
     }
 
-    pub(super) fn close_drawer_agent(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_drawer_agent(&mut self, cx: &mut ModelCx<Self>) {
         if let Some(agent) = self.drawer_agent.take() {
             self.workspace_store.update(cx, |store, cx| {
                 store.close_right_panel_for(Some(&agent), cx)
             });
-            cx.notify();
+            cx.changed();
         }
     }
 
@@ -350,12 +341,12 @@ impl ChatView {
         self.side.host.as_ref().and_then(SideHost::session_id)
     }
 
-    pub(super) fn side_chat(&self) -> Option<&Entity<ChatView>> {
+    pub(super) fn side_chat(&self) -> Option<&Model<ChatView>> {
         let host = self.side.host.as_ref()?;
         Some(&host.thread.as_ref()?.chat)
     }
 
-    pub(super) fn side_covers(&self, cx: &App) -> bool {
+    pub(super) fn side_covers(&self, cx: &ClientUi) -> bool {
         self.side.host.is_some()
             && self.side.slot == SideMode::Overlay
             && !self.window_state.read(cx).compact
@@ -368,11 +359,11 @@ impl ChatView {
             .map(|host| &host.target)
     }
 
-    pub(super) fn side_share(&self, cx: &App) -> Option<f32> {
+    pub(super) fn side_share(&self, cx: &ClientUi) -> Option<f32> {
         (self.side.host.is_some() && !self.window_state.read(cx).compact).then_some(self.side.share)
     }
 
-    fn wanted_side(&self, cx: &App) -> Option<SideTarget> {
+    fn wanted_side(&self, cx: &ClientUi) -> Option<SideTarget> {
         if self.window_state.read(cx).compact {
             return None;
         }
@@ -385,7 +376,7 @@ impl ChatView {
         })
     }
 
-    fn side_in_sync(&self, cx: &App) -> bool {
+    fn side_in_sync(&self, cx: &ClientUi) -> bool {
         let hosted = self
             .side
             .host
@@ -395,7 +386,7 @@ impl ChatView {
         hosted == self.session_id.as_deref().zip(wanted.as_ref())
     }
 
-    pub(super) fn request_side_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn request_side_sync(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if self.side.sync_pending || self.side_in_sync(cx) {
             return;
         }
@@ -406,7 +397,7 @@ impl ChatView {
         });
     }
 
-    fn sync_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_side(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if self.side_in_sync(cx) {
             return;
         }
@@ -451,8 +442,8 @@ impl ChatView {
                 thread: match &target {
                     SideTarget::Thread(id) => {
                         let (window_state, me) =
-                            (self.window_state.clone(), cx.entity().downgrade());
-                        let chat = cx.new(|cx| {
+                            (self.window_state.clone(), cx.owner().downgrade());
+                        let chat = cx.model(|cx| {
                             ChatView::new_side(
                                 store.clone(),
                                 window_state,
@@ -497,7 +488,7 @@ impl ChatView {
         if orphans_keyboard {
             self.focus_composer(window, cx);
         }
-        cx.notify();
+        cx.changed();
     }
 
     fn drop_unshown_side_draft(&mut self) {
@@ -510,7 +501,7 @@ impl ChatView {
         }
     }
 
-    pub(super) fn release_side(&mut self, cx: &mut App) {
+    pub(super) fn release_side(&mut self, cx: &mut ClientUi) {
         let store = self.workspace_store.clone();
         if let Some(host) = self.side.host.take() {
             close_side_thread(&store, &host, cx);
@@ -525,7 +516,7 @@ impl ChatView {
         &self.side_origins
     }
 
-    fn resolve_origin(&self, origin: &str) -> Option<(gpui::Bounds<gpui::Pixels>, gpui::Pixels)> {
+    fn resolve_origin(&self, origin: &str) -> Option<(fuju::Rect, f32)> {
         self.side_origins
             .resolve(origin)
             .or_else(|| self.timeline_origins.resolve(origin))
@@ -535,9 +526,9 @@ impl ChatView {
     pub(crate) fn open_side(
         &mut self,
         id: String,
-        origin: Option<SharedString>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        origin: Option<SmolStr>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.open_side_target(SideTarget::Thread(id), origin, window, cx);
         self.focus_side(window, cx);
@@ -546,9 +537,9 @@ impl ChatView {
     pub(super) fn open_side_target(
         &mut self,
         target: SideTarget,
-        origin: Option<SharedString>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        origin: Option<SmolStr>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(lead) = self.session_id.clone() else {
             return;
@@ -566,7 +557,7 @@ impl ChatView {
                 .as_ref()
                 .filter(|_| !cx.reduce_motion())
                 .and_then(|origin| self.resolve_origin(origin));
-            let now = cx.background_executor().now();
+            let now = cx.clock().now();
             match (origin, from) {
                 (Some(origin), Some(from)) => {
                     let (grown, shown) = self
@@ -592,7 +583,7 @@ impl ChatView {
         }
     }
 
-    pub(crate) fn focus_side(&self, window: &mut Window, cx: &mut App) {
+    pub(crate) fn focus_side(&self, window: &mut Surface, cx: &mut ClientUi) {
         let Some(host) = &self.side.host else {
             return;
         };
@@ -612,7 +603,7 @@ impl ChatView {
         }
     }
 
-    fn side_has_keyboard(&self, window: &Window, cx: &App) -> bool {
+    fn side_has_keyboard(&self, window: &Surface, cx: &ClientUi) -> bool {
         self.side
             .host
             .as_ref()
@@ -626,7 +617,7 @@ impl ChatView {
             })
     }
 
-    pub(super) fn close_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_side(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(lead) = self.session_id.clone() else {
             return;
         };
@@ -640,7 +631,7 @@ impl ChatView {
             .as_ref()
             .and_then(|host| host.origin.clone())
             .filter(|_| !cx.reduce_motion());
-        let now = cx.background_executor().now();
+        let now = cx.clock().now();
         let was = self.side.expand.take();
         let crossing = was
             .as_ref()
@@ -672,7 +663,11 @@ impl ChatView {
         }
     }
 
-    pub(super) fn render_side(&mut self, window: &mut Window, cx: &mut Context<Self>) -> SideFrame {
+    pub(super) fn render_side(
+        &mut self,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> SideFrame {
         let compact = self.window_state.read(cx).compact;
         let mode = if self.body.side() {
             SideMode::Slot
@@ -720,7 +715,7 @@ impl ChatView {
             && let Some(left) = self.side.leaving.take()
         {
             let store = self.workspace_store.clone();
-            cx.defer(move |cx| release_side_host(&store, left, cx));
+            cx.defer(move |_, cx| release_side_host(&store, left, cx));
             self.drop_unshown_side_draft();
         }
 
@@ -737,13 +732,13 @@ impl ChatView {
             });
         }
         let mut live = Some(
-            div()
-                .size_full()
+            block()
+                .fill()
                 .opacity(expand.content)
                 .child(self.render_side_surface(swap, window, cx))
-                .into_any_element(),
+                .widget(),
         );
-        let empty = || div().size_full().into_any_element();
+        let empty = || block().fill().widget();
         let morph = expand.morph;
         let fade = expand.swap.map(|_| expand.presence.unwrap_or(1.));
         let ghost = |place: SideMode| expand.swap == Some(place);
@@ -794,7 +789,7 @@ impl ChatView {
         }
     }
 
-    fn cross_to(&mut self, mode: SideMode, cx: &App) {
+    fn cross_to(&mut self, mode: SideMode, cx: &ClientUi) {
         let leaves = self.side.slot;
         let crossing = self
             .side
@@ -807,7 +802,7 @@ impl ChatView {
         let Some(drawn) = self.side_origins.resolve(SURFACE) else {
             return;
         };
-        let now = cx.background_executor().now();
+        let now = cx.clock().now();
         let was = self.side.expand.take();
         let shown = was.as_ref().map_or(Shown::FULLY, |was| was.at(now).1);
         self.side.expand = Some(Expand {
@@ -827,8 +822,8 @@ impl ChatView {
         });
     }
 
-    fn step_expand(&mut self, window: &mut Window, cx: &mut Context<Self>) -> ExpandFrame {
-        let now = cx.background_executor().now();
+    fn step_expand(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> ExpandFrame {
+        let now = cx.clock().now();
         let Some(expand) = &mut self.side.expand else {
             return ExpandFrame::default();
         };
@@ -959,23 +954,22 @@ impl ChatView {
 
     fn side_surface(
         &self,
-        content: AnyElement,
+        content: Widget,
         morph: Option<Morphing>,
         live: bool,
-        cx: &Context<Self>,
+        cx: &ModelCx<Self>,
     ) -> crate::motion::expand::Morph {
-        let lead = cx.entity();
+        let lead = cx.owner();
         let surface = crate::material::card_raised(cx)
-            .occlude()
-            .on_drop(move |item: &gpui_base::dock::AnyDrag, window, cx| {
+            .on_drop(move |item: &crate::store::ThreadKey, window, cx| {
                 crate::shell::drop_on_pane_of(&lead, item, window, cx)
             })
-            .p_0()
-            .gap_0();
+            .pad(0.0)
+            .gap(0.0);
         let surface = crate::motion::expand::Morph::new(
             surface,
             crate::material::radius_card(cx),
-            px(1.),
+            1.,
             content,
         )
         .from(
@@ -994,95 +988,86 @@ impl ChatView {
 
     fn render_side_card(
         &self,
-        content: AnyElement,
+        content: Widget,
         presence: f32,
         fade: Option<f32>,
         morph: Option<Morphing>,
         live: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let shown = self.body.side();
         let edge = (shown && morph.is_none() && live).then(|| {
             let motion = self.motion.clone();
-            let lead = cx.entity_id();
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left(px(-CHAT_SIDE_GRIP / 2.))
-                .child(
-                    gpui_base::resize_handle::<SideEdgeDrag, SideEdgeDrag>(
-                        "chat-side-edge",
-                        gpui::Axis::Horizontal,
-                    )
-                    .with_appearance(std::rc::Rc::new(
-                        move |handle: &ResizeHandleContext, window: &mut Window, cx: &mut App| {
-                            Some(side_grip(&motion, handle, window, cx).into_any_element())
-                        },
-                    ))
-                    .on_drag(SideEdgeDrag(lead), |drag, _, _, cx| {
-                        cx.stop_propagation();
-                        cx.new(|_| *drag)
-                    })
-                    .on_double_click(cx.listener(|this, _, _, cx| {
+            let reset = cx.weak();
+            let resize = cx.weak();
+            drag_band(
+                "chat-side-edge",
+                crate::scene::Axis::Horizontal,
+                move |_, _, cx| {
+                    let _ = reset.update(cx, |this, cx| {
                         if this.side.share != SIDE_SHARE {
                             this.side.share = SIDE_SHARE;
-                            cx.notify();
+                            cx.changed();
                         }
-                    }))
-                    .on_scroll(cx.listener(
-                        |this, event: &gpui::ScrollEvent, window, cx| {
-                            let delta = event.delta.pixel_delta(window.line_height());
-                            this.list_state.scroll_by(-delta.y);
-                            this.timeline.update(cx, |_, cx| cx.notify());
-                        },
-                    )),
-                )
+                    });
+                },
+                move |delta, _, cx| {
+                    let _ = resize.update(cx, |this, cx| {
+                        let share = this.body.side_share_at(this.side.width - delta);
+                        if this.side.share != share {
+                            this.side.share = share;
+                            cx.changed();
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .top(0.)
+            .bottom(0.)
+            .left(-CHAT_SIDE_GRIP / 2.)
+            .width(CHAT_SIDE_GRIP)
+            .center()
+            .prepare(move |b, w, cx| {
+                let activity: std::rc::Rc<std::cell::Cell<GripStatus>> = w.remember("activity");
+                b.child(side_grip(&motion, activity.get(), w, cx))
+            })
+            .on_wheel(cx.handler(|this, event: &crate::scene::Wheel, _, cx| {
+                this.list_state.scroll_by(event.delta.y);
+                this.timeline.update(cx, |_, cx| cx.changed());
+            }))
         });
         let card = self.side_surface(content, morph, live, cx);
         kids!(super::rail::slot(self.side.width, fade.map_or(presence, |_| 1.))
             .when_some(fade, |slot, fade| slot.opacity(fade))
-            .on_drag_move(
-                cx.listener(|this, event: &DragMoveEvent<SideEdgeDrag>, _, cx| {
-                    if event.drag(cx).0 != cx.entity_id() {
-                        return;
-                    }
-                    let width =
-                        event.bounds.right() - event.event.position.x - px(CHAT_SIDE_GRIP / 2.);
-                    let share = this.body.side_share_at(width);
-                    if share != this.side.share {
-                        this.side.share = share;
-                        cx.notify();
-                    }
-                }),
-            ), crate::motion::faded::faded(fade.unwrap_or(presence), card), ..edge, if !shown => crate::motion::shield())
-            .into_any_element()
+, card, ..edge, if !shown => crate::motion::shield())
+        .widget()
     }
 
     fn render_side_sheet(
         &self,
-        content: AnyElement,
+        content: Widget,
         morph: Option<Morphing>,
         live: bool,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let sheet = div()
+        cx: &ModelCx<Self>,
+    ) -> Widget {
+        let sheet = block()
             .absolute()
-            .top_0()
-            .left(px(SHEET_INSET))
-            .right(px(SHEET_INSET))
-            .bottom_0()
+            .top(0.0)
+            .left(SHEET_INSET)
+            .right(SHEET_INSET)
+            .bottom(0.0)
             .child(self.side_surface(content, morph, live, cx));
         if live {
             sheet
-                .focus_trap("side-sheet", &self.side.sheet_trap)
-                .into_any_element()
+                .id("side-sheet")
+                .tab_scope(&self.side.sheet_trap)
+                .widget()
         } else {
-            sheet.into_any_element()
+            sheet.widget()
         }
     }
 
-    pub(super) fn cover_with_side(&self, main: AnyElement, side: SideFrame) -> AnyElement {
+    pub(super) fn cover_with_side(&self, main: Widget, side: SideFrame) -> Widget {
         let SideFrame {
             sheet,
             slide,
@@ -1091,22 +1076,21 @@ impl ChatView {
             below_card,
             ..
         } = side;
-        div()
-            .relative()
-            .size_full()
-            .overflow_hidden()
-            .child(div().fill_abs().child(main))
+        block()
+            .fill()
+            .clip()
+            .child(block().fill_abs().child(main))
             .when_some(scrim, |body, scrim| {
-                body.child(div().fill_abs().bg(scrim).occlude())
+                body.child(block().fill_abs().background(scrim))
             })
             .when_some(sheet, |body, sheet| {
                 body.child(
-                    div()
+                    block()
                         .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(relative(1. - slide))
-                        .right(relative(slide - 1.))
+                        .top(0.0)
+                        .bottom(0.0)
+                        .left(fraction(1. - slide))
+                        .right(fraction(slide - 1.))
                         .opacity(opacity)
                         .child(super::rail::Slots {
                             below_card,
@@ -1114,16 +1098,16 @@ impl ChatView {
                         }),
                 )
             })
-            .child_if(slide > 0. && slide < 1., || div().fill_abs().occlude())
-            .into_any_element()
+            .child_if(slide > 0. && slide < 1., || block().fill_abs())
+            .widget()
     }
 
     fn render_side_surface(
         &self,
         swap: f32,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> impl IntoWidget {
         let current = self.side.host.as_ref().or(self.side.leaving.as_ref());
         let under = self
             .side
@@ -1132,7 +1116,7 @@ impl ChatView {
             .and(self.side.leaving.as_ref())
             .filter(|_| swap < 1.);
         let mut content = |host: &SideHost| match (&host.thread, &host.target, &host.terminal) {
-            (Some(thread), ..) => thread.frame.clone().into_any_element(),
+            (Some(thread), ..) => thread.frame.clone().widget(),
             (None, SideTarget::Terminal(id), Some(pane)) => {
                 self.render_terminal_window(*id, pane, window, cx)
             }
@@ -1141,11 +1125,8 @@ impl ChatView {
         let (under, current) = (under.map(&mut content), current.map(&mut content));
         let crossing = under.is_some();
         kids!(
-            div()
-                .size_full()
-                .relative()
-                .key_context(SIDE_CONTEXT)
-                .on_action(cx.listener(|this, _: &CloseSide, window, cx| {
+            block().fill().shortcuts(SIDE_CONTEXT).on_action(cx.handler(
+                |this, _: &CloseSide, window, cx| {
                     let hosted = this.side.host.as_ref();
                     let inner = hosted
                         .and_then(|host| host.thread.as_ref())
@@ -1155,10 +1136,11 @@ impl ChatView {
                         Some(chat) => chat.update(cx, |chat, cx| chat.close_side(window, cx)),
                         None => this.close_side(window, cx),
                     }
-                })),
-            ..under.map(|under| div().fill_abs().child(under)),
+                }
+            )),
+            ..under.map(|under| block().fill_abs().child(under)),
             ..current.map(|current| {
-                div()
+                block()
                     .fill_abs()
                     .when(crossing, |layer| layer.opacity(swap))
                     .child(current)
@@ -1168,9 +1150,9 @@ impl ChatView {
 
     pub(super) fn render_side_header(
         &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Option<Widget> {
         let of = self.side_of.as_ref()?;
         let session = self.session_id.clone()?;
         let (heading, title, up, up_title) = {
@@ -1193,10 +1175,10 @@ impl ChatView {
         let state = heading.as_ref().map(|heading| heading.state);
         let key = heading.map_or_else(|| session.clone(), |heading| heading.key);
 
-        let close = clone_move!(lead = of.lead => move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+        let close = clone_move!(lead = of.lead => move |_: &crate::scene::Activation, window: &mut Surface, cx: &mut ClientUi| {
             let _ = lead.update(cx, |lead, cx| lead.close_side(window, cx));
         });
-        let go_back = clone_move!(lead = of.lead, up, close => move |event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| match &up {
+        let go_back = clone_move!(lead = of.lead, up, close => move |event: &crate::scene::Activation, window: &mut Surface, cx: &mut ClientUi| match &up {
             Some(up) => {
                 let _ =
                     lead.update(cx, |lead, cx| lead.open_side(up.clone(), None, window, cx));
@@ -1209,30 +1191,30 @@ impl ChatView {
             .motion
             .shown("side-back", (on_sheet || nested).then_some(()), window, cx)
             .map(|shown| {
-                let name: SharedString = match &up_title {
+                let name: SmolStr = match &up_title {
                     Some(title) => tr!("agents.back_to_parent", title = title.as_str()),
                     None => tr!("settings.back"),
                 }
                 .into_owned()
                 .into();
                 let label = up_title.clone().map(|title| {
-                    div()
+                    block()
                         .dbg("side-back-title")
                         .clip_min()
                         .child(fade_text(title))
                 });
                 shown.fold_across(
-                    div().min_w_0().child(
+                    block().min_width(0.0).child(
                         Button::new("side-back")
                             .motion(&self.motion)
                             .dbg("side-back")
                             .ghost_xs()
                             .icon(IconName::ArrowLeft)
-                            .max_w(px(BACK_WIDEST))
+                            .max_width(BACK_WIDEST)
                             .children(label)
                             .aria_label(name.clone())
                             .tooltip(name)
-                            .on_click(go_back),
+                            .on_activate(go_back),
                     ),
                 )
             });
@@ -1253,14 +1235,14 @@ impl ChatView {
                 cx,
             )
             .map(|shown| {
-                let name: SharedString = tr!("agents.close_side").into();
+                let name: SmolStr = tr!("agents.close_side").into();
                 shown.fold_across(
                     Button::new("side-close")
                         .motion(&self.motion)
                         .dbg("side-close")
                         .ghost_xs()
                         .icon_aria_tip(IconName::Close, name)
-                        .on_click(close),
+                        .on_activate(close),
                 )
             });
         Some(
@@ -1270,37 +1252,39 @@ impl ChatView {
                     .items_center(),
                 ..back,
                 ..badge,
-                div().flex_none().child(crate::agents_panel::status_mark(
+                block().fixed().child(crate::agents_panel::status_mark(
                     crate::motion::Clock::Element,
                     &key,
                     state,
                     window,
                     cx,
                 )),
-                div()
+                block()
                     .dbg("chat-side-title")
                     .grow_clip()
                     .text_body(false, cx)
                     .child(fade_text(title)),
                 ..close
             )
-            .into_any_element(),
+            .widget(),
         )
     }
 }
 
 fn side_grip(
     motion: &Owned,
-    handle: &ResizeHandleContext,
-    window: &mut Window,
-    cx: &mut App,
-) -> impl IntoElement {
+    handle: GripStatus,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> impl IntoWidget {
     let muted = cx.theme().muted_foreground;
-    let fill = match handle.state() {
-        ResizeHandleState::Idle => muted.opacity(0.),
-        ResizeHandleState::Hovered => muted.opacity(0.3),
-        ResizeHandleState::Pressed | ResizeHandleState::Dragging => muted.opacity(0.6),
-    };
+    let fill = muted.opacity(if handle.held() {
+        0.6
+    } else if handle.active() {
+        0.3
+    } else {
+        0.
+    });
     let fill = motion.transition_with(
         "side-grip",
         Colour(fill),
@@ -1308,17 +1292,23 @@ fn side_grip(
         window,
         cx,
     );
-    div()
-        .flex_none()
-        .h_full()
-        .w(px(GRIP_WIDTH))
-        .ml(px(-GRIP_WIDTH / 2.))
-        .flex()
+    block()
+        .fixed()
+        .fill_height()
+        .width(GRIP_WIDTH)
+        .pointer_events(fuju::PointerEvents::None)
+        .horizontal()
         .items_center()
-        .child(div().w_full().h(px(GRIP_LENGTH)).rounded_full().bg(fill.0))
+        .child(
+            block()
+                .fill_width()
+                .height(GRIP_LENGTH)
+                .pill()
+                .background(fill.0),
+        )
 }
 
-fn close_side_thread(store: &Entity<WorkspaceStore>, host: &SideHost, cx: &mut App) {
+fn close_side_thread(store: &Model<WorkspaceStore>, host: &SideHost, cx: &mut ClientUi) {
     let (Some(session_id), Some(thread)) = (host.session_id(), &host.thread) else {
         return;
     };
@@ -1330,7 +1320,7 @@ fn close_side_thread(store: &Entity<WorkspaceStore>, host: &SideHost, cx: &mut A
     }
 }
 
-fn release_side_host(store: &Entity<WorkspaceStore>, host: SideHost, cx: &mut App) {
+fn release_side_host(store: &Model<WorkspaceStore>, host: SideHost, cx: &mut ClientUi) {
     if let Some(session_id) = host.session_id() {
         store.update(cx, |store, cx| store.release_timeline(session_id, cx));
     }

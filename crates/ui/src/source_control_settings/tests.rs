@@ -1,7 +1,7 @@
 use super::*;
 use crate::test_client::ScriptedHost;
+use crate::test_frames::{Driver, TestPage};
 use crate::test_frames::{click, draw_settled};
-use gpui::{AppContext as _, TestAppContext, VisualTestContext};
 use std::collections::BTreeMap;
 use tcode_core::settings::{HostAccount, TokenCheck};
 use tcode_protocol::{Command, CommandResponse, ServerEvent, SettingsPatch, Topic};
@@ -70,13 +70,13 @@ fn reported() -> tcode_core::settings::Settings {
     settings
 }
 
-fn open_panel(cx: &mut TestAppContext) -> (ScriptedHost, &mut VisualTestContext) {
+fn open_panel(cx: &mut TestPage) -> (ScriptedHost, &mut Driver) {
     let host = ScriptedHost::remote("studio", "Studio", cx);
     host.push(Topic::Settings, ServerEvent::SettingsSnapshot(reported()));
-    let window_state = cx.new(|_| crate::window_state::WindowState::default());
+    let window_state = cx.model(|_| crate::window_state::WindowState::default());
     let store = host.store.clone();
     let (_, cx) = crate::test_client::add_root_view(cx, |_, cx| {
-        cx.new(|cx| {
+        cx.model(|cx| {
             let mut panel = SourceControlPanel::new(store, window_state, cx);
             panel.show(cx);
             panel
@@ -86,13 +86,13 @@ fn open_panel(cx: &mut TestAppContext) -> (ScriptedHost, &mut VisualTestContext)
     (host, cx)
 }
 
-fn drawn(cx: &mut VisualTestContext, selector: String) -> bool {
-    cx.debug_bounds(Box::leak(selector.into_boxed_str()))
-        .is_some()
+fn drawn(cx: &mut Driver, selector: String) -> bool {
+    cx.bounds(Box::leak(selector.into_boxed_str())).is_some()
 }
 
-#[gpui::test]
-fn rows_show_each_platforms_standing_and_one_action(cx: &mut TestAppContext) {
+#[test]
+fn rows_show_each_platforms_standing_and_one_action() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     let (remote, cx) = open_panel(cx);
@@ -124,23 +124,24 @@ fn rows_show_each_platforms_standing_and_one_action(cx: &mut TestAppContext) {
         };
         assert!(!drawn(cx, format!("source-control-{other}-{host}")));
     }
-    assert!(cx.debug_bounds("source-control-add-host").is_some());
+    assert!(cx.bounds("source-control-add-host").is_some());
 }
 
-#[gpui::test]
-fn connecting_verifies_the_token_before_the_machine_saves_it(cx: &mut TestAppContext) {
+#[test]
+fn connecting_verifies_the_token_before_the_machine_saves_it() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     let (remote, cx) = open_panel(cx);
     remote.commands();
     click(cx, "source-control-connect-gitlab.com");
     assert!(
-        cx.debug_bounds("source-control-command").is_some(),
+        cx.bounds("source-control-command").is_some(),
         "the glab sign-in is offered beside the token"
     );
-    cx.simulate_input("glpat-typed");
+    cx.type_text("glpat-typed");
     draw_settled(cx);
-    let verify = |remote: &ScriptedHost, cx: &mut VisualTestContext, answer: TokenCheck| {
+    let verify = |remote: &ScriptedHost, cx: &mut Driver, answer: TokenCheck| {
         click(cx, "source-control-verify");
         let sent = remote.commands();
         let [(id, command)] = sent.as_slice() else {
@@ -158,13 +159,10 @@ fn connecting_verifies_the_token_before_the_machine_saves_it(cx: &mut TestAppCon
         draw_settled(cx);
     };
     verify(&remote, cx, TokenCheck::Rejected { status: 401 });
-    assert!(cx.debug_bounds("source-control-check-rejected").is_some());
-    assert!(cx.debug_bounds("source-control-save-anyway").is_none());
+    assert!(cx.bounds("source-control-check-rejected").is_some());
+    assert!(cx.bounds("source-control-save-anyway").is_none());
     verify(&remote, cx, TokenCheck::Unreachable { status: None });
-    assert!(
-        cx.debug_bounds("source-control-check-unreachable")
-            .is_some()
-    );
+    assert!(cx.bounds("source-control-check-unreachable").is_some());
     click(cx, "source-control-save-anyway");
     assert_eq!(
         remote
@@ -179,12 +177,12 @@ fn connecting_verifies_the_token_before_the_machine_saves_it(cx: &mut TestAppCon
         }]
     );
     assert!(
-        cx.debug_bounds("source-control-verify").is_none(),
+        cx.bounds("source-control-verify").is_none(),
         "saving closes the dialog"
     );
 
     click(cx, "source-control-connect-gitlab.com");
-    cx.simulate_input("glpat-typed");
+    cx.type_text("glpat-typed");
     draw_settled(cx);
     verify(
         &remote,
@@ -196,23 +194,24 @@ fn connecting_verifies_the_token_before_the_machine_saves_it(cx: &mut TestAppCon
             }),
         },
     );
-    assert!(cx.debug_bounds("source-control-connected").is_some());
-    assert!(cx.debug_bounds("source-control-verify").is_none());
+    assert!(cx.bounds("source-control-connected").is_some());
+    assert!(cx.bounds("source-control-verify").is_none());
     assert!(
         remote.commands().is_empty(),
         "the machine saved it; the client sends nothing more"
     );
 }
 
-#[gpui::test]
-fn managing_chooses_an_account_and_disconnects_after_confirming(cx: &mut TestAppContext) {
+#[test]
+fn managing_chooses_an_account_and_disconnects_after_confirming() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     let (remote, cx) = open_panel(cx);
     remote.commands();
     click(cx, "source-control-manage-github.com");
     assert!(
-        cx.debug_bounds("source-control-disconnect").is_none(),
+        cx.bounds("source-control-disconnect").is_none(),
         "a gh login is not Tcode's to disconnect"
     );
     click(cx, "source-control-account-lin-work");
@@ -225,17 +224,14 @@ fn managing_chooses_an_account_and_disconnects_after_confirming(cx: &mut TestApp
     click(cx, "source-control-done");
 
     click(cx, "source-control-manage-git.example.dev");
-    assert!(cx.debug_bounds("source-control-problem-rejected").is_some());
+    assert!(cx.bounds("source-control-problem-rejected").is_some());
     click(cx, "source-control-disconnect");
     assert!(
         remote.commands().is_empty(),
         "nothing is deleted before confirming"
     );
     cx.update(|window, cx| {
-        window.dispatch_action(
-            Box::new(gpui_base::actions::Confirm { secondary: false }),
-            cx,
-        )
+        window.dispatch_action(Box::new(crate::shortcut::Confirm { secondary: false }), cx)
     });
     draw_settled(cx);
     assert_eq!(
@@ -252,8 +248,9 @@ fn managing_chooses_an_account_and_disconnects_after_confirming(cx: &mut TestApp
     );
 }
 
-#[gpui::test]
-fn adding_a_platform_goes_on_to_connect_it(cx: &mut TestAppContext) {
+#[test]
+fn adding_a_platform_goes_on_to_connect_it() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     let (remote, cx) = open_panel(cx);
@@ -261,16 +258,16 @@ fn adding_a_platform_goes_on_to_connect_it(cx: &mut TestAppContext) {
     remote.commands();
     click(cx, "source-control-add-host");
     click(cx, "source-control-kind-forgejo");
-    cx.simulate_keystrokes(&clear);
-    cx.simulate_input("git.example.dev");
+    cx.keys(&clear);
+    cx.type_text("git.example.dev");
     click(cx, "source-control-add-confirm");
     assert!(
         remote.commands().is_empty(),
         "an address already listed is not added"
     );
     click(cx, "source-control-address");
-    cx.simulate_keystrokes(&clear);
-    cx.simulate_input("git.example.org");
+    cx.keys(&clear);
+    cx.type_text("git.example.org");
     click(cx, "source-control-add-confirm");
     assert_eq!(
         remote
@@ -288,7 +285,7 @@ fn adding_a_platform_goes_on_to_connect_it(cx: &mut TestAppContext) {
         }]
     );
     assert!(
-        cx.debug_bounds("source-control-verify").is_some(),
+        cx.bounds("source-control-verify").is_some(),
         "the dialog goes on to connect the platform"
     );
 }

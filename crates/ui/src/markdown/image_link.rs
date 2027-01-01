@@ -1,7 +1,7 @@
 use crate::ui_prelude::*;
 use std::path::Path;
 
-use gpui::Div;
+use crate::scene::Block;
 
 use crate::material::{Bar, bar_height};
 
@@ -33,35 +33,31 @@ pub(super) fn for_node(node: &InlineNode) -> Option<&LinkMark> {
 
 pub(super) fn badge(
     ix: usize,
-    view: Entity<MarkdownState>,
-    url: SharedString,
-    label: SharedString,
-    window: &Window,
-    cx: &App,
-) -> Div {
+    view: Model<MarkdownState>,
+    url: SmolStr,
+    label: SmolStr,
+    window: &Surface,
+    cx: &ClientUi,
+) -> Block {
     let compact = crate::window_seam::window_is_compact(window, cx);
     let badge = Button::new(("markdown-image-link", ix))
         .small()
         .touch(compact)
-        .max_w_full()
+        .max_width(crate::scene::fraction(1.))
         .text_body(false, cx)
-        .icon(
-            Icon::default()
-                .path("icons/image.svg")
-                .text_color(cx.theme().link),
-        )
+        .icon(Icon::default().path("icons/image.svg").ink(cx.theme().link))
         .aria_label(label.clone())
         .tooltip(url.clone())
         .child(fade_box(label.clone()))
-        .on_click(move |_, window, cx| {
+        .on_activate(move |_, window, cx| {
             cx.stop_propagation();
             let source = view.read(cx).opened_image_source(&url.to_string().into());
             crate::image_viewer::open(source, label.to_string(), window, cx);
         });
-    div()
-        .flex()
+    block()
+        .horizontal()
         .items_center()
-        .min_h(px(bar_height(Bar::Section, compact)))
-        .max_w(px(360.))
+        .min_height(bar_height(Bar::Section, compact))
+        .max_width(360.)
         .child(badge)
 }

@@ -5,25 +5,21 @@ pub(crate) const UNANSWERED: std::time::Duration = std::time::Duration::from_sec
 impl Composer {
     pub(in super::super) fn render_force_terminate(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Option<Widget> {
         let seen = self
             .workspace_store
             .read(cx)
             .stop_seen(self.session_id.as_deref(), None, cx);
-        let waited = seen.map(|seen| {
-            cx.background_executor()
-                .now()
-                .saturating_duration_since(seen)
-        });
+        let waited = seen.map(|seen| cx.clock().now().saturating_duration_since(seen));
         let due = waited.filter(|waited| *waited >= UNANSWERED);
         if let (Some(seen), Some(waited), None) = (seen, waited, due) {
             if self.stop_wait.as_ref().is_none_or(|(at, _)| *at != seen) {
                 let left = UNANSWERED.saturating_sub(waited);
                 let task = cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(left).await;
-                    let _ = this.update(cx, |_, cx| cx.notify());
+                    cx.clock().sleep(left).await;
+                    let _ = this.update(cx, |_, cx| cx.changed());
                 });
                 self.stop_wait = Some((seen, task));
             }
@@ -40,8 +36,8 @@ impl Composer {
             .shown(self.motion_key("force-terminate"), harness, window, cx)?;
         let harness = shown.value.clone();
         let row = kids!(
-            h_flex().w_full().px_2().gap_1().items_center(),
-            div()
+            hstack().fill_width().pad_x(8.0).gap(4.0).items_center(),
+            block()
                 .grow_min()
                 .text_secondary(self.compact, cx)
                 .child(tr!("composer.stop_unanswered", harness = harness.as_str())),
@@ -53,7 +49,7 @@ impl Composer {
                 .touch(self.compact)
                 .label(tr!("composer.force_terminate"))
                 .disabled(!self.interactive(cx))
-                .on_click(cx.listener(move |this, _, window, cx| {
+                .on_activate(cx.handler(move |this, _, window, cx| {
                     let session_id = this.session_id.clone().unwrap_or_default();
                     confirm_force_terminate(
                         &this.workspace_store,
@@ -69,11 +65,11 @@ impl Composer {
 }
 
 pub(crate) fn confirm_force_terminate(
-    store: &Entity<WorkspaceStore>,
+    store: &Model<WorkspaceStore>,
     session_id: String,
     harness: String,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     let store = store.clone();
     window.confirm_dialog(

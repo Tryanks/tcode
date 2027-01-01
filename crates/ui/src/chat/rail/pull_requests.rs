@@ -1,6 +1,6 @@
 use crate::ui_prelude::*;
 
-use gpui::{Hsla, Role};
+use fuju::{Color, Role};
 use tcode_core::pull_request::{
     PullRequestBadgeState, PullRequestKey, PullRequestState, ThreadPullRequestLink,
 };
@@ -9,7 +9,7 @@ use super::RailView;
 use crate::sizing::Size;
 use crate::widgets::tooltip::TooltipTrigger as _;
 
-fn links<'a>(rail: &RailView, cx: &'a App) -> impl Iterator<Item = &'a ThreadPullRequestLink> {
+fn links<'a>(rail: &RailView, cx: &'a ClientUi) -> impl Iterator<Item = &'a ThreadPullRequestLink> {
     rail.session_id
         .as_deref()
         .map(|id| rail.workspace_store.read(cx).pull_requests(id))
@@ -18,7 +18,7 @@ fn links<'a>(rail: &RailView, cx: &'a App) -> impl Iterator<Item = &'a ThreadPul
         .filter(|link| link.visible())
 }
 
-pub(super) fn present(rail: &RailView, cx: &App) -> bool {
+pub(super) fn present(rail: &RailView, cx: &ClientUi) -> bool {
     links(rail, cx).next().is_some()
 }
 
@@ -58,9 +58,9 @@ impl Line {
 
 pub(super) fn body(
     rail: &RailView,
-    window: &mut Window,
-    cx: &mut Context<RailView>,
-) -> Option<AnyElement> {
+    window: &mut Surface,
+    cx: &mut ModelCx<RailView>,
+) -> Option<Widget> {
     let watched = rail
         .session_id
         .as_deref()
@@ -83,7 +83,7 @@ pub(super) fn body(
     let session = rail.session_id.clone()?;
     let rows = lines
         .into_iter()
-        .map(|line| (SharedString::from(line.id()), line));
+        .map(|line| (SmolStr::from(line.id()), line));
     Some(
         crate::motion::keyed(
             "rail-pull-requests",
@@ -92,18 +92,18 @@ pub(super) fn body(
             cx,
             |id, line, window, cx| row(id, line, &session, window, cx),
         )
-        .render(v_flex().full_min())
-        .into_any_element(),
+        .render(vstack().full_min())
+        .widget(),
     )
 }
 
 fn row(
-    id: &SharedString,
+    id: &SmolStr,
     line: &Line,
     session: &str,
-    window: &mut Window,
-    cx: &mut Context<RailView>,
-) -> AnyElement {
+    window: &mut Surface,
+    cx: &mut ModelCx<RailView>,
+) -> Widget {
     let number = format!("#{}", line.key.number);
     let title = line
         .title
@@ -138,13 +138,13 @@ fn row(
     .map(|shown| {
         let number = shown.value;
         shown.fold_across(
-            div()
+            block()
                 .id(ss!("rail-pr-watch-{id}-tip"))
-                .pl_1()
+                .pad_left(4.0)
                 .muted_fg(cx)
                 .child(crate::icon::Icon::new(IconName::Eye).xsmall())
                 .with_text_tooltip(tr!("background.keeps_watch", number = number))
-                .into_any_element(),
+                .widget(),
         )
     });
     let detail = std::iter::once(crate::pull_requests::appearance(line.state, cx).2)
@@ -165,62 +165,64 @@ fn row(
     let selector = id.clone();
     kids!(
         crate::material::accessible_clickable(
-            h_flex(),
+            hstack(),
             ss!("rail-pr-{id}"),
             Role::Button,
             format!("{number} {title} · {detail}"),
             cx,
         )
         .dbg(format!("rail-pr-{selector}"))
-        .relative()
         .full_min()
-        .px_1()
-        .py_1()
-        .gap_1()
+        .pad_x(4.0)
+        .pad_y(4.0)
+        .gap(4.0)
         .items_center()
-        .rounded(radius)
-        .cursor_pointer()
+        .round(radius)
+        .pointer()
         .text_body(false, cx),
         crate::material::row_hover(radius, cx),
-        div().flex_none().muted_fg(cx).child(number),
+        block().fixed().muted_fg(cx).child(number),
         fade_flex(title),
         state,
         ..checks,
         ..review,
         ..watch
     )
-    .on_mouse_down(gpui::MouseButton::Left, crate::chat::header::stop_press)
-    .on_click(cx.listener(move |rail, _, _, cx| {
+    .on_press(
+        crate::scene::PointerButton::Primary,
+        crate::chat::header::stop_press,
+    )
+    .on_activate(cx.handler(move |rail, _, _, cx| {
         let key = key.clone();
         let session = session.clone();
         rail.workspace_store.update(cx, |store, cx| {
             crate::pull_requests::open_in_thread(store, &session, key, cx)
         });
     }))
-    .into_any_element()
+    .widget()
 }
 
 fn signal<T: Copy + PartialEq + 'static>(
     id: String,
     value: Option<T>,
-    appearance: fn(T, &App) -> (IconName, Hsla, &'static str),
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<AnyElement> {
-    let shown = crate::motion::shown(SharedString::from(id.clone()), value, window, cx)?;
+    appearance: fn(T, &ClientUi) -> (IconName, Color, &'static str),
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Option<Widget> {
+    let shown = crate::motion::shown(SmolStr::from(id.clone()), value, window, cx)?;
     let appearance = appearance(shown.value, cx);
     Some(shown.fold_across(glyph(id, appearance, window, cx)))
 }
 
 fn glyph(
     id: String,
-    (icon, color, word): (IconName, Hsla, &'static str),
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    div()
+    (icon, color, word): (IconName, Color, &'static str),
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
+    block()
         .id(ss!("{id}-tip"))
-        .pl_1()
+        .pad_left(4.0)
         .child(crate::motion::status_icon_sized(
             ss!("{id}-icon"),
             icon,
@@ -230,7 +232,7 @@ fn glyph(
             cx,
         ))
         .with_text_tooltip(tr!(word))
-        .into_any_element()
+        .widget()
 }
 
 #[cfg(test)]

@@ -1,10 +1,9 @@
 use crate::overlay::{ConfirmSpec, DialogActions};
-use crate::scroll::AutoscrollTarget as _;
+use crate::scene::Decorate as _;
 use crate::ui_prelude::*;
 use crate::widgets::checkbox::Checkbox;
 use crate::widgets::input::{Input, InputState};
 use crate::widgets::progress::Progress;
-use gpui_base::StyledExt as _;
 use tcode_protocol::{
     Command, EndedProjectMove, GroupMachineInfo, Hidden, MoveBlocker, MoveOutcome, MovePause,
     MovePhase, ProjectMovePreview, ProjectMoveStatus, ProtocolError,
@@ -16,7 +15,7 @@ use crate::thread_export::format_size;
 crate::tr_scope!("machines.move.");
 const IGNORED_SHOWN: usize = 6;
 
-fn destinations(store: &Entity<WorkspaceStore>, cx: &mut App) -> Vec<GroupMachineInfo> {
+fn destinations(store: &Model<WorkspaceStore>, cx: &mut ClientUi) -> Vec<GroupMachineInfo> {
     crate::machines::group_machines(store, cx)
         .into_iter()
         .filter(|machine| !machine.this_machine && machine.accepts_projects.is_some())
@@ -33,7 +32,7 @@ fn refusal(machine: &GroupMachineInfo) -> Option<String> {
     }
 }
 
-pub(crate) fn offers_move(store: &Entity<WorkspaceStore>, cx: &mut App) -> bool {
+pub(crate) fn offers_move(store: &Model<WorkspaceStore>, cx: &mut ClientUi) -> bool {
     store.read(cx).scope().is_full() && !destinations(store, cx).is_empty()
 }
 
@@ -100,9 +99,9 @@ fn percent(status: &ProjectMoveStatus) -> f32 {
 }
 
 pub(crate) fn status_bar(
-    id: impl Into<gpui::ElementId>,
+    id: impl Into<crate::scene::ViewKey>,
     status: &ProjectMoveStatus,
-    cx: &App,
+    cx: &ClientUi,
 ) -> Progress {
     let counted = matches!(
         status.phase,
@@ -116,7 +115,7 @@ pub(crate) fn status_bar(
         })
 }
 
-fn heading(label: impl Into<SharedString>, cx: &App) -> gpui::Div {
+fn heading(label: impl Into<SmolStr>, cx: &ClientUi) -> crate::scene::Block {
     crate::typography::caption(fade_text(label.into()), cx)
 }
 
@@ -128,22 +127,22 @@ enum Preview {
 }
 
 pub(crate) struct MoveProjectDialog {
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     project_id: String,
     selected: Option<String>,
     preview: Option<Preview>,
-    root: Entity<InputState>,
+    root: Model<InputState>,
     include_ignored: bool,
     busy: bool,
     error: Option<String>,
-    _spaces: Option<gpui::Subscription>,
+    _spaces: Option<crate::session::Subscription>,
 }
 
 pub(crate) fn open(
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     project_id: String,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     if store.read(cx).project_move(&project_id).is_some() {
         open_progress(store, project_id, window, cx);
@@ -154,13 +153,13 @@ pub(crate) fn open(
     };
     let title = ts!("title", project = project_name.clone());
     let spaces = crate::remote::spaces::for_store(&store, cx);
-    let dialog = cx.new(|cx| MoveProjectDialog {
-        _spaces: spaces.map(|spaces| cx.observe(&spaces, |_, _, cx| cx.notify())),
+    let dialog = cx.model(|cx| MoveProjectDialog {
+        _spaces: spaces.map(|spaces| cx.observe(&spaces, |_, _, cx| cx.changed())),
         store,
         project_id,
         selected: None,
         preview: None,
-        root: cx.new(|cx| InputState::new(window, cx)),
+        root: cx.model(|cx| InputState::new(window, cx)),
         include_ignored: true,
         busy: false,
         error: None,
@@ -177,19 +176,19 @@ pub(crate) fn open(
 }
 
 impl MoveProjectDialog {
-    fn choose(&mut self, machine: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn choose(&mut self, machine: String, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if self.selected.as_deref() == Some(machine.as_str()) {
             return;
         }
         self.selected = Some(machine.clone());
         self.preview = Some(Preview::Loading);
         self.error = None;
-        cx.notify();
+        cx.changed();
         window.refresh();
         self.ask_preview(machine, window, cx);
     }
 
-    fn ask_preview(&mut self, machine: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn ask_preview(&mut self, machine: String, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let task = self.store.update(cx, |store, cx| {
             store.project_move_preview(self.project_id.clone(), machine.clone(), cx)
         });
@@ -206,7 +205,7 @@ impl MoveProjectDialog {
                 }
                 Err(error) => Preview::Failed(error.message),
             });
-            cx.notify();
+            cx.changed();
             window.refresh();
         });
     }
@@ -222,7 +221,7 @@ impl MoveProjectDialog {
         !self.busy && self.selected.is_some() && self.ready().is_some()
     }
 
-    fn request_move(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn request_move(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(preview) = self.ready().filter(|_| self.can_move()) else {
             return;
         };
@@ -231,7 +230,7 @@ impl MoveProjectDialog {
             return;
         }
         let size = format_size(preview.bytes);
-        let dialog = cx.entity();
+        let dialog = cx.owner();
         window.confirm_dialog(
             cx,
             ConfirmSpec::new(
@@ -250,21 +249,21 @@ impl MoveProjectDialog {
         );
     }
 
-    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn submit(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(machine) = self.selected.clone().filter(|_| self.can_move()) else {
             return;
         };
         let root = self.root.read(cx).value().trim().to_owned();
         if root.is_empty() {
             self.error = Some(ts!("root_required"));
-            cx.notify();
+            cx.changed();
             return;
         }
         let include_ignored =
             self.include_ignored && self.ready().is_some_and(|p| !p.ignored_files.is_empty());
         self.busy = true;
         self.error = None;
-        cx.notify();
+        cx.changed();
         window.refresh();
         let task = self.store.update(cx, |store, cx| {
             store.command(
@@ -296,37 +295,37 @@ impl MoveProjectDialog {
                         dialog.ask_preview(machine.clone(), window, cx);
                     }
                     dialog.error = Some(refusal_sentence(&error, &machine_title));
-                    cx.notify();
+                    cx.changed();
                     window.refresh();
                 }
             }
         });
     }
 
-    fn render_machines(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_machines(&self, window: &mut Surface, cx: &mut ModelCx<Self>) -> Widget {
         let machines = destinations(&self.store, cx);
         let rows = machines.into_iter().map(|machine| {
             let title = machine.title().to_owned();
             if let Some(reason) = refusal(&machine) {
                 return kids!(
-                    v_flex()
-                        .w_full()
-                        .pt_0p5()
-                        .px_2()
-                        .py_1()
-                        .gap_0p5()
+                    vstack()
+                        .fill_width()
+                        .pad_top(2.0)
+                        .pad_x(8.0)
+                        .pad_y(4.0)
+                        .gap(2.0)
                         .dbg(format!("move-project-machine-refused-{}", machine.id)),
                     crate::typography::body(fade_text(title), false, cx)
-                        .text_color(cx.theme().muted_foreground),
+                        .ink(cx.theme().muted_foreground),
                     crate::typography::secondary(reason, false, cx)
                 )
-                .into_any_element();
+                .widget();
             }
             let selected = self.selected.as_deref() == Some(machine.id.as_str());
             let id = machine.id.clone();
-            div()
-                .w_full()
-                .pt_0p5()
+            block()
+                .fill_width()
+                .pad_top(2.0)
                 .child(
                     crate::material::selectable_dialog_row(
                         ss!("move-project-machine-{}", machine.id).into(),
@@ -337,7 +336,7 @@ impl MoveProjectDialog {
                         cx,
                     )
                     .dbg(format!("move-project-machine-{}", machine.id))
-                    .on_click(cx.listener(move |dialog, _, window, cx| {
+                    .on_activate(cx.handler(move |dialog, _, window, cx| {
                         dialog.choose(id.clone(), window, cx);
                     }))
                     .child(crate::typography::body(
@@ -346,30 +345,33 @@ impl MoveProjectDialog {
                         cx,
                     )),
                 )
-                .into_any_element()
+                .widget()
         });
-        v_flex()
+        vstack()
             .id("move-project-machines")
-            .role(gpui::Role::ListBox)
+            .role(fuju::Role::ListBox)
             .aria_label(t!("machines"))
-            .w_full()
-            .max_h(gpui::px(240.))
+            .fill_width()
+            .max_height(240.)
             .overflow_y_scroll()
-            .child(v_flex().w_full().mt(gpui::rems(-0.125)).children(rows))
-            .autoscroll_target()
-            .into_any_element()
+            .child(
+                vstack()
+                    .fill_width()
+                    .margin_top(crate::scene::em(-0.125))
+                    .children(rows),
+            )
+            .widget()
     }
 
     fn render_preview(
         &self,
         preview: &ProjectMovePreview,
         machine: &str,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let muted = |text: String| crate::typography::secondary(text, false, cx);
-        let section = |caption: SharedString, body: AnyElement| {
-            kids!(v_flex().gap_1(), heading(caption, cx), body)
-        };
+        let section =
+            |caption: SmolStr, body: Widget| kids!(vstack().gap(4.0), heading(caption, cx), body);
         let unreachable = preview
             .blockers
             .iter()
@@ -380,8 +382,8 @@ impl MoveProjectDialog {
             t!("root_placeholder")
         };
         let location = kids!(
-            v_flex().gap_1(),
-            div().dbg("move-project-root").child(
+            vstack().gap(4.0),
+            block().dbg("move-project-root").child(
                 Input::new(&self.root)
                     .placeholder(placeholder)
                     .aria_label(t!("location"))
@@ -420,8 +422,8 @@ impl MoveProjectDialog {
         let ignored = (!preview.ignored_files.is_empty()).then(|| {
             let count = preview.ignored_files.len();
             let more = count.saturating_sub(IGNORED_SHOWN);
-            kids!(v_flex()
-                .gap_1(), div().dbg("move-project-ignored").child(
+            kids!(vstack()
+                .gap(4.0), block().dbg("move-project-ignored").child(
                         Checkbox::new("move-project-ignored")
                             .checked(self.include_ignored)
                             .disabled(self.busy)
@@ -433,18 +435,18 @@ impl MoveProjectDialog {
                                 }
                                 .into_owned(),
                             )
-                            .on_click(cx.listener(|dialog, checked: &bool, _, cx| {
+                            .on_activate(cx.handler(|dialog, checked: &bool, _, cx| {
                                 dialog.include_ignored = *checked;
-                                cx.notify();
+                                cx.changed();
                             })),
-                    ), kids!(v_flex()
-                        .pl_6()
+                    ), kids!(vstack()
+                        .pad_left(24.0)
                         .text_code(cx)
                         .muted_fg(cx), ..preview
                                 .ignored_files
                                 .iter()
                                 .take(IGNORED_SHOWN)
-                                .map(|file| div().child(fade_text(file.clone()))), if more > 0 => crate::typography::secondary(
+                                .map(|file| block().child(fade_text(file.clone()))), if more > 0 => crate::typography::secondary(
                                 t!("ignored_more", count = more),
                                 false,
                                 cx,
@@ -453,32 +455,32 @@ impl MoveProjectDialog {
         let blockers = (!preview.blockers.is_empty()).then(|| {
             section(
                 t!("blocked").into(),
-                v_flex()
-                    .gap_0p5()
+                vstack()
+                    .gap(2.0)
                     .dbg("move-project-blockers")
                     .children(preview.blockers.iter().map(|blocker| {
-                        div()
+                        block()
                             .text_secondary(false, cx)
-                            .text_color(cx.theme().danger_foreground)
+                            .ink(cx.theme().danger_foreground)
                             .child(blocker_sentence(blocker, machine))
                     }))
-                    .into_any_element(),
+                    .widget(),
             )
         });
-        kids!(v_flex()
-            .gap_3(), section(t!("location").into(), location.into_any_element()), section(t!("code").into(), muted(code).into_any_element()), section(
+        kids!(vstack()
+            .gap(12.0), section(t!("location").into(), location.widget()), section(t!("code").into(), muted(code).widget()), section(
                 t!("threads").into(),
-                muted(threads).into_any_element(),
-            ), ..ignored.map(|ignored| section(t!("ignored").into(), ignored.into_any_element())), if preview.relayed => section(
+                muted(threads).widget(),
+            ), ..ignored.map(|ignored| section(t!("ignored").into(), ignored.widget())), if preview.relayed => section(
                     t!("path").into(),
-                    muted(ts!("relayed")).into_any_element(),
+                    muted(ts!("relayed")).widget(),
                 ), ..blockers)
-            .into_any_element()
+            .widget()
     }
 }
 
-impl Render for MoveProjectDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for MoveProjectDialog {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let machines = self.render_machines(window, cx);
         let machine = self.selected.clone().map(|id| {
             crate::machines::machine_in_groups(std::slice::from_ref(&self.store), &id, cx).name
@@ -489,19 +491,19 @@ impl Render for MoveProjectDialog {
                 Some(self.render_preview(&preview, machine, cx))
             }
             (Some(Preview::Loading), _) => {
-                Some(crate::typography::secondary(t!("asking"), false, cx).into_any_element())
+                Some(crate::typography::secondary(t!("asking"), false, cx).widget())
             }
             (Some(Preview::Failed(reason)), _) => Some(
-                div()
+                block()
                     .text_secondary(false, cx)
-                    .text_color(cx.theme().danger_foreground)
+                    .ink(cx.theme().danger_foreground)
                     .child(t!("preview_failed", reason = reason.clone()))
-                    .into_any_element(),
+                    .widget(),
             ),
             _ => None,
         };
         kids!(
-            v_flex().gap_3(),
+            vstack().gap(12.0),
             heading(t!("machines"), cx),
             machines,
             ..lower,
@@ -525,19 +527,19 @@ impl Render for MoveProjectDialog {
     }
 }
 
-fn render_footer(dialog: &Entity<MoveProjectDialog>, cx: &App) -> impl IntoElement {
+fn render_footer(dialog: &Model<MoveProjectDialog>, cx: &ClientUi) -> impl IntoWidget {
     let ready = dialog.read(cx).can_move();
     kids!(
         DialogActions::new(),
         Button::new("move-project-cancel")
             .disabled(dialog.read(cx).busy)
             .label(tr!("sidebar.cancel"))
-            .on_click(|_, window, cx| window.close_dialog(cx)),
+            .on_activate(|_, window, cx| window.close_dialog(cx)),
         Button::new_dbg("move-project-apply")
             .primary()
             .disabled(!ready)
             .label(t!("action"))
-            .on_click(
+            .on_activate(
                 update_win_cb!(dialog => |dialog, window, cx| dialog.request_move(window, cx)),
             )
     )
@@ -595,27 +597,27 @@ fn refusal_sentence(error: &ProtocolError, machine: &str) -> String {
 }
 
 struct MoveProgress {
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     project_id: String,
     project_name: String,
     last: Option<ProjectMoveStatus>,
     ended: bool,
     asking: Option<bool>,
     error: Option<String>,
-    _subscription: gpui::Subscription,
+    _subscription: crate::session::Subscription,
 }
 
 pub(crate) fn open_progress(
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     project_id: String,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     let Some((project_name, _)) = store.read(cx).project_summary(&project_id) else {
         return;
     };
     let title = ts!("progress_title", project = project_name.clone());
-    let progress = cx.new(|cx| {
+    let progress = cx.model(|cx| {
         store.update(cx, |store, _| store.watch_project_move(&project_id));
         cx.on_release(|progress: &mut MoveProgress, cx| {
             progress.store.update(cx, |store, _| {
@@ -642,11 +644,11 @@ pub(crate) fn open_progress(
 }
 
 impl MoveProgress {
-    fn status(&self, cx: &App) -> Option<ProjectMoveStatus> {
+    fn status(&self, cx: &ClientUi) -> Option<ProjectMoveStatus> {
         self.store.read(cx).project_move(&self.project_id).cloned()
     }
 
-    fn outcome(&self, cx: &App) -> Option<EndedProjectMove> {
+    fn outcome(&self, cx: &ClientUi) -> Option<EndedProjectMove> {
         let move_id = self
             .status(cx)
             .or_else(|| self.last.clone())
@@ -656,9 +658,9 @@ impl MoveProgress {
 
     fn report(
         &mut self,
-        task: gpui::Task<Result<tcode_protocol::CommandResponse, ProtocolError>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        task: crate::session::Task<Result<tcode_protocol::CommandResponse, ProtocolError>>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         cx.spawn_in(window, async move |this, cx| {
             if let Err(error) = task.await {
@@ -672,7 +674,7 @@ impl MoveProgress {
                         }
                         .into_owned(),
                     );
-                    cx.notify();
+                    cx.changed();
                     window.refresh();
                 });
             }
@@ -680,17 +682,17 @@ impl MoveProgress {
         .detach();
     }
 
-    fn ask(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn ask(&mut self, force: bool, window: &mut Surface, cx: &mut ModelCx<Self>) {
         self.asking = Some(force);
-        cx.notify();
+        cx.changed();
         window.refresh();
     }
 
-    fn answer(&mut self, cancel: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn answer(&mut self, cancel: bool, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(force) = self.asking.take() else {
             return;
         };
-        cx.notify();
+        cx.changed();
         window.refresh();
         if cancel {
             let task = self.store.update(cx, |store, cx| {
@@ -700,7 +702,7 @@ impl MoveProgress {
         }
     }
 
-    fn try_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn try_again(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         self.error = None;
         let task = self.store.update(cx, |store, cx| {
             store.command(
@@ -714,8 +716,8 @@ impl MoveProgress {
     }
 }
 
-impl Render for MoveProgress {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for MoveProgress {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let status = self.status(cx);
         let outcome = self.outcome(cx);
         let ended = outcome.is_some();
@@ -745,19 +747,19 @@ impl Render for MoveProgress {
                 }
             };
             return kids!(
-                v_flex().gap_3().py_2(),
-                div()
+                vstack().gap(12.0).pad_y(8.0),
+                block()
                     .text_body(false, cx)
                     .dbg("move-project-status")
                     .child(line),
                 ..self.error.clone().map(|error| {
-                    div()
+                    block()
                         .text_secondary(false, cx)
-                        .text_color(cx.theme().danger_foreground)
+                        .ink(cx.theme().danger_foreground)
                         .child(error)
                 })
             )
-            .into_any_element();
+            .widget();
         }
         if status.is_some() {
             self.last.clone_from(&status);
@@ -784,14 +786,14 @@ impl Render for MoveProgress {
                 )
             };
             return kids!(
-                v_flex().gap_3().py_2(),
-                div()
+                vstack().gap(12.0).pad_y(8.0),
+                block()
                     .text_body(false, cx)
                     .font_semibold()
                     .child(title.into_owned()),
                 crate::typography::secondary(description.into_owned(), false, cx,)
             )
-            .into_any_element();
+            .widget();
         }
         let bytes = (status.total > 0).then(|| {
             ts!(
@@ -800,9 +802,9 @@ impl Render for MoveProgress {
                 total = format_size(status.total)
             )
         });
-        kids!(v_flex()
-            .gap_3()
-            .py_2(), div()
+        kids!(vstack()
+            .gap(12.0)
+            .pad_y(8.0), block()
                     .text_body(false, cx)
                     .dbg("move-project-status")
                     .child(status_line(&status, &machine, LineForm::Dialog)), status_bar("move-project-progress", &status, cx), ..bytes.map(|bytes| crate::typography::secondary(bytes, false, cx)), if status.commit_unknown => crate::typography::secondary(
@@ -815,11 +817,11 @@ impl Render for MoveProgress {
                 window,
                 cx,
             ))
-            .into_any_element()
+            .widget()
     }
 }
 
-fn render_progress_footer(progress: &Entity<MoveProgress>, cx: &App) -> AnyElement {
+fn render_progress_footer(progress: &Model<MoveProgress>, cx: &ClientUi) -> Widget {
     let status = progress.read(cx).status(cx);
     let (paused, commit_unknown, cancelling) = status.as_ref().map_or((false, false, true), |s| {
         (
@@ -832,40 +834,40 @@ fn render_progress_footer(progress: &Entity<MoveProgress>, cx: &App) -> AnyEleme
     if let Some(force) = progress.read(cx).asking.filter(|_| !ended) {
         return kids!(DialogActions::new(), Button::new_dbg("move-progress-keep")
                     .label(t!("keep_moving"))
-                    .on_click(crate::update_win_cb!(progress => |progress, window, cx| progress.answer(false, window, cx))), Button::new_dbg("move-progress-confirm")
+                    .on_activate(crate::update_win_cb!(progress => |progress, window, cx| progress.answer(false, window, cx))), Button::new_dbg("move-progress-confirm")
                     .danger()
                     .label(t_if!(force, "force", "cancel"))
-                    .on_click(crate::update_win_cb!(progress => |progress, window, cx| progress.answer(true, window, cx))))
-            .into_any_element();
+                    .on_activate(crate::update_win_cb!(progress => |progress, window, cx| progress.answer(true, window, cx))))
+            .widget();
     }
     let actions = DialogActions::new().child(
         Button::new("move-progress-close")
             .label(t!("close"))
-            .on_click(|_, window, cx| window.close_dialog(cx)),
+            .on_activate(|_, window, cx| window.close_dialog(cx)),
     );
     if ended {
-        return actions.into_any_element();
+        return actions.widget();
     }
     use crate::dsl::ParentUiExt as _;
     actions
         .child_if(paused && !commit_unknown, || {
             Button::new("move-progress-retry")
                 .label(t!("try_again"))
-                .on_click(crate::update_win_cb!(progress => |progress, window, cx| progress.try_again(window, cx)))
+                .on_activate(crate::update_win_cb!(progress => |progress, window, cx| progress.try_again(window, cx)))
         })
         .child(if commit_unknown {
             Button::new("move-progress-force")
                 .danger()
                 .disabled(cancelling)
                 .label(t!("force"))
-                .on_click(crate::update_win_cb!(progress => |progress, window, cx| progress.ask(true, window, cx)))
+                .on_activate(crate::update_win_cb!(progress => |progress, window, cx| progress.ask(true, window, cx)))
         } else {
             Button::new_dbg("move-progress-cancel")
                 .disabled(cancelling)
                 .label(t!("cancel"))
-                .on_click(crate::update_win_cb!(progress => |progress, window, cx| progress.ask(false, window, cx)))
+                .on_activate(crate::update_win_cb!(progress => |progress, window, cx| progress.ask(false, window, cx)))
         })
-        .into_any_element()
+        .widget()
 }
 
 #[cfg(test)]

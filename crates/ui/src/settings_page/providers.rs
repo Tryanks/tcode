@@ -4,24 +4,24 @@ use tcode_protocol::SettingsPatch;
 impl SettingsPage {
     pub(super) fn render_providers(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         let checked_at = self.store.read(cx).providers_checked_at();
         let checking = self.store.read(cx).providers_checking();
         let run = self.store.read(cx).provider_update_run();
         let automatic = self.store.read(cx).automatic_provider_updates();
         let compact = self.window_state.read(cx).compact;
 
-        let mut header = gpui_base::h_flex()
-            .w_full()
+        let mut header = crate::scene::hstack()
+            .fill_width()
             .flex_wrap()
             .items_center()
-            .gap_2()
+            .gap(8.0)
             .child(
-                div()
-                    .flex_1()
-                    .pl(px(crate::material::CARD_INSET))
+                block()
+                    .grow()
+                    .pad_left(crate::material::CARD_INSET)
                     .text_caption(cx)
                     .child(fade_text(tr!("settings.providers_section"))),
             );
@@ -46,7 +46,7 @@ impl SettingsPage {
                 .outline_xs()
                 .icon(IconName::Plus)
                 .label(tr!("providers.acp.add_agent"))
-                .on_click(cx.listener(|this, _, window, cx| {
+                .on_activate(cx.handler(|this, _, window, cx| {
                     this.open_acp_dialog(window, cx);
                 })),
         );
@@ -63,7 +63,7 @@ impl SettingsPage {
                         .outline_xs()
                         .loading(run.is_some())
                         .label(tr!("providers.update_all"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_activate(cx.handler(move |this, _, _, cx| {
                             this.store
                                 .update(cx, |store, _cx| store.update_providers(automatic.clone()));
                         })),
@@ -76,7 +76,7 @@ impl SettingsPage {
                 .loading(checking)
                 .icon(Icon::empty().path("icons/rotate-ccw.svg"))
                 .tooltip(tr!("providers.refresh"))
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_activate(cx.handler(|this, _, _, cx| {
                     this.store.update(cx, |store, _cx| {
                         store.refresh_provider_status();
                         store.check_provider_versions();
@@ -108,7 +108,7 @@ impl SettingsPage {
             |checked| SettingsPatch::ProviderUpdateChecksDisabled(!checked),
         )];
 
-        let harnesses: Vec<(SharedString, HarnessId)> = {
+        let harnesses: Vec<(SmolStr, HarnessId)> = {
             let store = self.store.read(cx);
             let profiles = store.all_provider_profiles();
             agent::ProviderKind::NATIVE
@@ -121,10 +121,10 @@ impl SettingsPage {
                         .into_iter()
                         .map(|agent| HarnessId::Acp(agent.id)),
                 )
-                .map(|harness| (SharedString::from(harness.key()), harness))
+                .map(|harness| (SmolStr::from(harness.key()), harness))
                 .collect()
         };
-        let page = cx.entity().downgrade();
+        let page = cx.owner().downgrade();
         let store = self.store.clone();
         let provider_rows = crate::settings_rows::grouped_keyed(
             "harness-rows",
@@ -145,13 +145,13 @@ impl SettingsPage {
             },
         );
 
-        let mut section = v_flex().w_full().gap_3().child(header);
+        let mut section = vstack().fill_width().gap(12.0).child(header);
         if let Some(shown) = crate::motion::shown("provider-update-run", run, window, cx) {
             let run = &shown.value;
-            section = section.child(shown.fold(kids!(v_flex()
-                        .w_full()
-                        .gap_2()
-                        .px(px(crate::material::CARD_INSET)), crate::typography::secondary(
+            section = section.child(shown.fold(kids!(vstack()
+                        .fill_width()
+                        .gap(8.0)
+                        .pad_x(crate::material::CARD_INSET), crate::typography::secondary(
                             tr!(
                                 "providers.update_progress",
                                 provider = run
@@ -171,7 +171,7 @@ impl SettingsPage {
                 crate::material::notice(crate::material::StatusTone::Warning, cx)
                     .dbg("providers-login-shell-unread")
                     .child(
-                        div()
+                        block()
                             .grow_min()
                             .text_secondary(compact, cx)
                             .child(tr!("providers.login_shell_unread", error = error)),
@@ -179,7 +179,7 @@ impl SettingsPage {
             );
         }
         section = section.child(crate::material::group(cx).child(provider_rows));
-        section.child(div().pt(crate::material::section_gap(cx)).child(
+        section.child(block().pad_top(crate::material::section_gap(cx)).child(
             crate::settings_rows::settings_group(tr!("settings.updates_section"), updates, cx),
         ))
     }

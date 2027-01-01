@@ -1,7 +1,8 @@
 use std::time::Duration;
 
+use crate::test_frames::{Driver, TestPage};
 use agent::test_support::ev;
-use gpui::{Bounds, Point, TestAppContext, TouchPhase, VisualTestContext, point};
+use fuju::{Point, Rect, Touch};
 use tcode_core::project::Project;
 use tcode_runtime::pipe::HostServices;
 
@@ -17,11 +18,7 @@ struct Phone {
     provider: Option<crate::chat::tests::ScriptedHandles>,
 }
 
-fn phone<'a>(
-    cx: &'a mut TestAppContext,
-    name: &str,
-    threads: usize,
-) -> (Phone, &'a mut VisualTestContext) {
+fn phone<'a>(cx: &'a mut TestPage, name: &str, threads: usize) -> (Phone, &'a mut Driver) {
     let scripts = tcode_runtime::app::Scripts::default();
     let live = LiveHost::with_services(
         cx,
@@ -45,10 +42,10 @@ fn phone<'a>(
             }
         },
     );
-    let navigation = cx.new(|_| WindowState::default().with_compact(true));
+    let navigation = cx.model(|_| WindowState::default().with_compact(true));
     let store = live.store.clone();
-    let sidebar = cx.new(|cx| SessionsSidebar::new(vec![store], navigation, cx));
-    let (_, cx) = cx.add_window_view(|window, cx| gpui_base::Root::new(sidebar, window, cx));
+    let sidebar = cx.model(|cx| SessionsSidebar::new(vec![store], navigation, cx));
+    let (_, cx) = cx.mount(|window, cx| crate::overlay::Root::new(sidebar, window, cx));
     cx.update(|_, cx| cx.set_reduce_motion(false));
     resize(cx, 393., 852.);
     draw_settled(cx);
@@ -63,16 +60,16 @@ fn phone<'a>(
 }
 
 impl Phone {
-    fn row(&self, cx: &mut VisualTestContext, index: usize) -> Bounds<Pixels> {
+    fn row(&self, cx: &mut Driver, index: usize) -> Rect {
         self.try_row(cx, index)
             .unwrap_or_else(|| panic!("row {index} is drawn"))
     }
 
-    fn try_row(&self, cx: &mut VisualTestContext, index: usize) -> Option<Bounds<Pixels>> {
-        cx.debug_bounds(format!("compact-row-swipe-{index}").leak())
+    fn try_row(&self, cx: &mut Driver, index: usize) -> Option<Rect> {
+        cx.bounds(format!("compact-row-swipe-{index}").leak())
     }
 
-    fn settled(&self, cx: &VisualTestContext, index: usize) -> bool {
+    fn settled(&self, cx: &Driver, index: usize) -> bool {
         self.live.store.read_with(cx, |store, _| {
             store
                 .thread_meta(&format!("swipe-{index}"))
@@ -82,9 +79,9 @@ impl Phone {
 
     fn until(
         &mut self,
-        cx: &mut VisualTestContext,
+        cx: &mut Driver,
         what: &str,
-        mut ready: impl FnMut(&Phone, &mut VisualTestContext) -> bool,
+        mut ready: impl FnMut(&Phone, &mut Driver) -> bool,
     ) {
         loop {
             self.live.driver.step(cx);
@@ -103,7 +100,7 @@ impl Phone {
         }
     }
 
-    fn open_first(&mut self, cx: &mut VisualTestContext) {
+    fn open_first(&mut self, cx: &mut Driver) {
         self.live
             .store
             .update(cx, |store, cx| store.show_thread("swipe-0".into(), cx));
@@ -115,7 +112,7 @@ impl Phone {
         });
     }
 
-    fn turn(&mut self, cx: &mut VisualTestContext, running: bool) {
+    fn turn(&mut self, cx: &mut Driver, running: bool) {
         if running {
             let provider = crate::chat::tests::scripted_turn(
                 &self.scripts,
@@ -143,22 +140,22 @@ impl Phone {
         });
     }
 
-    fn uncovers(&mut self, cx: &mut VisualTestContext, shown: &str, not: &str) {
+    fn uncovers(&mut self, cx: &mut Driver, shown: &str, not: &str) {
         let what = format!("the row to show {shown}");
         let at = |label: &str| &*format!("row-swipe-shows-{label}-swipe-0").leak();
         let (shown, not) = (at(shown), at(not));
         self.until(cx, &what, |_, cx| {
-            cx.debug_bounds(shown).is_some() && cx.debug_bounds(not).is_none()
+            cx.bounds(shown).is_some() && cx.bounds(not).is_none()
         });
     }
 
-    fn close(self, cx: &mut VisualTestContext) {
+    fn close(self, cx: &mut Driver) {
         self.live.shutdown(cx);
     }
 }
 
-fn frame(cx: &mut VisualTestContext) -> bool {
-    cx.executor().advance_clock(FRAME);
+fn frame(cx: &mut Driver) -> bool {
+    cx.advance(FRAME);
     let asked = cx.update(|window, cx| window.simulate_next_frame(cx)) > 0;
     draw(cx);
     asked
@@ -167,40 +164,41 @@ fn frame(cx: &mut VisualTestContext) -> bool {
 #[derive(Clone, Copy)]
 struct Finger {
     id: u64,
-    at: Point<Pixels>,
+    at: Point,
 }
 
 impl Finger {
-    fn down(cx: &mut VisualTestContext, id: u64, at: Point<Pixels>) -> Self {
-        touch(cx, id, TouchPhase::Started, at);
+    fn down(cx: &mut Driver, id: u64, at: Point) -> Self {
+        touch(cx, id, Touch::Start, at);
         Self { id, at }
     }
 
-    fn stroke(&mut self, cx: &mut VisualTestContext, dx: f32, steps: usize, every: Duration) {
+    fn stroke(&mut self, cx: &mut Driver, dx: f32, steps: usize, every: Duration) {
         for _ in 0..steps {
-            cx.executor().advance_clock(every);
-            self.at += point(px(dx), px(0.));
-            touch(cx, self.id, TouchPhase::Moved, self.at);
+            cx.advance(every);
+            self.at += fuju::Point::new(dx, 0.);
+            touch(cx, self.id, Touch::Move, self.at);
             draw(cx);
         }
     }
 
-    fn lift(self, cx: &mut VisualTestContext) {
-        touch(cx, self.id, TouchPhase::Ended, self.at);
+    fn lift(self, cx: &mut Driver) {
+        touch(cx, self.id, Touch::End, self.at);
         draw(cx);
     }
 }
 
-fn swipe_away(cx: &mut VisualTestContext, phone: &Phone, index: usize) {
+fn swipe_away(cx: &mut Driver, phone: &Phone, index: usize) {
     let at = phone.row(cx, index).center();
     let mut finger = Finger::down(cx, 1, at);
     finger.stroke(cx, -30., 10, FRAME);
-    cx.executor().advance_clock(Duration::from_millis(120));
+    cx.advance(Duration::from_millis(120));
     finger.lift(cx);
 }
 
-#[gpui::test]
-fn a_row_does_what_its_thread_lets_it_when_the_finger_lifts(cx: &mut TestAppContext) {
+#[test]
+fn a_row_does_what_its_thread_lets_it_when_the_finger_lifts() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let (mut phone, cx) = phone(cx, "swipe-turns", 3);
     let rest = phone.row(cx, 0);
     phone.open_first(cx);
@@ -228,8 +226,9 @@ fn a_row_does_what_its_thread_lets_it_when_the_finger_lifts(cx: &mut TestAppCont
     phone.close(cx);
 }
 
-#[gpui::test]
-fn a_refused_settle_returns_the_row_and_leaves_the_thread_active(cx: &mut TestAppContext) {
+#[test]
+fn a_refused_settle_returns_the_row_and_leaves_the_thread_active() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let (mut phone, cx) = phone(cx, "swipe-refused", 3);
     phone.open_first(cx);
     let _ = phone.scripts.script(agent::ProviderKind::ClaudeCode);
@@ -248,11 +247,12 @@ fn a_refused_settle_returns_the_row_and_leaves_the_thread_active(cx: &mut TestAp
     phone.close(cx);
 }
 
-#[gpui::test]
-fn a_sideways_pan_no_row_takes_does_not_swallow_the_next_tap(cx: &mut TestAppContext) {
+#[test]
+fn a_sideways_pan_no_row_takes_does_not_swallow_the_next_tap() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let (phone, cx) = phone(cx, "swipe-idle", 3);
     let rest = phone.row(cx, 0);
-    let mut inward = Finger::down(cx, 1, point(rest.left() + px(12.), rest.center().y));
+    let mut inward = Finger::down(cx, 1, fuju::Point::new(rest.left() + 12., rest.center().y));
     inward.stroke(cx, 16., 6, Duration::from_millis(8));
     inward.lift(cx);
     frame(cx);
@@ -269,8 +269,9 @@ fn a_sideways_pan_no_row_takes_does_not_swallow_the_next_tap(cx: &mut TestAppCon
     phone.close(cx);
 }
 
-#[gpui::test]
-fn a_settled_row_swipes_back_to_active(cx: &mut TestAppContext) {
+#[test]
+fn a_settled_row_swipes_back_to_active() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let (mut phone, cx) = phone(cx, "swipe-unsettle", 4);
     let link = phone.live.driver.link.clone();
     phone
@@ -288,11 +289,9 @@ fn a_settled_row_swipes_back_to_active(cx: &mut TestAppContext) {
         phone.settled(cx, 3) && phone.try_row(cx, 3).is_none()
     });
     draw_settled(cx);
-    let shelf = cx
-        .debug_bounds("settled-recent")
-        .expect("the settled shelf");
-    touch(cx, 1, TouchPhase::Started, shelf.center());
-    touch(cx, 1, TouchPhase::Ended, shelf.center());
+    let shelf = cx.bounds("settled-recent").expect("the settled shelf");
+    touch(cx, 1, Touch::Start, shelf.center());
+    touch(cx, 1, Touch::End, shelf.center());
     phone.until(cx, "the shelf's rows", |phone, cx| {
         phone.try_row(cx, 3).is_some()
     });
@@ -311,8 +310,9 @@ fn a_settled_row_swipes_back_to_active(cx: &mut TestAppContext) {
     phone.close(cx);
 }
 
-#[gpui::test]
-fn a_swiped_row_settles_and_the_next_tap_still_opens(cx: &mut TestAppContext) {
+#[test]
+fn a_swiped_row_settles_and_the_next_tap_still_opens() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let (mut phone, cx) = phone(cx, "swipe-tap", 3);
     let at = phone.row(cx, 0).center();
     let mut finger = Finger::down(cx, 1, at);
@@ -321,7 +321,7 @@ fn a_swiped_row_settles_and_the_next_tap_still_opens(cx: &mut TestAppContext) {
     phone.until(cx, "the thread to settle", |phone, cx| phone.settled(cx, 0));
 
     let next = phone.row(cx, 2);
-    Finger::down(cx, 2, point(next.center().x, next.bottom() - px(8.))).lift(cx);
+    Finger::down(cx, 2, fuju::Point::new(next.center().x, next.bottom() - 8.)).lift(cx);
     assert_eq!(
         phone
             .live

@@ -30,8 +30,8 @@ impl Offer {
 }
 
 pub struct PairForm {
-    pub invitation: Entity<InputState>,
-    pub address: Entity<InputState>,
+    pub invitation: Model<InputState>,
+    pub address: Model<InputState>,
     pub busy: bool,
     pub error: Option<String>,
     pub generation: u64,
@@ -43,10 +43,10 @@ pub struct PairForm {
 }
 
 impl PairForm {
-    pub fn new(window: &mut Window, cx: &mut App) -> Self {
+    pub fn new(window: &mut Surface, cx: &mut ClientUi) -> Self {
         Self {
-            invitation: cx.new(|cx| InputState::new(window, cx)),
-            address: cx.new(|cx| InputState::new(window, cx)),
+            invitation: cx.model(|cx| InputState::new(window, cx)),
+            address: cx.model(|cx| InputState::new(window, cx)),
             busy: false,
             error: None,
             generation: 0,
@@ -58,28 +58,28 @@ impl PairForm {
         }
     }
 
-    pub fn request(&self, cx: &App) -> Option<PairInvite> {
+    pub fn request(&self, cx: &ClientUi) -> Option<PairInvite> {
         parse_pair_url(&self.invitation.read(cx).value())
     }
 
-    pub fn invalid(&self, cx: &App) -> bool {
+    pub fn invalid(&self, cx: &ClientUi) -> bool {
         let value = self.invitation.read(cx).value();
         !value.trim().is_empty() && parse_pair_url(&value).is_none()
     }
 
-    pub fn needs_address(&self, cx: &App) -> bool {
+    pub fn needs_address(&self, cx: &ClientUi) -> bool {
         self.unreachable
             .as_deref()
             .is_some_and(|link| link == self.invitation.read(cx).value().trim())
     }
 
-    pub fn address_error(&self, cx: &App) -> Option<&str> {
+    pub fn address_error(&self, cx: &ClientUi) -> Option<&str> {
         self.address_error
             .as_deref()
             .filter(|_| self.needs_address(cx))
     }
 
-    pub fn typed_address(&self, cx: &App) -> Result<Option<IpAddr>, std::net::AddrParseError> {
+    pub fn typed_address(&self, cx: &ClientUi) -> Result<Option<IpAddr>, std::net::AddrParseError> {
         if !self.needs_address(cx) {
             return Ok(None);
         }
@@ -100,7 +100,7 @@ impl PairForm {
         self.generation
     }
 
-    pub fn begin_pair(&mut self, cx: &App) -> Option<(PairInvite, Option<IpAddr>, u64)> {
+    pub fn begin_pair(&mut self, cx: &ClientUi) -> Option<(PairInvite, Option<IpAddr>, u64)> {
         if self.busy {
             return None;
         }
@@ -148,7 +148,7 @@ impl PairForm {
         }
     }
 
-    pub fn fill_invite(&mut self, value: &str, window: &mut Window, cx: &mut App) -> bool {
+    pub fn fill_invite(&mut self, value: &str, window: &mut Surface, cx: &mut ClientUi) -> bool {
         if parse_pair_url(value).is_none() {
             return false;
         }
@@ -158,13 +158,13 @@ impl PairForm {
         true
     }
 
-    pub fn leave(&mut self, window: &mut Window, cx: &mut App) {
+    pub fn leave(&mut self, window: &mut Surface, cx: &mut ClientUi) {
         if !self.busy {
             self.clear(window, cx);
         }
     }
 
-    pub fn clear(&mut self, window: &mut Window, cx: &mut App) {
+    pub fn clear(&mut self, window: &mut Surface, cx: &mut ClientUi) {
         self.error = None;
         self.let_in = true;
         self.unreachable = None;
@@ -202,7 +202,7 @@ pub fn pair_error(error: &PairError) -> String {
 
 #[cfg(test)]
 mod tests {
-    use gpui::TestAppContext;
+    use crate::test_frames::TestPage;
 
     use super::*;
 
@@ -219,9 +219,10 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn a_pasted_link_is_the_whole_request_and_anything_else_is_flagged(cx: &mut TestAppContext) {
-        let (form, cx) = cx.add_window_view(|window, cx| Holder(PairForm::new(window, cx)));
+    #[test]
+    fn a_pasted_link_is_the_whole_request_and_anything_else_is_flagged() {
+        let cx = &mut crate::test_frames::TestPage::new();
+        let (form, cx) = cx.mount(|window, cx| Holder(PairForm::new(window, cx)));
         let url = tcode_client::pairing::pair_url(&invite());
         cx.update(|window, cx| {
             form.update(cx, |holder, cx| {
@@ -292,13 +293,13 @@ mod tests {
 
     struct Holder(PairForm);
 
-    impl gpui::Render for Holder {
-        fn render(
+    impl crate::scene::Component for Holder {
+        fn view(
             &mut self,
-            _window: &mut Window,
-            _cx: &mut gpui::Context<Self>,
-        ) -> impl gpui::IntoElement {
-            gpui::div()
+            _window: &mut Surface,
+            _cx: &mut crate::session::ModelCx<Self>,
+        ) -> impl crate::scene::IntoWidget {
+            crate::scene::block()
         }
     }
 }

@@ -1,8 +1,8 @@
 use crate::ui_prelude::*;
 use std::path::PathBuf;
 
+use crate::session::Task;
 use agent::{ApprovalDecision, PluginAction, ProviderKind, RewindMode};
-use gpui::Task;
 use tcode_client::ConnectionState;
 use tcode_core::{
     acp::AcpAgentPatch,
@@ -36,7 +36,7 @@ macro_rules! dispatch_intents {
 macro_rules! command_intents {
     ($( $vis:vis fn $name:ident ($($arg:ident : $ty:ty),* $(,)?) => $variant:ident $( { $($field:ident),* $(,)? } )? ; )*) => {
         $(
-            $vis fn $name(&self $(, $arg: $ty)*, cx: &mut App) -> Task<Result<CommandResponse, ProtocolError>> {
+            $vis fn $name(&self $(, $arg: $ty)*, cx: &mut ClientUi) -> Task<Result<CommandResponse, ProtocolError>> {
                 self.command(Command::$variant $( { $($field),* } )?, cx)
             }
         )*
@@ -44,12 +44,12 @@ macro_rules! command_intents {
 }
 
 impl WorkspaceStore {
-    pub(crate) fn local_settings_changed(&self, cx: &mut Context<Self>) {
+    pub(crate) fn local_settings_changed(&self, cx: &mut ModelCx<Self>) {
         if !self.scope.is_full() {
             cx.emit(StoreChange {
                 topic: TopicKind::Settings,
             });
-            cx.notify();
+            cx.changed();
         }
     }
 
@@ -145,15 +145,14 @@ impl WorkspaceStore {
         );
         let ack = self.host.command(command);
         let (link, refused) = (self.host.clone(), self.refused.clone());
-        self.background
-            .spawn(Self::report_if_refused(link, refused, shown_in_thread, ack))
+        crate::session::background(Self::report_if_refused(link, refused, shown_in_thread, ack))
             .detach();
     }
 
     pub(crate) fn command(
         &self,
         command: Command,
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) -> Task<Result<CommandResponse, ProtocolError>> {
         let host = self.host.clone();
         cx.spawn(async move |_| host.command(command).await)
@@ -255,7 +254,7 @@ impl WorkspaceStore {
         pub fn collaboration_templates() -> Task<Result<Templates, String>>
             => Query::CollaborationTemplates => QueryResponse::CollaborationTemplates(templates) => templates, "collaboration templates";
     }
-    pub fn fork_thread(&mut self, id: String, cx: &mut Context<Self>) {
+    pub fn fork_thread(&mut self, id: String, cx: &mut ModelCx<Self>) {
         self.create_and_show(Command::ForkThread { id, at: None }, true, None, cx);
     }
 
@@ -265,7 +264,7 @@ impl WorkspaceStore {
         turn: usize,
         checkpoint_id: Option<String>,
         quote: Option<String>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let at = Some(tcode_protocol::ForkAt {
             turn,
@@ -280,7 +279,7 @@ impl WorkspaceStore {
         session_id: String,
         turn: usize,
         checkpoint_id: String,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         self.create_and_show(
             Command::OpenRewoundBranch {
@@ -302,7 +301,7 @@ impl WorkspaceStore {
             self.delete_session(session_id, false);
         }
     }
-    pub fn mark_session_unread(&mut self, session_id: String, cx: &mut Context<Self>) {
+    pub fn mark_session_unread(&mut self, session_id: String, cx: &mut ModelCx<Self>) {
         self.dispatch(Command::MarkSessionUnread { session_id });
         self.local_settings_changed(cx);
     }
@@ -317,7 +316,7 @@ impl WorkspaceStore {
         &mut self,
         lead: &str,
         side: Option<crate::conversation_ui::SideTarget>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let destination = self.side_destination(lead);
         let wrap = self.settings_replica.word_wrap_diffs;
@@ -327,7 +326,7 @@ impl WorkspaceStore {
             .or_insert_with(|| crate::conversation_ui::ConversationUiState::new(wrap, false, 240.));
         if ui.side != side {
             ui.side = side;
-            cx.notify();
+            cx.changed();
         }
     }
 
@@ -345,8 +344,8 @@ impl WorkspaceStore {
             .is_some_and(|thread| thread.open)
     }
 
-    pub(crate) fn close_thread(&mut self, session_id: &str, cx: &mut Context<Self>) {
-        cx.notify();
+    pub(crate) fn close_thread(&mut self, session_id: &str, cx: &mut ModelCx<Self>) {
+        cx.changed();
         self.clear_command_outputs(session_id);
         if let Some(thread) = self.threads.get_mut(session_id) {
             thread.open = false;
@@ -392,7 +391,7 @@ impl WorkspaceStore {
         self.sync_terminal_topics(cx);
     }
 
-    pub(crate) fn lease_status(&mut self, session_id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn lease_status(&mut self, session_id: &str, cx: &mut ModelCx<Self>) {
         let count = self.status_leases.entry(session_id.to_owned()).or_default();
         *count += 1;
         if *count > 1 {
@@ -448,7 +447,7 @@ impl WorkspaceStore {
             .or_default() += 1;
     }
 
-    pub(crate) fn release_timeline(&mut self, session_id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn release_timeline(&mut self, session_id: &str, cx: &mut ModelCx<Self>) {
         let Some(count) = self.timeline_leases.get_mut(session_id) else {
             return;
         };
@@ -462,7 +461,7 @@ impl WorkspaceStore {
         {
             thread.timeline = None;
             self.release_left_threads();
-            cx.notify();
+            cx.changed();
         }
     }
 
@@ -494,7 +493,7 @@ impl WorkspaceStore {
             .collect()
     }
 
-    pub(crate) fn open_thread(&mut self, session_id: &str, cx: &mut gpui::App) {
+    pub(crate) fn open_thread(&mut self, session_id: &str, cx: &mut crate::session::ClientUi) {
         self.baseline_topics
             .remove(&tcode_protocol::Topic::SessionStatus {
                 session_id: session_id.to_owned(),
@@ -565,7 +564,7 @@ impl WorkspaceStore {
         self.selection_generation = self.selection_generation.wrapping_add(1);
     }
 
-    pub fn show_thread(&mut self, session_id: String, cx: &mut Context<Self>) {
+    pub fn show_thread(&mut self, session_id: String, cx: &mut ModelCx<Self>) {
         self.place_thread(session_id, None, true, cx);
     }
 
@@ -573,16 +572,16 @@ impl WorkspaceStore {
         &mut self,
         session_id: String,
         replacing: Option<String>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         self.place_thread(session_id, replacing, true, cx);
     }
 
-    pub(crate) fn put_back_thread(&mut self, session_id: String, cx: &mut Context<Self>) {
+    pub(crate) fn put_back_thread(&mut self, session_id: String, cx: &mut ModelCx<Self>) {
         self.place_thread(session_id, None, false, cx);
     }
 
-    fn place_thread_beside(&mut self, session_id: String, from: String, cx: &mut Context<Self>) {
+    fn place_thread_beside(&mut self, session_id: String, from: String, cx: &mut ModelCx<Self>) {
         self.place(session_id, None, true, Some(from), cx);
     }
 
@@ -591,7 +590,7 @@ impl WorkspaceStore {
         session_id: String,
         replacing: Option<String>,
         asked: bool,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         self.place(session_id, replacing, asked, None, cx);
     }
@@ -602,7 +601,7 @@ impl WorkspaceStore {
         replacing: Option<String>,
         asked: bool,
         beside: Option<String>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         self.selection_generation = self.selection_generation.wrapping_add(1);
         self.creation_request_generation = self.creation_request_generation.wrapping_add(1);
@@ -617,17 +616,17 @@ impl WorkspaceStore {
         });
     }
 
-    pub fn show_thread_at_turn(&mut self, session_id: String, turn: usize, cx: &mut Context<Self>) {
+    pub fn show_thread_at_turn(&mut self, session_id: String, turn: usize, cx: &mut ModelCx<Self>) {
         self.pending_chat_turn = Some((session_id.clone(), turn));
         self.show_thread(session_id, cx);
         self.load_pending_chat_history(cx);
-        cx.notify();
+        cx.changed();
     }
     pub fn show_thread_at_position(
         &mut self,
         session_id: String,
         position: u64,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         self.pending_chat_turn = None;
         self.show_thread(session_id.clone(), cx);
@@ -645,7 +644,7 @@ impl WorkspaceStore {
                     Ok(QueryResponse::ThreadAnchorTurn(Some(turn))) => {
                         store.pending_chat_turn = Some((session_id, turn));
                         store.load_pending_chat_history(cx);
-                        cx.notify();
+                        cx.changed();
                     }
                     Ok(QueryResponse::ThreadAnchorTurn(None)) => {}
                     Ok(other) => cx.emit(tcode_protocol::RuntimeNotification::Error(
@@ -724,21 +723,21 @@ impl WorkspaceStore {
     dispatch_intents! {
         pub fn delete_project(project_id: String) => DeleteProject { project_id };
     }
-    pub fn toggle_project_collapsed(&mut self, project_id: String, cx: &mut Context<Self>) {
+    pub fn toggle_project_collapsed(&mut self, project_id: String, cx: &mut ModelCx<Self>) {
         self.dispatch(Command::ToggleProjectCollapsed { project_id });
         self.local_settings_changed(cx);
     }
-    pub fn start_draft(&mut self, project_id: String, cwd: PathBuf, cx: &mut Context<Self>) {
+    pub fn start_draft(&mut self, project_id: String, cwd: PathBuf, cx: &mut ModelCx<Self>) {
         self.remember_project(Some(project_id.clone()));
         self.create_and_show(Command::StartDraft { project_id, cwd }, true, None, cx);
     }
-    pub fn start_scratch_draft(&mut self, cx: &mut Context<Self>) {
+    pub fn start_scratch_draft(&mut self, cx: &mut ModelCx<Self>) {
         self.create_and_show(Command::StartScratchDraft, true, None, cx);
     }
     pub(crate) fn start_draft_with_collaboration(
         &mut self,
         collaboration_id: String,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let command = match self.default_project() {
             Some(project) => {
@@ -766,16 +765,16 @@ impl WorkspaceStore {
         &mut self,
         project_id: String,
         cwd: PathBuf,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         self.remember_project(Some(project_id.clone()));
         self.create_and_show(Command::StartDraft { project_id, cwd }, false, None, cx);
     }
-    pub(super) fn fall_back_to_scratch_draft(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn fall_back_to_scratch_draft(&mut self, cx: &mut ModelCx<Self>) {
         self.create_and_show(Command::StartScratchDraft, false, None, cx);
     }
 
-    pub(crate) fn start_draft_beside(&mut self, session_id: Option<&str>, cx: &mut Context<Self>) {
+    pub(crate) fn start_draft_beside(&mut self, session_id: Option<&str>, cx: &mut ModelCx<Self>) {
         if self
             .draft_text_for(session_id, cx)
             .is_some_and(|text| text.is_empty())
@@ -804,7 +803,7 @@ impl WorkspaceStore {
         command: Command,
         asked: bool,
         beside: Option<(String, String)>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         self.creation_request_generation = self.creation_request_generation.wrapping_add(1);
         let request_generation = self.creation_request_generation;
@@ -841,7 +840,7 @@ impl WorkspaceStore {
             }
         });
     }
-    pub fn set_draft_text(&self, session_id: String, text: String, cx: &mut App) -> Task<()> {
+    pub fn set_draft_text(&self, session_id: String, text: String, cx: &mut ClientUi) -> Task<()> {
         let ack = self
             .host
             .command(Command::SetDraftText { session_id, text });
@@ -861,21 +860,21 @@ impl WorkspaceStore {
         pub fn load_branches_for(session_id: String) => LoadBranches { session_id };
         pub fn checkout_branch_for(session_id: String, branch: String) => CheckoutBranch { session_id, branch };
     }
-    pub fn cycle_project_sort(&mut self, cx: &mut Context<Self>) {
+    pub fn cycle_project_sort(&mut self, cx: &mut ModelCx<Self>) {
         self.dispatch(Command::CycleProjectSort);
         self.local_settings_changed(cx);
     }
 }
 
 impl WorkspaceStore {
-    fn dispatch_terminal(&mut self, command: Command, cx: &mut Context<Self>) {
+    fn dispatch_terminal(&mut self, command: Command, cx: &mut ModelCx<Self>) {
         self.dispatch(command);
         cx.emit(StoreChange {
             topic: TopicKind::Terminal,
         });
-        cx.notify();
+        cx.changed();
     }
-    pub fn toggle_terminal_panel_for(&mut self, session_id: String, cx: &mut Context<Self>) {
+    pub fn toggle_terminal_panel_for(&mut self, session_id: String, cx: &mut ModelCx<Self>) {
         if !self.space_allows(|policy| policy.terminals) {
             return;
         }
@@ -898,7 +897,7 @@ impl WorkspaceStore {
         &mut self,
         session_id: String,
         terminal_id: u64,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         if !self
             .thread_conversation_ui(Some(&session_id))
@@ -908,7 +907,7 @@ impl WorkspaceStore {
         }
         self.activate_terminal_for(session_id, terminal_id);
     }
-    pub fn close_terminal_panel_for(&mut self, session_id: String, cx: &mut Context<Self>) {
+    pub fn close_terminal_panel_for(&mut self, session_id: String, cx: &mut ModelCx<Self>) {
         if let Some(ui) = self.thread_conversation_ui_mut(Some(&session_id)) {
             ui.terminal_open = false;
         }
@@ -918,7 +917,7 @@ impl WorkspaceStore {
         &mut self,
         session_id: String,
         height: f32,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         if let Some(ui) = self.thread_conversation_ui_mut(Some(&session_id)) {
             ui.terminal_height = height;
@@ -929,7 +928,7 @@ impl WorkspaceStore {
         &mut self,
         session_id: String,
         terminal_id: u64,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let closes_drawer = self.thread_status(Some(&session_id), cx).is_some_and(
             |status| matches!(status.terminals.as_slice(), [tab] if tab.id == terminal_id),
@@ -1054,7 +1053,7 @@ impl WorkspaceStore {
         profile_id: Option<String>,
         acp_agent_id: Option<String>,
         model: String,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         self.dispatch(Command::ToggleFavoriteModel {
             provider,

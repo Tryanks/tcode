@@ -1,8 +1,11 @@
 use crate::ui_prelude::*;
 use std::collections::{HashMap, HashSet};
 
-use gpui::{Along as _, Axis, Size};
-use gpui_base::dock::{NodeId, PaneNode, PaneRef, PaneTree, PanelId};
+use super::dock::Along;
+use crate::scene::Axis;
+use fuju::Size;
+type HeldSize = fuju::taffy::Size<Option<f32>>;
+use crate::panes::dock::{NodeId, PaneNode, PaneRef, PaneTree, PanelId};
 
 #[derive(Default)]
 pub(crate) struct Glides {
@@ -25,20 +28,20 @@ pub(crate) struct Before {
 
 #[derive(Default)]
 pub(crate) struct GlideFrame {
-    pub(crate) sizes: Vec<(NodeId, Vec<Pixels>)>,
+    pub(crate) sizes: Vec<(NodeId, Vec<f32>)>,
     pub(crate) holds: HashMap<PanelId, Held>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Held {
-    pub(crate) size: Size<Option<Pixels>>,
+    pub(crate) size: HeldSize,
     pub(crate) opacity: f32,
 }
 
 impl Default for Held {
     fn default() -> Self {
         Self {
-            size: Size::default(),
+            size: HeldSize::default(),
             opacity: 1.,
         }
     }
@@ -48,7 +51,7 @@ enum Visit<'a> {
     Split {
         node: NodeId,
         children: &'a [PaneNode],
-        extent: Pixels,
+        extent: f32,
         tree: Vec<f32>,
         shares: Vec<f32>,
         gliding: bool,
@@ -68,7 +71,7 @@ impl Glides {
         self.splits.contains_key(&node)
     }
 
-    pub(crate) fn before(&self, tree: &PaneTree, size: Size<Pixels>) -> Before {
+    pub(crate) fn before(&self, tree: &PaneTree, size: Size) -> Before {
         let mut splits = HashMap::new();
         self.visit(tree.root(), size, Held::default(), false, &mut |visit| {
             if let Visit::Split {
@@ -97,15 +100,11 @@ impl Glides {
         }
     }
 
-    pub(crate) fn targets(
-        &self,
-        tree: &PaneTree,
-        size: Size<Pixels>,
-    ) -> Vec<(NodeId, Vec<Pixels>)> {
+    pub(crate) fn targets(&self, tree: &PaneTree, size: Size) -> Vec<(NodeId, Vec<f32>)> {
         self.frame(tree, size, true).sizes
     }
 
-    pub(crate) fn begin(&mut self, before: &Before, tree: &PaneTree, size: Size<Pixels>) {
+    pub(crate) fn begin(&mut self, before: &Before, tree: &PaneTree, size: Size) {
         let mut started = Vec::new();
         self.visit(tree.root(), size, Held::default(), true, &mut |visit| {
             let Visit::Split {
@@ -156,7 +155,7 @@ impl Glides {
         }
     }
 
-    pub(crate) fn resize(&mut self, tree: &PaneTree, was: Size<Pixels>, now: Size<Pixels>) {
+    pub(crate) fn resize(&mut self, tree: &PaneTree, was: Size, now: Size) {
         let mut started = Vec::new();
         self.seams_from(tree.root(), was, now, &mut started);
         for (node, from, to) in started {
@@ -168,8 +167,8 @@ impl Glides {
     fn seams_from(
         &self,
         node: &PaneNode,
-        was: Size<Pixels>,
-        now: Size<Pixels>,
+        was: Size,
+        now: Size,
         started: &mut Vec<(NodeId, Vec<f32>, Vec<f32>)>,
     ) {
         let PaneRef::Split {
@@ -217,13 +216,13 @@ impl Glides {
         }
     }
 
-    pub(crate) fn close(&mut self, tree: &PaneTree, size: Size<Pixels>, panel: PanelId) {
+    pub(crate) fn close(&mut self, tree: &PaneTree, size: Size, panel: PanelId) {
         if let Some(group) = tree.find_panel_node(panel) {
             self.close_node(tree, size, group);
         }
     }
 
-    fn close_node(&mut self, tree: &PaneTree, size: Size<Pixels>, closing: NodeId) {
+    fn close_node(&mut self, tree: &PaneTree, size: Size, closing: NodeId) {
         let mut found = None;
         self.visit(tree.root(), size, Held::default(), false, &mut |visit| {
             if let Visit::Split {
@@ -286,14 +285,14 @@ impl Glides {
     pub(crate) fn sample(
         &mut self,
         tree: &PaneTree,
-        size: Size<Pixels>,
-        window: &mut Window,
-        cx: &mut App,
+        size: Size,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) -> GlideFrame {
         let mut landed = Vec::new();
         for (node, glide) in &mut self.splits {
             let sample = crate::motion::appear(
-                ElementId::NamedInteger("pane-glide".into(), glide.generation),
+                ViewKey::Indexed("pane-glide".into(), glide.generation),
                 true,
                 window,
                 cx,
@@ -320,7 +319,7 @@ impl Glides {
         GlideFrame { sizes, holds }
     }
 
-    pub(crate) fn land(&mut self, tree: &PaneTree, size: Size<Pixels>) -> GlideFrame {
+    pub(crate) fn land(&mut self, tree: &PaneTree, size: Size) -> GlideFrame {
         let sizes = self.targets(tree, size);
         self.splits.clear();
         GlideFrame {
@@ -333,12 +332,7 @@ impl Glides {
         self.splits.remove(&node);
     }
 
-    pub(crate) fn even(
-        &self,
-        tree: &PaneTree,
-        size: Size<Pixels>,
-        node: NodeId,
-    ) -> Option<Vec<Pixels>> {
+    pub(crate) fn even(&self, tree: &PaneTree, size: Size, node: NodeId) -> Option<Vec<f32>> {
         let mut even = None;
         self.visit(tree.root(), size, Held::default(), false, &mut |visit| {
             if let Visit::Split {
@@ -355,7 +349,7 @@ impl Glides {
         even
     }
 
-    fn frame(&self, tree: &PaneTree, size: Size<Pixels>, target: bool) -> GlideFrame {
+    fn frame(&self, tree: &PaneTree, size: Size, target: bool) -> GlideFrame {
         let mut frame = GlideFrame::default();
         self.visit(
             tree.root(),
@@ -386,20 +380,13 @@ impl Glides {
     fn visit<'a>(
         &self,
         node: &'a PaneNode,
-        size: Size<Pixels>,
+        size: Size,
         held: Held,
         target: bool,
         f: &mut dyn FnMut(Visit<'a>),
     ) {
         match node.kind() {
-            PaneRef::Tabs { panels, .. } => {
-                for panel in panels {
-                    f(Visit::Panel {
-                        panel: *panel,
-                        held,
-                    });
-                }
-            }
+            PaneRef::Panel(panel) => f(Visit::Panel { panel, held }),
             PaneRef::Split {
                 axis,
                 children,
@@ -424,7 +411,9 @@ impl Glides {
                     };
                     let floored = glide.is_some() && ix + 1 < children.len();
                     let opacity = match floored {
-                        true => held.opacity * (drawn / gpui_base::PANEL_MIN_SIZE).clamp(0., 1.),
+                        true => {
+                            held.opacity * (drawn / crate::widgets::split::MIN_PANE).clamp(0., 1.)
+                        }
                         false => held.opacity,
                     };
                     self.visit(
@@ -455,15 +444,15 @@ fn first_panel(node: &PaneNode, counts: &dyn Fn(PanelId) -> bool) -> Option<Pane
     let mut found = None;
     node.walk(&mut |node| {
         if found.is_none()
-            && let PaneRef::Tabs { panels, .. } = node.kind()
+            && let PaneRef::Panel(id) = node.kind()
         {
-            found = panels.iter().copied().find(|panel| counts(*panel));
+            found = counts(id).then_some(id);
         }
     });
     found
 }
 
-pub(super) fn tree_shares(sizes: &[Option<Pixels>], extent: Pixels) -> Vec<f32> {
+pub(super) fn tree_shares(sizes: &[Option<f32>], extent: f32) -> Vec<f32> {
     let count = sizes.len().max(1) as f32;
     if sizes.iter().all(Option::is_some) {
         let total: f32 = sizes.iter().flatten().map(|size| f32::from(*size)).sum();
@@ -501,31 +490,27 @@ fn normalized(shares: Vec<f32>) -> Vec<f32> {
     shares.into_iter().map(|share| share / total).collect()
 }
 
-fn along(size: Size<Option<Pixels>>, axis: Axis) -> Option<Pixels> {
+fn along(size: HeldSize, axis: Axis) -> Option<f32> {
     match axis {
         Axis::Horizontal => size.width,
         Axis::Vertical => size.height,
     }
 }
 
-fn with_along(
-    size: Size<Option<Pixels>>,
-    axis: Axis,
-    value: Option<Pixels>,
-) -> Size<Option<Pixels>> {
+fn with_along(size: HeldSize, axis: Axis, value: Option<f32>) -> HeldSize {
     match axis {
-        Axis::Horizontal => Size {
+        Axis::Horizontal => HeldSize {
             width: value,
             ..size
         },
-        Axis::Vertical => Size {
+        Axis::Vertical => HeldSize {
             height: value,
             ..size
         },
     }
 }
 
-pub(crate) fn window_jumped(was: Size<Pixels>, now: Size<Pixels>, restated: bool) -> bool {
+pub(crate) fn window_jumped(was: Size, now: Size, restated: bool) -> bool {
     const JUMP: f32 = 96.;
     was != now
         && (restated

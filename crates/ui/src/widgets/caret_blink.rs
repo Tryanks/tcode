@@ -1,4 +1,4 @@
-use gpui::{App, Context, Task};
+use crate::session::{ClientUi, ModelCx, Task};
 use std::time::Duration;
 
 pub(crate) struct CaretBlink {
@@ -21,7 +21,7 @@ impl CaretBlink {
         self.ticks = None;
     }
 
-    pub fn draw(&mut self, cx: &mut Context<Self>) -> bool {
+    pub fn draw(&mut self, cx: &mut ModelCx<Self>) -> bool {
         self.drawn = true;
         match interval(cx) {
             Some(interval) if self.ticks.is_none() => self.ticks = Some(Self::tick(interval, cx)),
@@ -31,10 +31,10 @@ impl CaretBlink {
         self.shown
     }
 
-    fn tick(mut next: Duration, cx: &mut Context<Self>) -> Task<()> {
+    fn tick(mut next: Duration, cx: &mut ModelCx<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(next).await;
+                cx.clock().sleep(next).await;
                 let interval = this.update(cx, |this, cx| {
                     if !std::mem::take(&mut this.drawn) {
                         this.restart();
@@ -42,7 +42,7 @@ impl CaretBlink {
                     }
                     let interval = interval(cx);
                     this.shown = interval.is_none() || !this.shown;
-                    cx.notify();
+                    cx.changed();
                     interval
                 });
                 match interval {
@@ -54,9 +54,6 @@ impl CaretBlink {
     }
 }
 
-fn interval(cx: &App) -> Option<Duration> {
-    cx.try_global::<gpui_base::Theme>()
-        .map(|theme| theme.cursor_blink)
-        .unwrap_or_default()
-        .interval()
+fn interval(cx: &ClientUi) -> Option<Duration> {
+    (!cx.reduce_motion()).then_some(Duration::from_millis(530))
 }

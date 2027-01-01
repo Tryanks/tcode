@@ -38,13 +38,13 @@ pub(super) struct PreviewReplica {
 struct DevServersShown {
     shown: usize,
     servers: Option<Vec<DevServer>>,
-    revision: Entity<Revision>,
+    revision: Model<Revision>,
 }
 
 struct HeldPreview {
     session: PreviewSession,
     replicated: bool,
-    revision: Entity<Revision>,
+    revision: Model<Revision>,
 }
 
 impl PreviewReplica {
@@ -63,7 +63,7 @@ impl PreviewReplica {
         }
     }
 
-    fn held(&mut self, session_id: &str, cx: &mut App) -> &mut HeldPreview {
+    fn held(&mut self, session_id: &str, cx: &mut ClientUi) -> &mut HeldPreview {
         self.sessions
             .entry(session_id.to_owned())
             .or_insert_with(|| HeldPreview {
@@ -114,7 +114,7 @@ impl WorkspaceStore {
             .unsubscribe(Subscription::new(Topic::Preview { client: old }));
     }
 
-    pub(super) fn follow_preview(&mut self, session_id: &str, cx: &mut App) {
+    pub(super) fn follow_preview(&mut self, session_id: &str, cx: &mut ClientUi) {
         if self.offers_preview() {
             self.preview.held(session_id, cx);
             let _ = self.host.subscribe(Subscription::new(topic(session_id)));
@@ -136,7 +136,7 @@ impl WorkspaceStore {
         &mut self,
         topic: &Topic,
         event: &ServerEvent,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> Option<Vec<String>> {
         match (topic, event) {
             (
@@ -205,7 +205,7 @@ impl WorkspaceStore {
         }
     }
 
-    pub(crate) fn show_dev_servers(&mut self, session_id: &str, cx: &mut App) {
+    pub(crate) fn show_dev_servers(&mut self, session_id: &str, cx: &mut ClientUi) {
         if !self.scope.is_full() {
             return;
         }
@@ -240,13 +240,13 @@ impl WorkspaceStore {
     }
 
     #[cfg(preview_backend)]
-    pub(crate) fn dev_servers(&self, session_id: &str, cx: &App) -> Option<Vec<DevServer>> {
+    pub(crate) fn dev_servers(&self, session_id: &str, cx: &ClientUi) -> Option<Vec<DevServer>> {
         let shown = self.preview.dev_servers.get(session_id)?;
         Revision::watch(&shown.revision, cx);
         shown.servers.clone()
     }
 
-    pub(super) fn bump_preview(&self, session_id: &str, cx: &mut App) {
+    pub(super) fn bump_preview(&self, session_id: &str, cx: &mut ClientUi) {
         if let Some(held) = self.preview.sessions.get(session_id) {
             Revision::bump(&held.revision, cx);
         }
@@ -257,7 +257,7 @@ impl WorkspaceStore {
         self.preview.rendering.contains(session_id)
     }
 
-    pub(crate) fn preview_place(&self, session_id: &str, cx: &App) -> PreviewPlace {
+    pub(crate) fn preview_place(&self, session_id: &str, cx: &ClientUi) -> PreviewPlace {
         let held = self.preview.sessions.get(session_id);
         if let Some(held) = held {
             Revision::watch(&held.revision, cx);
@@ -296,7 +296,7 @@ impl WorkspaceStore {
         });
     }
 
-    pub(crate) fn show_preview_here(&mut self, session_id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn show_preview_here(&mut self, session_id: &str, cx: &mut ModelCx<Self>) {
         if !self.preview.offered || self.preview.rendering.contains(session_id) {
             return;
         }
@@ -309,7 +309,7 @@ impl WorkspaceStore {
             take_over: true,
         });
         self.bump_preview(session_id, cx);
-        cx.notify();
+        cx.changed();
     }
 
     pub(crate) fn report_preview_input(&mut self, session_id: &str) {
@@ -353,7 +353,7 @@ impl WorkspaceStore {
         &mut self,
         key: &str,
         edit: impl FnOnce(&mut Vec<PreviewTab>),
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let session_id = self.preview_session_of(key);
         if matches!(
@@ -380,14 +380,14 @@ impl WorkspaceStore {
             });
         }
         self.bump_preview(&session_id, cx);
-        cx.notify();
+        cx.changed();
     }
 
     pub fn preview_url(&self, key: &str) -> Option<String> {
         self.preview_tab(key)?.url.clone()
     }
 
-    pub fn set_preview_url(&mut self, key: &str, url: String, cx: &mut Context<Self>) {
+    pub fn set_preview_url(&mut self, key: &str, url: String, cx: &mut ModelCx<Self>) {
         self.edit_preview_tabs(
             key,
             |tabs| match tabs.first_mut() {
@@ -409,7 +409,7 @@ impl WorkspaceStore {
         &mut self,
         key: &str,
         canvas: Option<(u32, u32)>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         self.edit_preview_tabs(
             key,
@@ -421,7 +421,7 @@ impl WorkspaceStore {
         );
     }
 
-    pub fn clear_preview_chrome(&mut self, key: &str, cx: &mut Context<Self>) {
+    pub fn clear_preview_chrome(&mut self, key: &str, cx: &mut ModelCx<Self>) {
         self.edit_preview_tabs(key, Vec::clear, cx);
     }
 }

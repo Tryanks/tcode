@@ -11,12 +11,12 @@ use tcode_protocol::SettingsPatch;
 
 crate::tr_scope!("settings.");
 pub(crate) fn open_project_rules(
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     project: Project,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
-    let editor = cx.new(|cx| ProjectRulesEditor::new(store, project, window, cx));
+    let editor = cx.model(|cx| ProjectRulesEditor::new(store, project, window, cx));
     let title = editor.read(cx).title();
     window.open_dialog(cx, move |dialog, _, _| {
         let content = editor.clone();
@@ -32,7 +32,7 @@ pub(crate) fn open_project_rules(
                 Button::new("project-rules-save")
                     .primary()
                     .label(t!("auto_settle.save"))
-                    .on_click(move |_, window, cx| {
+                    .on_activate(move |_, window, cx| {
                         if button_save.update(cx, |editor, cx| editor.save(window, cx)) {
                             window.close_dialog(cx);
                         }
@@ -42,7 +42,7 @@ pub(crate) fn open_project_rules(
 }
 
 impl SettingsPage {
-    pub(super) fn commit_auto_settle_days(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn commit_auto_settle_days(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let stored = self
             .store
             .read(cx)
@@ -71,9 +71,9 @@ impl SettingsPage {
 
     pub(super) fn render_threads(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         let settings = self.store.read(cx).settings();
         let agent_titles = self
             .store
@@ -186,7 +186,7 @@ impl SettingsPage {
         let can_manage_host = self.store.read(cx).can_manage_host();
         let projects = self.project_rows(&settings, cx);
         let compact = self.window_state.read(cx).compact;
-        kids!(v_flex()
+        kids!(vstack()
         .gap(crate::material::section_gap(cx)), crate::settings_rows::settings_group(
             t!("threads_section"),
             threads,
@@ -204,20 +204,20 @@ impl SettingsPage {
             ))
     }
 
-    fn project_rows(&mut self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn project_rows(&mut self, settings: &Settings, cx: &mut ModelCx<Self>) -> Vec<Widget> {
         let home = self
             .store
             .read(cx)
             .host_home()
             .map(|home| home.to_string_lossy().into_owned());
-        let on_host = move |path: &str| -> SharedString {
+        let on_host = move |path: &str| -> SmolStr {
             crate::add_project_dialog::under_host_home(path, home.as_deref()).into()
         };
         let on_host_for_new = on_host.clone();
         let new_dir_reset = crate::settings_rows::reset_action(
             "reset-new-project-dir",
             settings.new_project_dir.is_some(),
-            cx.listener(|this, _, window, cx| {
+            cx.handler(|this, _, window, cx| {
                 this.patch(SettingsPatch::NewProjectDir(None), cx);
                 this.new_project_dir_input.push(String::new(), window, cx);
             }),
@@ -236,13 +236,13 @@ impl SettingsPage {
                         .placeholder(on_host_for_new(DEFAULT_NEW_PROJECT_DIR)),
                     cx,
                 )
-                .into_any_element()
+                .widget()
             },
             cx,
         );
 
         let start = settings.project_start;
-        let label = |value: ProjectStart| -> SharedString {
+        let label = |value: ProjectStart| -> SmolStr {
             match value {
                 ProjectStart::Home => t!("project_start_dir.home"),
                 ProjectStart::NewProjectDir => {
@@ -281,7 +281,7 @@ impl SettingsPage {
             SettingsPatch::ProjectStart(ProjectStart::Home),
             cx,
         );
-        let page = cx.entity();
+        let page = cx.owner();
         let start_row = crate::settings_rows::SelectRow::new(
             "project-start-dropdown",
             ts!("project_start_dir.title"),
@@ -308,7 +308,7 @@ impl SettingsPage {
             start == ProjectStart::Custom,
         )
         .motion(&self.motion)
-        .w_full()
+        .fill_width()
         .content(self.labeled_row(
             "project-start-custom",
             (
@@ -322,16 +322,16 @@ impl SettingsPage {
                     Input::new(&self.project_start_custom_input.state).placeholder(on_host("~")),
                     cx,
                 )
-                .into_any_element()
+                .widget()
             },
             cx,
         ))
-        .into_any_element();
+        .widget();
 
         vec![new_dir_row, start_row, custom_row]
     }
 
-    fn panel_rows(&mut self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn panel_rows(&mut self, settings: &Settings, cx: &mut ModelCx<Self>) -> Vec<Widget> {
         vec![
             self.bool_setting(
                 ("live-command-panel", "reset-live-command-panel"),
@@ -353,11 +353,7 @@ impl SettingsPage {
         ]
     }
 
-    fn settlement_automation_row(
-        &mut self,
-        settings: &Settings,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn settlement_automation_row(&mut self, settings: &Settings, cx: &mut ModelCx<Self>) -> Widget {
         let automation = settings.settlement_automation;
         let reset = self.reset_patch(
             "reset-settlement-automation",
@@ -365,7 +361,7 @@ impl SettingsPage {
             SettingsPatch::SettlementAutomation(SettlementAutomation::default()),
             cx,
         );
-        let label = |value: SettlementAutomation| -> SharedString {
+        let label = |value: SettlementAutomation| -> SmolStr {
             match value {
                 SettlementAutomation::Off => tr!("control.settings.automation_off"),
                 SettlementAutomation::Suggest => tr!("control.settings.automation_suggest"),
@@ -402,7 +398,7 @@ impl SettingsPage {
             selected: value == automation,
         })
         .collect();
-        let page = cx.entity();
+        let page = cx.owner();
         crate::settings_rows::SelectRow::new(
             "settlement-automation-dropdown",
             tr_s!("control.settings.automation"),
@@ -430,9 +426,9 @@ impl SettingsPage {
     fn settling_rows(
         &mut self,
         settings: &Settings,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Vec<Widget> {
         let reset = self.reset_patch(
             "reset-auto-settle",
             settings.auto_settle_after_days != Some(AUTO_SETTLE_DEFAULT_DAYS),
@@ -457,7 +453,7 @@ impl SettingsPage {
                 settings.auto_settle_after_days.is_some(),
             )
             .motion(&self.motion)
-            .w_full()
+            .fill_width()
             .content(self.labeled_row(
                 "auto-settle-days",
                 (t!("auto_settle.days"), t!("auto_settle.days_description")),
@@ -466,11 +462,11 @@ impl SettingsPage {
                 |_, _| {
                     crate::widgets::input::NumberInput::new(&self.auto_settle_input.state)
                         .accessibility_label(t!("auto_settle.days"))
-                        .into_any_element()
+                        .widget()
                 },
                 cx,
             ))
-            .into_any_element(),
+            .widget(),
         );
         rows.push(self.bool_setting(
             ("auto-settle-on-merge", "reset-auto-settle-on-merge"),
@@ -483,9 +479,9 @@ impl SettingsPage {
             SettingsPatch::AutoSettleOnMerge,
         ));
         let projects = self.store.read(cx).projects();
-        let summary = |project: &Project| -> Option<SharedString> {
+        let summary = |project: &Project| -> Option<SmolStr> {
             let rules = settings.project_settlement_overrides.get(&project.id)?;
-            let parts: Vec<SharedString> =
+            let parts: Vec<SmolStr> =
                 rules
                     .auto_settle_after_days
                     .map(days_label)
@@ -516,12 +512,12 @@ impl SettingsPage {
                             true,
                             cx,
                         ))
-                        .into_any_element(),
+                        .widget(),
                 );
                 let projects = projects
                     .clone()
                     .into_iter()
-                    .map(|project| (SharedString::from(project.id.clone()), project));
+                    .map(|project| (SmolStr::from(project.id.clone()), project));
                 let list = crate::motion::keyed(
                     "project-rules",
                     projects,
@@ -535,12 +531,11 @@ impl SettingsPage {
                                 crate::material::group_row(cx),
                                 ss!("project-rules-{}", project.id),
                                 Role::Button,
-                                SharedString::from(project.name.clone()),
+                                SmolStr::from(project.name.clone()),
                                 cx,
                             )
-                            .cursor_pointer()
-                            .relative()
-                            .child(crate::material::row_hover(gpui::px(0.), cx))
+                            .pointer()
+                            .child(crate::material::row_hover(0., cx))
                             .text_body(true, cx),
                             crate::project_icon::artwork(
                                 self.store.read(cx).image_host(),
@@ -553,13 +548,13 @@ impl SettingsPage {
                             }),
                             crate::muted_icon(IconName::ChevronRight, cx)
                         )
-                        .on_click(cx.listener(move |this, _, window, cx| {
+                        .on_activate(cx.handler(move |this, _, window, cx| {
                             this.edit_project_rules(edit.clone(), window, cx)
                         }))
-                        .into_any_element()
+                        .widget()
                     },
                 );
-                form.push(list.render(v_flex().w_full()));
+                form.push(list.render(vstack().fill_width()));
             } else {
                 let options = projects
                     .iter()
@@ -576,7 +571,7 @@ impl SettingsPage {
                         description: None,
                     })
                     .collect();
-                let page = cx.entity();
+                let page = cx.owner();
                 form.push(
                     crate::settings_rows::SelectRow::new(
                         "add-project-rules",
@@ -605,7 +600,7 @@ impl SettingsPage {
                     })
                     .map(|project| {
                         let summary = summary(&project).unwrap_or_default();
-                        (SharedString::from(project.id.clone()), (project, summary))
+                        (SmolStr::from(project.id.clone()), (project, summary))
                     });
                 let list = crate::motion::keyed(
                     "settle-overrides",
@@ -622,19 +617,19 @@ impl SettingsPage {
                                 project,
                                 16.,
                             ),
-                            div().flex_1().child(fade_text(project.name.clone())),
+                            block().grow().child(fade_text(project.name.clone())),
                             crate::typography::secondary(fade_text(summary.clone()), false, cx,),
                             Button::new(ss!("edit-rules-{id}"))
                                 .ghost_xs()
                                 .label(t!("auto_settle.edit"))
-                                .on_click(cx.listener(move |this, _, window, cx| {
+                                .on_activate(cx.handler(move |this, _, window, cx| {
                                     this.edit_project_rules(edit.clone(), window, cx)
                                 })),
                             Button::new(ss!("remove-rules-{id}"))
                                 .ghost_xs()
                                 .icon(IconName::Close)
                                 .tooltip(t!("auto_settle.remove_override"))
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                                .on_activate(cx.handler(move |this, _, _, cx| {
                                     this.patch(
                                         SettingsPatch::ProjectSettlement {
                                             project_id: id.clone(),
@@ -644,12 +639,12 @@ impl SettingsPage {
                                     )
                                 }))
                         )
-                        .into_any_element()
+                        .widget()
                     },
                 );
-                form.push(list.render(v_flex().w_full()));
+                form.push(list.render(vstack().fill_width()));
             }
-            layers.push((layer, v_flex().w_full().children(form).into_any_element()));
+            layers.push((layer, vstack().fill_width().children(form).widget()));
         }
         rows.push(swap.render(layers));
         rows
@@ -658,32 +653,33 @@ impl SettingsPage {
     fn edit_project_rules(
         &mut self,
         project: Project,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if self.window_state.read(cx).compact {
-            self.project_rules_editor =
-                Some(cx.new(|cx| ProjectRulesEditor::new(self.store.clone(), project, window, cx)));
+            self.project_rules_editor = Some(
+                cx.model(|cx| ProjectRulesEditor::new(self.store.clone(), project, window, cx)),
+            );
             self.project_rules_subscription = self.project_rules_editor.as_ref().map(|editor| {
-                cx.subscribe(editor, |this, _, _: &gpui::DismissEvent, cx| {
+                cx.subscribe(editor, |this, _, _: &crate::scene::Dismiss, cx| {
                     this.window_state.update(cx, |state, cx| state.back(cx));
                     this.section = Section::Threads;
                     this.project_rules_editor = None;
-                    cx.notify();
+                    cx.changed();
                 })
             });
             self.section = Section::ProjectThreadRules;
             self.window_state.update(cx, |state, cx| {
                 state.go(crate::window_state::Destination::SettingsThreadRules, cx)
             });
-            cx.notify();
+            cx.changed();
         } else {
             open_project_rules(self.store.clone(), project, window, cx);
         }
     }
 }
 
-fn days_label(value: Option<f64>) -> SharedString {
+fn days_label(value: Option<f64>) -> SmolStr {
     value.map_or_else(
         || t!("auto_settle.never").into(),
         |days| {
@@ -699,20 +695,20 @@ fn days_label(value: Option<f64>) -> SharedString {
 }
 
 pub(super) struct ProjectRulesEditor {
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     pub(super) project: Project,
     motion: crate::motion::owned::Owned,
     draft: ProjectSettlementSettings,
-    days: Entity<InputState>,
+    days: Model<InputState>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl ProjectRulesEditor {
     fn new(
-        store: Entity<WorkspaceStore>,
+        store: Model<WorkspaceStore>,
         project: Project,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         let settings = store.read(cx).settings();
         let draft = settings
@@ -725,7 +721,7 @@ impl ProjectRulesEditor {
             .flatten()
             .or(settings.auto_settle_after_days)
             .unwrap_or(AUTO_SETTLE_DEFAULT_DAYS);
-        let days = cx.new(|cx| {
+        let days = cx.model(|cx| {
             InputState::new(window, cx)
                 .step(1.)
                 .min(*AUTO_SETTLE_DAYS.start())
@@ -749,7 +745,7 @@ impl ProjectRulesEditor {
         }
     }
 
-    pub(super) fn title(&self) -> SharedString {
+    pub(super) fn title(&self) -> SmolStr {
         ts!(
             "auto_settle.dialog_title",
             project = self.project.name.clone()
@@ -757,7 +753,7 @@ impl ProjectRulesEditor {
         .into()
     }
 
-    fn commit_days(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn commit_days(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> bool {
         let stored = self
             .draft
             .auto_settle_after_days
@@ -781,7 +777,7 @@ impl ProjectRulesEditor {
         parsed.is_some()
     }
 
-    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn save(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> bool {
         self.commit_days(window, cx);
         let value =
             (self.draft != ProjectSettlementSettings::default()).then(|| self.draft.clone());
@@ -795,8 +791,8 @@ impl ProjectRulesEditor {
     }
 }
 
-impl Render for ProjectRulesEditor {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for ProjectRulesEditor {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let settings = self.store.read(cx).settings();
         let default = days_label(settings.auto_settle_after_days);
         let days_choices = vec![
@@ -836,7 +832,7 @@ impl Render for ProjectRulesEditor {
         };
         let compact = crate::window_seam::window_is_compact(window, cx);
         let mut content = kids!(
-            v_flex().gap_3(),
+            vstack().gap(12.0),
             crate::typography::body(t!("auto_settle.title"), compact, cx,),
             rule_selector(
                 "project-auto-settle",
@@ -855,9 +851,9 @@ impl Render for ProjectRulesEditor {
                 matches!(self.draft.auto_settle_after_days, Some(Some(_))),
             )
             .motion(&self.motion)
-            .w_full()
+            .fill_width()
             .content(kids!(
-                v_flex().w_full().gap_3(),
+                vstack().fill_width().gap(12.0),
                 crate::typography::caption(t!("auto_settle.days"), cx),
                 crate::widgets::input::NumberInput::new(&self.days)
                     .accessibility_label(t!("auto_settle.days"))
@@ -879,28 +875,28 @@ impl Render for ProjectRulesEditor {
         let layers = save.shows(1).then(|| {
             (
                 1,
-                div()
-                    .pt_3()
+                block()
+                    .pad_top(12.0)
                     .child(
                         Button::new("save-project-rules")
                             .label(t!("auto_settle.save"))
-                            .on_click(cx.listener(|this, _, window, cx| {
+                            .on_activate(cx.handler(|this, _, window, cx| {
                                 this.save(window, cx);
-                                cx.emit(gpui::DismissEvent);
+                                cx.emit(crate::scene::Dismiss);
                             })),
                     )
-                    .into_any_element(),
+                    .widget(),
             )
         });
         kids!(
             content,
             crate::typography::body(t!("auto_settle.on_merge"), compact, cx,),
-            kids!(v_flex().w_full(), merge, save.render(layers))
+            kids!(vstack().fill_width(), merge, save.render(layers))
         )
     }
 }
 
-fn on_off_label(on: bool) -> SharedString {
+fn on_off_label(on: bool) -> SmolStr {
     t_if!(on, "auto_settle.on", "auto_settle.off")
         .into_owned()
         .into()
@@ -909,14 +905,14 @@ fn on_off_label(on: bool) -> SharedString {
 #[allow(clippy::too_many_arguments)]
 fn rule_selector<T: Clone + 'static>(
     id: &'static str,
-    label: SharedString,
+    label: SmolStr,
     choices: Vec<(T, String)>,
     selected: usize,
     pick: fn(&mut ProjectRulesEditor, T),
     motion: &crate::motion::owned::Owned,
-    window: &mut Window,
-    cx: &mut Context<ProjectRulesEditor>,
-) -> AnyElement {
+    window: &mut Surface,
+    cx: &mut ModelCx<ProjectRulesEditor>,
+) -> Widget {
     let compact = crate::window_seam::window_is_compact(window, cx);
     let swap = motion.swap(id, usize::from(compact), 2, window, cx);
     let mut layers = Vec::new();
@@ -937,10 +933,10 @@ fn rule_list<T: Clone + 'static>(
     choices: Vec<(T, String)>,
     selected: usize,
     pick: fn(&mut ProjectRulesEditor, T),
-    window: &mut Window,
-    cx: &mut Context<ProjectRulesEditor>,
-) -> AnyElement {
-    let editor = cx.entity();
+    window: &mut Surface,
+    cx: &mut ModelCx<ProjectRulesEditor>,
+) -> Widget {
+    let editor = cx.owner();
     {
         let rows = choices
             .into_iter()
@@ -958,38 +954,38 @@ fn rule_list<T: Clone + 'static>(
                     crate::material::group_row(cx),
                     (ss!("{id}-choice"), index),
                     Role::Button,
-                    SharedString::from(label.clone()),
+                    SmolStr::from(label.clone()),
                     cx,
                 )
                 .aria_selected(checked)
-                .cursor_pointer()
-                .relative()
-                .child(crate::material::row_hover(gpui::px(0.), cx))
-                .text_body(true, cx), div().flex_1().child(fade_text(label)), if mark > 0. => Icon::new(IconName::Check)
-                            .text_color(cx.theme().primary)
+                .pointer()
+
+                .child(crate::material::row_hover(0., cx))
+                .text_body(true, cx), block().grow().child(fade_text(label)), if mark > 0. => Icon::new(IconName::Check)
+                            .ink(cx.theme().primary)
                             .opacity(mark))
-                .on_click(move |_, _, cx| {
+                .on_activate(move |_, _, cx| {
                     editor.update(cx, |editor, cx| {
                         pick(editor, value.clone());
-                        cx.notify();
+                        cx.changed();
                     })
                 })
-                .into_any_element()
+                .widget()
             })
             .collect();
-        crate::material::grouped(rows, cx).into_any_element()
+        crate::material::grouped(rows, cx).widget()
     }
 }
 
 fn rule_dropdown<T: Clone + 'static>(
     id: &'static str,
-    label: SharedString,
+    label: SmolStr,
     choices: Vec<(T, String)>,
     selected: usize,
     pick: fn(&mut ProjectRulesEditor, T),
-    cx: &mut Context<ProjectRulesEditor>,
-) -> AnyElement {
-    let editor = cx.entity();
+    cx: &mut ModelCx<ProjectRulesEditor>,
+) -> Widget {
+    let editor = cx.owner();
     let trigger_label = choices
         .get(selected)
         .map(|(_, label)| label.clone())
@@ -997,11 +993,11 @@ fn rule_dropdown<T: Clone + 'static>(
     let trigger = Button::new(ss!("{id}-choice"))
         .ghost_outline_compact()
         .child(kids!(
-            gpui_base::h_flex()
-                .w_full()
+            crate::scene::hstack()
+                .fill_width()
                 .items_center()
                 .justify_between()
-                .gap_2(),
+                .gap(8.0),
             fade_text(trigger_label),
             crate::muted_icon(IconName::ChevronDown, cx)
         ));
@@ -1029,11 +1025,11 @@ fn rule_dropdown<T: Clone + 'static>(
         move |value, _, cx| {
             editor.update(cx, |editor, cx| {
                 pick(editor, value);
-                cx.notify();
+                cx.changed();
             })
         },
         cx,
     )
-    .into_any_element()
+    .widget()
 }
-impl gpui::EventEmitter<gpui::DismissEvent> for ProjectRulesEditor {}
+impl crate::session::Emits<crate::scene::Dismiss> for ProjectRulesEditor {}

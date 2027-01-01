@@ -1,17 +1,18 @@
+use crate::scene::{Control, Skin};
 use crate::ui_prelude::*;
 use crate::widgets::tabs::{
     Glide, item_key, label_color, outlined_segment, outlined_track, segment, segment_list,
     segmented_track,
 };
-use gpui::{Axis, RenderOnce, StyleRefinement};
-use gpui_base::{Radio, RadioGroup, StyledExt as _};
+
+use crate::scene::Decorate as _;
 use std::rc::Rc;
 
-type SelectHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+type SelectHandler = Rc<dyn Fn(&mut Surface, &mut ClientUi)>;
 
 pub struct Choice {
-    id: ElementId,
-    label: SharedString,
+    id: ViewKey,
+    label: SmolStr,
     selected: bool,
     disabled: bool,
     recommended: bool,
@@ -19,7 +20,7 @@ pub struct Choice {
 }
 
 impl Choice {
-    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+    pub fn new(id: impl Into<ViewKey>, label: impl Into<SmolStr>) -> Self {
         Self {
             id: id.into(),
             label: label.into(),
@@ -30,33 +31,32 @@ impl Choice {
         }
     }
     crate::builders!(val => pub selected(bool), pub disabled(bool), pub recommended(bool));
-    crate::builders!(rc => pub on_select(impl Fn(&mut Window, &mut App) + 'static));
+    crate::builders!(rc => pub on_select(impl Fn(&mut Surface, &mut ClientUi) + 'static));
 }
 
-#[derive(IntoElement)]
 pub struct ChoiceGroup {
-    id: ElementId,
+    id: ViewKey,
     compact: bool,
     outlined: bool,
-    aria_label: Option<SharedString>,
+    aria_label: Option<SmolStr>,
     choices: Vec<Choice>,
-    style: StyleRefinement,
+    style: Skin,
 }
 
 impl ChoiceGroup {
-    pub fn new(id: impl Into<ElementId>) -> Self {
+    pub fn new(id: impl Into<ViewKey>) -> Self {
         Self {
             id: id.into(),
             compact: false,
             outlined: false,
             aria_label: None,
             choices: Vec::new(),
-            style: StyleRefinement::default(),
+            style: Skin::default(),
         }
     }
     crate::builders!(val => pub compact(bool));
     crate::builders!(flag => pub outlined);
-    crate::builders!(into into => pub aria_label(impl Into<SharedString>));
+    crate::builders!(into into => pub aria_label(impl Into<SmolStr>));
     pub fn choice(mut self, choice: Choice) -> Self {
         self.choices.push(choice);
         self
@@ -69,8 +69,8 @@ impl ChoiceGroup {
 
 crate::impl_styled!(ChoiceGroup => style);
 
-impl RenderOnce for ChoiceGroup {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl Control for ChoiceGroup {
+    fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
         let Self {
             id,
             compact,
@@ -101,23 +101,23 @@ impl RenderOnce for ChoiceGroup {
             glide.pill(dim, cx)
         };
         let group = kids!(
-            RadioGroup::new(id.clone())
-                .axis(Axis::Horizontal)
+            hstack()
+                .id(id.clone())
+                .role(fuju::Role::RadioGroup)
                 .when_some(aria_label, |this, label| this.aria_label(label)),
             pill,
             ..radios
-        )
-        .relative();
+        );
         if outlined {
             return outlined_track(id.clone(), group, compact, cx)
                 .dbg(id.to_string())
                 .refine_style(&style)
-                .into_any_element();
+                .widget();
         }
         segmented_track(id.clone(), segment_list(group), compact, cx)
             .dbg(id.to_string())
             .refine_style(&style)
-            .into_any_element()
+            .widget()
     }
 }
 
@@ -129,8 +129,8 @@ fn render_choice(
     compact: bool,
     outlined: bool,
     glide: &Glide,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) -> crate::motion::focus_ring::Ringed {
     let Choice {
         id,
@@ -163,45 +163,47 @@ fn render_choice(
         cx,
     );
     let focus = crate::motion::focus_ring::handle(&id, window, cx);
-    let accessible: SharedString = if recommended {
+    let accessible: SmolStr = if recommended {
         tr_s!("choice.recommended_option", label = label.clone()).into()
     } else {
         label.clone()
     };
     let selector = id.to_string();
     let key = item_key(&id);
-    let radio = Radio::new(id)
+    let radio = hstack()
+        .id(id)
+        .role(fuju::Role::RadioButton)
         .dbg(selector)
         .checked(selected)
         .disabled(disabled)
         .set_position(ix + 1, count)
-        .accessibility_label(accessible)
-        .track_focus(&focus)
-        .flex()
+        .aria_label(accessible)
+        .when(!disabled, |this| this.focus_target(&focus))
+        .horizontal()
         .items_center()
-        .px(px(match (compact, outlined) {
+        .pad_x(match (compact, outlined) {
             (true, _) => 14.,
             (false, true) => 8.,
             (false, false) => 12.,
-        }))
-        .gap(px(if compact { 8. } else { 6. }))
+        })
+        .gap(if compact { 8. } else { 6. })
         .text_body(compact, cx)
-        .map(|radio| match (outlined, selected) {
+        .map_view(|radio| match (outlined, selected) {
             (false, _) => radio.font_medium(),
             (true, true) => radio.font_semibold(),
             (true, false) => radio.font_normal(),
         })
-        .whitespace_nowrap()
-        .text_color(fg)
-        .when(!disabled, |this| this.cursor_pointer())
+        .single_line()
+        .ink(fg)
+        .when(!disabled, |this| this.pointer())
         .on_hover(on_hover)
         .opacity(opacity)
         .when_some(on_select.filter(|_| !disabled), |this, handler| {
-            this.on_change(move |_, _, window, cx| handler(window, cx))
+            this.on_activate(move |_, window, cx| handler(window, cx))
         })
-        .child(div().flex_none().child(super::fade_text(label)))
+        .child(block().fixed().child(super::fade_text(label)))
         .when(recommended, |this| {
-            this.child(Icon::new(IconName::Star).flex_none())
+            this.child(Icon::new(IconName::Star).fixed())
                 .with_text_tooltip(tr!("choice.recommended"))
         });
     let radio = if outlined {
@@ -210,6 +212,6 @@ fn render_choice(
         segment(radio, hover_fill, compact, cx)
     };
     let mut radio = glide.measure(key, radio);
-    let corners = radio.style().corner_radii.clone();
+    let corners = radio.style().props.corners;
     crate::motion::focus_ring::Ringed::new(radio, &focus, corners, cx)
 }

@@ -1,5 +1,5 @@
+use crate::test_frames::{Driver, TestPage};
 use agent::{PluginInstallation, PluginSource};
-use gpui::{TestAppContext, VisualTestContext};
 use tcode_core::settings::{ProviderProfile, ProviderSettings, Settings, SettingsPatch};
 use tcode_protocol::{
     Command, CommandResponse, PluginMarketplaceCount, PluginOfferAccount, ProvidersStatus, Query,
@@ -13,20 +13,16 @@ use crate::test_frames::{click_draw, draw_settled, draw_ticks, resize};
 
 const ROOT: &str = "/host/work/tcode";
 
-fn replicate(
-    host: &ScriptedHost,
-    catalogs: Vec<ProviderPluginCatalog>,
-    cx: &mut VisualTestContext,
-) {
+fn replicate(host: &ScriptedHost, catalogs: Vec<ProviderPluginCatalog>, cx: &mut Driver) {
     host.push(Topic::Providers, providers(catalogs));
-    cx.run_until_parked();
+    cx.flush();
     draw(cx);
 }
 
-fn take_commands(host: &ScriptedHost, cx: &mut VisualTestContext) -> Vec<Command> {
+fn take_commands(host: &ScriptedHost, cx: &mut Driver) -> Vec<Command> {
     let mut commands = Vec::new();
     loop {
-        cx.run_until_parked();
+        cx.flush();
         let batch = host.commands();
         if batch.is_empty() {
             return commands;
@@ -186,7 +182,7 @@ fn catalogs() -> Vec<ProviderPluginCatalog> {
     ]
 }
 
-fn studio(settings: Settings, providers: ServerEvent, cx: &mut TestAppContext) -> ScriptedHost {
+fn studio(settings: Settings, providers: ServerEvent, cx: &mut TestPage) -> ScriptedHost {
     let host = ScriptedHost::remote("studio", "Studio", cx);
     host.push(Topic::Settings, ServerEvent::SettingsSnapshot(settings));
     host.seed_index(
@@ -200,8 +196,8 @@ fn studio(settings: Settings, providers: ServerEvent, cx: &mut TestAppContext) -
 fn open_plugins(
     settings: Settings,
     catalogs: Vec<ProviderPluginCatalog>,
-    cx: &mut TestAppContext,
-) -> (ScriptedHost, &mut VisualTestContext) {
+    cx: &mut TestPage,
+) -> (ScriptedHost, &mut Driver) {
     let (host, _, cx) = open_settings("plugins", settings, providers(catalogs), cx);
     (host, cx)
 }
@@ -210,24 +206,20 @@ fn open_settings<'a>(
     section: &'static str,
     settings: Settings,
     providers: ServerEvent,
-    cx: &'a mut TestAppContext,
-) -> (
-    ScriptedHost,
-    Entity<SettingsPage>,
-    &'a mut VisualTestContext,
-) {
+    cx: &'a mut TestPage,
+) -> (ScriptedHost, Model<SettingsPage>, &'a mut Driver) {
     let host = studio(settings, providers, cx);
-    let window_state = cx.new(|_| WindowState::default());
+    let window_state = cx.model(|_| WindowState::default());
     let page_store = host.store.clone();
     let (page, cx) = crate::test_client::add_root_view(cx, |window, cx| {
-        cx.new(|cx| {
+        cx.model(|cx| {
             let mut page = SettingsPage::new(page_store, window_state, window, cx);
             page.open_section(section, cx);
             page
         })
     });
     resize(cx, 1400., 1600.);
-    cx.run_until_parked();
+    cx.flush();
     draw(cx);
     (host, page, cx)
 }
@@ -246,7 +238,7 @@ fn listing(on: &[(&str, bool)]) -> ServerEvent {
     ServerEvent::ProvidersReplaced(status)
 }
 
-fn patches(host: &ScriptedHost, cx: &mut VisualTestContext) -> Vec<SettingsPatch> {
+fn patches(host: &ScriptedHost, cx: &mut Driver) -> Vec<SettingsPatch> {
     take_commands(host, cx)
         .into_iter()
         .filter_map(|command| match command {
@@ -263,17 +255,18 @@ fn switched(id: &str, enabled: Option<bool>) -> SettingsPatch {
     }
 }
 
-fn draw(cx: &mut VisualTestContext) {
+fn draw(cx: &mut Driver) {
     draw_ticks(cx, 2);
 }
 
-fn click(selector: &'static str, cx: &mut VisualTestContext) {
+fn click(selector: &'static str, cx: &mut Driver) {
     click_draw(cx, selector);
     draw(cx);
 }
 
-#[gpui::test]
-fn each_account_has_its_column_and_the_project_one_switch(cx: &mut TestAppContext) {
+#[test]
+fn each_account_has_its_column_and_the_project_one_switch() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let (host, cx) = open_plugins(settings(), catalogs(), cx);
     let listed: Vec<(String, Option<PathBuf>)> = take_commands(&host, cx)
         .into_iter()
@@ -301,14 +294,14 @@ fn each_account_has_its_column_and_the_project_one_switch(cx: &mut TestAppContex
         "plugin-ready-claude-beta@mkt",
         "plugin-ready-user-beta@mkt",
     ] {
-        assert!(cx.debug_bounds(drawn).is_some(), "{drawn}");
+        assert!(cx.bounds(drawn).is_some(), "{drawn}");
     }
     for absent in [
         "plugin-switch-user-delta@other",
         "plugin-install-user-delta@other",
         "plugin-row-user-gamma@mkt",
     ] {
-        assert!(cx.debug_bounds(absent).is_none(), "{absent}");
+        assert!(cx.bounds(absent).is_none(), "{absent}");
     }
 
     click("plugin-switch-user-alpha@mkt", cx);
@@ -345,8 +338,9 @@ fn each_account_has_its_column_and_the_project_one_switch(cx: &mut TestAppContex
     );
 }
 
-#[gpui::test]
-fn an_install_runs_only_for_the_accounts_ticked(cx: &mut TestAppContext) {
+#[test]
+fn an_install_runs_only_for_the_accounts_ticked() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let (host, cx) = open_plugins(settings(), catalogs(), cx);
     take_commands(&host, cx);
     click("plugins-browse", cx);
@@ -364,10 +358,10 @@ fn an_install_runs_only_for_the_accounts_ticked(cx: &mut TestAppContext) {
     answer_browse(&host, id, 1, cx);
     click("plugin-install-open-gamma@mkt", cx);
     draw_settled(cx);
-    assert!(cx.debug_bounds("plugin-install-command-claude").is_some());
-    assert!(cx.debug_bounds("plugin-install-command-user").is_none());
+    assert!(cx.bounds("plugin-install-command-claude").is_some());
+    assert!(cx.bounds("plugin-install-command-user").is_none());
     click("plugin-install-confirm", cx);
-    let installs = |host: &ScriptedHost, cx: &mut VisualTestContext| -> Vec<String> {
+    let installs = |host: &ScriptedHost, cx: &mut Driver| -> Vec<String> {
         take_commands(host, cx)
             .into_iter()
             .filter_map(|command| match command {
@@ -387,20 +381,20 @@ fn an_install_runs_only_for_the_accounts_ticked(cx: &mut TestAppContext) {
     click("plugin-install-open-gamma@mkt", cx);
     draw_settled(cx);
     click("plugin-install-account-user", cx);
-    assert!(cx.debug_bounds("plugin-install-command-user").is_some());
+    assert!(cx.bounds("plugin-install-command-user").is_some());
     click("plugin-install-confirm", cx);
     assert_eq!(installs(&host, cx), ["claude", "user"]);
 }
 
-fn browsed(host: &ScriptedHost, cx: &mut VisualTestContext) -> (u64, Query) {
-    cx.run_until_parked();
+fn browsed(host: &ScriptedHost, cx: &mut Driver) -> (u64, Query) {
+    cx.flush();
     host.queries()
         .into_iter()
         .rfind(|(_, query)| matches!(query, Query::BrowsePlugins { .. }))
         .expect("the page asked the host")
 }
 
-fn answer_browse(host: &ScriptedHost, id: u64, matched: u32, cx: &mut VisualTestContext) {
+fn answer_browse(host: &ScriptedHost, id: u64, matched: u32, cx: &mut Driver) {
     let offer = PluginOffer {
         entry: entry("gamma@mkt", vec![PluginAction::Install { scope: USER }]),
         accounts: ["claude", "user"]
@@ -423,14 +417,15 @@ fn answer_browse(host: &ScriptedHost, id: u64, matched: u32, cx: &mut VisualTest
             }],
         })),
     );
-    cx.run_until_parked();
+    cx.flush();
     draw_settled(cx);
 }
 
-#[gpui::test]
-fn browsing_asks_the_host_for_more_and_for_each_marketplace(cx: &mut TestAppContext) {
+#[test]
+fn browsing_asks_the_host_for_more_and_for_each_marketplace() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let (host, cx) = open_plugins(settings(), catalogs(), cx);
-    let asked = |host: &ScriptedHost, cx: &mut VisualTestContext| {
+    let asked = |host: &ScriptedHost, cx: &mut Driver| {
         let (id, query) = browsed(host, cx);
         let Query::BrowsePlugins {
             marketplace, limit, ..
@@ -453,7 +448,7 @@ fn browsing_asks_the_host_for_more_and_for_each_marketplace(cx: &mut TestAppCont
     let (id, marketplace, limit) = asked(&host, cx);
     assert_eq!((marketplace.as_deref(), limit), (Some("mkt"), 50));
     answer_browse(&host, id, 1, cx);
-    assert!(cx.debug_bounds("plugins-browse-more").is_none());
+    assert!(cx.bounds("plugins-browse-more").is_none());
 
     let mut changed = catalogs();
     changed[0].loading = true;
@@ -463,19 +458,20 @@ fn browsing_asks_the_host_for_more_and_for_each_marketplace(cx: &mut TestAppCont
         id,
         Err(tcode_protocol::ProtocolError::new("unsupported", "unknown")),
     );
-    cx.run_until_parked();
+    cx.flush();
     draw(cx);
     click("plugins-browse-retry", cx);
     let (id, _, _) = asked(&host, cx);
     answer_browse(&host, id, 1, cx);
     assert!(
-        cx.debug_bounds("plugin-install-open-gamma@mkt").is_some(),
+        cx.bounds("plugin-install-open-gamma@mkt").is_some(),
         "the retry lists again"
     );
 }
 
-#[gpui::test]
-fn destructive_challenge_lists_uninstalls_and_accept_answers_it(cx: &mut TestAppContext) {
+#[test]
+fn destructive_challenge_lists_uninstalls_and_accept_answers_it() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let mut pending = catalogs();
     pending[0].challenges.push(PluginChallenge {
         op_id: RuntimeOperationId(7),
@@ -487,14 +483,8 @@ fn destructive_challenge_lists_uninstalls_and_accept_answers_it(cx: &mut TestApp
         native_text: None,
     });
     let (host, cx) = open_plugins(settings(), pending.clone(), cx);
-    assert!(
-        cx.debug_bounds("plugin-challenge-uninstall-alpha@mkt")
-            .is_some()
-    );
-    assert!(
-        cx.debug_bounds("plugin-challenge-uninstall-beta@mkt")
-            .is_some()
-    );
+    assert!(cx.bounds("plugin-challenge-uninstall-alpha@mkt").is_some());
+    assert!(cx.bounds("plugin-challenge-uninstall-beta@mkt").is_some());
     take_commands(&host, cx);
 
     click("plugin-challenge-accept", cx);
@@ -510,27 +500,29 @@ fn destructive_challenge_lists_uninstalls_and_accept_answers_it(cx: &mut TestApp
         }]
     );
     replicate(&host, pending, cx);
-    assert!(cx.debug_bounds("plugin-challenge-accept").is_none());
+    assert!(cx.bounds("plugin-challenge-accept").is_none());
 }
 
-#[gpui::test]
-fn an_older_host_keeps_the_visualize_row_in_control(cx: &mut TestAppContext) {
+#[test]
+fn an_older_host_keeps_the_visualize_row_in_control() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let (host, page, cx) = open_settings("control", settings(), providers(catalogs()), cx);
     click("visualize-enabled", cx);
     assert_eq!(patches(&host, cx), [SettingsPatch::VisualizeEnabled(false)]);
 
     page.update(cx, |page, cx| page.open_section("plugins", cx));
     draw(cx);
-    assert!(cx.debug_bounds("plugins-tab-claude").is_some());
-    assert!(cx.debug_bounds("plugins-tab-tcode").is_none());
+    assert!(cx.bounds("plugins-tab-claude").is_some());
+    assert!(cx.bounds("plugins-tab-tcode").is_none());
     assert!(
-        cx.debug_bounds("plugins-refresh").is_some(),
+        cx.bounds("plugins-refresh").is_some(),
         "the first harness's page is shown"
     );
 }
 
-#[gpui::test]
-fn listing_plugins_moves_visualize_from_control_to_the_default_tcode_tab(cx: &mut TestAppContext) {
+#[test]
+fn listing_plugins_moves_visualize_from_control_to_the_default_tcode_tab() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let (_host, page, cx) = open_settings(
         "plugins",
         settings(),
@@ -538,45 +530,47 @@ fn listing_plugins_moves_visualize_from_control_to_the_default_tcode_tab(cx: &mu
         cx,
     );
     assert!(
-        cx.debug_bounds("tcode-plugin-visualize").is_some(),
+        cx.bounds("tcode-plugin-visualize").is_some(),
         "the first tab is the one shown"
     );
     click("plugins-tab-claude", cx);
-    assert!(cx.debug_bounds("plugins-refresh").is_some());
-    assert!(cx.debug_bounds("tcode-plugin-visualize").is_none());
+    assert!(cx.bounds("plugins-refresh").is_some());
+    assert!(cx.bounds("tcode-plugin-visualize").is_none());
 
     page.update(cx, |page, cx| page.open_section("control", cx));
     draw(cx);
-    assert!(cx.debug_bounds("control-enabled").is_some());
-    assert!(cx.debug_bounds("visualize-enabled").is_none());
+    assert!(cx.bounds("control-enabled").is_some());
+    assert!(cx.bounds("visualize-enabled").is_none());
 }
 
-#[gpui::test]
-fn the_tcode_row_opens_its_page(cx: &mut TestAppContext) {
+#[test]
+fn the_tcode_row_opens_its_page() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let host = studio(settings(), listing(&[("terminal", true)]), cx);
     let store = host.store.clone();
-    let window_state = cx.new(|_| WindowState::default().with_compact(true));
+    let window_state = cx.model(|_| WindowState::default().with_compact(true));
     let (_, cx) = crate::test_client::add_root_view(cx, |window, cx| {
-        cx.new(|cx| PluginsSettingsPanel::new(store, window_state, ScrollHandle::new(), window, cx))
+        cx.model(|cx| PluginsSettingsPanel::new(store, window_state, Scroller::new(), window, cx))
     });
     crate::test_frames::resize_phone(cx);
     draw(cx);
-    assert!(cx.debug_bounds("tcode-plugin-terminal").is_none());
+    assert!(cx.bounds("tcode-plugin-terminal").is_none());
     click("plugins-tcode", cx);
-    assert!(cx.debug_bounds("tcode-plugin-terminal").is_some());
+    assert!(cx.bounds("tcode-plugin-terminal").is_some());
     click("plugins-back", cx);
-    assert!(cx.debug_bounds("plugins-tcode").is_some());
+    assert!(cx.bounds("plugins-tcode").is_some());
 }
 
-#[gpui::test]
-fn a_plugin_switch_sends_its_patch(cx: &mut TestAppContext) {
+#[test]
+fn a_plugin_switch_sends_its_patch() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let (host, _, cx) = open_settings(
         "plugins",
         settings(),
         listing(&[("visualize", true), ("terminal", true)]),
         cx,
     );
-    assert!(cx.debug_bounds("reset-tcode-plugin-visualize").is_none());
+    assert!(cx.bounds("reset-tcode-plugin-visualize").is_none());
     click("tcode-plugin-visualize", cx);
     click("tcode-plugin-terminal", cx);
     assert_eq!(
@@ -604,28 +598,30 @@ fn a_plugin_switch_sends_its_patch(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui::test]
-fn a_plugin_this_client_does_not_know_can_still_be_switched(cx: &mut TestAppContext) {
+#[test]
+fn a_plugin_this_client_does_not_know_can_still_be_switched() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let (host, _, cx) = open_settings("plugins", settings(), listing(&[("later", true)]), cx);
     click("tcode-plugin-later", cx);
     assert_eq!(patches(&host, cx), [switched("later", Some(false))]);
 }
 
-#[gpui::test]
-fn the_terminal_row_says_when_it_follows_control(cx: &mut TestAppContext) {
+#[test]
+fn the_terminal_row_says_when_it_follows_control() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let (host, _, cx) = open_settings(
         "plugins",
         settings(),
         listing(&[("visualize", true), ("terminal", true)]),
         cx,
     );
-    assert!(cx.debug_bounds("tcode-plugin-terminal-note").is_some());
-    assert!(cx.debug_bounds("tcode-plugin-visualize-note").is_none());
+    assert!(cx.bounds("tcode-plugin-terminal-note").is_some());
+    assert!(cx.bounds("tcode-plugin-visualize-note").is_none());
 
     let mut stored = settings();
     stored.tcode_plugins.insert("terminal".into(), true);
     host.push(Topic::Settings, ServerEvent::SettingsSnapshot(stored));
     draw(cx);
-    assert!(cx.debug_bounds("tcode-plugin-terminal").is_some());
-    assert!(cx.debug_bounds("tcode-plugin-terminal-note").is_none());
+    assert!(cx.bounds("tcode-plugin-terminal").is_some());
+    assert!(cx.bounds("tcode-plugin-terminal-note").is_none());
 }

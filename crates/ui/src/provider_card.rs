@@ -1,3 +1,4 @@
+use crate::scene::Activation;
 use crate::ui_prelude::*;
 use crate::{
     harness_dialog::HarnessId, harness_dialog::describe, harness_dialog::harness_name,
@@ -5,7 +6,6 @@ use crate::{
     provider_status::ProviderSnapshot, store::WorkspaceStore, widgets::switch::Switch,
 };
 use agent::ProviderKind;
-use gpui::{ClickEvent, rgb};
 use tcode_core::provider_status::{AuthStatus, ProviderProbeDiagnostic, ProviderStatusKind};
 use tcode_core::settings::{ResolvedProfile, builtin_provider_color};
 
@@ -90,11 +90,11 @@ pub(crate) fn row_summary(
 }
 
 pub(crate) fn harness_row(
-    store: &Entity<WorkspaceStore>,
+    store: &Model<WorkspaceStore>,
     harness: &HarnessId,
-    on_open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> AnyElement {
+    on_open: impl Fn(&Activation, &mut Surface, &mut ClientUi) + 'static,
+    cx: &ClientUi,
+) -> Widget {
     let state = store.read(cx);
     let name = harness_name(state, harness);
     let profiles: Vec<(ResolvedProfile, Option<ProviderSnapshot>)> =
@@ -139,58 +139,58 @@ pub(crate) fn harness_row(
             Trouble::NeedsAttention => ("providers.status.needs_attention", StatusTone::Warning),
             Trouble::Outdated => ("providers.harness.outdated", StatusTone::Warning),
         };
-        crate::material::status_chip(tone, tr!(label), cx).flex_none()
+        crate::material::status_chip(tone, tr!(label), cx).fixed()
     });
     let store = store.clone();
     let toggled = harness.clone();
     let body = kids!(crate::material::accessible_clickable(
-        h_flex(),
+        hstack(),
         ss!("harness-row-{key}"),
-        gpui::Role::Button,
+        fuju::Role::Button,
         tr!("providers.configure", name = name.clone()),
         cx,
     )
-    .debug_selector(clone_move!(key => move || format!("harness-row-{key}")))
+    .test_id(clone_move!(key => move || format!("harness-row-{key}")))
     .grow_min()
-    .gap_3()
+    .gap(12.0)
     .items_center()
-    .cursor_pointer(), div().flex_none().text_body(false, cx).child(glyph), kids!(v_flex()
+    .pointer(), block().fixed().text_body(false, cx).child(glyph), kids!(vstack()
             .grow_min()
-            .gap_0p5(), kids!(h_flex()
-                    .min_w_0()
-                    .gap_2()
-                    .items_center(), div()
+            .gap(2.0), kids!(hstack()
+                    .min_width(0.0)
+                    .gap(8.0)
+                    .items_center(), block()
                             .clip_min()
                             .text_title(cx)
                             .child(fade_text(name.clone())), ..version.map(|version| {
-                        div()
-                            .flex_none()
+                        block()
+                            .fixed()
                             .text_meta_mono(false, cx)
                             .child(format!("v{}", version.trim_start_matches('v')))
-                    })), if !line.is_empty() => div()
+                    })), if !line.is_empty() => block()
                         .clip_min()
                         .text_secondary(false, cx)
-                        .child(fade_text(line))), ..chip, if update => div()
+                        .child(fade_text(line))), ..chip, if update => block()
                 .id(ss!("harness-update-{key}"))
-                .flex_none()
+                .fixed()
                 .child(
                     Icon::empty()
                         .path("icons/download.svg")
-                        .text_color(cx.theme().info_foreground),
+                        .ink(cx.theme().info_foreground),
                 )
                 .with_text_tooltip(tr!("providers.update_title")))
-    .on_click(on_open);
+    .on_activate(on_open);
     kids!(
         crate::material::group_row(cx),
         body,
         Switch::new(ss!("harness-enable-{key}"))
             .checked(enabled)
             .tooltip(tr!("providers.enable", name = name))
-            .on_click(move |checked: &bool, _, cx| {
+            .on_activate(move |checked: &bool, _, cx| {
                 set_harness_enabled(&store, &toggled, *checked, cx)
             })
     )
-    .into_any_element()
+    .widget()
 }
 
 pub fn provider_glyph(provider: ProviderKind) -> Icon {
@@ -206,7 +206,7 @@ pub fn provider_glyph(provider: ProviderKind) -> Icon {
     };
     Icon::empty()
         .path(path)
-        .when_some(tint, |icon, tint| icon.text_color(rgb(tint)))
+        .when_some(tint, |icon, tint| icon.ink(fuju::Color::hex(tint)))
 }
 
 pub fn profile_glyph(
@@ -219,7 +219,7 @@ pub fn profile_glyph(
     }
     let profile_id =
         profile_id.unwrap_or_else(|| tcode_core::settings::Settings::builtin_profile_id(provider));
-    provider_glyph(provider).text_color(rgb(store.provider_profile_color(profile_id)))
+    provider_glyph(provider).ink(fuju::Color::hex(store.provider_profile_color(profile_id)))
 }
 
 #[cfg(test)]

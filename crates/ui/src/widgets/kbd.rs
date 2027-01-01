@@ -1,28 +1,27 @@
+use crate::scene::Action;
+use crate::scene::Decorate as _;
+use crate::scene::{Control, Skin, fraction};
 use crate::ui_prelude::*;
-use gpui::{
-    Action, AsKeystroke, KeyContext, Keystroke, OperatingSystem, RenderOnce, StyleRefinement,
-    relative,
-};
-use gpui_base::StyledExt as _;
+use fuju::EditingConvention;
 
-#[derive(IntoElement, Clone, Debug)]
+#[derive(Clone)]
 pub struct Kbd {
-    style: StyleRefinement,
-    stroke: Keystroke,
+    style: Skin,
+    stroke: fuju::KeyInput,
     appearance: bool,
     outline: bool,
 }
 
-impl From<Keystroke> for Kbd {
-    fn from(stroke: Keystroke) -> Self {
+impl From<fuju::KeyInput> for Kbd {
+    fn from(stroke: fuju::KeyInput) -> Self {
         Self::new(stroke)
     }
 }
 
 impl Kbd {
-    pub fn new(stroke: Keystroke) -> Self {
+    pub fn new(stroke: fuju::KeyInput) -> Self {
         Self {
-            style: StyleRefinement::default(),
+            style: Skin::default(),
             stroke,
             appearance: true,
             outline: false,
@@ -42,25 +41,15 @@ impl Kbd {
     pub fn binding_for_action(
         action: &dyn Action,
         context: Option<&str>,
-        window: &Window,
+        cx: &ClientUi,
     ) -> Option<Self> {
-        let context = context.and_then(|context| KeyContext::parse(context).ok());
-        let binding = match context {
-            Some(context) => {
-                window.highest_precedence_binding_for_action_in_context(action, context)
-            }
-            None => window.highest_precedence_binding_for_action(action),
-        }?;
-        binding
-            .keystrokes()
-            .first()
-            .map(|key| Self::new(key.as_keystroke().clone()))
+        cx.key_for(action, context).map(Self::new)
     }
 
-    pub fn format(key: &Keystroke, os: OperatingSystem) -> String {
-        let mac = os == OperatingSystem::Mac;
+    pub fn format(key: &fuju::KeyInput, convention: EditingConvention) -> String {
+        let mac = convention == EditingConvention::Apple;
         let mut parts = Vec::new();
-        if key.modifiers.control {
+        if key.modifiers.ctrl {
             parts.push(if mac { "⌃" } else { "Ctrl" });
         }
         if key.modifiers.alt {
@@ -69,25 +58,25 @@ impl Kbd {
         if key.modifiers.shift {
             parts.push(if mac { "⇧" } else { "Shift" });
         }
-        if key.modifiers.platform {
+        if key.modifiers.meta {
             parts.push(if mac { "⌘" } else { "Win" });
         }
 
         let key_name = match key.key.as_str() {
-            "space" => "Space".to_string(),
-            "backspace" | "delete" if mac => "⌫".to_string(),
-            "backspace" => "Backspace".to_string(),
-            "delete" => "Delete".to_string(),
-            "escape" if mac => "⎋".to_string(),
-            "escape" => "Esc".to_string(),
-            "enter" if mac => "⏎".to_string(),
-            "enter" => "Enter".to_string(),
-            "pagedown" => "Page Down".to_string(),
-            "pageup" => "Page Up".to_string(),
-            "left" if mac => "←".to_string(),
-            "right" if mac => "→".to_string(),
-            "up" if mac => "↑".to_string(),
-            "down" if mac => "↓".to_string(),
+            " " => "Space".to_string(),
+            "Backspace" | "Delete" if mac => "⌫".to_string(),
+            "Backspace" => "Backspace".to_string(),
+            "Delete" => "Delete".to_string(),
+            "Escape" if mac => "⎋".to_string(),
+            "Escape" => "Esc".to_string(),
+            "Enter" if mac => "⏎".to_string(),
+            "Enter" => "Enter".to_string(),
+            "PageDown" => "Page Down".to_string(),
+            "PageUp" => "Page Up".to_string(),
+            "ArrowLeft" if mac => "←".to_string(),
+            "ArrowRight" if mac => "→".to_string(),
+            "ArrowUp" if mac => "↑".to_string(),
+            "ArrowDown" if mac => "↓".to_string(),
             key if key.len() == 1 => key.to_uppercase(),
             key => {
                 let mut chars = key.chars();
@@ -103,30 +92,34 @@ impl Kbd {
 
 crate::impl_styled!(Kbd => style);
 
-impl RenderOnce for Kbd {
-    fn render(self, _: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+impl Control for Kbd {
+    fn compose(
+        self,
+        _: &mut crate::session::Surface,
+        cx: &mut crate::session::ClientUi,
+    ) -> impl IntoWidget {
         if !self.appearance {
-            return Self::format(&self.stroke, cx.platform_info().os).into_any_element();
+            return Self::format(&self.stroke, cx.convention).widget();
         }
-        div()
+        block()
             .muted_fg(cx)
-            .bg(cx.theme().muted)
+            .background(cx.theme().muted)
             .when(self.outline, |this| {
-                this.border_1()
+                this.border(1.)
                     .border_color(cx.theme().border)
-                    .bg(cx.theme().background)
+                    .background(cx.theme().background)
             })
-            .py_0p5()
-            .px_1()
-            .min_w_5()
+            .pad_y(2.0)
+            .pad_x(4.0)
+            .min_width(20.0)
             .text_center()
-            .rounded(crate::material::radius_chip(cx))
+            .round(crate::material::radius_chip(cx))
             .text_xs_tok(cx)
-            .line_height(relative(1.))
+            .line_height(fraction(1.))
             .whitespace_normal()
-            .flex_shrink_0()
+            .flex_shrink(0.)
             .refine_style(&self.style)
-            .child(Self::format(&self.stroke, cx.platform_info().os))
-            .into_any_element()
+            .child(Self::format(&self.stroke, cx.convention))
+            .widget()
     }
 }

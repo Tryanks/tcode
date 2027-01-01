@@ -1,42 +1,42 @@
+use crate::scene::Input;
+use crate::scene::{Control, Skin, fraction};
 use crate::sizing::{Sizable, Size};
 use crate::ui_prelude::*;
-use gpui::{Interactivity, RenderOnce, StyleRefinement, Transformation, relative};
-use gpui_base::CheckboxIndicator;
-use gpui_base::StyledExt as _;
 
-#[derive(IntoElement)]
+use crate::scene::Decorate as _;
+
 pub struct Checkbox {
-    id: ElementId,
-    base: gpui_base::Checkbox,
-    style: StyleRefinement,
-    label: Option<SharedString>,
-    aria_label: Option<SharedString>,
-    children: Vec<AnyElement>,
+    id: ViewKey,
+    base: Block,
+    style: Skin,
+    label: Option<SmolStr>,
+    aria_label: Option<SmolStr>,
+    children: Vec<Widget>,
     checked: bool,
     disabled: bool,
     size: Size,
-    on_click: Option<super::ToggleHandler>,
+    on_activate: Option<super::ToggleHandler>,
 }
 
 impl Checkbox {
-    pub fn new(id: impl Into<ElementId>) -> Self {
+    pub fn new(id: impl Into<ViewKey>) -> Self {
         let id = id.into();
         Self {
-            base: gpui_base::Checkbox::new(id.clone()),
+            base: block().id(id.clone()),
             id,
-            style: StyleRefinement::default(),
+            style: Skin::default(),
             label: None,
             aria_label: None,
             children: Vec::new(),
             checked: false,
             disabled: false,
             size: Size::Medium,
-            on_click: None,
+            on_activate: None,
         }
     }
     crate::builders!(val => pub checked(bool), pub disabled(bool));
-    crate::builders!(into into => pub label(impl Into<SharedString>), pub aria_label(impl Into<SharedString>));
-    crate::builders!(rc => pub on_click(impl Fn(&bool, &mut Window, &mut App) + 'static));
+    crate::builders!(into into => pub label(impl Into<SmolStr>), pub aria_label(impl Into<SmolStr>));
+    crate::builders!(rc => pub on_activate(impl Fn(&bool, &mut Surface, &mut ClientUi) + 'static));
 }
 impl Sizable for Checkbox {
     fn with_size(mut self, size: impl Into<Size>) -> Self {
@@ -45,27 +45,26 @@ impl Sizable for Checkbox {
     }
 }
 crate::impl_styled!(Checkbox => style);
-impl ParentElement for Checkbox {
-    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
-        self.children.extend(elements);
+impl Container for Checkbox {
+    fn children_mut(&mut self) -> &mut Vec<crate::scene::Widget> {
+        &mut self.children
     }
 }
-impl InteractiveElement for Checkbox {
-    fn interactivity(&mut self) -> &mut Interactivity {
-        self.base.interactivity()
+impl Interactive for Checkbox {
+    fn input(&mut self) -> &mut Input {
+        self.base.input()
     }
 }
-impl StatefulInteractiveElement for Checkbox {}
 
-impl RenderOnce for Checkbox {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl Control for Checkbox {
+    fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
         let checked = self.checked;
         let indicator_size = match self.size {
-            Size::XSmall => px(12.),
-            Size::Small => px(14.),
-            Size::Large => px(18.),
+            Size::XSmall => 12.,
+            Size::Small => 14.,
+            Size::Large => 18.,
             Size::Size(v) => v,
-            Size::Medium => px(16.),
+            Size::Medium => 16.,
         };
         let label = self.label.clone();
         let (rest_bg, rest_border, primary) =
@@ -108,47 +107,45 @@ impl RenderOnce for Checkbox {
         let focus = crate::motion::focus_ring::handle(&self.id, window, cx);
         let radius = cx.theme().tokens.radius.sm;
         self.base
-            .track_focus(&focus)
+            .role(fuju::Role::CheckBox)
+            .when(!self.disabled, |this| this.focus_target(&focus).pointer())
             .checked(checked)
             .disabled(self.disabled)
             .when_some(label.clone().or(self.aria_label), |this, label| {
-                this.accessibility_label(label)
+                this.aria_label(label)
             })
-            .when_some(self.on_click, |this, handler| {
-                this.on_change(move |state, _, window, cx| {
-                    let value = matches!(state, gpui_base::CheckboxState::Checked);
-                    handler(&value, window, cx);
-                })
-            })
-            .h_flex()
-            .gap_2()
+            .when_some(
+                self.on_activate.filter(|_| !self.disabled),
+                |this, handler| this.on_activate(move |_, w, cx| handler(&!checked, w, cx)),
+            )
+            .horizontal()
+            .gap(8.0)
             .items_start()
-            .line_height(relative(1.))
-            .text_color(label_color)
+            .line_height(fraction(1.))
+            .ink(label_color)
             .refine_style(&self.style)
             .child(crate::motion::focus_ring::Ringed::new(
-                CheckboxIndicator::new()
-                    .checked(checked)
-                    .disabled(self.disabled)
+                block()
+                    .center()
                     .size(indicator_size)
-                    .flex_shrink_0()
-                    .border_1()
-                    .rounded(radius)
-                    .bg(bg)
+                    .flex_shrink(0.)
+                    .border(1.)
+                    .round(radius)
+                    .background(bg)
                     .border_color(border)
                     .opacity(1. - 0.5 * dim)
                     .child_if(check > 0., || {
                         Icon::new(IconName::Check)
                             .with_size(Size::Size(indicator_size))
-                            .text_color(cx.theme().primary_foreground.opacity(check))
-                            .transform(Transformation::scale(gpui::size(check_scale, check_scale)))
+                            .ink(cx.theme().primary_foreground.opacity(check))
+                            .transform(fuju::Affine::scale(check_scale, check_scale))
                     }),
                 &focus,
-                crate::motion::focus_ring::corners(radius),
+                fuju::Corners::all(radius),
                 cx,
             ))
             .when_some(label, |this, label| {
-                this.child(div().min_w_0().child(label))
+                this.child(block().min_width(0.0).child(label))
             })
             .children(self.children)
     }

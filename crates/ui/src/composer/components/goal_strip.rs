@@ -15,7 +15,7 @@ pub(crate) fn status_label(status: GoalStatus) -> String {
     .into_owned()
 }
 
-fn status_mark(status: GoalStatus, cx: &App) -> (IconName, Hsla) {
+fn status_mark(status: GoalStatus, cx: &ClientUi) -> (IconName, Color) {
     let theme = cx.theme();
     match status {
         GoalStatus::Active => (IconName::CircleDot, theme.primary),
@@ -54,9 +54,9 @@ impl Composer {
     pub(in super::super) fn render_goal_strip(
         &self,
         goal: &Goal,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl gpui::IntoElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> impl crate::scene::IntoWidget {
         let state = self.composer_state(cx);
         let goal = goal.clone();
         let control = state.goal_control;
@@ -84,10 +84,16 @@ impl Composer {
                 cx,
             )
             .map(|shown| {
-                shown.fold(div().w_full().pt_0p5().text_secondary(touch, cx).child(tr!(
-                    "composer.goal_last_check",
-                    reason = shown.value.as_str()
-                )))
+                shown.fold(
+                    block()
+                        .fill_width()
+                        .pad_top(2.0)
+                        .text_secondary(touch, cx)
+                        .child(tr!(
+                            "composer.goal_last_check",
+                            reason = shown.value.as_str()
+                        )),
+                )
             });
         let objective = goal.objective.clone();
         let status_icon =
@@ -111,7 +117,7 @@ impl Composer {
                         .icon(icon)
                         .disabled(!enabled)
                         .tooltip(tr!(label))
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_activate(cx.handler(move |this, _, _, cx| {
                             this.workspace_store.update(cx, |store, _cx| {
                                 store.set_goal_for(
                                     this.session_id.clone().unwrap_or_default(),
@@ -123,7 +129,7 @@ impl Composer {
                 )
             });
 
-        let expanded = window.use_keyed_state(
+        let expanded = window.local(
             self.scene
                 .id(("goal-expanded", crate::hash_key(&objective))),
             cx,
@@ -138,7 +144,7 @@ impl Composer {
         } else {
             (
                 tr_s!("chat.rail_goal"),
-                div()
+                block()
                     .grow_min()
                     .truncate()
                     .child(crate::chat::model::one_line(&objective)),
@@ -146,7 +152,7 @@ impl Composer {
         };
         let summary = kids!(
             crate::material::accessible_clickable(
-                h_flex().grow_min().gap_1().items_center(),
+                hstack().grow_min().gap(4.0).items_center(),
                 "goal-toggle",
                 Role::Button,
                 title.clone(),
@@ -154,28 +160,27 @@ impl Composer {
             )
             .dbg("goal-toggle")
             .aria_expanded(open)
-            .cursor_pointer()
+            .pointer()
             .self_stretch()
-            .on_click(window.listener_for(&expanded, |expanded, _, _, cx| {
+            .on_activate(window.listener_for(&expanded, |expanded, _, _, cx| {
                 *expanded = !*expanded;
-                cx.notify();
+                cx.changed();
             })),
             status_icon,
-            div().flex_none().child(fade_text(title)),
+            block().fixed().child(fade_text(title)),
             detail
         );
         let radius = crate::material::radius_button(cx);
         let header = kids!(
-            h_flex()
-                .w_full()
-                .relative()
-                .rounded(radius)
-                .px_1()
-                .min_h(px(crate::material::bar_height(
+            hstack()
+                .fill_width()
+                .round(radius)
+                .pad_x(4.0)
+                .min_height(crate::material::bar_height(
                     crate::material::Bar::Section,
                     touch
-                )))
-                .gap_1()
+                ))
+                .gap(4.0)
                 .items_center()
                 .text_secondary(touch, cx),
             crate::material::row_hover(radius, cx),
@@ -189,7 +194,7 @@ impl Composer {
                 .icon(IconName::Pencil)
                 .disabled(!enabled)
                 .tooltip(tr!("composer.goal_edit"))
-                .on_click(cx.listener({
+                .on_activate(cx.handler({
                     let objective = objective.clone();
                     move |this, _, window, cx| this.edit_goal(&objective, window, cx)
                 })),
@@ -201,7 +206,7 @@ impl Composer {
                 .icon(IconName::Close)
                 .disabled(!enabled)
                 .tooltip(tr!("composer.goal_clear"))
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_activate(cx.handler(|this, _, _, cx| {
                     this.workspace_store.update(cx, |store, _cx| {
                         store.clear_goal_for(this.session_id.clone().unwrap_or_default())
                     });
@@ -209,26 +214,26 @@ impl Composer {
         );
 
         let details = kids!(
-            div()
+            block()
                 .id("goal-details")
-                .w_full()
-                .max_h(px(180.))
+                .fill_width()
+                .max_height(180.)
                 .overflow_y_scroll_area(),
-            div()
-                .w_full()
-                .pt_0p5()
+            block()
+                .fill_width()
+                .pad_top(2.0)
                 .text_body(touch, cx)
-                .text_color(foreground)
+                .ink(foreground)
                 .child(objective.clone()),
             ..last_check
         );
         kids!(
-            v_flex().id("goal-strip").w_full(),
+            vstack().id("goal-strip").fill_width(),
             header,
             Collapsible::new(self.motion_id("goal-body"), open)
                 .motion(&self.motion)
-                .w_full()
-                .px_1()
+                .fill_width()
+                .pad_x(4.0)
                 .content(details)
         )
         .context_menu(move |menu, _, _| {
@@ -239,8 +244,8 @@ impl Composer {
     pub(in super::super) fn edit_goal(
         &mut self,
         objective: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let text = format!("/goal {objective}");
         let selection = "/goal ".len()..text.len();
@@ -252,6 +257,6 @@ impl Composer {
             }
         });
         self.recompute_trigger(cx);
-        cx.notify();
+        cx.changed();
     }
 }

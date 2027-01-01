@@ -2,12 +2,12 @@ use super::*;
 use crate::material::{MachineFace, machine_square};
 
 impl SettingsPage {
-    pub(super) fn select_section(&mut self, section: Section, cx: &mut Context<Self>) {
+    pub(super) fn select_section(&mut self, section: Section, cx: &mut ModelCx<Self>) {
         self.host_permissions = None;
         if !self.section_applies(section, cx) {
             self.leave_inapplicable_section(cx);
             Self::return_to_settings_root(&self.window_state, cx);
-            cx.notify();
+            cx.changed();
             return;
         }
         self.section = section;
@@ -17,10 +17,10 @@ impl SettingsPage {
                 state.go(crate::window_state::Destination::SettingsSection, cx);
             }
         });
-        cx.notify();
+        cx.changed();
     }
 
-    pub(crate) fn section_title(&self, cx: &App) -> SharedString {
+    pub(crate) fn section_title(&self, cx: &ClientUi) -> SmolStr {
         if self.section == Section::ProjectThreadRules
             && self.window_state.read(cx).destination()
                 != crate::window_state::Destination::SettingsThreadRules
@@ -70,14 +70,14 @@ impl SettingsPage {
     fn nav_item(
         &self,
         section: Section,
-        popover: Option<&Entity<gpui_base::PopoverState>>,
-        cx: &mut Context<Self>,
+        popover: Option<&Model<crate::widgets::popover::PopoverState>>,
+        cx: &mut ModelCx<Self>,
     ) -> TabItem {
         let popover = popover.cloned();
         let item = TabItem::new(section.id(), section.label())
             .icon(section.icon())
             .selected(self.section == section)
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_activate(cx.handler(move |this, _, window, cx| {
                 this.select_section(section, cx);
                 if let Some(popover) = &popover {
                     popover.update(cx, |state, cx| state.dismiss(window, cx));
@@ -86,30 +86,30 @@ impl SettingsPage {
         if self.offers_update(section, cx) {
             item.trailing(|_, cx| {
                 about::update_dot(cx)
-                    .mr_1()
+                    .margin_right(4.0)
                     .dbg("settings-nav-about-update")
-                    .into_any_element()
+                    .widget()
             })
         } else {
             item
         }
     }
 
-    fn offers_update(&self, section: Section, cx: &App) -> bool {
+    fn offers_update(&self, section: Section, cx: &ClientUi) -> bool {
         section == Section::About && about::update_offered(self.store.read(cx), cx)
     }
 
-    pub(crate) fn machine_title(&self, cx: &mut App) -> Option<SharedString> {
+    pub(crate) fn machine_title(&self, cx: &mut ClientUi) -> Option<SmolStr> {
         (self.subject(cx) == Subject::OtherMachine)
             .then(|| crate::machines::host_title(&self.store, cx))
     }
 
-    pub(super) fn section_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let page = cx.entity();
-        gpui_base::h_flex()
-            .flex_none()
-            .px(cx.theme().tokens.spacing.md)
-            .pt(cx.theme().tokens.spacing.sm)
+    pub(super) fn section_menu(&self, cx: &mut ModelCx<Self>) -> impl IntoWidget {
+        let page = cx.owner();
+        crate::scene::hstack()
+            .fixed()
+            .pad_x(cx.theme().tokens.spacing.md)
+            .pad_top(cx.theme().tokens.spacing.sm)
             .child(
                 crate::widgets::Popover::new("settings-navigation")
                     .trigger(
@@ -119,13 +119,13 @@ impl SettingsPage {
                             .icon(IconName::ChevronDown),
                     )
                     .content(move |_, window, cx| {
-                        let popover = cx.entity();
+                        let popover = cx.owner();
                         let height = window.viewport_size().height
-                            - px(crate::window_caption::CAPTION_STRIP_HEIGHT) * 4.;
+                            - (crate::window_caption::CAPTION_STRIP_HEIGHT) * 4.;
                         page.update(cx, |page, cx| {
-                            div()
-                                .max_h(height)
-                                .flex()
+                            block()
+                                .max_height(height)
+                                .horizontal()
                                 .child(page.render_nav(Some(&popover), cx))
                         })
                     }),
@@ -134,20 +134,20 @@ impl SettingsPage {
 
     pub(super) fn render_nav(
         &self,
-        popover: Option<&Entity<gpui_base::PopoverState>>,
-        cx: &mut Context<Self>,
-    ) -> impl gpui::IntoElement {
+        popover: Option<&Model<crate::widgets::popover::PopoverState>>,
+        cx: &mut ModelCx<Self>,
+    ) -> impl crate::scene::IntoWidget {
         let spacing = cx.theme().tokens.spacing;
         let items = self
             .sections(cx)
             .into_iter()
             .map(|section| self.nav_item(section, popover, cx))
             .collect::<Vec<_>>();
-        v_flex()
+        vstack()
             .id("settings-nav-scroll")
-            .flex_none()
-            .max_h_full()
-            .p(spacing.sm)
+            .fixed()
+            .max_height(crate::scene::fraction(1.))
+            .pad(spacing.sm)
             .overflow_y_scroll()
             .child(
                 TabBar::new("settings-nav-tabs")
@@ -157,7 +157,7 @@ impl SettingsPage {
             )
     }
 
-    pub(crate) fn render_compact_list(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_compact_list(&self, cx: &mut ModelCx<Self>) -> Widget {
         let rows = self
             .sections(cx)
             .into_iter()
@@ -166,52 +166,47 @@ impl SettingsPage {
         crate::scroll::page_viewport(
             "settings-section-bounce",
             &self.section_scroll,
-            div()
+            block()
                 .id("settings-section-list")
                 .grow_min_h()
                 .overflow_y_scroll()
-                .lock_scroll_axis()
                 .track_scroll(&self.section_scroll)
-                .child(v_flex().w_full().children(rows)),
+                .child(vstack().fill_width().children(rows)),
         )
-        .into_any_element()
+        .widget()
     }
 
-    pub(super) fn compact_section_row(
-        &self,
-        section: Section,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn compact_section_row(&self, section: Section, cx: &mut ModelCx<Self>) -> Widget {
         let label = section.label();
         let row = kids!(
             crate::material::list_row(section.id(), label.clone(), cx)
-                .debug_selector(move || section.id().into())
+                .test_id(move || section.id().into())
                 .text_body(true, cx)
-                .font_weight(gpui::FontWeight::MEDIUM),
+                .font_weight(500),
             crate::muted_icon(section.icon(), cx),
-            div().flex_1().child(fade_text(label)),
+            block().grow().child(fade_text(label)),
             if self.offers_update(section, cx) => about::update_dot(cx).dbg("settings-nav-about-update"),
             crate::muted_icon(IconName::ChevronRight, cx)
         )
-        .on_click(cx.listener(move |this, _, _, cx| this.select_section(section, cx)));
+        .on_activate(cx.handler(move |this, _, _, cx| this.select_section(section, cx)));
         kids!(
-            v_flex().w_full(),
-            crate::material::row_hairline(px(crate::material::COMPACT_PAGE_INSET), cx),
+            vstack().fill_width(),
+            crate::material::row_hairline(crate::material::COMPACT_PAGE_INSET, cx),
             row
         )
-        .into_any_element()
+        .widget()
     }
 }
 
 struct MachineTab {
     host: HostKey,
-    title: SharedString,
-    note: Option<SharedString>,
-    connection: Option<SharedString>,
+    title: SmolStr,
+    note: Option<SmolStr>,
+    connection: Option<SmolStr>,
     face: MachineFace,
 }
 
-fn machine_tab(store: &Entity<WorkspaceStore>, cx: &mut App) -> MachineTab {
+fn machine_tab(store: &Model<WorkspaceStore>, cx: &mut ClientUi) -> MachineTab {
     let host = store.read(cx).host_key();
     let (own_name, icon) = match &host {
         HostKey::Local => (
@@ -245,7 +240,7 @@ fn machine_tab(store: &Entity<WorkspaceStore>, cx: &mut App) -> MachineTab {
     }
 }
 
-fn machines(page: &Entity<SettingsPage>, cx: &mut App) -> Option<(Vec<MachineTab>, HostKey)> {
+fn machines(page: &Model<SettingsPage>, cx: &mut ClientUi) -> Option<(Vec<MachineTab>, HostKey)> {
     let (hosts, shown) = {
         let page = page.read(cx);
         let shown = match page.subject(cx) {
@@ -275,18 +270,18 @@ fn machines(page: &Entity<SettingsPage>, cx: &mut App) -> Option<(Vec<MachineTab
 }
 
 pub(crate) fn machine_body(
-    page: &Entity<SettingsPage>,
-    body: impl IntoElement,
-    window: &mut Window,
-    cx: &mut App,
-) -> gpui::Div {
-    let clip = v_flex().grow_min_h().overflow_hidden();
+    page: &Model<SettingsPage>,
+    body: impl IntoWidget,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> crate::scene::Block {
+    let clip = vstack().grow_min_h().clip();
     let Some((tabs, shown)) = machines(page, cx) else {
         return clip.child(body);
     };
     let order = tabs.into_iter().map(|tab| tab.host).collect::<Vec<_>>();
     let place = |host: &HostKey| order.iter().position(|tab| tab == host);
-    let from = window.use_keyed_state("settings-machine-from", cx, |_, _| (shown.clone(), 1f32));
+    let from = window.local("settings-machine-from", cx, |_, _| (shown.clone(), 1f32));
     let (last, side) = from.read(cx).clone();
     let side = if last == shown {
         side
@@ -308,8 +303,7 @@ pub(crate) fn machine_body(
     );
     let offset = MACHINE_TRAVEL * side * (1. - entering);
     clip.child(
-        v_flex()
-            .relative()
+        vstack()
             .grow_min_h()
             .left(offset)
             .right(-offset)
@@ -318,12 +312,12 @@ pub(crate) fn machine_body(
     )
 }
 
-const MACHINE_TRAVEL: Pixels = px(32.);
+const MACHINE_TRAVEL: f32 = 32.;
 
 pub(crate) fn machine_tabs(
-    page: &Entity<SettingsPage>,
+    page: &Model<SettingsPage>,
     compact: bool,
-    cx: &mut App,
+    cx: &mut ClientUi,
 ) -> Option<TabBar> {
     let (tabs, shown) = machines(page, cx)?;
     let (hosts, window_state) = {
@@ -333,11 +327,11 @@ pub(crate) fn machine_tabs(
     Some(
         TabBar::new("settings-machines")
             .compact(compact)
-            .map(|tabs| {
+            .map_view(|tabs| {
                 if compact {
                     tabs.outlined()
                         .edge_fades(crate::material::content_surface(cx))
-                        .px(px(crate::material::COMPACT_PAGE_INSET))
+                        .pad_x(crate::material::COMPACT_PAGE_INSET)
                 } else {
                     tabs.folder().edge_fades(cx.theme().muted)
                 }
@@ -352,17 +346,17 @@ pub(crate) fn machine_tabs(
                     .when_some(tab.note, TabItem::note)
                     .when_some(tab.connection, TabItem::tooltip)
                     .leading(move |_, cx| {
-                        machine_square(&tab.face, px(20.), cx)
-                            .bg(crate::material::content_surface(cx))
-                            .into_any_element()
+                        machine_square(&tab.face, 20., cx)
+                            .background(crate::material::content_surface(cx))
+                            .widget()
                     })
-                    .on_click(move |_, _, cx| {
+                    .on_activate(move |_, _, cx| {
                         if linked {
                             crate::shell::choose_settings_host(host.clone(), cx);
                         } else {
                             window_state.update(cx, |state, cx| {
                                 state.settings_host = Some(host.clone());
-                                cx.notify();
+                                cx.changed();
                             });
                         }
                     })
@@ -370,35 +364,36 @@ pub(crate) fn machine_tabs(
     )
 }
 
-pub(crate) fn popup_header(page: &Entity<SettingsPage>, cx: &mut App) -> gpui::Div {
+pub(crate) fn popup_header(page: &Model<SettingsPage>, cx: &mut ClientUi) -> crate::scene::Block {
     let tabs = machine_tabs(page, false, cx);
     let joined = tabs.is_some();
     let title = match tabs {
-        Some(tabs) => tabs.into_any_element(),
-        None => crate::material::bar_title(tr!("settings.title"), cx).into_any_element(),
+        Some(tabs) => tabs.widget(),
+        None => crate::material::bar_title(tr!("settings.title"), cx).widget(),
     };
     let window_state = page.read(cx).window_state.clone();
     let bar = crate::settings_rows::content_header(
         "settings-header",
-        div().grow_min().child(title),
+        block().grow_min().child(title),
         "settings-close",
         tr!("settings.close"),
         &window_state,
         cx,
     );
-    div()
-        .relative()
-        .flex_none()
+    block()
+        .fixed()
         .when(joined, |strip| {
-            strip.bg(cx.theme().muted).child(
-                div()
+            strip.background(cx.theme().muted).child(
+                block()
                     .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .h(px(1.))
-                    .bg(cx.theme().border),
+                    .left(0.0)
+                    .right(0.0)
+                    .bottom(0.0)
+                    .height(1.)
+                    .background(cx.theme().border),
             )
         })
-        .child(bar.when(joined, |bar| bar.h_auto().pl(px(10.))))
+        .child(bar.when(joined, |bar| {
+            bar.height(crate::scene::Length::Auto).pad_left(10.)
+        }))
 }

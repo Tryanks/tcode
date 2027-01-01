@@ -4,11 +4,11 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::scene::RichText;
+use crate::scene::RunStyle;
+use crate::scene::{RowList, Scroller};
 use agent::{FileChangeKind, ItemContent, ItemStatus};
-use gpui::{
-    Axis, HighlightStyle, Hsla, ListHorizontalSizingBehavior, ListSizingBehavior, StyledText,
-    UniformListScrollHandle, uniform_list,
-};
+use fuju::Color;
 use tcode_core::session::{EntryContent, TimelineEntry};
 
 use super::copy;
@@ -79,7 +79,7 @@ pub(in crate::chat) fn edit_output(
     output: &str,
     status: ItemStatus,
     ctx: &mut super::ToolCtx<'_, '_>,
-) -> AnyElement {
+) -> Widget {
     if status == ItemStatus::Failed {
         super::text_section(entry, output, true, super::Bound::OUTPUT, None, ctx)
     } else {
@@ -130,19 +130,20 @@ struct InlineDiff {
     theme: InlineDiffTheme,
     rows: Rc<[RenderedRow]>,
     widest: usize,
-    gutter_width: Pixels,
-    scroll: UniformListScrollHandle,
+    gutter_width: f32,
+    scroll: RowList,
+    horizontal: Scroller,
     rendered: bool,
 }
 
 struct InlineDiffTheme {
     highlight: Arc<HighlightTheme>,
-    added_word_bg: Hsla,
-    removed_word_bg: Hsla,
+    added_word_bg: Color,
+    removed_word_bg: Color,
 }
 
 impl InlineDiffTheme {
-    fn from_theme(cx: &App) -> Self {
+    fn from_theme(cx: &ClientUi) -> Self {
         Self {
             highlight: cx.theme().highlight_theme.clone(),
             added_word_bg: cx.theme().success_border,
@@ -173,7 +174,12 @@ impl InlineDiffCache {
             .retain(|_, diff| std::mem::take(&mut diff.rendered));
     }
 
-    pub(in crate::chat) fn render(&mut self, key: &str, file: &EditedFile, cx: &App) -> AnyElement {
+    pub(in crate::chat) fn render(
+        &mut self,
+        key: &str,
+        file: &EditedFile,
+        cx: &ClientUi,
+    ) -> Widget {
         let row = &file.row;
         let theme = InlineDiffTheme::from_theme(cx);
         let current = self.diffs.get(key).is_some_and(|diff| {
@@ -201,7 +207,7 @@ impl InlineDiffCache {
                     added_word_bg: theme.added_word_bg,
                     removed_word_bg: theme.removed_word_bg,
                 },
-                &HighlightStyle::default(),
+                &RunStyle::default(),
             );
             let widest = rendered
                 .all_rows
@@ -210,10 +216,15 @@ impl InlineDiffCache {
                 .max_by_key(|(_, row)| display_columns(&row.text))
                 .map_or(0, |(index, _)| index);
             let gutter_width = gutter_width(&rendered.all_rows);
-            let scroll = self
-                .diffs
-                .remove(key)
-                .map_or_else(UniformListScrollHandle::new, |diff| diff.scroll);
+            let count = rendered.all_rows.len();
+            let (scroll, horizontal) = self.diffs.remove(key).map_or_else(
+                || (RowList::new(count, 80.), Scroller::new()),
+                |diff| (diff.scroll, diff.horizontal),
+            );
+            if scroll.len() != count {
+                let shared = scroll.len().min(count);
+                scroll.splice(shared..scroll.len(), count - shared);
+            }
             self.diffs.insert(
                 key.to_string(),
                 InlineDiff {
@@ -226,6 +237,7 @@ impl InlineDiffCache {
                     widest,
                     gutter_width,
                     scroll,
+                    horizontal,
                     rendered: false,
                 },
             );
@@ -236,7 +248,7 @@ impl InlineDiffCache {
     }
 }
 
-fn gutter_width(rows: &[RenderedRow]) -> Pixels {
+fn gutter_width(rows: &[RenderedRow]) -> f32 {
     let max_line = rows
         .iter()
         .flat_map(|row| [row.old, row.new])
@@ -244,71 +256,81 @@ fn gutter_width(rows: &[RenderedRow]) -> Pixels {
         .max()
         .unwrap_or(0);
     let digits = max_line.max(1).ilog10() + 1;
-    px((digits.max(3) * 8 + 12) as f32)
+    (digits.max(3) * 8 + 12) as f32
 }
 
-fn render_inline_diff(key: &str, diff: &InlineDiff, cx: &App) -> AnyElement {
-    let id = ElementId::from(ss!("file-edit-diff-{key}"));
-    let scroll = diff.scroll.0.borrow().base_handle.clone();
+fn render_inline_diff(key: &str, diff: &InlineDiff, cx: &ClientUi) -> Widget {
+    let id = ViewKey::from(ss!("file-edit-diff-{key}"));
     let rows = diff.rows.clone();
     let numbered = diff.numbered;
     let gutter_width = diff.gutter_width;
-    let lines = uniform_list(id.clone(), rows.len(), move |range, _, cx| {
-        range
-            .map(|index| render_inline_diff_row(index, &rows[index], numbered, gutter_width, cx))
-            .collect::<Vec<_>>()
+    let width = rows.get(diff.widest).map(|row| row.text.clone());
+    let scroll = diff.scroll.clone();
+    let horizontal = diff.horizontal.clone();
+    let scale = &cx.theme().tokens.typography.xs;
+    let line_height = scale.line_height;
+    scroll.estimate(line_height);
+    let font = fuju::Font {
+        family: cx.theme().mono_font_family.as_str().into(),
+        size: scale.size,
+        fallbacks: crate::i18n::cjk_font_fallbacks(),
+        ..Default::default()
+    };
+    Widget::build(move |window, _| {
+        let width = width
+            .as_ref()
+            .map_or(0., |text| window.fonts.measure(text.as_str(), &font).width)
+            + 18.
+            + if numbered { gutter_width * 2. } else { 0. };
+        let height = (rows.len() as f32 * line_height).min(240.);
+        let lines = crate::scene::list(scroll, move |index, _, cx| {
+            render_inline_diff_row(index, &rows[index], numbered, gutter_width, cx).widget()
+        })
+        .min_width(width)
+        .height(height);
+        block()
+            .id(id)
+            .overflow_x_scroll()
+            .track_scroll(&horizontal)
+            .fill_width()
+            .height(height)
+            .child(lines)
+            .widget()
     })
-    .track_scroll(&diff.scroll)
-    .with_sizing_behavior(ListSizingBehavior::Infer)
-    .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
-    .with_width_from_item(Some(diff.widest))
-    .overflow_hidden()
-    .w_full()
-    .max_h(px(240.));
-
-    let _ = cx;
-    kids!(
-        div().relative().full_min(),
-        lines,
-        crate::scroll::AreaMask::new(Axis::Vertical, &scroll, id.clone(),),
-        crate::scroll::AreaMask::new(Axis::Horizontal, &scroll, id)
-    )
-    .dbg("file-edit-diff")
-    .into_any_element()
 }
 
 fn render_inline_diff_row(
     index: usize,
     row: &RenderedRow,
     numbered: bool,
-    gutter_width: Pixels,
-    cx: &App,
-) -> impl gpui::IntoElement + use<> {
+    gutter_width: f32,
+    cx: &ClientUi,
+) -> impl crate::scene::IntoWidget + use<> {
     let (background, accent) = match row.kind {
         RowKind::Added => (Some(cx.theme().success_subtle), Some(cx.theme().success)),
         RowKind::Removed => (Some(cx.theme().danger_subtle), Some(cx.theme().danger)),
         RowKind::Context => (None, None),
     };
     let gutter = |line: Option<u32>| {
-        div()
-            .flex_none()
-            .w(gutter_width)
-            .px_1()
+        block()
+            .fixed()
+            .width(gutter_width)
+            .pad_x(4.0)
             .text_right()
-            .whitespace_nowrap()
+            .single_line()
             .text_secondary(false, cx)
             .child(line.map(|line| line.to_string()).unwrap_or_default())
     };
 
-    h_flex()
+    crate::scene::hstack()
         .dbg(format!("file-edit-diff-line-{index}"))
-        .min_w_full()
+        .min_width(crate::scene::fraction(1.))
         .mono(cx)
         .text_xs_tok(cx)
         .items_start()
-        .border_l_2()
-        .border_color(accent.unwrap_or(gpui::transparent_black()))
-        .when_some(background, |line, background| line.bg(background))
+        .border_left(2.)
+        .border_color(accent.unwrap_or(fuju::Color::TRANSPARENT))
+        .when_some(background, |line, background| line.background(background))
         .when(numbered, |line| {
             kids!(
                 line,
@@ -317,11 +339,11 @@ fn render_inline_diff_row(
             )
         })
         .child(
-            div()
-                .flex_1()
-                .px_2()
-                .whitespace_nowrap()
+            block()
+                .grow()
+                .pad_x(8.0)
+                .single_line()
                 .fg(cx)
-                .child(StyledText::new(row.text.clone()).with_highlights(row.runs.iter().cloned())),
+                .child(RichText::new(row.text.clone()).with_highlights(row.runs.iter().cloned())),
         )
 }

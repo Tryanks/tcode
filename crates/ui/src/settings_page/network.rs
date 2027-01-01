@@ -6,12 +6,12 @@ crate::tr_scope!("settings.network.");
 
 pub(super) enum ConnectionTest {
     Idle,
-    Running { _task: gpui::Task<()> },
+    Running { _task: crate::session::Task<()> },
     Finished(Result<(), String>),
 }
 
 impl SettingsPage {
-    fn test_update_connection(&mut self, cx: &mut Context<Self>) {
+    fn test_update_connection(&mut self, cx: &mut ModelCx<Self>) {
         let query = self
             .store
             .update(cx, |store, cx| store.test_update_connection(cx));
@@ -20,14 +20,14 @@ impl SettingsPage {
                 let result = query.await;
                 let _ = this.update(cx, |this, cx| {
                     this.proxy_test = ConnectionTest::Finished(result);
-                    cx.notify();
+                    cx.changed();
                 });
             }),
         };
-        cx.notify();
+        cx.changed();
     }
 
-    pub(super) fn apply_proxy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn apply_proxy(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let value = self.network_proxy_input.state.read(cx).value();
         if let Ok(proxy) = proxy_endpoint(Some(&value))
             && proxy.as_deref() != self.store.read(cx).settings_ref().network_proxy()
@@ -38,7 +38,7 @@ impl SettingsPage {
         }
     }
 
-    pub(super) fn render_network(&self, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn render_network(&self, cx: &mut ModelCx<Self>) -> crate::scene::Block {
         let compact = self.window_state.read(cx).compact;
         let current = self.store.read(cx).settings_ref().network_proxy();
         let input = &self.network_proxy_input.state;
@@ -70,23 +70,23 @@ impl SettingsPage {
                     .disabled(!saved || running)
                     .loading(running)
                     .label(t!("test"))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_activate(cx.handler(|this, _, _, cx| {
                         this.test_update_connection(cx);
                     }))
-                    .into_any_element()
+                    .widget()
             },
             cx,
         );
         let reset = reset_action(
             "reset-network-proxy",
             current.is_some() || !value.is_empty(),
-            cx.listener(|this, _, window, cx| {
+            cx.handler(|this, _, window, cx| {
                 this.network_proxy_input.push(String::new(), window, cx);
                 this.apply_proxy(window, cx);
             }),
         );
         let row = crate::material::group_row_stacked(cx)
-            .debug_selector(|| "settings-network-proxy-row".into())
+            .test_id(|| "settings-network-proxy-row".into())
             .child(row_labels(
                 t!("address"),
                 Some(t!("description").into()),
@@ -95,11 +95,11 @@ impl SettingsPage {
                 cx,
             ))
             .child(
-                h_flex()
-                    .w_full()
-                    .gap_2()
+                hstack()
+                    .fill_width()
+                    .gap(8.0)
                     .child(
-                        div()
+                        block()
                             .grow_min()
                             .child(Input::new(input).placeholder("http://127.0.0.1:7890")),
                     )
@@ -108,25 +108,21 @@ impl SettingsPage {
                             .primary()
                             .label(t!("apply"))
                             .disabled(saved || draft.is_err())
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.apply_proxy(window, cx)),
+                            .on_activate(
+                                cx.handler(|this, _, window, cx| this.apply_proxy(window, cx)),
                             ),
                     ),
             )
             .when(draft.is_err(), |row| {
                 row.child(
-                    div()
+                    block()
                         .text_secondary(compact, cx)
-                        .text_color(cx.theme().danger_foreground)
+                        .ink(cx.theme().danger_foreground)
                         .child(t!("invalid")),
                 )
             });
-        v_flex()
-            .child(settings_group(
-                t!("proxy"),
-                vec![row.into_any_element(), check],
-                cx,
-            ))
+        vstack()
+            .child(settings_group(t!("proxy"), vec![row.widget(), check], cx))
             .child(footnote(t!("scope"), compact, cx))
     }
 }

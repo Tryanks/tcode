@@ -3,7 +3,7 @@ use super::*;
 macro_rules! on_action {
     ($( $name:ident ($act:ty) |$this:ident, $a:ident, $w:ident, $cx:ident| $body:expr );* $(;)?) => {
         $(
-            pub(super) fn $name(&mut self, $a: &$act, $w: &mut Window, $cx: &mut Context<Self>) {
+            pub(super) fn $name(&mut self, $a: &$act, $w: &mut Surface, $cx: &mut ModelCx<Self>) {
                 #[allow(unused_variables)]
                 let $this = self;
                 $body
@@ -15,7 +15,7 @@ macro_rules! on_action {
 macro_rules! on_store_action {
     ($( $name:ident ($act:ty $(, .$field:ident)*) |$store:ident, $this:ident, $a:ident, $w:ident, $cx:ident| $body:expr );* $(;)?) => {
         $(
-            pub(super) fn $name(&mut self, $a: &$act, $w: &mut Window, $cx: &mut Context<Self>) {
+            pub(super) fn $name(&mut self, $a: &$act, $w: &mut Surface, $cx: &mut ModelCx<Self>) {
                 if let Some($store) = self.store_of(&$a.0 $(.$field)*) {
                     #[allow(unused_variables)]
                     let $this = self;
@@ -43,7 +43,7 @@ impl SessionsSidebar {
             scope_rows::request(crate::remote::HostRequest::Machine(Some(a.0.clone())), w, cx);
         };
         on_copy_id(ThreadCopyId) |this, a, _w, cx| {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(a.0.session_id.clone()));
+            cx.copy_text(a.0.session_id.clone());
         };
         on_export_jsonl(ThreadExportJsonl) |this, a, w, cx| this.prompt_export(&a.0, ThreadExportFormat::Jsonl, w, cx);
         on_export_markdown(ThreadExportMarkdown) |this, a, w, cx| this.prompt_export(&a.0, ThreadExportFormat::Markdown, w, cx);
@@ -99,15 +99,15 @@ impl SessionsSidebar {
     pub(super) fn add_project(
         &mut self,
         host: &HostKey,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if let Some(store) = self.store_of(host) {
             crate::add_project_dialog::open(store, window, cx);
         }
     }
 
-    pub(super) fn toggle_project(&mut self, project: &ProjectKey, cx: &mut Context<Self>) {
+    pub(super) fn toggle_project(&mut self, project: &ProjectKey, cx: &mut ModelCx<Self>) {
         let Some(store) = self.store_of(&project.host) else {
             return;
         };
@@ -117,14 +117,14 @@ impl SessionsSidebar {
         store.update(cx, |store, cx| {
             store.toggle_project_collapsed(project.project_id.clone(), cx);
         });
-        cx.notify();
+        cx.changed();
     }
 
     pub(super) fn on_filter_project(
         &mut self,
         action: &FilterProject,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
+        _window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.project_filter = action.0.clone();
         self.expanded_settled.clear();
@@ -132,23 +132,23 @@ impl SessionsSidebar {
         self.compact_model_dirty = true;
         self.window_state
             .update(cx, |state, cx| state.leave_route_for_chat(cx));
-        cx.notify();
+        cx.changed();
     }
 
-    pub(super) fn toggle_host(&mut self, host: &HostKey, cx: &mut Context<Self>) {
+    pub(super) fn toggle_host(&mut self, host: &HostKey, cx: &mut ModelCx<Self>) {
         let collapsed = DevicePreferences::host_collapsed(host, cx);
         DevicePreferences::set_host_collapsed(host, !collapsed, cx);
         self.compact_model_dirty = true;
-        cx.notify();
+        cx.changed();
     }
 
-    pub(crate) fn reveal_host(&mut self, host: &HostKey, cx: &mut Context<Self>) {
+    pub(crate) fn reveal_host(&mut self, host: &HostKey, cx: &mut ModelCx<Self>) {
         if DevicePreferences::host_collapsed(host, cx) {
             self.toggle_host(host, cx);
         }
     }
 
-    pub(super) fn thread_title(&self, thread: &ThreadKey, cx: &App) -> Option<String> {
+    pub(super) fn thread_title(&self, thread: &ThreadKey, cx: &ClientUi) -> Option<String> {
         let store = self.store_of(&thread.host)?;
         store
             .read(cx)
@@ -161,12 +161,12 @@ impl SessionsSidebar {
     pub(super) fn on_rename(
         &mut self,
         action: &ThreadRename,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let thread = action.0.clone();
         let title = self.thread_title(&thread, cx).unwrap_or_default();
-        let input = cx.new(|cx| InputState::new(window, cx));
+        let input = cx.model(|cx| InputState::new(window, cx));
         input.update(cx, |state, cx| {
             state.set_value(&title, window, cx);
             state.select_all(window, cx);
@@ -186,14 +186,14 @@ impl SessionsSidebar {
             input,
             _sub: sub,
         });
-        cx.notify();
+        cx.changed();
     }
 
     pub(super) fn on_fork(
         &mut self,
         action: &ThreadFork,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(store) = self.store_of(&action.0.host) else {
             return;
@@ -210,7 +210,7 @@ impl SessionsSidebar {
             .is_some_and(|rename| rename.thread == *thread)
     }
 
-    pub(super) fn commit_rename(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn commit_rename(&mut self, _window: &mut Surface, cx: &mut ModelCx<Self>) {
         if let Some(state) = self.renaming.take() {
             let value = state.input.read(cx).value().to_string();
             if let Some(store) = self.store_of(&state.thread.host) {
@@ -218,21 +218,21 @@ impl SessionsSidebar {
                     store.rename_session(state.thread.session_id, value);
                 });
             }
-            cx.notify();
+            cx.changed();
         }
     }
 
-    pub(super) fn cancel_rename(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn cancel_rename(&mut self, cx: &mut ModelCx<Self>) {
         if self.renaming.take().is_some() {
-            cx.notify();
+            cx.changed();
         }
     }
 
     pub(super) fn on_copy_path(
         &mut self,
         action: &ThreadCopyPath,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
+        _window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(store) = self.store_of(&action.0.host) else {
             return;
@@ -244,7 +244,7 @@ impl SessionsSidebar {
             .find(|m| m.id == action.0.session_id)
         {
             let path = meta.cwd.to_string_lossy().into_owned();
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(path));
+            cx.copy_text(path);
         }
     }
 
@@ -252,8 +252,8 @@ impl SessionsSidebar {
         &self,
         thread: &ThreadKey,
         format: ThreadExportFormat,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(store) = self.store_of(&thread.host) else {
             return;
@@ -278,8 +278,8 @@ impl SessionsSidebar {
     pub(super) fn on_stop_watches(
         &mut self,
         action: &ThreadStopWatches,
-        _: &mut Window,
-        cx: &mut Context<Self>,
+        _: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if let Some(store) = self.store_of(&action.0.host) {
             store.update(cx, |store, _| {
@@ -293,8 +293,8 @@ impl SessionsSidebar {
     pub(super) fn settle_thread(
         &mut self,
         thread: &ThreadKey,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(store) = self.store_of(&thread.host) else {
             return;
@@ -329,8 +329,8 @@ impl SessionsSidebar {
         host: &HostKey,
         commands: Vec<Command>,
         undo: Option<(UndoKind, Vec<Command>)>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(store) = self.store_of(host) else {
             return;
@@ -360,8 +360,8 @@ impl SessionsSidebar {
                     }),
                     _ => None,
                 };
-                let Ok(request) =
-                    cx.update(|_, cx| store.update(cx, |store, cx| store.command(command, cx)))
+                let Ok(request) = cx
+                    .with_surface(|_, cx| store.update(cx, |store, cx| store.command(command, cx)))
                 else {
                     return;
                 };
@@ -374,7 +374,7 @@ impl SessionsSidebar {
                         if let Some(thread) = swiped {
                             this.row_swipe_refused(&thread);
                         }
-                        cx.notify();
+                        cx.changed();
                         let message = if settling && error.code == "thread_busy" {
                             tr_s!("sidebar.settle_refused")
                         } else {
@@ -419,8 +419,8 @@ impl SessionsSidebar {
         kind: UndoKind,
         entry: UndoEntry,
         harnesses: Vec<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let live = window.has_notification::<ThreadUndo>(cx);
         if !live
@@ -463,7 +463,7 @@ impl SessionsSidebar {
             (UndoKind::Archive, _) => tr!("sidebar.undo_archived", count = count),
         }
         .into_owned();
-        let weak = cx.entity().downgrade();
+        let weak = cx.owner().downgrade();
         window.push_notification(
             Notification::new()
                 .id::<ThreadUndo>()
@@ -473,7 +473,7 @@ impl SessionsSidebar {
                     let button = Button::new("undo-thread-lifecycle")
                         .small()
                         .label(tr!("sidebar.undo"))
-                        .on_click(move |_, window, cx| {
+                        .on_activate(move |_, window, cx| {
                             let _ = weak.update(cx, |this, cx| this.undo_lifecycle(window, cx));
                         });
                     if crate::window_seam::window_is_compact(window, cx) {
@@ -483,7 +483,7 @@ impl SessionsSidebar {
                             crate::widgets::kbd::Kbd::binding_for_action(
                                 &ThreadUndo,
                                 Some("TcodeShell"),
-                                window,
+                                cx,
                             ),
                             |button, kbd| button.child(kbd),
                         )
@@ -494,7 +494,7 @@ impl SessionsSidebar {
         );
     }
 
-    pub(crate) fn undo_lifecycle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn undo_lifecycle(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if !window.has_notification::<ThreadUndo>(cx) {
             self.lifecycle_undo = None;
             return;
@@ -512,13 +512,13 @@ impl SessionsSidebar {
         cx.spawn_in(window, async move |_, cx| {
             for (store, entry) in entries {
                 for command in entry.commands {
-                    let Ok(request) =
-                        cx.update(|_, cx| store.update(cx, |store, cx| store.command(command, cx)))
-                    else {
+                    let Ok(request) = cx.with_surface(|_, cx| {
+                        store.update(cx, |store, cx| store.command(command, cx))
+                    }) else {
                         return;
                     };
                     if let Err(error) = request.await {
-                        let _ = cx.update(|window, cx| {
+                        let _ = cx.with_surface(|window, cx| {
                             window.notify_error(
                                 tr!("sidebar.undo_failed", reason = error.message),
                                 cx,
@@ -538,8 +538,8 @@ impl SessionsSidebar {
     pub(super) fn discard_draft(
         &mut self,
         thread: &ThreadKey,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(store) = self.store_of(&thread.host) else {
             return;
@@ -568,8 +568,8 @@ impl SessionsSidebar {
     pub(super) fn on_project_archive_all(
         &mut self,
         action: &ProjectArchiveAll,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(store) = self.store_of(&action.0.host) else {
             return;
@@ -626,7 +626,7 @@ impl SessionsSidebar {
                                     }
                                 }
                             }
-                            let _ = cx.update(|window, cx| {
+                            let _ = cx.with_surface(|window, cx| {
                                 for (reason, count) in refused {
                                     window.push_notification(
                                         Notification::warning(tr!(
@@ -653,8 +653,8 @@ impl SessionsSidebar {
     pub(super) fn on_project_delete(
         &mut self,
         action: &ProjectDelete,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if let Some(store) = self.store_of(&action.0.host) {
             confirm_remove_project(store, action.0.project_id.clone(), window, cx);
@@ -665,7 +665,7 @@ impl SessionsSidebar {
         &self,
         host: &HostKey,
         project_id: Option<&str>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> Option<ShareTarget> {
         let project_id = project_id?;
         let store = self.store_of(host)?;
@@ -681,9 +681,9 @@ impl SessionsSidebar {
     pub(super) fn shared_badge(
         &self,
         project: &ProjectKey,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Option<crate::scene::Widget> {
         let names = self
             .store_of(&project.host)
             .and_then(|store| spaces::for_store(&store, cx))
@@ -695,15 +695,15 @@ impl SessionsSidebar {
             names,
             window,
             cx,
-            |names, _, cx| spaces::shared_badge(&name, names, cx).into_any_element(),
+            |names, _, cx| spaces::shared_badge(&name, names, cx).widget(),
         )
     }
 
     pub(super) fn on_toggle_share(
         &mut self,
         action: &spaces::ToggleShare,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let stores: Vec<_> = self.hosts.iter().map(|host| host.store.clone()).collect();
         let spaces = stores.iter().find_map(|store| {
@@ -724,13 +724,13 @@ impl SessionsSidebar {
         &mut self,
         thread: &ThreadKey,
         title: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(store) = self.store_of(&thread.host) else {
             return;
         };
-        let sidebar = cx.entity().downgrade();
+        let sidebar = cx.owner().downgrade();
         let commands = |session_id: &str| {
             (
                 vec![Command::ArchiveSession {
@@ -772,8 +772,8 @@ impl SessionsSidebar {
         &mut self,
         thread: &ThreadKey,
         title: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(store) = self.store_of(&thread.host) else {
             return;

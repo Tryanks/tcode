@@ -2,21 +2,21 @@ use crate::motion::STEP;
 use crate::ui_prelude::*;
 use std::{cell::Cell, ops::Range, rc::Rc};
 
-use gpui::{Axis, Size};
-use gpui_base::{
-    ElementExt as _, ResizableState,
-    motion::{Presence, PresencePhase},
-};
+use crate::motion::{Presence, PresencePhase};
+use crate::scene::Axis;
+use crate::scene::Build as _;
+use crate::widgets::split::SplitState;
+use fuju::Size;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Panel {
-    size: Option<Pixels>,
+    size: Option<f32>,
     shown: bool,
     kept: bool,
 }
 
 impl Panel {
-    pub(crate) fn sized(size: Pixels, shown: bool) -> Self {
+    pub(crate) fn sized(size: f32, shown: bool) -> Self {
         Self {
             size: Some(size),
             shown,
@@ -39,7 +39,7 @@ impl Panel {
 }
 
 pub(crate) struct ResizeGlide {
-    id: ElementId,
+    id: ViewKey,
     axis: Axis,
     slots: Vec<Slot>,
     glide: Option<Glide>,
@@ -50,43 +50,34 @@ pub(crate) struct ResizeGlide {
 #[derive(Default)]
 struct Slot {
     shown: bool,
-    drawn: Rc<Cell<Option<Size<Pixels>>>>,
+    drawn: Rc<Cell<Option<Size>>>,
 }
 
 struct Glide {
     generation: u64,
-    from: Vec<Pixels>,
-    to: Vec<Option<Pixels>>,
-    widest: Vec<Pixels>,
+    from: Vec<f32>,
+    to: Vec<Option<f32>>,
+    widest: Vec<f32>,
     follows: Vec<bool>,
     mounted: Vec<bool>,
-    now: Vec<Pixels>,
+    now: Vec<f32>,
 }
 
 pub(crate) struct ResizeFrame {
     axis: Axis,
     pins: Vec<Pin>,
-    drawn: Vec<Rc<Cell<Option<Size<Pixels>>>>>,
+    drawn: Vec<Rc<Cell<Option<Size>>>>,
 }
 
 #[derive(Clone, Copy, Debug)]
 enum Pin {
-    Rest {
-        shown: bool,
-        kept: bool,
-    },
-    Sized {
-        size: Pixels,
-        hold: Pixels,
-        end: bool,
-    },
-    Flex {
-        hold: Option<Pixels>,
-    },
+    Rest { shown: bool, kept: bool },
+    Sized { size: f32, hold: f32, end: bool },
+    Flex { hold: Option<f32> },
 }
 
 impl ResizeGlide {
-    pub(crate) fn new(id: impl Into<ElementId>, axis: Axis) -> Self {
+    pub(crate) fn new(id: impl Into<ViewKey>, axis: Axis) -> Self {
         Self {
             id: id.into(),
             axis,
@@ -118,9 +109,9 @@ impl ResizeGlide {
         &mut self,
         panels: &[Panel],
         animate: bool,
-        state: &Entity<ResizableState>,
-        window: &mut Window,
-        cx: &mut App,
+        state: &Model<SplitState>,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) -> ResizeFrame {
         if self.scene.entered() {
             self.reset();
@@ -148,7 +139,7 @@ impl ResizeGlide {
         } else if let Some(glide) = &mut self.glide {
             for (ix, panel) in panels.iter().enumerate() {
                 if let Some(size) = panel.size {
-                    let to = if panel.shown { size } else { px(0.) };
+                    let to = if panel.shown { size } else { 0. };
                     glide.to[ix] = Some(to);
                     glide.widest[ix] = glide.widest[ix].max(to);
                 }
@@ -163,7 +154,6 @@ impl ResizeGlide {
             if changed || was_gliding {
                 lay_out_afresh(state, cx);
             }
-            settle(state, panels, false, window, cx);
             return ResizeFrame {
                 axis,
                 pins: panels
@@ -177,13 +167,13 @@ impl ResizeGlide {
             };
         };
         let sample = Presence::new(
-            ElementId::NamedChild(
+            ViewKey::Child(
                 std::sync::Arc::new(self.id.clone()),
                 glide.generation.to_string().into(),
             ),
             true,
         )
-        .transition(gpui_base::motion::Transition::new(STEP))
+        .transition(crate::motion::Curve::new(STEP))
         .sample(window, cx);
         let landed = sample.phase == PresencePhase::Present;
         let progress = if landed { 1. } else { sample.progress };
@@ -193,7 +183,7 @@ impl ResizeGlide {
             .zip(&glide.to)
             .map(|(from, to)| match to {
                 Some(to) => *from + (*to - *from) * progress,
-                None => px(0.),
+                None => 0.,
             })
             .collect();
         let first_flex = panels.iter().position(|panel| panel.size.is_none());
@@ -221,14 +211,13 @@ impl ResizeGlide {
             .collect();
         if landed {
             lay_out_afresh(state, cx);
-            settle(state, panels, true, window, cx);
             self.glide = None;
         }
         ResizeFrame { axis, pins, drawn }
     }
 
     fn begin(&mut self, panels: &[Panel]) {
-        let current: Vec<Option<Pixels>> = self
+        let current: Vec<Option<f32>> = self
             .slots
             .iter()
             .enumerate()
@@ -248,20 +237,16 @@ impl ResizeGlide {
                 gliding.or_else(|| slot.shown.then_some(drawn))
             })
             .collect();
-        let extent: Pixels = current.iter().flatten().copied().sum();
-        let to: Vec<Option<Pixels>> = panels
+        let extent: f32 = current.iter().flatten().copied().sum();
+        let to: Vec<Option<f32>> = panels
             .iter()
-            .map(|panel| {
-                panel
-                    .size
-                    .map(|size| if panel.shown { size } else { px(0.) })
-            })
+            .map(|panel| panel.size.map(|size| if panel.shown { size } else { 0. }))
             .collect();
         let flexes = panels
             .iter()
             .filter(|panel| panel.size.is_none() && panel.shown)
             .count();
-        let rest = (extent - to.iter().flatten().copied().sum::<Pixels>()).max(px(0.));
+        let rest = (extent - to.iter().flatten().copied().sum::<f32>()).max(0.);
         let flex_size = rest / flexes.max(1) as f32;
         let (widest, follows) = panels
             .iter()
@@ -272,12 +257,12 @@ impl ResizeGlide {
                 let after = match to {
                     Some(to) => *to,
                     None if panel.shown => flex_size,
-                    None => px(0.),
+                    None => 0.,
                 };
-                (before.max(after), before > px(0.) && after > px(0.))
+                (before.max(after), before > 0. && after > 0.)
             })
             .unzip();
-        let from: Vec<Pixels> = current
+        let from: Vec<f32> = current
             .iter()
             .map(|current| current.unwrap_or_default())
             .collect();
@@ -307,7 +292,7 @@ impl ResizeFrame {
         }
     }
 
-    pub(crate) fn size(&self, ix: usize) -> Option<Pixels> {
+    pub(crate) fn size(&self, ix: usize) -> Option<f32> {
         match self.pins.get(ix) {
             Some(Pin::Sized { size, .. }) => Some(*size),
             _ => None,
@@ -322,19 +307,19 @@ impl ResizeFrame {
         }
     }
 
-    pub(crate) fn range(&self, ix: usize, rest: Range<Pixels>) -> Range<Pixels> {
+    pub(crate) fn range(&self, ix: usize, rest: Range<f32>) -> Range<f32> {
         match self.pins.get(ix) {
             Some(Pin::Sized { size, .. }) => *size..*size,
-            Some(Pin::Flex { .. }) => px(0.)..rest.end,
+            Some(Pin::Flex { .. }) => 0.0..rest.end,
             Some(Pin::Rest {
                 shown: false,
                 kept: true,
-            }) => px(0.)..px(0.),
+            }) => 0.0..0.0,
             _ => rest,
         }
     }
 
-    pub(crate) fn hold(&self, ix: usize, content: impl IntoElement) -> impl IntoElement {
+    pub(crate) fn hold(&self, ix: usize, content: impl IntoWidget) -> impl IntoWidget {
         let (hold, end) = match self.pins.get(ix) {
             Some(Pin::Sized { hold, end, .. }) => (Some(*hold), *end),
             Some(Pin::Flex { hold }) => (*hold, false),
@@ -342,66 +327,36 @@ impl ResizeFrame {
         };
         let axis = self.axis;
         let drawn = self.drawn.get(ix).cloned();
-        div()
-            .size_full()
-            .flex()
-            .when(axis == Axis::Vertical, |this| this.flex_col())
+        block()
+            .fill()
+            .horizontal()
+            .when(axis == Axis::Vertical, |this| this.vertical())
             .when(end, |this| this.justify_end())
-            .when(hold.is_some(), |this| this.overflow_hidden())
+            .when(hold.is_some(), |this| this.clip())
             .child(
-                div()
-                    .map(|this| match (hold, axis) {
-                        (Some(hold), Axis::Horizontal) => this.flex_none().h_full().w(hold),
-                        (Some(hold), Axis::Vertical) => this.flex_none().w_full().h(hold),
-                        (None, _) => this.size_full(),
+                block()
+                    .map_view(|this| match (hold, axis) {
+                        (Some(hold), Axis::Horizontal) => this.fixed().fill_height().width(hold),
+                        (Some(hold), Axis::Vertical) => this.fixed().fill_width().height(hold),
+                        (None, _) => this.fill(),
                     })
                     .child(content),
             )
-            .on_prepaint(move |bounds, _, _| {
-                if let Some(drawn) = drawn {
-                    drawn.set(Some(bounds.size));
+            .on_layout(move |bounds, _, _| {
+                if let Some(drawn) = &drawn {
+                    drawn.set(Some(bounds.size()));
                 }
             })
     }
 }
 
-fn along(size: Size<Pixels>, axis: Axis) -> Pixels {
+fn along(size: Size, axis: Axis) -> f32 {
     match axis {
         Axis::Horizontal => size.width,
         Axis::Vertical => size.height,
     }
 }
 
-fn lay_out_afresh(state: &Entity<ResizableState>, cx: &mut App) {
+fn lay_out_afresh(state: &Model<SplitState>, cx: &mut ClientUi) {
     state.update(cx, |state, _| state.clear());
-}
-
-fn settle(
-    state: &Entity<ResizableState>,
-    panels: &[Panel],
-    landed: bool,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let sizes = state.read(cx).sizes();
-    let writes: Vec<(usize, Pixels)> = panels
-        .iter()
-        .enumerate()
-        .filter(|(ix, panel)| {
-            panel.kept && !panel.shown && sizes.get(*ix).is_some_and(|held| held.abs() > px(0.5))
-        })
-        .map(|(ix, _)| (ix, px(0.)))
-        .collect();
-    if writes.is_empty() && !landed {
-        return;
-    }
-    let state = state.clone();
-    window.defer(cx, move |window, cx| {
-        state.update(cx, |state, cx| {
-            for (ix, size) in writes {
-                state.resize_panel(ix, size, window, cx);
-            }
-        });
-        window.refresh();
-    });
 }

@@ -4,8 +4,9 @@ mod host;
 
 pub(crate) use host::HostEditor;
 
+use crate::session::{Emits, Subscription};
 use crate::store::{StoreChange, TopicKind, WorkspaceStore};
-use gpui::{EventEmitter, Hsla, Role, Subscription};
+use fuju::{Color, Role};
 use std::collections::BTreeSet;
 use tcode_core::{
     pull_request::HostKind,
@@ -172,7 +173,7 @@ impl Standing {
         }
     }
 
-    fn dot(&self, cx: &App) -> Option<(Hsla, bool)> {
+    fn dot(&self, cx: &ClientUi) -> Option<(Color, bool)> {
         let theme = cx.theme();
         match self {
             Self::Paused => None,
@@ -187,7 +188,7 @@ impl Standing {
         }
     }
 
-    fn color(&self, cx: &App) -> Hsla {
+    fn color(&self, cx: &ClientUi) -> Color {
         let theme = cx.theme();
         match self {
             Self::Rejected { .. } | Self::CredentialsUnreadable { .. } | Self::CliFailed { .. } => {
@@ -199,8 +200,8 @@ impl Standing {
     }
 }
 
-pub(crate) fn status_text(standing: &Standing, cx: &App) -> AnyElement {
-    let text = |text: String| div().child(text).into_any_element();
+pub(crate) fn status_text(standing: &Standing, cx: &ClientUi) -> Widget {
+    let text = |text: String| block().child(text).widget();
     match standing {
         Standing::Connected { login: Some(login) } => connected_as(login, None, cx),
         Standing::Connected { login: None } => text(t!("connected").into()),
@@ -218,7 +219,7 @@ pub(crate) fn status_text(standing: &Standing, cx: &App) -> AnyElement {
     }
 }
 
-pub(crate) fn connected_as(login: &str, name: Option<&str>, cx: &App) -> AnyElement {
+pub(crate) fn connected_as(login: &str, name: Option<&str>, cx: &ClientUi) -> Widget {
     const AT: &str = "\u{1}";
     let sentence = match name {
         Some(name) => t!("connected_as_named", login = AT, name = name),
@@ -226,16 +227,16 @@ pub(crate) fn connected_as(login: &str, name: Option<&str>, cx: &App) -> AnyElem
     };
     let (before, after) = sentence.split_once(AT).unwrap_or((&sentence, ""));
     kids!(
-        h_flex().flex_wrap(),
-        div().min_w_0().child(before.to_owned()),
-        div()
-            .min_w_0()
-            .font_weight(gpui::FontWeight::SEMIBOLD)
+        hstack().flex_wrap(),
+        block().min_width(0.0).child(before.to_owned()),
+        block()
+            .min_width(0.0)
+            .font_weight(600)
             .fg(cx)
             .child(format!("@{login}")),
-        div().min_w_0().child(after.to_owned())
+        block().min_width(0.0).child(after.to_owned())
     )
-    .into_any_element()
+    .widget()
 }
 
 pub(crate) fn source_label(source: &CredentialSource) -> String {
@@ -271,19 +272,23 @@ pub(crate) fn order(status: Option<&HostStatus>) -> String {
         .unwrap_or_default()
 }
 
-pub(crate) fn dot(standing: &Standing, cx: &App) -> Option<AnyElement> {
+pub(crate) fn dot(standing: &Standing, cx: &ClientUi) -> Option<Widget> {
     let (color, filled) = standing.dot(cx)?;
     Some(if filled {
-        crate::material::status_dot(color).into_any_element()
+        crate::material::status_dot(color).widget()
     } else {
-        crate::material::status_dot(gpui::transparent_black())
-            .border_1()
+        crate::material::status_dot(fuju::Color::TRANSPARENT)
+            .border(1.)
             .border_color(color)
-            .into_any_element()
+            .widget()
     })
 }
 
-pub(crate) fn status_line(platform: &Platform, compact: bool, cx: &App) -> gpui::Div {
+pub(crate) fn status_line(
+    platform: &Platform,
+    compact: bool,
+    cx: &ClientUi,
+) -> crate::scene::Block {
     let standing = platform.standing();
     let detail = match (&standing, platform.source()) {
         (Standing::Connected { .. } | Standing::Unverified, Some(source)) => source_label(source),
@@ -295,42 +300,42 @@ pub(crate) fn status_line(platform: &Platform, compact: bool, cx: &App) -> gpui:
         standing.key()
     );
     kids!(
-        h_flex()
-            .min_w_0()
+        hstack()
+            .min_width(0.0)
             .flex_wrap()
-            .gap_x_1p5()
+            .gap_x(6.0)
             .items_center()
             .text_secondary(compact, cx)
             .dbg(selector),
         ..dot(&standing, cx),
-        div()
-            .min_w_0()
-            .text_color(standing.color(cx))
+        block()
+            .min_width(0.0)
+            .ink(standing.color(cx))
             .child(status_text(&standing, cx)),
-        div().min_w_0().child(format!("· {detail}"))
+        block().min_width(0.0).child(format!("· {detail}"))
     )
 }
 
 pub(crate) struct ManageHost(pub String);
 
 pub struct SourceControlPanel {
-    store: Entity<WorkspaceStore>,
-    window_state: Entity<crate::window_state::WindowState>,
+    store: Model<WorkspaceStore>,
+    window_state: Model<crate::window_state::WindowState>,
     visible: bool,
     _subscription: Subscription,
 }
 
-impl EventEmitter<ManageHost> for SourceControlPanel {}
+impl Emits<ManageHost> for SourceControlPanel {}
 
 impl SourceControlPanel {
     pub fn new(
-        store: Entity<WorkspaceStore>,
-        window_state: Entity<crate::window_state::WindowState>,
-        cx: &mut Context<Self>,
+        store: Model<WorkspaceStore>,
+        window_state: Model<crate::window_state::WindowState>,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         let subscription = cx.subscribe(&store, |_, _, change: &StoreChange, cx| {
             if change.topic == TopicKind::Settings {
-                cx.notify();
+                cx.changed();
             }
         });
         Self {
@@ -341,7 +346,7 @@ impl SourceControlPanel {
         }
     }
 
-    pub fn show(&mut self, cx: &mut Context<Self>) {
+    pub fn show(&mut self, cx: &mut ModelCx<Self>) {
         if !self.visible {
             self.visible = true;
             self.store
@@ -353,7 +358,7 @@ impl SourceControlPanel {
         self.visible = false;
     }
 
-    fn open(&self, host: &str, connect: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn open(&self, host: &str, connect: bool, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if !connect && self.window_state.read(cx).compact {
             cx.emit(ManageHost(host.to_owned()));
             return;
@@ -361,18 +366,18 @@ impl SourceControlPanel {
         host::open(self.store.clone(), host.to_owned(), connect, window, cx);
     }
 
-    fn row(&self, platform: &Platform, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&self, platform: &Platform, cx: &mut ModelCx<Self>) -> Widget {
         let compact = self.window_state.read(cx).compact;
         let host = platform.host.clone();
         let standing = platform.standing();
         let connect = standing.connects();
         let paused = standing == Standing::Paused;
-        let panel = cx.entity().downgrade();
-        let open = move |host: &str, window: &mut Window, cx: &mut App| {
+        let panel = cx.owner().downgrade();
+        let open = move |host: &str, window: &mut Surface, cx: &mut ClientUi| {
             let _ = panel.update(cx, |panel, cx| panel.open(host, connect, window, cx));
         };
         let trailing = if compact && !connect {
-            crate::muted_icon(IconName::ChevronRight, cx).into_any_element()
+            crate::muted_icon(IconName::ChevronRight, cx).widget()
         } else {
             let button_host = host.clone();
             let open = open.clone();
@@ -381,19 +386,19 @@ impl SourceControlPanel {
                 "source-control-{}-{host}",
                 if connect { "connect" } else { "manage" }
             );
-            let button = Button::new(SharedString::from(id.clone()))
+            let button = Button::new(SmolStr::from(id.clone()))
                 .dbg(id)
                 .compact()
                 .touch(compact)
                 .label(label.into_owned())
-                .on_click(move |_, window, cx| {
+                .on_activate(move |_, window, cx| {
                     cx.stop_propagation();
                     open(&button_host, window, cx)
                 });
             if connect {
-                button.primary().into_any_element()
+                button.primary().widget()
             } else {
-                button.outline().into_any_element()
+                button.outline().widget()
             }
         };
         let row_host = host.clone();
@@ -406,32 +411,31 @@ impl SourceControlPanel {
                 cx,
             )
             .dbg(format!("source-control-row-{host}"))
-            .relative()
-            .cursor_pointer()
-            .child(crate::material::row_hover(px(0.), cx))
-            .on_click(move |_, window, cx| open(&row_host, window, cx)),
+            .pointer()
+            .child(crate::material::row_hover(0., cx))
+            .on_activate(move |_, window, cx| open(&row_host, window, cx)),
             kids!(
-                h_flex()
+                hstack()
                     .grow_min()
-                    .gap_3()
+                    .gap(12.0)
                     .items_center()
                     .when(paused, |row| row.opacity(0.6)),
-                mark(platform.kind).flex_none().fg(cx),
+                mark(platform.kind).fixed().fg(cx),
                 kids!(
-                    v_flex().grow_min().gap_0p5(),
-                    div()
+                    vstack().grow_min().gap(2.0),
+                    block()
                         .text_body(compact, cx)
-                        .overflow_hidden()
+                        .clip()
                         .child(fade_text(host.clone())),
                     status_line(platform, compact, cx)
                 )
             ),
-            div().flex_none().child(trailing)
+            block().fixed().child(trailing)
         )
-        .into_any_element()
+        .widget()
     }
 
-    fn add_row(&self, listed: Vec<String>, cx: &mut Context<Self>) -> AnyElement {
+    fn add_row(&self, listed: Vec<String>, cx: &mut ModelCx<Self>) -> Widget {
         let compact = self.window_state.read(cx).compact;
         let store = self.store.clone();
         let label = ts!("add_host_menu");
@@ -444,21 +448,20 @@ impl SourceControlPanel {
                 cx,
             )
             .dbg("source-control-add-host")
-            .relative()
-            .cursor_pointer()
-            .child(crate::material::row_hover(px(0.), cx))
-            .on_click(move |_, window, cx| add::open(store.clone(), listed.clone(), window, cx))
+            .pointer()
+            .child(crate::material::row_hover(0., cx))
+            .on_activate(move |_, window, cx| add::open(store.clone(), listed.clone(), window, cx))
             .text_body(compact, cx)
-            .text_color(cx.theme().link),
-            Icon::new(IconName::Plus).flex_none(),
+            .ink(cx.theme().link),
+            Icon::new(IconName::Plus).fixed(),
             fade_text(label)
         )
-        .into_any_element()
+        .widget()
     }
 }
 
-impl Render for SourceControlPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for SourceControlPanel {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let store = self.store.read(cx);
         let settings = store.settings().source_control.clone();
         let platforms: Vec<Platform> = listed(&settings)
@@ -472,7 +475,7 @@ impl Render for SourceControlPanel {
             .collect();
         let rows = platforms
             .iter()
-            .map(|platform| (SharedString::from(platform.host.clone()), platform.clone()))
+            .map(|platform| (SmolStr::from(platform.host.clone()), platform.clone()))
             .collect::<Vec<_>>();
         let rows = crate::settings_rows::grouped_keyed(
             "source-control-hosts",
@@ -483,15 +486,15 @@ impl Render for SourceControlPanel {
         );
         let add = self.add_row(names, cx);
         kids!(
-            v_flex().gap(crate::material::section_gap(cx)),
+            vstack().gap(crate::material::section_gap(cx)),
             crate::typography::secondary(t!("description"), compact, cx,),
             kids!(
-                v_flex(),
+                vstack(),
                 crate::material::group_caption(tr!("settings.hosts_section"), cx,),
                 kids!(
                     crate::material::group(cx),
                     rows,
-                    crate::material::row_hairline(px(crate::material::CARD_INSET), cx,),
+                    crate::material::row_hairline(crate::material::CARD_INSET, cx,),
                     add
                 ),
                 crate::settings_rows::footnote(ts!("detection_note"), compact, cx,)
@@ -501,12 +504,12 @@ impl Render for SourceControlPanel {
 }
 
 pub(crate) fn confirm_remove(
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     host: String,
     kind: HostKind,
-    then: impl Fn(&mut Window, &mut App) + 'static,
-    window: &mut Window,
-    cx: &mut App,
+    then: impl Fn(&mut Surface, &mut ClientUi) + 'static,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     window.confirm_dialog(
         cx,

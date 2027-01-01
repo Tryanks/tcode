@@ -64,7 +64,7 @@ pub(crate) fn attach_error_message(error: &AttachError) -> String {
 pub(crate) fn answer_download(
     link: TransferLink,
     question: tcode_client::original::TransferQuestion,
-    cx: &mut gpui::App,
+    cx: &mut crate::session::ClientUi,
 ) {
     use crate::overlay::{DialogButtons, OverlayExt as _};
     let limit = crate::device::DevicePreferences::remote_attachment_limit_bytes(cx);
@@ -72,12 +72,12 @@ pub(crate) fn answer_download(
         let _ = question.answer.try_send(true);
         return;
     }
-    let Some(window) = cx.active_window() else {
+    if !cx.active() {
         return;
     };
     let size = crate::thread_export::format_size(question.len);
     let answer = question.answer;
-    let _ = window.update(cx, |_, window, cx| {
+    cx.queue(move |window, cx| {
         window.open_alert_dialog(cx, move |alert, _, _| {
             let answer = answer.clone();
             alert

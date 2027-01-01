@@ -1,5 +1,6 @@
 use super::*;
-use gpui::{Hsla, relative};
+use crate::scene::fraction;
+use fuju::Color;
 use tcode_protocol::{AccountDiskUsage, DiskUsage, ProviderDiskUsage};
 
 use crate::thread_export::format_size;
@@ -10,9 +11,9 @@ const KEY: f32 = 8.;
 impl SettingsPage {
     pub(super) fn disk_usage_groups(
         &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Vec<Widget> {
         let compact = self.window_state.read(cx).compact;
         let state = self.store.read(cx).disk_usage().clone();
         let Some(usage) = state.last else {
@@ -24,16 +25,16 @@ impl SettingsPage {
                 ));
             return vec![
                 kids!(
-                    v_flex(),
+                    vstack(),
                     self.disk_usage_header(true, None, compact, cx),
                     card
                 )
-                .into_any_element(),
+                .widget(),
             ];
         };
         let mut groups = vec![
             kids!(
-                v_flex(),
+                vstack(),
                 self.disk_usage_header(state.measuring, Some(&usage), compact, cx),
                 crate::material::grouped(vec![self.tcode_usage(&usage, compact, cx)], cx,),
                 crate::settings_rows::footnote(
@@ -42,7 +43,7 @@ impl SettingsPage {
                     cx,
                 )
             )
-            .into_any_element(),
+            .widget(),
         ];
         if !usage.providers.is_empty() {
             let rows = usage
@@ -52,14 +53,14 @@ impl SettingsPage {
                 .collect();
             groups.push(
                 kids!(
-                    v_flex(),
+                    vstack(),
                     crate::material::group_caption(
                         tr!("settings.disk_usage.providers_section"),
                         cx,
                     ),
                     crate::material::grouped(rows, cx)
                 )
-                .into_any_element(),
+                .widget(),
             );
         }
         groups
@@ -70,12 +71,12 @@ impl SettingsPage {
         measuring: bool,
         usage: Option<&DiskUsage>,
         compact: bool,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         let status = usage.map(|usage| {
             if measuring {
                 kids!(
-                    h_flex().gap_1().dbg("disk-usage-remeasuring"),
+                    hstack().gap(4.0).dbg("disk-usage-remeasuring"),
                     crate::widgets::spinner::Spinner::new().xsmall(),
                     fade_text(tr!("settings.disk_usage.measuring"))
                 )
@@ -86,34 +87,34 @@ impl SettingsPage {
                         .host_now_secs(cx)
                         .saturating_sub(usage.measured_at),
                 );
-                h_flex().child(fade_text(tr!("settings.disk_usage.measured", ago = ago)))
+                hstack().child(fade_text(tr!("settings.disk_usage.measured", ago = ago)))
             }
         });
         kids!(
-            h_flex()
-                .w_full()
+            hstack()
+                .fill_width()
                 .items_end()
                 .justify_between()
-                .gap_3()
-                .pb(cx.theme().tokens.spacing.sm),
-            crate::material::group_caption(tr!("settings.disk_usage.section"), cx).pb_0(),
-            kids!(h_flex()
+                .gap(12.0)
+                .pad_bottom(cx.theme().tokens.spacing.sm),
+            crate::material::group_caption(tr!("settings.disk_usage.section"), cx).pad_bottom(0.0),
+            kids!(hstack()
             .items_center()
-            .gap_2()
+            .gap(8.0)
             .text_secondary(compact, cx), ..status, if usage.is_some() => Button::new("disk-usage-measure-again")
                         .ghost_xs()
                         .label(tr!("settings.disk_usage.measure_again"))
                         .disabled(measuring)
-                        .on_click(cx.listener(|this, _, _, cx| {
+                        .on_activate(cx.handler(|this, _, _, cx| {
                             this.store.update(cx, |store, _| store.measure_disk_usage());
                         })))
         )
     }
 
-    fn tcode_usage(&self, usage: &DiskUsage, compact: bool, cx: &App) -> AnyElement {
+    fn tcode_usage(&self, usage: &DiskUsage, compact: bool, cx: &ClientUi) -> Widget {
         let theme = cx.theme();
         let tcode = &usage.tcode;
-        let parts: [(&str, SharedString, u64, Hsla); 4] = [
+        let parts: [(&str, SmolStr, u64, Color); 4] = [
             (
                 "conversations",
                 tr!("settings.disk_usage.conversations").into(),
@@ -140,65 +141,64 @@ impl SettingsPage {
             ),
         ];
         let total = tcode.total();
-        let height = px(BAR_HEIGHT);
+        let height = BAR_HEIGHT;
         let bar =
-            gpui_base::ProgressTrack::new()
-                .w_full()
-                .h(height)
-                .rounded(height / 2.)
-                .overflow_hidden()
-                .bg(theme.muted)
-                .child(h_flex().size_full().children(
+            block()
+                .fill_width()
+                .height(height)
+                .round(height / 2.)
+                .clip()
+                .background(theme.muted)
+                .child(hstack().fill().children(
                     parts.iter().filter(|(_, _, bytes, _)| *bytes > 0).map(
                         |(_, _, bytes, color)| {
-                            gpui_base::ProgressIndicator::new()
-                                .h_full()
-                                .w(relative(*bytes as f32 / total.max(1) as f32))
-                                .bg(*color)
+                            block()
+                                .fill_height()
+                                .width(fraction(*bytes as f32 / total.max(1) as f32))
+                                .background(*color)
                         },
                     ),
                 ));
-        let legend =
-            h_flex()
-                .w_full()
-                .flex_wrap()
-                .gap_x_4()
-                .gap_y_1()
-                .children(parts.into_iter().map(|(key, label, bytes, color)| {
-                    kids!(
-                        h_flex()
-                            .dbg(format!("disk-usage-tcode-{key}"))
-                            .gap_1p5()
-                            .items_center()
-                            .text_secondary(compact, cx),
-                        div().flex_none().size(px(KEY)).rounded_full().bg(color),
-                        fade_text(format!("{label} {}", format_size(bytes)))
-                    )
-                }));
+        let legend = hstack()
+            .fill_width()
+            .flex_wrap()
+            .gap_x(16.0)
+            .gap_y(4.0)
+            .children(parts.into_iter().map(|(key, label, bytes, color)| {
+                kids!(
+                    hstack()
+                        .dbg(format!("disk-usage-tcode-{key}"))
+                        .gap(6.0)
+                        .items_center()
+                        .text_secondary(compact, cx),
+                    block().fixed().size(KEY).pill().background(color),
+                    fade_text(format!("{label} {}", format_size(bytes)))
+                )
+            }));
         kids!(
             crate::material::group_row_stacked(cx).dbg("disk-usage-tcode"),
             kids!(
-                h_flex()
-                    .w_full()
+                hstack()
+                    .fill_width()
                     .justify_between()
-                    .gap_3()
+                    .gap(12.0)
                     .text_body(compact, cx),
                 fade_text(tr!("settings.disk_usage.tcode")),
-                div().flex_none().child(format_size(total))
+                block().fixed().child(format_size(total))
             ),
             bar,
             legend
         )
-        .into_any_element()
+        .widget()
     }
 
     fn provider_usage(
         &self,
         provider: &ProviderDiskUsage,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let kind = provider.provider;
         let several = provider.accounts.len() > 1;
         let only = provider.accounts.first().filter(|_| !several);
@@ -214,8 +214,8 @@ impl SettingsPage {
         let key = tcode_core::settings::provider_key(kind);
         let name = kind.display_name();
         let header = kids!(
-            h_flex().w_full().gap_3().items_center(),
-            div().flex_none().w(px(16.)).when(unfolds, |slot| {
+            hstack().fill_width().gap(12.0).items_center(),
+            block().fixed().width(16.).when(unfolds, |slot| {
                 slot.child(
                     crate::widgets::Chevron::owned_icon(
                         &self.motion,
@@ -228,8 +228,8 @@ impl SettingsPage {
                 )
             }),
             crate::settings_rows::row_labels(name, Some(detail.into()), None, compact, cx,),
-            div()
-                .flex_none()
+            block()
+                .fixed()
                 .text_body(compact, cx)
                 .child(format_size(provider.bytes))
         );
@@ -241,18 +241,18 @@ impl SettingsPage {
                 name,
                 cx,
             )
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .pointer()
+            .on_activate(cx.handler(move |this, _, _, cx| {
                 if !this.disk_usage_open.remove(&kind) {
                     this.disk_usage_open.insert(kind);
                 }
-                cx.notify();
+                cx.changed();
             }))
-            .into_any_element()
+            .widget()
         } else {
-            header.into_any_element()
+            header.widget()
         };
-        let lines: Vec<(SharedString, Option<String>, u64)> = if several {
+        let lines: Vec<(SmolStr, Option<String>, u64)> = if several {
             let settings = self.store.read(cx).settings();
             provider
                 .accounts
@@ -269,26 +269,26 @@ impl SettingsPage {
             only.map(parts).unwrap_or_default()
         };
         let spacing = cx.theme().tokens.spacing.sm;
-        let lines = v_flex()
-            .w_full()
-            .pt(spacing)
+        let lines = vstack()
+            .fill_width()
+            .pad_top(spacing)
             .children(lines.into_iter().map(|(label, detail, bytes)| {
                 kids!(
-                    h_flex()
-                        .w_full()
-                        .gap_3()
-                        .py_1()
-                        .pl(px(16.) + cx.theme().tokens.spacing.md)
+                    hstack()
+                        .fill_width()
+                        .gap(12.0)
+                        .pad_y(4.0)
+                        .pad_left(16. + cx.theme().tokens.spacing.md)
                         .items_center(),
                     crate::settings_rows::row_labels(
                         label,
-                        detail.map(SharedString::from),
+                        detail.map(SmolStr::from),
                         None,
                         compact,
                         cx,
                     ),
-                    div()
-                        .flex_none()
+                    block()
+                        .fixed()
                         .text_secondary(compact, cx)
                         .child(format_size(bytes))
                 )
@@ -298,18 +298,18 @@ impl SettingsPage {
             header,
             crate::widgets::Collapsible::new(ss!("disk-usage-fold-{key}"), open)
                 .motion(&self.motion)
-                .w_full()
+                .fill_width()
                 .content(lines)
         )
-        .into_any_element()
+        .widget()
     }
 }
 
-fn parts(account: &AccountDiskUsage) -> Vec<(SharedString, Option<String>, u64)> {
+fn parts(account: &AccountDiskUsage) -> Vec<(SmolStr, Option<String>, u64)> {
     let mut lines: Vec<_> = account
         .parts
         .iter()
-        .map(|part| (SharedString::from(part.name.clone()), None, part.bytes))
+        .map(|part| (SmolStr::from(part.name.clone()), None, part.bytes))
         .collect();
     let named: u64 = account.parts.iter().map(|part| part.bytes).sum();
     let rest = account.bytes.saturating_sub(named);

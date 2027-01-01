@@ -1,7 +1,8 @@
 use super::*;
 use std::collections::HashMap;
 
-use gpui::{Role, WeakEntity};
+use crate::session::WeakModel;
+use fuju::Role;
 use tcode_core::quote::QuoteSource;
 
 use crate::conversation_ui::SideTarget;
@@ -20,13 +21,13 @@ const QUOTE_LINES: usize = 6;
 
 pub(super) struct SideDraft {
     quote: (QuoteSource, String),
-    pub(super) input: Entity<TextareaState>,
+    pub(super) input: Model<TextareaState>,
     _events: Subscription,
 }
 
 struct SideShown {
-    question: Entity<MarkdownState>,
-    answer: Option<Entity<MarkdownState>>,
+    question: Model<MarkdownState>,
+    answer: Option<Model<MarkdownState>>,
     _quotes: Vec<Subscription>,
 }
 
@@ -50,8 +51,8 @@ impl Default for SideQuestions {
 
 #[derive(Clone)]
 pub(super) struct Place {
-    pub(super) chat: WeakEntity<ChatView>,
-    pub(super) store: Entity<WorkspaceStore>,
+    pub(super) chat: WeakModel<ChatView>,
+    pub(super) store: Model<WorkspaceStore>,
     pub(super) lead: String,
     pub(super) touch: bool,
     pub(super) hover: crate::motion::ListHover,
@@ -60,8 +61,8 @@ pub(super) struct Place {
 impl Place {
     fn act(
         &self,
-        act: impl Fn(&mut ChatView, &mut Window, &mut Context<ChatView>) + 'static,
-    ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+        act: impl Fn(&mut ChatView, &mut Surface, &mut ModelCx<ChatView>) + 'static,
+    ) -> impl Fn(&crate::scene::Activation, &mut Surface, &mut ClientUi) + 'static {
         let chat = self.chat.clone();
         move |_, window, cx| {
             cx.stop_propagation();
@@ -71,9 +72,9 @@ impl Place {
 }
 
 impl ChatView {
-    pub(super) fn side_question_place(&self, cx: &mut Context<Self>) -> Option<Place> {
+    pub(super) fn side_question_place(&self, cx: &mut ModelCx<Self>) -> Option<Place> {
         Some(Place {
-            chat: cx.entity().downgrade(),
+            chat: cx.owner().downgrade(),
             store: self.workspace_store.clone(),
             lead: self.session_id.clone()?,
             touch: self.window_state.read(cx).compact,
@@ -81,11 +82,11 @@ impl ChatView {
         })
     }
 
-    fn side_questions_in_sheet(&self, cx: &App) -> bool {
+    fn side_questions_in_sheet(&self, cx: &ClientUi) -> bool {
         self.is_side() || self.window_state.read(cx).compact
     }
 
-    fn side_question_target(&self, cx: &App) -> Option<SideTarget> {
+    fn side_question_target(&self, cx: &ClientUi) -> Option<SideTarget> {
         let lead = self.session_id.as_deref()?;
         self.workspace_store
             .read(cx)
@@ -96,10 +97,10 @@ impl ChatView {
     fn show_side_target(
         &mut self,
         target: SideTarget,
-        origin: Option<SharedString>,
+        origin: Option<SmolStr>,
         focus: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(lead) = self.session_id.clone() else {
             return;
@@ -109,7 +110,7 @@ impl ChatView {
                 store.set_side_target(&lead, Some(target), cx)
             });
             self.side_questions.sheet_open = true;
-            cx.notify();
+            cx.changed();
             return;
         }
         self.side_questions.sheet_open = false;
@@ -126,10 +127,10 @@ impl ChatView {
     pub(crate) fn show_side_question(
         &mut self,
         id: u64,
-        origin: Option<SharedString>,
+        origin: Option<SmolStr>,
         focus: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.show_side_target(SideTarget::Question(id), origin, focus, window, cx);
     }
@@ -137,16 +138,16 @@ impl ChatView {
     pub(super) fn show_asked_side_question(
         &mut self,
         id: u64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.show_side_question(id, Some(COMPOSER_ORIGIN.into()), false, window, cx);
     }
 
     pub(super) fn show_latest_side_question(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let latest = self
             .workspace_store
@@ -159,14 +160,14 @@ impl ChatView {
         }
     }
 
-    fn take_selected_quote(&mut self, cx: &mut Context<Self>) -> Option<(QuoteSource, String)> {
+    fn take_selected_quote(&mut self, cx: &mut ModelCx<Self>) -> Option<(QuoteSource, String)> {
         let quote = self.timeline.read(cx).selected_quote(cx)?;
         self.timeline
             .update(cx, |timeline, cx| timeline.clear_selection(cx));
         Some(quote)
     }
 
-    pub(super) fn offer_selected_quote(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn offer_selected_quote(&mut self, cx: &mut ModelCx<Self>) {
         let timeline = self.timeline.read(cx);
         let quote = timeline
             .quotable(cx)
@@ -178,7 +179,7 @@ impl ChatView {
         });
     }
 
-    pub(super) fn quote_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn quote_selection(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if let Some((source, text)) = self.take_selected_quote(cx) {
             self.composer.update(cx, |composer, cx| {
                 composer.insert_quote(&source, &text, window, cx)
@@ -186,7 +187,7 @@ impl ChatView {
         }
     }
 
-    pub(super) fn ask_about_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn ask_about_selection(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if let Some(quote) = self.take_selected_quote(cx) {
             self.ask_about(quote, window, cx);
         }
@@ -195,12 +196,12 @@ impl ChatView {
     fn ask_about(
         &mut self,
         quote: (QuoteSource, String),
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
-        let input = cx.new(|cx| {
+        let input = cx.model(|cx| {
             TextareaState::new(window, cx)
-                .input_action(gpui::TextInputAction::Enter)
+                .input_action(fuju::ReturnKey::Newline)
                 .auto_grow(2, 8)
                 .submit_on_enter(true)
         });
@@ -210,7 +211,7 @@ impl ChatView {
                 window,
                 |this, _, event: &InputEvent, window, cx| match event {
                     InputEvent::PressEnter { shift: false, .. } => this.send_side_draft(window, cx),
-                    InputEvent::Change => cx.notify(),
+                    InputEvent::Change => cx.changed(),
                     _ => {}
                 },
             );
@@ -223,7 +224,7 @@ impl ChatView {
         input.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    fn send_side_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn send_side_draft(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(lead) = self.session_id.clone() else {
             return;
         };
@@ -243,7 +244,7 @@ impl ChatView {
         self.show_side_question(id, None, true, window, cx);
     }
 
-    fn ask_side_question_again(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+    fn ask_side_question_again(&mut self, id: u64, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(lead) = self.session_id.clone() else {
             return;
         };
@@ -258,7 +259,7 @@ impl ChatView {
         }
     }
 
-    fn back_from_side_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn back_from_side_question(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if self.side_questions_in_sheet(cx) {
             self.leave_side_sheet_target(cx);
         } else {
@@ -266,7 +267,7 @@ impl ChatView {
         }
     }
 
-    fn leave_side_sheet_target(&mut self, cx: &mut Context<Self>) {
+    fn leave_side_sheet_target(&mut self, cx: &mut ModelCx<Self>) {
         self.side_questions.draft = None;
         if let Some(lead) = self.session_id.clone()
             && self.side_question_target(cx).is_some()
@@ -274,10 +275,10 @@ impl ChatView {
             self.workspace_store
                 .update(cx, |store, cx| store.set_side_target(&lead, None, cx));
         }
-        cx.notify();
+        cx.changed();
     }
 
-    fn set_side_sheet_open(&mut self, open: bool, cx: &mut Context<Self>) {
+    fn set_side_sheet_open(&mut self, open: bool, cx: &mut ModelCx<Self>) {
         if self.side_questions.sheet_open == open {
             return;
         }
@@ -285,14 +286,14 @@ impl ChatView {
         if !open && self.side_questions_in_sheet(cx) {
             self.leave_side_sheet_target(cx);
         }
-        cx.notify();
+        cx.changed();
     }
 
     pub(super) fn forget_side_questions(&mut self) {
         self.side_questions = SideQuestions::default();
     }
 
-    pub(super) fn sync_side_question_views(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sync_side_question_views(&mut self, cx: &mut ModelCx<Self>) {
         let ids: Vec<u64> = self
             .side_question_target(cx)
             .into_iter()
@@ -329,8 +330,8 @@ impl ChatView {
                 continue;
             }
             let mut quotes = Vec::new();
-            let mut markdown = |text: &str, cx: &mut Context<Self>| {
-                let state = cx.new(|cx| MarkdownState::new(text, cx));
+            let mut markdown = |text: &str, cx: &mut ModelCx<Self>| {
+                let state = cx.model(|cx| MarkdownState::new(text, cx));
                 quotes.push(cx.subscribe(&state, |this, _, opened: &QuoteOpened, cx| {
                     this.locate_quote(opened, cx);
                 }));
@@ -352,7 +353,7 @@ impl ChatView {
         }
     }
 
-    pub(super) fn locate_quote(&mut self, opened: &QuoteOpened, cx: &mut Context<Self>) {
+    pub(super) fn locate_quote(&mut self, opened: &QuoteOpened, cx: &mut ModelCx<Self>) {
         if self.side_questions.sheet_open && self.window_state.read(cx).compact {
             self.side_questions.sheet_open = false;
         }
@@ -360,15 +361,15 @@ impl ChatView {
         self.timeline.update(cx, |timeline, cx| {
             timeline.locate_quote(opened.source, opened.text, cx)
         });
-        cx.notify();
+        cx.changed();
     }
 
     pub(super) fn render_side_question_panel(
         &self,
         target: &SideTarget,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let Some(place) = self.side_question_place(cx) else {
             return crate::empty();
         };
@@ -384,7 +385,7 @@ impl ChatView {
             Icon::new(IconName::MessageCircleQuestionMark)
                 .small()
                 .muted_fg(cx),
-            div()
+            block()
                 .grow_clip()
                 .text_body(false, cx)
                 .child(fade_text(tr!("side_question.title"))),
@@ -393,45 +394,45 @@ impl ChatView {
                 .dbg("side-question-close")
                 .ghost_xs()
                 .icon_aria_tip(IconName::Close, tr!("side_question.close"))
-                .on_click(place.act(|chat, window, cx| chat.close_side(window, cx)))
+                .on_activate(place.act(|chat, window, cx| chat.close_side(window, cx)))
         );
         let body = self.side_question_body(&place, target, window, cx);
-        let panel: ElementId = match target {
+        let panel: ViewKey = match target {
             SideTarget::Question(id) => ("side-question", *id as usize).into(),
             SideTarget::Thread(_) | SideTarget::NewQuestion | SideTarget::Terminal(_) => {
                 "side-question-new".into()
             }
         };
-        v_flex()
+        vstack()
             .id(panel)
-            .size_full()
-            .track_focus(&self.side.panel_focus)
+            .fill()
+            .focus_target(&self.side.panel_focus)
             .dbg("side-question-panel")
             .child(header)
             .child(
-                div()
+                block()
                     .id("side-question-scroll")
-                    .flex_1()
-                    .min_h_0()
+                    .grow()
+                    .min_height(0.0)
                     .overflow_y_scrollbar()
                     .child(
-                        div()
-                            .w_full()
-                            .px(cx.theme().tokens.spacing.md)
-                            .pb(cx.theme().tokens.spacing.md)
+                        block()
+                            .fill_width()
+                            .pad_x(cx.theme().tokens.spacing.md)
+                            .pad_bottom(cx.theme().tokens.spacing.md)
                             .child(body),
                     ),
             )
-            .into_any_element()
+            .widget()
     }
 
     fn side_question_body(
         &self,
         place: &Place,
         target: &SideTarget,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ClientUi,
+    ) -> Widget {
         match target {
             SideTarget::NewQuestion => match &self.side_questions.draft {
                 Some(draft) => editor(place, draft, &self.motion, cx),
@@ -461,16 +462,16 @@ impl ChatView {
         &self,
         count: usize,
         compact: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+        cx: &mut ModelCx<Self>,
+    ) -> Option<Widget> {
         let place = self.side_question_place(cx)?;
-        let label: SharedString = tr_s!("side_question.pill", count = count).into();
+        let label: SmolStr = tr_s!("side_question.pill", count = count).into();
         let pill = self
             .header_pill("side-questions-pill")
             .text_body(false, cx)
             .aria_label(label.clone())
             .child(kids!(
-                h_flex().gap_1p5().items_center(),
+                hstack().gap(6.0).items_center(),
                 Icon::new(IconName::MessageCircleQuestionMark)
                     .small()
                     .muted_fg(cx),
@@ -480,7 +481,7 @@ impl ChatView {
         let motion = self.motion.clone();
         Some(
             crate::widgets::Popover::new("side-questions-sheet")
-                .anchor(gpui::Anchor::BottomLeft)
+                .anchor(crate::scene::Anchor::BottomLeft)
                 .open(self.side_questions.sheet_open)
                 .on_open_change(move |open, _, cx| {
                     let (view, open) = (view.clone(), *open);
@@ -488,7 +489,7 @@ impl ChatView {
                         let _ = view.update(cx, |chat, cx| chat.set_side_sheet_open(open, cx));
                     });
                 })
-                .trigger_with(move |_, _, _, _| pill.into_any_element())
+                .trigger_with(move |_, _, _, _| pill.widget())
                 .bottom_sheet_if(compact, tr!("side_question.title"))
                 .content(move |_, window, cx| {
                     let Some(chat) = place.chat.upgrade() else {
@@ -508,18 +509,18 @@ impl ChatView {
                                 .touch(place.touch)
                                 .icon(IconName::ArrowLeft)
                                 .label(tr!("side_question.all"))
-                                .on_click(place.act(|chat, window, cx| {
+                                .on_activate(place.act(|chat, window, cx| {
                                     chat.back_from_side_question(window, cx)
                                 }));
                             let shown = chat.update(cx, |chat, cx| {
                                 chat.side_question_body(&place, target, window, cx)
                             });
                             kids!(
-                                v_flex().w_full().gap_2(),
-                                h_flex().w_full().child(back),
+                                vstack().fill_width().gap(8.0),
+                                hstack().fill_width().child(back),
                                 shown
                             )
-                            .into_any_element()
+                            .widget()
                         }
                         None => {
                             let rows = place
@@ -530,16 +531,16 @@ impl ChatView {
                             list(&place, &rows, None, "sheet", &motion, window, cx)
                         }
                     };
-                    div()
+                    block()
                         .id("side-questions-sheet-body")
-                        .w_full()
-                        .when(!place.touch, |sheet| sheet.w(px(SHEET_WIDTH)))
-                        .max_h(px(SHEET_BODY_HEIGHT))
+                        .fill_width()
+                        .when(!place.touch, |sheet| sheet.width(SHEET_WIDTH))
+                        .max_height(SHEET_BODY_HEIGHT)
                         .overflow_y_scrollbar()
                         .child(body)
-                        .into_any_element()
+                        .widget()
                 })
-                .into_any_element(),
+                .widget(),
         )
     }
 }
@@ -552,21 +553,21 @@ fn remove_button(place: &Place, id: u64, motion: &crate::motion::owned::Owned) -
         .ghost_xs()
         .touch(place.touch)
         .icon_aria_tip(IconName::Close, tr!("side_question.remove"))
-        .on_click(move |_, _, cx| {
+        .on_activate(move |_, _, cx| {
             cx.stop_propagation();
             store.update(cx, |store, cx| store.remove_side_question(&lead, id, cx));
         })
 }
 
-fn status(state: &SideQuestionState, cx: &App) -> AnyElement {
+fn status(state: &SideQuestionState, cx: &ClientUi) -> Widget {
     let dot = |tone: Option<StatusTone>| {
         crate::material::status_dot(tone.map_or(cx.theme().muted_foreground, |tone| tone.solid(cx)))
-            .into_any_element()
+            .widget()
     };
     match state {
         SideQuestionState::Asking => Spinner::new()
             .color(StatusTone::Info.foreground(cx))
-            .into_any_element(),
+            .widget(),
         SideQuestionState::Answered {
             answer: Some(_), ..
         } => dot(Some(StatusTone::Success)),
@@ -587,90 +588,90 @@ pub(super) fn list(
     origins: Option<&Origins>,
     key: &str,
     motion: &crate::motion::owned::Owned,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let radius = crate::material::radius_card(cx);
     let settled = rows.iter().filter(|asked| asked.state.settled()).count();
     let rows = rows.iter().rev().map(|asked| {
         let id = asked.id;
         let label = label(asked);
-        let origin: SharedString = format!("side-question-{key}-{id}").into();
+        let origin: SmolStr = format!("side-question-{key}-{id}").into();
         let open = origin.clone();
         let reveal = place.hover.reveal(&origin, window, cx);
         let row = kids!(
             crate::material::accessible_clickable(
-                h_flex(),
+                hstack(),
                 origin.clone(),
                 Role::Button,
                 label.clone(),
                 cx,
             )
             .dbg("side-question-row")
-            .relative()
+
             .full_min()
-            .gap_2()
-            .px_1()
-            .py_1()
+            .gap(8.0)
+            .pad_x(4.0)
+            .pad_y(4.0)
             .items_center()
-            .rounded(radius)
-            .cursor_pointer()
-            .on_click(place.act(move |chat, window, cx| {
+            .round(radius)
+            .pointer()
+            .on_activate(place.act(move |chat, window, cx| {
                 chat.show_side_question(id, Some(open.clone()), true, window, cx)
             })),
             crate::material::row_hover(radius, cx),
             place.hover.hitbox(origin.clone()),
-            div()
-                .flex_none()
-                .w(px(14.))
-                .flex()
+            block()
+                .fixed()
+                .width(14.)
+                .horizontal()
                 .justify_center()
                 .child(status(&asked.state, cx)),
-            div()
-                .flex()
+            block()
+                .horizontal()
                 .grow_min()
                 .text_body(place.touch, cx)
                 .child(fade_flex(label)),
-            if asked.state.settled() => div()
-                .flex_none()
+            if asked.state.settled() => block()
+                .fixed()
                 .when(!place.touch, |remove| remove.opacity(reveal))
                 .child(remove_button(place, id, motion))
         );
         match origins {
             Some(origins) => origins.mark(origin, radius, row),
-            None => row.into_any_element(),
+            None => row.widget(),
         }
     });
     let clear = (settled > 1).then(|| {
         let (store, lead) = (place.store.clone(), place.lead.clone());
-        h_flex().w_full().justify_end().child(
-            Button::new(SharedString::from(format!("side-questions-clear-{key}")))
+        hstack().fill_width().justify_end().child(
+            Button::new(SmolStr::from(format!("side-questions-clear-{key}")))
                 .motion(motion)
                 .dbg("side-questions-clear")
                 .ghost_xs()
                 .touch(place.touch)
                 .label(tr!("side_question.clear_settled"))
-                .text_color(cx.theme().muted_foreground)
-                .on_click(move |_, _, cx| {
+                .ink(cx.theme().muted_foreground)
+                .on_activate(move |_, _, cx| {
                     store.update(cx, |store, cx| {
                         store.clear_settled_side_questions(&lead, cx)
                     });
                 }),
         )
     });
-    v_flex()
-        .w_full()
+    vstack()
+        .fill_width()
         .children(rows)
         .children(clear)
-        .into_any_element()
+        .widget()
 }
 
 fn editor(
     place: &Place,
     draft: &SideDraft,
     motion: &crate::motion::owned::Owned,
-    cx: &mut App,
-) -> AnyElement {
+    cx: &mut ClientUi,
+) -> Widget {
     let typed = !draft.input.read(cx).value().trim().is_empty();
     let send = Button::new("side-question-send")
         .motion(motion)
@@ -680,26 +681,26 @@ fn editor(
         .icon(IconName::ArrowUp)
         .disabled(!typed)
         .tooltip(tr!("side_question.ask"))
-        .on_click(place.act(|chat, window, cx| chat.send_side_draft(window, cx)));
+        .on_activate(place.act(|chat, window, cx| chat.send_side_draft(window, cx)));
     let opened = QuoteOpened {
         source: draft.quote.0.clone(),
         text: draft.quote.1.clone(),
     };
-    let passage = div()
+    let passage = block()
         .id("side-question-quote")
         .dbg("side-question-quote")
-        .w_full()
-        .pl_2()
-        .border_l_2()
+        .fill_width()
+        .pad_left(8.0)
+        .border_left(2.)
         .border_color(cx.theme().border)
         .text_secondary(place.touch, cx)
         .muted_fg(cx)
         .line_clamp(QUOTE_LINES)
-        .cursor_pointer()
+        .pointer()
         .child(draft.quote.1.clone())
-        .on_click(place.act(move |chat, _, cx| chat.locate_quote(&opened, cx)));
+        .on_activate(place.act(move |chat, _, cx| chat.locate_quote(&opened, cx)));
     kids!(
-        v_flex().w_full().gap_2().pt_1(),
+        vstack().fill_width().gap(8.0).pad_top(4.0),
         passage,
         crate::composer::question_custom_box(
             Textarea::new(&draft.input)
@@ -710,7 +711,7 @@ fn editor(
         )
         .dbg("side-question-input")
     )
-    .into_any_element()
+    .widget()
 }
 
 fn detail(
@@ -719,37 +720,37 @@ fn detail(
     shown: Option<&SideShown>,
     harness: &str,
     motion: &crate::motion::owned::Owned,
-    _: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    _: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let touch = place.touch;
     let id = asked.id;
     let muted = cx.theme().muted_foreground;
     let image_host = place.store.read(cx).image_host();
-    let markdown = |state: &Entity<MarkdownState>| {
+    let markdown = |state: &Model<MarkdownState>| {
         MarkdownView::new(state)
             .compact_headings(true)
             .selectable(true)
             .image_host(image_host)
     };
     let question = shown.map(|shown| {
-        div()
+        block()
             .dbg("side-question-asked")
-            .w_full()
+            .fill_width()
             .text_body(touch, cx)
             .font_medium()
             .child(markdown(&shown.question))
     });
     let notice =
-        |text: String, cx: &App| crate::typography::secondary(text, touch, cx).into_any_element();
-    let (answer, instructions): (AnyElement, Option<&str>) = match &asked.state {
+        |text: String, cx: &ClientUi| crate::typography::secondary(text, touch, cx).widget();
+    let (answer, instructions): (Widget, Option<&str>) = match &asked.state {
         SideQuestionState::Asking => (
             kids!(
-                h_flex().gap_1p5().items_center().text_secondary(touch, cx),
+                hstack().gap(6.0).items_center().text_secondary(touch, cx),
                 Spinner::new().color(muted),
                 tr!("side_question.asking")
             )
-            .into_any_element(),
+            .widget(),
             None,
         ),
         SideQuestionState::Answered {
@@ -757,16 +758,16 @@ fn detail(
             instructions,
         } => {
             let text = text.clone();
-            let answer = div()
+            let answer = block()
                 .id(("side-question-answer", id as usize))
                 .dbg("side-question-answer")
-                .w_full()
+                .fill_width()
                 .text_body(touch, cx)
                 .children(shown.and_then(|shown| shown.answer.as_ref()).map(markdown))
                 .context_menu(move |menu, _, _| {
                     menu.menu(tr_s!("chat.copy_text"), CopyText(text.clone()))
                 });
-            (answer.into_any_element(), instructions.as_deref())
+            (answer.widget(), instructions.as_deref())
         }
         SideQuestionState::Answered {
             answer: None,
@@ -781,13 +782,13 @@ fn detail(
         ),
         SideQuestionState::Failed(reason) => (
             kids!(
-                v_flex().w_full().gap_1p5().items_start(),
+                vstack().fill_width().gap(6.0).items_start(),
                 crate::typography::secondary(
                     tr!("side_question.failed", reason = reason.as_str()),
                     touch,
                     cx,
                 )
-                .text_color(cx.theme().danger_foreground),
+                .ink(cx.theme().danger_foreground),
                 Button::new(("side-question-again", id as usize))
                     .motion(motion)
                     .dbg("side-question-again")
@@ -795,29 +796,29 @@ fn detail(
                     .chip()
                     .touch(touch)
                     .label(tr!("side_question.ask_again"))
-                    .on_click(place.act(move |chat, window, cx| {
+                    .on_activate(place.act(move |chat, window, cx| {
                         chat.ask_side_question_again(id, window, cx)
                     }))
             )
-            .into_any_element(),
+            .widget(),
             None,
         ),
     };
     let instructions = instructions.map(|instructions| {
-        div()
-            .w_full()
+        block()
+            .fill_width()
             .text_secondary(touch, cx)
-            .text_color(muted)
+            .ink(muted)
             .child(tr!(
                 "side_question.instructions",
                 instructions = instructions
             ))
     });
     kids!(
-        v_flex().w_full().gap_2().pt_1(),
+        vstack().fill_width().gap(8.0).pad_top(4.0),
         ..question,
         answer,
         ..instructions
     )
-    .into_any_element()
+    .widget()
 }

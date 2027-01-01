@@ -106,12 +106,12 @@ fn resets_label(resets_at: Option<u64>, now: u64) -> Option<String> {
     Some(ts!("resets_in", duration = duration))
 }
 
-fn spent_before_reset(window: &UsageWindow, cx: &App) -> u64 {
+fn spent_before_reset(window: &UsageWindow, cx: &ClientUi) -> u64 {
     let hours = crate::device::DevicePreferences::usage_spent_before_reset_hours(window.kind, cx);
     u64::from(hours) * 3600
 }
 
-pub(crate) fn timing_label(window: &UsageWindow, now: u64, cx: &App) -> Option<String> {
+pub(crate) fn timing_label(window: &UsageWindow, now: u64, cx: &ClientUi) -> Option<String> {
     let resets = resets_label(window.resets_at, now)?;
     let Some(pace) = window.pace(now, spent_before_reset(window, cx)) else {
         return Some(resets);
@@ -125,11 +125,11 @@ pub(crate) fn timing_label(window: &UsageWindow, now: u64, cx: &App) -> Option<S
 }
 
 pub(crate) fn window_bar(
-    id: impl Into<ElementId>,
+    id: impl Into<ViewKey>,
     window: &UsageWindow,
     now: u64,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     let id = id.into();
     let shown = shown_percent(window.used_percent, cx);
     let target = window
@@ -138,7 +138,7 @@ pub(crate) fn window_bar(
     let remaining = crate::device::DevicePreferences::usage_shows_remaining(cx);
     let bar = crate::widgets::progress::Progress::new(id.clone())
         .small()
-        .map(|bar| match bar_tone(window.used_percent) {
+        .map_view(|bar| match bar_tone(window.used_percent) {
             Some(tone) => bar.color(tone.solid(cx)).track(tone.subtle(cx)),
             None if remaining => bar
                 .color(StatusTone::Success.solid(cx))
@@ -148,10 +148,10 @@ pub(crate) fn window_bar(
         .value(shown)
         .mark(target);
     let Some(target) = target else {
-        return bar.into_any_element();
+        return bar.widget();
     };
     let percent = percent_label(target);
-    let explained = SharedString::from(if remaining {
+    let explained = SmolStr::from(if remaining {
         ts!(
             "recommended_remaining",
             remaining = percent_label(shown),
@@ -164,34 +164,33 @@ pub(crate) fn window_bar(
             percent = percent
         )
     });
-    let mark = div()
+    let mark = block()
         .absolute()
-        .top(px(-6.))
-        .bottom(px(-6.))
-        .left(gpui::relative(target / 100.))
-        .ml(px(-8.))
-        .w(px(16.));
-    div()
-        .relative()
-        .w_full()
+        .top(-6.)
+        .bottom(-6.)
+        .left(crate::scene::fraction(target / 100.))
+        .margin_left(-8.)
+        .width(16.);
+    block()
+        .fill_width()
         .child(bar)
         .child(
-            div()
+            block()
                 .absolute()
-                .top_0()
-                .bottom_0()
-                .left(px(3.))
-                .right(px(3.))
+                .top(0.0)
+                .bottom(0.0)
+                .left(3.)
+                .right(3.)
                 .child(crate::widgets::tooltip::tooltip_area(
                     (id, "mark"),
                     mark,
                     move |_, _| crate::widgets::tooltip::Tooltip::new(explained.clone()),
                 )),
         )
-        .into_any_element()
+        .widget()
 }
 
-pub(crate) fn window_ring(window: &UsageWindow, stale: bool, cx: &App) -> impl IntoElement {
+pub(crate) fn window_ring(window: &UsageWindow, stale: bool, cx: &ClientUi) -> impl IntoWidget {
     let muted = cx.theme().muted_foreground;
     let color = if stale {
         muted
@@ -205,7 +204,7 @@ pub(crate) fn window_ring(window: &UsageWindow, stale: bool, cx: &App) -> impl I
     )
 }
 
-fn shown_percent(used: f32, cx: &App) -> f32 {
+fn shown_percent(used: f32, cx: &ClientUi) -> f32 {
     if crate::device::DevicePreferences::usage_shows_remaining(cx) {
         100.0 - used
     } else {
@@ -213,7 +212,7 @@ fn shown_percent(used: f32, cx: &App) -> f32 {
     }
 }
 
-pub(crate) fn amount_label(window: &UsageWindow, cx: &App) -> String {
+pub(crate) fn amount_label(window: &UsageWindow, cx: &ClientUi) -> String {
     let percent = percent_label(shown_percent(window.used_percent, cx));
     if crate::device::DevicePreferences::usage_shows_remaining(cx) {
         ts!("remaining", percent = percent)

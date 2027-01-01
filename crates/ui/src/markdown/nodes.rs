@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock, Weak},
 };
 
-use gpui::{SharedString, SharedUri};
+use smol_str::SmolStr;
 
 use super::inline::InlineState;
 
@@ -351,8 +351,8 @@ fn floor_char_boundary(text: &str, offset: usize) -> usize {
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct LinkMark {
-    pub(crate) url: SharedString,
-    pub(crate) title: Option<SharedString>,
+    pub(crate) url: SmolStr,
+    pub(crate) title: Option<SmolStr>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -381,10 +381,10 @@ impl TextMark {
 
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ImageNode {
-    pub(crate) url: SharedUri,
+    pub(crate) url: std::sync::Arc<str>,
     pub(crate) link: Option<LinkMark>,
-    pub(crate) title: Option<SharedString>,
-    pub(crate) alt: Option<SharedString>,
+    pub(crate) title: Option<SmolStr>,
+    pub(crate) alt: Option<SmolStr>,
 }
 
 impl ImageNode {
@@ -407,7 +407,7 @@ impl PartialEq for ImageNode {
 
 #[derive(Debug, Default, Clone)]
 pub(crate) struct InlineNode {
-    pub(crate) text: SharedString,
+    pub(crate) text: SmolStr,
     pub(crate) image: Option<ImageNode>,
     pub(super) math: Option<super::math_parse::MathSpan>,
     pub(super) directive: Option<super::directive::Directive>,
@@ -433,7 +433,7 @@ impl InlineNode {
             .unwrap_or_else(|| self.text.to_string())
     }
 
-    pub(crate) fn new(text: impl Into<SharedString>) -> Self {
+    pub(crate) fn new(text: impl Into<SmolStr>) -> Self {
         let text = text.into();
         Self {
             state: InlineState::shared(text.clone()),
@@ -481,8 +481,8 @@ impl Paragraph {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CodeBlock {
     pub(super) formula: super::math_layout::FormulaSelection,
-    pub(crate) code: SharedString,
-    pub(crate) lang: Option<SharedString>,
+    pub(crate) code: SmolStr,
+    pub(crate) lang: Option<SmolStr>,
     pub(crate) closed: bool,
     pub(crate) open_line: bool,
     pub(super) prepared: Arc<OnceLock<PreparedCode>>,
@@ -492,7 +492,7 @@ pub(super) type CodeHighlightRuns = crate::highlight::HighlightedSource;
 
 #[derive(Debug)]
 pub(super) struct PreparedCode {
-    pub(super) text: SharedString,
+    pub(super) text: SmolStr,
     pub(super) lines: Vec<Range<usize>>,
     pub(super) previous_highlights: Mutex<Option<Arc<CodeHighlightRuns>>>,
     pub(super) highlights: Mutex<Option<(crate::highlight::HighlightTheme, HeldHighlights)>>,
@@ -531,7 +531,7 @@ impl PartialEq for CodeBlock {
 impl CodeBlock {
     pub(super) fn prepared(&self) -> &PreparedCode {
         self.prepared.get_or_init(|| {
-            let text: SharedString = if self.code.contains("\r\n") {
+            let text: SmolStr = if self.code.contains("\r\n") {
                 self.code.replace("\r\n", "\n").into()
             } else {
                 self.code.clone()
@@ -560,17 +560,17 @@ impl CodeBlock {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Table {
     pub(crate) children: Vec<TableRow>,
-    pub(crate) column_aligns: Vec<ColumnumnAlign>,
+    pub(crate) column_aligns: Vec<ColumnAlign>,
 }
 
 impl Table {
-    pub(crate) fn column_align(&self, index: usize) -> ColumnumnAlign {
+    pub(crate) fn column_align(&self, index: usize) -> ColumnAlign {
         self.column_aligns.get(index).copied().unwrap_or_default()
     }
 }
 
 #[derive(Debug, Default, Copy, Clone, PartialEq)]
-pub(crate) enum ColumnumnAlign {
+pub(crate) enum ColumnAlign {
     #[default]
     Left,
     Center,

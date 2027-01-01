@@ -22,10 +22,9 @@ fn started_on_b() -> Vec<tcode_core::session::StoredEvent> {
     ]
 }
 
-#[gpui::test]
-fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked() {
+    let cx = &mut crate::test_frames::TestPage::new();
     use crate::agents_panel::Agents;
     use crate::store::SubThreadState;
     use tcode_core::control::{RemoteChild, RemoteChildState};
@@ -91,7 +90,7 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
     store_show(&a, "lead", cx);
     await_loaded(&shell, "lead", cx);
     settle(cx);
-    let standing = |cx: &mut VisualTestContext| {
+    let standing = |cx: &mut Driver| {
         a.read_with(cx, |s, cx| {
             Agents::of(s, "lead", cx)
                 .lines()
@@ -110,7 +109,7 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
     hosts[&key_b]
         .host
         .send([at_rest(AgentExecution::Interrupted)]);
-    cx.run_until_parked();
+    cx.flush();
     settle(cx);
     assert_eq!(
         standing(cx),
@@ -125,7 +124,7 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
             reason: None,
         })
         .unwrap();
-    cx.run_until_parked();
+    cx.flush();
     settle(cx);
     assert_eq!(
         standing(cx),
@@ -134,10 +133,9 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
     assert!(bound(format!("thread-card-notes-{START}").leak(), cx));
 }
 
-#[gpui::test]
-fn a_remote_childs_approval_is_answered_on_the_leads_card_unless_its_machine_only_lets_view(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn a_remote_childs_approval_is_answered_on_the_leads_card_unless_its_machine_only_lets_view() {
+    let cx = &mut crate::test_frames::TestPage::new();
     use tcode_core::control::{RemoteChild, RemoteChildState};
     reduce_motion(cx);
     for view_only in [false, true] {
@@ -218,7 +216,7 @@ fn a_remote_childs_approval_is_answered_on_the_leads_card_unless_its_machine_onl
             )],
         )];
         hosts[&key_b].host.send([ev_status(child)]);
-        cx.run_until_parked();
+        cx.flush();
         settle(cx);
         let card = "orchestrate-callback-ask-0";
         let allow: &'static str = format!("callback-approval-{card}-option-allow").leak();
@@ -244,8 +242,9 @@ fn a_remote_childs_approval_is_answered_on_the_leads_card_unless_its_machine_onl
     }
 }
 
-#[gpui::test]
-fn a_link_to_a_machine_outside_the_scope_shows_it_and_then_the_thread(cx: &mut TestAppContext) {
+#[test]
+fn a_link_to_a_machine_outside_the_scope_shows_it_and_then_the_thread() {
+    let cx = &mut crate::test_frames::TestPage::new();
     reduce_motion(cx);
     let (shell, hosts, _client, cx) = mount_workspace(
         cx,
@@ -280,7 +279,7 @@ fn a_link_to_a_machine_outside_the_scope_shows_it_and_then_the_thread(cx: &mut T
         .host
         .send([ev_index(vec![codex_meta(PANES_CWD, "far", 1)], Vec::new())]);
     serve_thread(&hosts[&remote("nas")].host, "far");
-    cx.run_until_parked();
+    cx.flush();
     settle(cx);
     assert_eq!(
         shell.read_with(cx, |s, cx| s.page_thread(cx)),
@@ -301,10 +300,9 @@ fn asked(host: &MountedShell, wanted: impl Fn(&tcode_protocol::Query) -> bool) -
         .expect("the window asks the conversation's machine")
 }
 
-#[gpui::test]
-fn a_bare_link_to_a_thread_that_stayed_behind_opens_on_the_machine_the_conversation_came_from(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn a_bare_link_to_a_thread_that_stayed_behind_opens_on_the_machine_the_conversation_came_from() {
+    let cx = &mut crate::test_frames::TestPage::new();
     reduce_motion(cx);
     let (shell, hosts, _client, cx) = mount_workspace(
         cx,
@@ -367,7 +365,7 @@ fn a_bare_link_to_a_thread_that_stayed_behind_opens_on_the_machine_the_conversat
         .host
         .send([ev_index(vec![codex_meta(PANES_CWD, "far", 1)], Vec::new())]);
     serve_thread(&hosts[&remote("nas")].host, "far");
-    cx.run_until_parked();
+    cx.flush();
     settle(cx);
     assert_eq!(
         shell.read_with(cx, |s, cx| s.page_thread(cx)),
@@ -375,8 +373,9 @@ fn a_bare_link_to_a_thread_that_stayed_behind_opens_on_the_machine_the_conversat
     );
 }
 
-#[gpui::test]
-fn a_project_link_from_before_the_move_names_the_project_it_became(cx: &mut TestAppContext) {
+#[test]
+fn a_project_link_from_before_the_move_names_the_project_it_became() {
+    let cx = &mut crate::test_frames::TestPage::new();
     reduce_motion(cx);
     let (shell, hosts, _client, cx) = mount_workspace(
         cx,
@@ -411,10 +410,9 @@ fn closed_to_the_group(id: &str, revision: u64) -> tcode_client::pairing::Paired
     host
 }
 
-#[gpui::test]
-fn a_link_to_a_machine_closed_to_the_group_or_hidden_here_says_so_and_opens_nothing(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn a_link_to_a_machine_closed_to_the_group_or_hidden_here_says_so_and_opens_nothing() {
+    let cx = &mut crate::test_frames::TestPage::new();
     reduce_motion(cx);
     let mut hidden = scoped(host_scope("solo"));
     hidden.workspace.as_mut().unwrap().hidden = vec!["nas".into()];
@@ -456,10 +454,9 @@ fn a_link_to_a_machine_closed_to_the_group_or_hidden_here_says_so_and_opens_noth
     }
 }
 
-#[gpui::test]
-fn a_project_link_to_a_machine_still_connecting_starts_its_thread_once_it_is_up(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn a_project_link_to_a_machine_still_connecting_starts_its_thread_once_it_is_up() {
+    let cx = &mut crate::test_frames::TestPage::new();
     reduce_motion(cx);
     let (shell, hosts, _client, cx) = mount_workspace(
         cx,
@@ -494,7 +491,7 @@ fn a_project_link_to_a_machine_still_connecting_starts_its_thread_once_it_is_up(
         .map(|id| crate::test_client::project_at(id, std::path::Path::new(PANES_CWD)))
         .to_vec();
     hosts[&remote("nas")].come_up(&nas, projects, Some("other"), cx);
-    cx.run_until_parked();
+    cx.flush();
     settle(cx);
     assert!(
         sent(&hosts[&remote("nas")].host).iter().any(|payload| matches!(
@@ -505,8 +502,9 @@ fn a_project_link_to_a_machine_still_connecting_starts_its_thread_once_it_is_up(
     );
 }
 
-#[gpui::test]
-fn a_mention_of_another_machines_project_names_that_machine_on_its_chip(cx: &mut TestAppContext) {
+#[test]
+fn a_mention_of_another_machines_project_names_that_machine_on_its_chip() {
+    let cx = &mut crate::test_frames::TestPage::new();
     reduce_motion(cx);
     let (shell, hosts, _client, cx) = mount_workspace(
         cx,
@@ -533,7 +531,7 @@ fn a_mention_of_another_machines_project_names_that_machine_on_its_chip(cx: &mut
     settle(cx);
 
     assert!(
-        cx.debug_bounds("mention-machine").is_some(),
+        cx.bounds("mention-machine").is_some(),
         "a chip for a project on another machine names the machine beside its title"
     );
 }
@@ -542,10 +540,10 @@ fn connection(
     hosts: &HashMap<HostKey, WorkspaceHost>,
     host: &str,
     state: tcode_client::ConnectionState,
-    cx: &mut VisualTestContext,
+    cx: &mut Driver,
 ) {
     hosts[&remote(host)].host.states.try_send(state).unwrap();
-    cx.run_until_parked();
+    cx.flush();
     settle(cx);
 }
 
@@ -556,8 +554,9 @@ fn retrying(reason: tcode_client::ConnectionFailure) -> tcode_client::Connection
     }
 }
 
-#[gpui::test]
-fn a_member_that_closes_itself_to_the_group_leaves_until_it_opens_again(cx: &mut TestAppContext) {
+#[test]
+fn a_member_that_closes_itself_to_the_group_leaves_until_it_opens_again() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _g = locale();
     reduce_motion(cx);
     let members = ["host-a", "host-b"].map(|id| tcode_client::pairing::PairedHost {
@@ -581,12 +580,12 @@ fn a_member_that_closes_itself_to_the_group_leaves_until_it_opens_again(cx: &mut
         "a refused connection closes no pane"
     );
 
-    let hear = |host: tcode_client::pairing::PairedHost, cx: &mut VisualTestContext| {
+    let hear = |host: tcode_client::pairing::PairedHost, cx: &mut Driver| {
         let mut hosts = client.load_hosts().unwrap();
         let known = hosts.iter_mut().find(|known| known.host_id == host.host_id);
         known.unwrap().enter_group(host.groups[0].clone());
         client.save_hosts(hosts);
-        cx.run_until_parked();
+        cx.flush();
         settle(cx);
     };
     hear(closed_to_the_group("host-a", 2), cx);
@@ -602,8 +601,9 @@ fn a_member_that_closes_itself_to_the_group_leaves_until_it_opens_again(cx: &mut
     assert_eq!(view(&shell, cx).visible, [remote("host-a")]);
 }
 
-#[gpui::test]
-fn a_machine_paired_here_answers_for_itself_whatever_its_groups_heard(cx: &mut TestAppContext) {
+#[test]
+fn a_machine_paired_here_answers_for_itself_whatever_its_groups_heard() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _g = locale();
     reduce_motion(cx);
     let paired = ["host-a", "host-b"].map(|id| tcode_client::pairing::PairedHost {
@@ -631,7 +631,7 @@ fn a_machine_paired_here_answers_for_itself_whatever_its_groups_heard(cx: &mut T
         ]
     );
 
-    let refuse = |hosts: &HashMap<HostKey, WorkspaceHost>, cx: &mut VisualTestContext| {
+    let refuse = |hosts: &HashMap<HostKey, WorkspaceHost>, cx: &mut Driver| {
         connection(
             hosts,
             "host-a",
@@ -645,12 +645,12 @@ fn a_machine_paired_here_answers_for_itself_whatever_its_groups_heard(cx: &mut T
     assert_eq!(pane_hosts(&shell, cx), [remote("host-b")]);
 
     let again = WorkspaceHost::offer(&client, "host-a", cx);
-    let rename = |id: &str, cx: &mut VisualTestContext| {
+    let rename = |id: &str, cx: &mut Driver| {
         let mut saved = client.load_hosts().unwrap();
         let host = saved.iter_mut().find(|host| host.host_id == id).unwrap();
         host.name.push('!');
         client.save_hosts(saved);
-        cx.run_until_parked();
+        cx.flush();
         settle(cx);
     };
     rename("host-b", cx);

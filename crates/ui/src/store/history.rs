@@ -235,10 +235,10 @@ impl WorkspaceStore {
         &self,
         session_id: String,
         row: u64,
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) -> Task<Result<StoredEvent, String>> {
         let host = self.host.clone();
-        cx.spawn(async move |cx| {
+        cx.spawn(async move |_cx| {
             let mut transfer =
                 host.read_original(tcode_protocol::OriginalTarget::Record { session_id, row });
             let mut json = Vec::new();
@@ -247,11 +247,10 @@ impl WorkspaceStore {
                     .map_err(|error| error.to_string())?;
                 json.extend_from_slice(&block);
             }
-            cx.background_executor()
-                .spawn(async move {
-                    serde_json::from_slice::<StoredEvent>(&json).map_err(|error| error.to_string())
-                })
-                .await
+            crate::session::background(async move {
+                serde_json::from_slice::<StoredEvent>(&json).map_err(|error| error.to_string())
+            })
+            .await
         })
     }
 
@@ -260,7 +259,7 @@ impl WorkspaceStore {
         session_id: &str,
         row: u64,
         record: StoredEvent,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(thread) = self.threads.get_mut(session_id) else {
             return;
@@ -275,7 +274,7 @@ impl WorkspaceStore {
         let mut timeline = thread.fold_held_records();
         thread.settle_running_turn(&mut timeline);
         thread.adopt_fold(timeline);
-        cx.notify();
+        cx.changed();
     }
 
     pub(crate) fn history_available_for(&self, session_id: Option<&str>) -> bool {
@@ -293,11 +292,11 @@ impl WorkspaceStore {
         self.thread(session_id)?.history_error.as_deref()
     }
 
-    pub(crate) fn load_earlier_history(&mut self, session_id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn load_earlier_history(&mut self, session_id: &str, cx: &mut ModelCx<Self>) {
         self.load_history_pages(session_id, false, cx);
     }
 
-    pub(super) fn load_pending_chat_history(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn load_pending_chat_history(&mut self, cx: &mut ModelCx<Self>) {
         let Some((session_id, turn)) = self.pending_chat_turn.clone() else {
             return;
         };
@@ -356,7 +355,7 @@ impl WorkspaceStore {
         session_id: Option<&str>,
         screens: f32,
         following_tail: bool,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(session_id) = session_id else {
             return;
@@ -393,7 +392,7 @@ impl WorkspaceStore {
         } else {
             let generation = thread.generation;
             thread.history_trim = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(HISTORY_TRIM_DELAY).await;
+                cx.clock().sleep(HISTORY_TRIM_DELAY).await;
                 let _ = this.update(cx, |store, cx| {
                     let open = store
                         .threads
@@ -402,7 +401,7 @@ impl WorkspaceStore {
                     if let Some(thread) = open {
                         thread.history_trim = None;
                         store.drop_pages_above_tail(&session_id);
-                        cx.notify();
+                        cx.changed();
                     }
                 });
             }));
@@ -443,7 +442,7 @@ impl WorkspaceStore {
         })
     }
 
-    fn load_history_pages(&mut self, session_id: &str, tail: bool, cx: &mut Context<Self>) {
+    fn load_history_pages(&mut self, session_id: &str, tail: bool, cx: &mut ModelCx<Self>) {
         if !self.history_page_loadable(session_id) {
             return;
         }
@@ -505,13 +504,13 @@ impl WorkspaceStore {
                     thread.history_task = None;
                     store.load_pending_chat_history(cx);
                 }
-                cx.notify();
+                cx.changed();
                 failed
             }).unwrap_or(false);
             if !failed {
                 return;
             }
-            cx.background_executor().timer(std::time::Duration::from_secs(5)).await;
+            cx.clock().sleep(std::time::Duration::from_secs(5)).await;
             let _ = this.update(cx, |store, cx| {
                 let Some(thread) = store
                     .threads
@@ -523,9 +522,9 @@ impl WorkspaceStore {
                 thread.history_task = None;
                 thread.history_error = None;
                 store.load_pending_chat_history(cx);
-                cx.notify();
+                cx.changed();
             });
         }));
-        cx.notify();
+        cx.changed();
     }
 }

@@ -1,13 +1,13 @@
 use crate::motion::Instant;
+use crate::motion::{Interpolate, PresencePhase, PresenceSample};
 use crate::ui_prelude::*;
-use gpui_base::motion::{Interpolate, MotionStatus, Presence, PresencePhase, PresenceSample};
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use super::{CrossFade, Curve, Measure, Shown, child_id};
+use super::{CrossFade, Curve, Shown, child_id};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Clock<'a> {
@@ -30,26 +30,20 @@ impl<'a> From<Option<&'a Owned>> for Clock<'a> {
 impl Clock<'_> {
     pub(crate) fn glide<T>(
         self,
-        id: impl Into<ElementId>,
+        id: impl Into<ViewKey>,
         target: T,
         curve: &Curve,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) -> (T, bool)
     where
         T: Interpolate + PartialEq + 'static,
     {
         match self {
             Self::Element => {
-                let sample = gpui_base::motion::transition_with_status(
-                    id.into(),
-                    target,
-                    curve.transition(),
-                    window,
-                    cx,
-                );
-                let moving = matches!(sample.status, MotionStatus::Delayed | MotionStatus::Running);
-                (sample.value, !moving)
+                window
+                    .remember::<Owned>(id)
+                    .glide("value".into(), target, curve, window, cx)
             }
             Self::Owned(owned) => owned.glide(owned.key(id), target, curve, window, cx),
         }
@@ -57,11 +51,11 @@ impl Clock<'_> {
 
     pub(crate) fn transition<T>(
         self,
-        id: impl Into<ElementId>,
+        id: impl Into<ViewKey>,
         target: T,
         curve: &Curve,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) -> T
     where
         T: Interpolate + PartialEq + 'static,
@@ -71,19 +65,20 @@ impl Clock<'_> {
 
     pub(crate) fn appear(
         self,
-        id: impl Into<ElementId>,
+        id: impl Into<ViewKey>,
         present: bool,
         curve: &Curve,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) -> PresenceSample {
         match self {
-            Self::Element => Presence::new(id.into(), present)
-                .transition(curve.transition())
-                .sample(window, cx),
+            Self::Element => window
+                .remember::<Owned>(id)
+                .clock()
+                .appear("present", present, curve, window, cx),
             Self::Owned(owned) => {
                 let key = owned.key(id);
-                owned.seed(key.clone(), 0f32, cx.background_executor().now());
+                owned.seed(key.clone(), 0f32, cx.clock().now());
                 let target = if present { 1f32 } else { 0. };
                 let (progress, settled) = owned.glide(key, target, curve, window, cx);
                 let phase = match (present, settled) {
@@ -92,70 +87,61 @@ impl Clock<'_> {
                     (false, false) => PresencePhase::Exiting,
                     (false, true) => PresencePhase::Absent,
                 };
-                PresenceSample {
-                    phase,
-                    progress,
-                    status: if settled {
-                        MotionStatus::Finished
-                    } else {
-                        MotionStatus::Running
-                    },
-                }
+                PresenceSample { phase, progress }
             }
         }
     }
 
     pub(crate) fn keep<T: Clone + Default + 'static>(
         self,
-        id: impl Into<ElementId>,
-        window: &mut Window,
-        cx: &mut App,
+        id: impl Into<ViewKey>,
+        window: &mut Surface,
+        _: &mut ClientUi,
     ) -> T {
         match self {
-            Self::Element => window
-                .use_keyed_state(id.into(), cx, |_, _| T::default())
-                .read(cx)
-                .clone(),
+            Self::Element => window.remember(id),
             Self::Owned(owned) => owned.kept(owned.key(id)),
         }
     }
 
     pub(crate) fn follow(
         self,
-        id: impl Into<ElementId>,
+        id: impl Into<ViewKey>,
         target: f32,
         response: Duration,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) -> f32 {
         match self {
-            Self::Element => gpui_base::motion::spring(
+            Self::Element => crate::motion::spring(
                 id.into(),
                 target,
-                gpui_base::motion::Spring::new(response).with_epsilon(FOLLOW_EPSILON),
+                crate::motion::Spring::new(response).with_epsilon(FOLLOW_EPSILON),
                 window,
                 cx,
             ),
-            Self::Owned(owned) => owned.follow(owned.key(id), target, response, window, cx),
+            Self::Owned(owned) => owned.follow(
+                owned.key(id),
+                target,
+                Spring::new(response).with_epsilon(FOLLOW_EPSILON),
+                window,
+                cx,
+            ),
         }
     }
 
     pub(crate) fn shown<T: Clone + PartialEq + 'static>(
         self,
-        id: impl Into<ElementId>,
+        id: impl Into<ViewKey>,
         value: Option<T>,
         curve: &Curve,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) -> Option<Shown<T>> {
         let id = id.into();
         let target = if value.is_some() { 1f32 } else { 0. };
         let progress = self.transition(child_id(&id, "shown"), target, curve, window, cx);
         let kept: Rc<RefCell<Option<T>>> = self.keep(child_id(&id, "shown-value"), window, cx);
-        let measure = match self {
-            Self::Element => None,
-            Self::Owned(_) => Some(self.keep::<Measure>(child_id(&id, "measure"), window, cx)),
-        };
         let mut kept = kept.borrow_mut();
         let (value, leaving) = match value {
             Some(value) => {
@@ -175,17 +161,16 @@ impl Clock<'_> {
             value,
             progress,
             leaving,
-            measure,
         })
     }
 
     pub(crate) fn entered<T: PartialEq + 'static>(
         self,
-        id: impl Into<ElementId>,
+        id: impl Into<ViewKey>,
         value: T,
         curve: &Curve,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) -> f32 {
         let id = id.into();
         let kept: Rc<RefCell<Option<(T, u64)>>> =
@@ -217,12 +202,12 @@ impl Clock<'_> {
 
     pub(crate) fn layers(
         self,
-        id: impl Into<ElementId>,
+        id: impl Into<ViewKey>,
         current: usize,
         count: usize,
         curve: &Curve,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) -> CrossFade {
         let id = id.into();
         let opacity = (0..count)
@@ -243,48 +228,48 @@ impl Clock<'_> {
 
     pub(crate) fn cross_fade<
         T: Clone + PartialEq + 'static,
-        C: std::borrow::BorrowMut<App>,
-        E: IntoElement,
+        C: std::borrow::BorrowMut<ClientUi>,
+        E: IntoWidget,
     >(
         self,
-        id: impl Into<ElementId>,
+        id: impl Into<ViewKey>,
         value: T,
         curve: &Curve,
-        window: &mut Window,
+        window: &mut Surface,
         cx: &mut C,
-        build: impl FnMut(&T, &mut Window, &mut C) -> E,
-    ) -> AnyElement {
+        build: impl FnMut(&T, &mut Surface, &mut C) -> E,
+    ) -> Widget {
         self.swap(id.into(), value, true, curve, window, cx, build)
     }
 
     pub(crate) fn cross_fade_part<
         T: Clone + PartialEq + 'static,
-        C: std::borrow::BorrowMut<App>,
-        E: IntoElement,
+        C: std::borrow::BorrowMut<ClientUi>,
+        E: IntoWidget,
     >(
         self,
-        id: impl Into<ElementId>,
+        id: impl Into<ViewKey>,
         value: T,
         curve: &Curve,
-        window: &mut Window,
+        window: &mut Surface,
         cx: &mut C,
-        build: impl FnMut(&T, &mut Window, &mut C) -> E,
-    ) -> AnyElement {
+        build: impl FnMut(&T, &mut Surface, &mut C) -> E,
+    ) -> Widget {
         self.swap(id.into(), value, false, curve, window, cx, build)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn swap<T: Clone + PartialEq + 'static, C: std::borrow::BorrowMut<App>, E: IntoElement>(
+    fn swap<T: Clone + PartialEq + 'static, C: std::borrow::BorrowMut<ClientUi>, E: IntoWidget>(
         self,
-        id: ElementId,
+        id: ViewKey,
         value: T,
         shield: bool,
         curve: &Curve,
-        window: &mut Window,
+        window: &mut Surface,
         cx: &mut C,
-        mut build: impl FnMut(&T, &mut Window, &mut C) -> E,
-    ) -> AnyElement {
-        let app: &mut App = std::borrow::BorrowMut::borrow_mut(cx);
+        mut build: impl FnMut(&T, &mut Surface, &mut C) -> E,
+    ) -> Widget {
+        let app: &mut ClientUi = std::borrow::BorrowMut::borrow_mut(cx);
         let state: Rc<RefCell<Option<Change<T>>>> =
             self.keep(child_id(&id, "cross-fade"), window, app);
         let at_rest: super::AtRest = self.keep(child_id(&id, "cross-fade-at-rest"), window, app);
@@ -317,9 +302,9 @@ impl Clock<'_> {
             }
             (change.current.clone(), change.previous.clone())
         };
-        let current = build(&current, window, cx).into_any_element();
-        let previous = previous
-            .map(|(value, generation)| (build(&value, window, cx).into_any_element(), generation));
+        let current = build(&current, window, cx).widget();
+        let previous =
+            previous.map(|(value, generation)| (build(&value, window, cx).widget(), generation));
         super::draw_change(
             id,
             (current, generation),
@@ -329,6 +314,68 @@ impl Clock<'_> {
             &at_rest,
         )
     }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SpringState {
+    pub position: f32,
+    pub velocity: f32,
+}
+
+impl SpringState {
+    pub(crate) fn advance(self, target: f32, response: Duration, elapsed: f32) -> Self {
+        if response.is_zero() {
+            return Self {
+                position: target,
+                velocity: 0.,
+            };
+        }
+        let frequency = std::f32::consts::TAU / response.as_secs_f32();
+        let decay = (-elapsed * frequency).exp();
+        let displacement = self.position - target;
+        let c = self.velocity + frequency * displacement;
+        Self {
+            position: target + (displacement + c * elapsed) * decay,
+            velocity: (self.velocity - frequency * c * elapsed) * decay,
+        }
+    }
+    pub(crate) fn settled(self, target: f32, epsilon: f32) -> bool {
+        (self.position - target).abs() <= epsilon && self.velocity.abs() <= epsilon
+    }
+}
+
+pub(crate) struct Spring {
+    response: Duration,
+    epsilon: f32,
+    travel: bool,
+}
+
+impl Spring {
+    pub(crate) fn new(response: Duration) -> Self {
+        Self {
+            response,
+            epsilon: 0.001,
+            travel: true,
+        }
+    }
+    pub(crate) fn with_epsilon(self, epsilon: f32) -> Self {
+        Self { epsilon, ..self }
+    }
+    pub(crate) fn with_travel(self, travel: bool) -> Self {
+        Self { travel, ..self }
+    }
+}
+
+pub(crate) fn spring(
+    id: impl Into<ViewKey>,
+    target: f32,
+    spring: Spring,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> f32 {
+    window
+        .remember::<Owned>(id)
+        .follow("spring".into(), target, spring, window, cx)
 }
 
 const FOLLOW_EPSILON: f32 = 0.25;
@@ -341,8 +388,8 @@ struct Change<T> {
 
 #[derive(Clone, Default)]
 pub(crate) struct Owned {
-    values: Rc<RefCell<HashMap<SharedString, Entry>>>,
-    prefix: SharedString,
+    values: Rc<RefCell<HashMap<SmolStr, Entry>>>,
+    prefix: SmolStr,
     scene: super::InScene,
 }
 
@@ -352,7 +399,8 @@ struct Entry {
 }
 
 struct Follow {
-    state: gpui::SpringState,
+    position: f32,
+    velocity: f32,
     target: f32,
     updated_at: Instant,
 }
@@ -373,7 +421,7 @@ impl Owned {
         }
     }
 
-    fn values(&self) -> std::cell::RefMut<'_, HashMap<SharedString, Entry>> {
+    fn values(&self) -> std::cell::RefMut<'_, HashMap<SmolStr, Entry>> {
         let mut values = self.values.borrow_mut();
         if self.scene.entered() {
             values.clear();
@@ -401,18 +449,18 @@ impl Owned {
         });
     }
 
-    pub(crate) fn forget(&self, key: impl Into<SharedString>) {
+    pub(crate) fn forget(&self, key: impl Into<SmolStr>) {
         let key = self.key(key.into());
         let channel = format!("{key}-");
         self.values()
             .retain(|held, _| *held != key && !held.starts_with(&channel));
     }
 
-    pub(super) fn forget_exact(&self, key: SharedString) {
+    pub(super) fn forget_exact(&self, key: SmolStr) {
         self.values().remove(&key);
     }
 
-    fn key(&self, id: impl Into<ElementId>) -> SharedString {
+    fn key(&self, id: impl Into<ViewKey>) -> SmolStr {
         let id = id.into();
         if self.prefix.is_empty() {
             id.to_string().into()
@@ -423,10 +471,10 @@ impl Owned {
 
     pub(crate) fn transition<T>(
         &self,
-        key: impl Into<SharedString>,
+        key: impl Into<SmolStr>,
         target: T,
-        window: &mut Window,
-        cx: &App,
+        window: &mut Surface,
+        cx: &ClientUi,
     ) -> T
     where
         T: Interpolate + PartialEq + 'static,
@@ -436,11 +484,11 @@ impl Owned {
 
     pub(crate) fn transition_with<T>(
         &self,
-        key: impl Into<SharedString>,
+        key: impl Into<SmolStr>,
         target: T,
         curve: impl Into<Curve>,
-        window: &mut Window,
-        cx: &App,
+        window: &mut Surface,
+        cx: &ClientUi,
     ) -> T
     where
         T: Interpolate + PartialEq + 'static,
@@ -451,11 +499,11 @@ impl Owned {
 
     pub(crate) fn layers(
         &self,
-        key: impl Into<SharedString>,
+        key: impl Into<SmolStr>,
         current: usize,
         count: usize,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) -> CrossFade {
         self.clock()
             .layers(key.into(), current, count, &Curve::STEP, window, cx)
@@ -463,16 +511,16 @@ impl Owned {
 
     pub(crate) fn cross_fade<T, C, E>(
         &self,
-        key: impl Into<SharedString>,
+        key: impl Into<SmolStr>,
         value: T,
-        window: &mut Window,
+        window: &mut Surface,
         cx: &mut C,
-        build: impl FnMut(&T, &mut Window, &mut C) -> E,
-    ) -> AnyElement
+        build: impl FnMut(&T, &mut Surface, &mut C) -> E,
+    ) -> Widget
     where
         T: Clone + PartialEq + 'static,
-        C: std::borrow::BorrowMut<App>,
-        E: IntoElement,
+        C: std::borrow::BorrowMut<ClientUi>,
+        E: IntoWidget,
     {
         self.clock()
             .cross_fade(key.into(), value, &Curve::STEP, window, cx, build)
@@ -480,16 +528,16 @@ impl Owned {
 
     pub(crate) fn cross_fade_part<T, C, E>(
         &self,
-        key: impl Into<SharedString>,
+        key: impl Into<SmolStr>,
         value: T,
-        window: &mut Window,
+        window: &mut Surface,
         cx: &mut C,
-        build: impl FnMut(&T, &mut Window, &mut C) -> E,
-    ) -> AnyElement
+        build: impl FnMut(&T, &mut Surface, &mut C) -> E,
+    ) -> Widget
     where
         T: Clone + PartialEq + 'static,
-        C: std::borrow::BorrowMut<App>,
-        E: IntoElement,
+        C: std::borrow::BorrowMut<ClientUi>,
+        E: IntoWidget,
     {
         self.clock()
             .cross_fade_part(key.into(), value, &Curve::STEP, window, cx, build)
@@ -497,10 +545,10 @@ impl Owned {
 
     pub(crate) fn shown<T: Clone + PartialEq + 'static>(
         &self,
-        key: impl Into<SharedString>,
+        key: impl Into<SmolStr>,
         value: Option<T>,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) -> Option<Shown<T>> {
         self.clock()
             .shown(key.into(), value, &Curve::STEP, window, cx)
@@ -508,43 +556,43 @@ impl Owned {
 
     pub(crate) fn shown_if(
         &self,
-        key: impl Into<SharedString>,
+        key: impl Into<SmolStr>,
         present: bool,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) -> Option<Shown<()>> {
         self.shown(key, present.then_some(()), window, cx)
     }
 
-    pub(crate) fn fold_if<E: IntoElement>(
+    pub(crate) fn fold_if<E: IntoWidget>(
         &self,
-        key: impl Into<SharedString>,
+        key: impl Into<SmolStr>,
         present: bool,
-        window: &mut Window,
-        cx: &mut App,
-        build: impl FnOnce(&mut Window, &mut App) -> E,
-    ) -> Option<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ClientUi,
+        build: impl FnOnce(&mut Surface, &mut ClientUi) -> E,
+    ) -> Option<Widget> {
         self.shown_if(key, present, window, cx)
             .map(|s| s.fold(build(window, cx)))
     }
 
     pub(crate) fn appear(
         &self,
-        key: impl Into<SharedString>,
+        key: impl Into<SmolStr>,
         present: bool,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) -> f32 {
         self.appear_with(key, present, Curve::STEP, window, cx)
     }
 
     pub(crate) fn appear_with(
         &self,
-        key: impl Into<SharedString>,
+        key: impl Into<SmolStr>,
         present: bool,
         curve: impl Into<Curve>,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) -> f32 {
         self.clock()
             .appear(key.into(), present, &curve.into(), window, cx)
@@ -553,22 +601,22 @@ impl Owned {
 
     pub(crate) fn entered<T: PartialEq + 'static>(
         &self,
-        key: impl Into<SharedString>,
+        key: impl Into<SmolStr>,
         value: T,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) -> f32 {
         self.clock()
             .entered(key.into(), value, &Curve::STEP, window, cx)
     }
 
-    pub(crate) fn keep<T: Clone + Default + 'static>(&self, key: impl Into<SharedString>) -> T {
+    pub(crate) fn keep<T: Clone + Default + 'static>(&self, key: impl Into<SmolStr>) -> T {
         self.kept(self.key(key.into()))
     }
 
     pub(crate) fn keep_last<T: Clone + 'static>(
         &self,
-        key: impl Into<SharedString>,
+        key: impl Into<SmolStr>,
         current: Option<T>,
     ) -> Option<T> {
         let slot: Rc<RefCell<Option<T>>> = self.keep(key);
@@ -578,7 +626,7 @@ impl Owned {
         slot.borrow().clone()
     }
 
-    fn kept<T: Clone + Default + 'static>(&self, key: SharedString) -> T {
+    fn kept<T: Clone + Default + 'static>(&self, key: SmolStr) -> T {
         let mut values = self.values();
         let entry = Self::entry(&mut values, key, T::default);
         if !entry.is::<T>() {
@@ -587,37 +635,33 @@ impl Owned {
         entry.downcast_ref::<T>().expect("checked above").clone()
     }
 
-    pub(crate) fn reflow(
-        &self,
-        key: impl Into<SharedString>,
-        layout: u64,
-    ) -> super::reflow::Reflow {
+    pub(crate) fn reflow(&self, key: impl Into<SmolStr>, layout: u64) -> super::reflow::Reflow {
         self.keep::<super::reflow::ReflowState>(key).scope(layout)
     }
 
     pub(crate) fn reflow_in(
         &self,
-        key: impl Into<SharedString>,
+        key: impl Into<SmolStr>,
         layout: u64,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) -> super::reflow::Reflow {
         let key = key.into();
         self.keep::<super::reflow::ReflowState>(key.clone())
             .scope_in(self.key(key), layout, window, cx)
     }
 
-    pub(crate) fn glide_state(&self, key: impl Into<SharedString>) -> super::GlideState {
+    pub(crate) fn glide_state(&self, key: impl Into<SmolStr>) -> super::GlideState {
         self.keep(key)
     }
 
     pub(crate) fn swap(
         &self,
-        key: impl Into<SharedString>,
+        key: impl Into<SmolStr>,
         current: usize,
         count: usize,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) -> Swap {
         let key = key.into();
         Swap {
@@ -630,54 +674,59 @@ impl Owned {
 
     fn follow(
         &self,
-        key: SharedString,
+        key: SmolStr,
         target: f32,
-        response: Duration,
-        window: &mut Window,
-        cx: &App,
+        spring: Spring,
+        window: &mut Surface,
+        cx: &ClientUi,
     ) -> f32 {
-        let now = cx.background_executor().now();
+        let now = cx.clock().now();
         let mut values = self.values();
-        let at_rest = |target: f32| Follow {
-            state: gpui::SpringState {
-                position: target,
-                velocity: 0.,
-            },
+        let resting = || Follow {
+            position: target,
+            velocity: 0.,
             target,
             updated_at: now,
         };
-        let entry = Self::entry(&mut values, key, || at_rest(target));
+        let entry = Self::entry(&mut values, key, resting);
         if !entry.is::<Follow>() {
-            *entry = Box::new(at_rest(target));
+            *entry = Box::new(resting());
         }
-        let follow = entry.downcast_mut::<Follow>().expect("checked above");
-        let resting = follow.state.position == target && follow.state.velocity == 0.;
-        if resting || cx.reduce_motion() {
-            *follow = at_rest(target);
+        let state = entry.downcast_mut::<Follow>().expect("spring");
+        if !spring.travel
+            || cx.reduce_motion()
+            || spring.response.is_zero()
+            || (state.position == target && state.velocity == 0.)
+        {
+            *state = resting();
             return target;
         }
-        let frequency = std::f32::consts::TAU / response.as_secs_f32();
-        let config = gpui::SpringConfig::new(frequency * frequency, 2. * frequency, 1.);
         let elapsed = now
-            .saturating_duration_since(follow.updated_at)
+            .saturating_duration_since(state.updated_at)
             .as_secs_f32();
-        let stepped = config.step(follow.state, follow.target, elapsed);
-        if config.is_settled(stepped, target, FOLLOW_EPSILON) {
-            *follow = at_rest(target);
+        let sample = SpringState {
+            position: state.position,
+            velocity: state.velocity,
+        }
+        .advance(state.target, spring.response, elapsed);
+        let SpringState { position, velocity } = sample;
+        if sample.settled(target, spring.epsilon) {
+            *state = resting();
             return target;
         }
-        *follow = Follow {
-            state: stepped,
+        *state = Follow {
+            position,
+            velocity,
             target,
             updated_at: now,
         };
         window.request_animation_frame();
-        stepped.position
+        position
     }
 
     fn entry<T: 'static>(
-        values: &mut HashMap<SharedString, Entry>,
-        key: SharedString,
+        values: &mut HashMap<SmolStr, Entry>,
+        key: SmolStr,
         init: impl FnOnce() -> T,
     ) -> &mut Box<dyn Any> {
         let entry = values.entry(key).or_insert_with(|| Entry {
@@ -690,7 +739,7 @@ impl Owned {
 
     pub(super) fn seed<T: Interpolate + PartialEq + 'static>(
         &self,
-        key: SharedString,
+        key: SmolStr,
         from: T,
         now: Instant,
     ) {
@@ -705,16 +754,16 @@ impl Owned {
 
     pub(super) fn glide<T>(
         &self,
-        key: SharedString,
+        key: SmolStr,
         target: T,
         curve: &Curve,
-        window: &mut Window,
-        cx: &App,
+        window: &mut Surface,
+        cx: &ClientUi,
     ) -> (T, bool)
     where
         T: Interpolate + PartialEq + 'static,
     {
-        let now = cx.background_executor().now();
+        let now = cx.clock().now();
         let mut values = self.values();
         let at_rest = |target: &T| Glide {
             from: target.clone(),
@@ -740,7 +789,7 @@ impl Owned {
         let value = if finished {
             glide.target.clone()
         } else {
-            glide.from.interpolate(&glide.target, progress)
+            glide.from.interpolate(glide.target, progress)
         };
         if glide.target != target {
             let share = if target == glide.from {
@@ -789,17 +838,17 @@ impl Swap {
 
     pub(crate) fn render(
         self,
-        layers: impl IntoIterator<Item = (usize, gpui::AnyElement)>,
-    ) -> gpui::AnyElement {
-        use gpui::{IntoElement as _, Styled as _};
+        layers: impl IntoIterator<Item = (usize, crate::scene::Widget)>,
+    ) -> crate::scene::Widget {
+        use crate::scene::{Decorate as _, IntoWidget as _};
         let region = self.fade.render(layers);
         let region = match self.axes {
-            super::GlideAxes::Height => region.w_full(),
-            _ => region.flex_none(),
+            super::GlideAxes::Height => region.fill_width(),
+            _ => region.fixed(),
         };
         super::SizeGlide::new(&self.height, region)
             .axes(self.axes)
             .on_change(self.current as u64)
-            .into_any_element()
+            .widget()
     }
 }

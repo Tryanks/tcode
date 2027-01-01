@@ -226,7 +226,7 @@ impl ToolView for Preview<'_> {
         }
     }
 
-    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
+    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Widget {
         let images = thumbnails(call, ctx);
         if call.status == ItemStatus::Failed {
             let output = output_section(call, Bound::OUTPUT, ctx);

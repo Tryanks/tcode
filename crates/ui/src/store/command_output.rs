@@ -26,7 +26,7 @@ impl WorkspaceStore {
         &self,
         session_id: Option<&str>,
         item_id: &str,
-        cx: &gpui::App,
+        cx: &crate::session::ClientUi,
     ) -> Option<&CommandOutputReplica> {
         self.watched(session_id, super::thread::Part::Outputs, cx)?
             .command_outputs

@@ -446,12 +446,12 @@ pub(super) fn segment_label(method: PullRequestMergeMethod) -> String {
 
 use super::short;
 
-type Answered = Rc<dyn Fn(&PullRequestActionResult, &mut Window, &mut App)>;
+type Answered = Rc<dyn Fn(&PullRequestActionResult, &mut Surface, &mut ClientUi)>;
 
 #[derive(Clone)]
 pub(super) struct Target {
-    pub(super) store: Entity<WorkspaceStore>,
-    pub(super) window_state: Entity<WindowState>,
+    pub(super) store: Model<WorkspaceStore>,
+    pub(super) window_state: Model<WindowState>,
     pub(super) session: String,
     pub(super) offer: Offer,
     pub(super) host_name: String,
@@ -460,19 +460,19 @@ pub(super) struct Target {
     pub(super) base_branch: String,
     pub(super) project: Option<(String, String)>,
     pub(super) project_default: Option<PullRequestMergeMethod>,
-    pub(super) started: Rc<dyn Fn(&mut App)>,
+    pub(super) started: Rc<dyn Fn(&mut ClientUi)>,
     pub(super) done: Answered,
 }
 
 impl Target {
     pub(super) fn new(
-        store: &Entity<WorkspaceStore>,
-        window_state: &Entity<WindowState>,
+        store: &Model<WorkspaceStore>,
+        window_state: &Model<WindowState>,
         session: &str,
         key: &PullRequestKey,
         action: Option<PullRequestActionState>,
         chosen: Option<PullRequestMergeMethod>,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<Self> {
         let workspace = store.read(cx);
         let links = workspace.pull_requests(session);
@@ -532,7 +532,7 @@ impl Target {
         self.offer.key.number.to_string()
     }
 
-    fn takes_messages(&self, cx: &App) -> bool {
+    fn takes_messages(&self, cx: &ClientUi) -> bool {
         let workspace = self.store.read(cx);
         workspace
             .session_status_for(Some(&self.session), cx)
@@ -542,7 +542,7 @@ impl Target {
                 .is_some_and(|meta| meta.archived_at.is_none() && !meta.is_settled())
     }
 
-    pub(super) fn run(self, kind: Lifecycle, window: &mut Window, cx: &mut App) {
+    pub(super) fn run(self, kind: Lifecycle, window: &mut Surface, cx: &mut ClientUi) {
         let number = self.number();
         match kind {
             Lifecycle::Ready => self.send(PullRequestAction::ReadyForReview, kind, window, cx),
@@ -583,7 +583,7 @@ impl Target {
                     window
                         .spawn(cx, async move |cx| {
                             let read = task.await;
-                            let _ = cx.update(|window, cx| {
+                            let _ = cx.with_surface(|window, cx| {
                                 let reopen = match read {
                                     Ok((state, _)) => Some(state.capabilities.reopen),
                                     Err(error) => {
@@ -643,7 +643,7 @@ impl Target {
         }
     }
 
-    fn ask(self, kind: Lifecycle, cx: &mut App) {
+    fn ask(self, kind: Lifecycle, cx: &mut ClientUi) {
         let number = self.number();
         let text = if kind == Lifecycle::AskConflicts {
             ts!(
@@ -672,7 +672,7 @@ impl Target {
         self.ask_with(text, cx);
     }
 
-    pub(super) fn ask_with(&self, text: String, cx: &mut App) {
+    pub(super) fn ask_with(&self, text: String, cx: &mut ClientUi) {
         let session = self.session.clone();
         self.store
             .update(cx, |store, cx| store.append_to_composer(session, text, cx));
@@ -685,8 +685,8 @@ impl Target {
         self,
         reopen: Option<bool>,
         kind: Lifecycle,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) {
         let number = self.number();
         let description = match reopen {
@@ -726,8 +726,8 @@ impl Target {
         variant: ButtonVariant,
         action: PullRequestAction,
         kind: Lifecycle,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) {
         let target = self.clone();
         let mut spec = ConfirmSpec::new(
@@ -746,12 +746,18 @@ impl Target {
         window.confirm_dialog(cx, spec);
     }
 
-    fn send(self, action: PullRequestAction, kind: Lifecycle, window: &mut Window, cx: &mut App) {
+    fn send(
+        self,
+        action: PullRequestAction,
+        kind: Lifecycle,
+        window: &mut Surface,
+        cx: &mut ClientUi,
+    ) {
         let task = self.command(action, cx);
         window
             .spawn(cx, async move |cx| {
                 let result = task.await;
-                let _ = cx.update(|window, cx| self.answered(kind, &result, window, cx));
+                let _ = cx.with_surface(|window, cx| self.answered(kind, &result, window, cx));
             })
             .detach();
     }
@@ -760,8 +766,8 @@ impl Target {
         &self,
         read: PullRequestRead,
         extract: fn(PullRequestReadResponse) -> Option<T>,
-        cx: &mut Context<V>,
-        apply: impl FnOnce(&mut V, Result<T, String>, &mut Context<V>) + 'static,
+        cx: &mut ModelCx<V>,
+        apply: impl FnOnce(&mut V, Result<T, String>, &mut ModelCx<V>) + 'static,
     ) {
         let key = self.offer.key.clone();
         let session = self.session.clone();
@@ -776,15 +782,15 @@ impl Target {
                     .map_err(|error| super::detail::reason(&error)),
                 cx,
             );
-            cx.notify();
+            cx.changed();
         });
     }
 
     pub(super) fn command(
         &self,
         action: PullRequestAction,
-        cx: &mut App,
-    ) -> gpui::Task<PullRequestActionResult> {
+        cx: &mut ClientUi,
+    ) -> crate::session::Task<PullRequestActionResult> {
         (self.started)(cx);
         let task = self.store.update(cx, |store, cx| {
             store.command(
@@ -808,8 +814,8 @@ impl Target {
         &self,
         kind: Lifecycle,
         result: &PullRequestActionResult,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) {
         if let Some(note) = self.toast(kind, result) {
             let key = &self.offer.key;
@@ -972,7 +978,7 @@ struct MergeDialog {
 }
 
 impl MergeDialog {
-    fn load(&mut self, cx: &mut Context<Self>) {
+    fn load(&mut self, cx: &mut ModelCx<Self>) {
         self.state = None;
         let target = self.target.clone();
         target.read_state(
@@ -992,7 +998,7 @@ impl MergeDialog {
         );
     }
 
-    fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn confirm(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let (Some(Ok(state)), Some(method)) = (&self.state, self.method) else {
             return;
         };
@@ -1000,7 +1006,7 @@ impl MergeDialog {
             return;
         }
         self.sending = true;
-        cx.notify();
+        cx.changed();
         maybe_patch_default_method(
             &self.target.store,
             self.make_default,
@@ -1053,7 +1059,7 @@ impl MergeDialog {
         self.method.map(method_label).unwrap_or_default()
     }
 
-    fn fact(&self, label: &str, value: impl IntoElement, cx: &App) -> AnyElement {
+    fn fact(&self, label: &str, value: impl IntoWidget, cx: &ClientUi) -> Widget {
         fact_row(
             tr_s!(label),
             value,
@@ -1067,7 +1073,7 @@ pub(super) fn open_on_host_button(id: &'static str, host_name: &str, url: String
     Button::new(id)
         .ghost_xs()
         .label(t!("open_on_host", host_name = host_name))
-        .on_click(move |_, _, cx| cx.open_url(&url))
+        .on_activate(move |_, _, cx| cx.open_url(&url))
 }
 
 pub(super) fn open_on_host_note(
@@ -1082,33 +1088,33 @@ pub(super) fn open_on_host_note(
 
 pub(super) fn fact_row(
     label: String,
-    value: impl IntoElement,
+    value: impl IntoWidget,
     compact: Option<bool>,
-    cx: &App,
-) -> AnyElement {
-    let heading = div().w(px(104.)).flex_none();
+    cx: &ClientUi,
+) -> Widget {
+    let heading = block().width(104.).fixed();
     let heading = match compact {
         Some(compact) => heading.text_secondary(compact, cx),
         None => heading.text_caption(cx),
     };
     kids!(
-        h_flex().gap_2().items_start(),
+        hstack().gap(8.0).items_start(),
         heading.child(fade_text(label)),
-        div()
+        block()
             .grow_min()
             .text_body(compact.unwrap_or(false), cx)
             .child(value)
     )
-    .into_any_element()
+    .widget()
 }
 
 pub(super) fn merge_method_control(
     methods: Option<&[PullRequestMergeMethod]>,
     chosen: Option<PullRequestMergeMethod>,
     compact: Option<bool>,
-    on_select: impl Fn(PullRequestMergeMethod, &mut App) + Clone + 'static,
-    cx: &App,
-) -> AnyElement {
+    on_select: impl Fn(PullRequestMergeMethod, &mut ClientUi) + Clone + 'static,
+    cx: &ClientUi,
+) -> Widget {
     match (methods, chosen) {
         (Some(methods), Some(chosen)) if methods.len() >= 2 => {
             let segments = methods.iter().map(|method| {
@@ -1121,18 +1127,16 @@ pub(super) fn merge_method_control(
             ChoiceGroup::new("pr-merge-method")
                 .compact(compact.unwrap_or(false))
                 .aria_label(t!("merge.method"))
-                .w_full()
+                .fill_width()
                 .choices(segments)
-                .into_any_element()
+                .widget()
         }
         (Some(_), Some(chosen)) => match compact {
-            Some(compact) => {
-                crate::typography::body(method_label(chosen), compact, cx).into_any_element()
-            }
-            None => div().child(method_label(chosen)).into_any_element(),
+            Some(compact) => crate::typography::body(method_label(chosen), compact, cx).widget(),
+            None => block().child(method_label(chosen)).widget(),
         },
         (Some(_), None) => crate::empty(),
-        (None, _) => Spinner::new().into_any_element(),
+        (None, _) => Spinner::new().widget(),
     }
 }
 
@@ -1145,11 +1149,11 @@ pub(super) fn read_phase<T>(state: Option<&Result<T, String>>) -> u64 {
 }
 
 pub(super) fn maybe_patch_default_method(
-    store: &Entity<WorkspaceStore>,
+    store: &Model<WorkspaceStore>,
     make_default: bool,
     project: Option<&(String, String)>,
     method: PullRequestMergeMethod,
-    cx: &mut App,
+    cx: &mut ClientUi,
 ) {
     if make_default && let Some((project, _)) = project {
         let project_id = project.clone();
@@ -1162,17 +1166,17 @@ pub(super) fn maybe_patch_default_method(
     }
 }
 
-pub(super) fn repo_fact_row(repo: &str, compact: Option<bool>, cx: &App) -> AnyElement {
+pub(super) fn repo_fact_row(repo: &str, compact: Option<bool>, cx: &ClientUi) -> Widget {
     fact_row(
         ts!("merge.repository"),
-        div().mono(cx).child(repo.to_owned()),
+        block().mono(cx).child(repo.to_owned()),
         compact,
         cx,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn merge_method_section<V: Render + 'static>(
+pub(super) fn merge_method_section<V: Component + 'static>(
     checkbox_id: &'static str,
     methods: Option<&[PullRequestMergeMethod]>,
     method: Option<PullRequestMergeMethod>,
@@ -1181,13 +1185,13 @@ pub(super) fn merge_method_section<V: Render + 'static>(
     make_default: bool,
     sending: bool,
     compact: Option<bool>,
-    wrap_control: impl FnOnce(AnyElement) -> AnyElement,
+    wrap_control: impl FnOnce(Widget) -> Widget,
     set_method: impl Fn(&mut V, PullRequestMergeMethod) + Clone + 'static,
     set_default: impl Fn(&mut V, bool) + 'static,
-    window: &mut Window,
-    cx: &mut Context<V>,
-) -> gpui::Div {
-    let view = cx.entity();
+    window: &mut Surface,
+    cx: &mut ModelCx<V>,
+) -> crate::scene::Block {
+    let view = cx.owner();
     let control = merge_method_control(
         methods,
         method,
@@ -1195,7 +1199,7 @@ pub(super) fn merge_method_section<V: Render + 'static>(
         clone_move!(view => move |method, cx| {
             view.update(cx, |dialog, cx| {
                 set_method(dialog, method);
-                cx.notify();
+                cx.changed();
             })
         }),
         cx,
@@ -1214,17 +1218,17 @@ pub(super) fn merge_method_section<V: Render + 'static>(
                 ))
                 .checked(make_default)
                 .disabled(sending)
-                .on_click(move |checked, _, cx| {
+                .on_activate(move |checked, _, cx| {
                     let checked = *checked;
                     view.update(cx, |dialog, cx| {
                         set_default(dialog, checked);
-                        cx.notify();
+                        cx.changed();
                     })
                 }),
         )
     });
     kids!(
-        v_flex().w_full().gap_2(),
+        vstack().fill_width().gap(8.0),
         crate::typography::caption(fade_text(t!("merge.method")), cx,),
         wrap_control(control),
         ..default_box
@@ -1236,46 +1240,46 @@ pub(super) fn load_failed_block(
     number: u64,
     reason: &str,
     compact: bool,
-    on_retry: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> gpui::Div {
-    kids!(v_flex()
-        .gap_1()
+    on_retry: impl Fn(&crate::scene::Activation, &mut Surface, &mut ClientUi) + 'static,
+    cx: &ClientUi,
+) -> crate::scene::Block {
+    kids!(vstack()
+        .gap(4.0)
         .text_secondary(compact, cx)
-        .text_color(cx.theme().danger_foreground), t!("merge.load_failed", number = number), if !reason.is_empty() => reason.to_owned(), Button::new(retry_id)
+        .ink(cx.theme().danger_foreground), t!("merge.load_failed", number = number), if !reason.is_empty() => reason.to_owned(), Button::new(retry_id)
                 .outline_xs()
                 .label(t!("detail.retry"))
-                .on_click(on_retry))
+                .on_activate(on_retry))
 }
 
 pub(super) fn dialog_footer(
     cancel_id: &'static str,
     sending: bool,
     confirm: Button,
-) -> impl IntoElement {
+) -> impl IntoWidget {
     kids!(
-        h_flex().gap_2().justify_end(),
+        hstack().gap(8.0).justify_end(),
         Button::new(cancel_id)
             .outline_sm()
             .disabled(sending)
             .label(t!("actions.cancel"))
-            .on_click(|_, window, cx| window.close_dialog(cx)),
+            .on_activate(|_, window, cx| window.close_dialog(cx)),
         confirm.primary_sm().loading(sending)
     )
 }
 
-pub(super) fn open_locked_dialog<V: Render>(
-    dialog: Entity<V>,
+pub(super) fn open_locked_dialog<V: Component>(
+    dialog: Model<V>,
     is_sending: impl Fn(&V) -> bool + 'static,
     title_fn: impl Fn(&V) -> String + 'static,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     window.open_locked_dialog(cx, dialog, is_sending, title_fn);
 }
 
-impl Render for MergeDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for MergeDialog {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let target = &self.target;
         let key = &target.offer.key;
         let number = key.number.to_string();
@@ -1285,21 +1289,21 @@ impl Render for MergeDialog {
         let head = state.map(|state| state.head.clone());
         let compact = target.window_state.read(cx).compact;
         let facts = kids!(
-            v_flex().gap_1p5(),
+            vstack().gap(6.0),
             self.fact("pull_requests.merge.host", key.host.clone(), cx),
             repo_fact_row(&key.repository, Some(compact), cx),
             fact_row(
                 target.offer.noun.title.clone(),
-                div()
-                    .overflow_hidden()
+                block()
+                    .clip()
                     .child(fade_text(format!("#{number} {}", target.title))),
                 Some(compact),
                 cx,
             ),
             self.fact(
                 "pull_requests.merge.into",
-                div()
-                    .overflow_hidden()
+                block()
+                    .clip()
                     .font_family(mono.clone())
                     .child(fade_text(format!(
                         "{} ← {}",
@@ -1316,15 +1320,15 @@ impl Render for MergeDialog {
                     cx,
                     |head, _, cx| {
                         match head {
-                            Some(head) => div().mono(cx).child(short(head)).into_any_element(),
-                            None => Spinner::new().into_any_element(),
+                            Some(head) => block().mono(cx).child(short(head)).widget(),
+                            None => Spinner::new().widget(),
                         }
                     },
                 ),
                 cx,
             )
         );
-        let view = cx.entity();
+        let view = cx.owner();
         let reading = crate::motion::step(
             "pr-merge-reading",
             if state.is_none() { 1. } else { 0. },
@@ -1342,16 +1346,16 @@ impl Render for MergeDialog {
             self.sending,
             Some(compact),
             |method| {
-                kids!(div()
-                    .relative(), div()
+                kids!(block()
+                    , block()
                             .opacity(if state_none { 1. } else { 1. - reading })
-                            .child(method), if !state_none && reading > 0. => div()
+                            .child(method), if !state_none && reading > 0. => block()
                                 .absolute()
-                                .top_0()
-                                .left_0()
+                                .top(0.0)
+                                .left(0.0)
                                 .opacity(reading)
                                 .child(Spinner::new()))
-                .into_any_element()
+                .widget()
             },
             |dialog: &mut Self, method| dialog.method = Some(method),
             |dialog: &mut Self, checked| dialog.make_default = checked,
@@ -1362,35 +1366,35 @@ impl Render for MergeDialog {
             .map(|shown| {
                 let view = view.clone();
                 shown.fold(kids!(
-                    v_flex().gap_0p5(),
+                    vstack().gap(2.0),
                     Checkbox::new("pr-merge-credits")
                         .label(t!("merge.remove_credits"))
                         .checked(self.remove_credits)
                         .disabled(self.sending)
-                        .on_click(move |checked, _, cx| {
+                        .on_activate(move |checked, _, cx| {
                             let checked = *checked;
                             view.update(cx, |dialog, cx| {
                                 dialog.remove_credits = checked;
-                                cx.notify();
+                                cx.changed();
                             })
                         }),
                     crate::typography::secondary(t!("merge.remove_credits_caption"), compact, cx,)
                 ))
             });
-        let note = |icon: SharedString, color, text: String, cx: &App| {
+        let note = |icon: SmolStr, color, text: String, cx: &ClientUi| {
             kids!(
-                h_flex()
-                    .gap_1p5()
+                hstack()
+                    .gap(6.0)
                     .items_start()
                     .text_secondary(compact, cx)
                     .fg(cx),
-                div()
-                    .pt(cx.theme().tokens.spacing.xxs)
-                    .child(Icon::empty().path(icon).text_color(color)),
-                div().grow_min().child(text)
+                block()
+                    .pad_top(cx.theme().tokens.spacing.xxs)
+                    .child(Icon::empty().path(icon).ink(color)),
+                block().grow_min().child(text)
             )
         };
-        let mut notes: Vec<(&'static str, IconName, gpui::Hsla, String)> = Vec::new();
+        let mut notes: Vec<(&'static str, IconName, fuju::Color, String)> = Vec::new();
         if let Some(state) = state {
             if state.merge_queue {
                 notes.push((
@@ -1464,7 +1468,7 @@ impl Render for MergeDialog {
                 ));
             }
         }
-        let notes: Vec<AnyElement> = ["queue", "auto", "failing", "running", "blocked", "behind"]
+        let notes: Vec<Widget> = ["queue", "auto", "failing", "running", "blocked", "behind"]
             .into_iter()
             .filter_map(|kind| {
                 let current = notes.iter().find(|(key, ..)| *key == kind);
@@ -1484,7 +1488,7 @@ impl Render for MergeDialog {
                 Some(shown.fold(note(icon, color, text, cx)))
             })
             .collect();
-        let retry = cx.listener(|this, _, _, cx| this.load(cx));
+        let retry = cx.handler(|this, _, _, cx| this.load(cx));
         let failure = crate::motion::fold_opt(
             "pr-merge-failure",
             match &self.state {
@@ -1499,27 +1503,27 @@ impl Render for MergeDialog {
         );
         let ready = state.is_some() && self.method.is_some();
         let read = read_phase(self.state.as_ref());
-        let content = kids!(v_flex()
-        .gap_3(), facts, method_section, ..credits, if !notes.is_empty() => v_flex().gap_1().children(notes), ..failure, dialog_footer(
+        let content = kids!(vstack()
+        .gap(12.0), facts, method_section, ..credits, if !notes.is_empty() => vstack().gap(4.0).children(notes), ..failure, dialog_footer(
             "pr-merge-cancel",
             self.sending,
             Button::new("pr-merge-confirm")
                 .disabled(!ready || self.sending)
                 .label(self.confirm_label())
-                .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
+                .on_activate(cx.handler(|this, _, window, cx| this.confirm(window, cx))),
         ));
         crate::motion::glide_keyed("pr-merge-height", read, content, window, cx)
     }
 }
 
-fn open_merge_dialog(target: Target, auto: bool, window: &mut Window, cx: &mut App) {
+fn open_merge_dialog(target: Target, auto: bool, window: &mut Surface, cx: &mut ClientUi) {
     let remove_credits = target
         .store
         .read(cx)
         .settings()
         .remove_agent_credits_on_merge;
     let number = target.number();
-    let dialog = cx.new(|cx| {
+    let dialog = cx.model(|cx| {
         let mut dialog = MergeDialog {
             target,
             auto,
@@ -1553,8 +1557,8 @@ pub(super) fn primary_element(
     target: &Target,
     primary: Primary,
     compact: bool,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     let busy = target.offer.busy;
     let number = target.number();
     let key = target.offer.key.clone();
@@ -1565,21 +1569,21 @@ pub(super) fn primary_element(
             let chip = kids!(
                 material::status_chip_surface(cx)
                     .id(id)
-                    .py(cx.theme().tokens.spacing.xxs)
+                    .pad_y(cx.theme().tokens.spacing.xxs)
                     .when(compact, |chip| {
                         chip.text_token(&cx.theme().tokens.typography.sm)
                     }),
-                Icon::new(icon).text_color(tone.foreground(cx)),
+                Icon::new(icon).ink(tone.foreground(cx)),
                 fade_text(label)
             );
             match tooltip {
-                Some(tooltip) => chip.with_text_tooltip(tooltip).into_any_element(),
-                None => chip.into_any_element(),
+                Some(tooltip) => chip.with_text_tooltip(tooltip).widget(),
+                None => chip.widget(),
             }
         };
     let run = |kind: Lifecycle| {
         let target = target.clone();
-        move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+        move |_: &crate::scene::Activation, window: &mut Surface, cx: &mut ClientUi| {
             target.clone().run(kind, window, cx)
         }
     };
@@ -1597,12 +1601,12 @@ pub(super) fn primary_element(
             .loading(busy)
             .disabled(busy);
         if compact {
-            button.w_full()
+            button.fill_width()
         } else {
             button.small()
         }
     };
-    use gpui::InteractiveElement as _;
+    use crate::scene::Interactive as _;
     match primary {
         Primary::ResolveConflicts | Primary::FixChecks => {
             let terms = super::host_terms(target.store.read(cx), &key.host);
@@ -1653,11 +1657,11 @@ pub(super) fn primary_element(
                         menu.menu(label, OpenUrl(url))
                     })
                 })
-                .into_any_element()
+                .widget()
         }
         Primary::Ready => button(IconName::GitPullRequest, ts!("actions.ready"))
-            .on_click(run(Lifecycle::Ready))
-            .into_any_element(),
+            .on_activate(run(Lifecycle::Ready))
+            .widget(),
         Primary::AutoMergeOn(method) => chip(
             IconName::GitMerge,
             material::StatusTone::Info,
@@ -1696,11 +1700,11 @@ pub(super) fn primary_element(
                 .tooltip(tooltip)
                 .loading(busy)
                 .disabled(busy || !enabled)
-                .on_click(run(Lifecycle::MergeStack));
+                .on_activate(run(Lifecycle::MergeStack));
             if compact {
-                button.w_full().into_any_element()
+                button.fill_width().widget()
             } else {
-                button.small().into_any_element()
+                button.small().widget()
             }
         }
         Primary::StackOperation => {
@@ -1734,8 +1738,8 @@ pub(super) fn primary_element(
                     head = target.head_branch.clone(),
                     host_name = target.host_name.clone()
                 ))
-                .on_click(run(Lifecycle::UpdateRebase))
-                .into_any_element()
+                .on_activate(run(Lifecycle::UpdateRebase))
+                .widget()
         }
         Primary::UpdateBranch => button(IconName::ArrowUpDown, ts!("actions.update_branch"))
             .tooltip(t!(
@@ -1744,11 +1748,11 @@ pub(super) fn primary_element(
                 head = target.head_branch.clone(),
                 host_name = target.host_name.clone()
             ))
-            .on_click(run(Lifecycle::UpdateBranch))
-            .into_any_element(),
+            .on_activate(run(Lifecycle::UpdateBranch))
+            .widget(),
         Primary::EnableAutoMerge => button(IconName::GitMerge, ts!("actions.enable_auto_merge"))
-            .on_click(run(Lifecycle::EnableAutoMerge))
-            .into_any_element(),
+            .on_activate(run(Lifecycle::EnableAutoMerge))
+            .widget(),
         Primary::Merge { method, queue } => button(
             IconName::GitMerge,
             if queue {
@@ -1757,8 +1761,8 @@ pub(super) fn primary_element(
                 method_label(method)
             },
         )
-        .on_click(run(Lifecycle::Merge))
-        .into_any_element(),
+        .on_activate(run(Lifecycle::Merge))
+        .widget(),
     }
 }
 

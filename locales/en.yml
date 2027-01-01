@@ -2016,6 +2016,7 @@ errors:
   persist_event: "Failed to persist event: %{error}"
   export_thread: "Failed to export thread: %{error}"
   download_file: "Failed to download %{name}: %{error}"
+  clipboard_unavailable: "Could not write to the clipboard"
   copy_image: "Failed to copy the image: %{error}"
   save_file: "Failed to save %{name}: %{error}"
   worktree_add: "Failed to create worktree: %{error}"

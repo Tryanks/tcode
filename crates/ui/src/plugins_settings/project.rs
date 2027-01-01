@@ -2,7 +2,7 @@ use super::*;
 
 crate::tr_scope!("providers.plugins.");
 impl PluginsSettingsPanel {
-    pub(super) fn project_switches(&self, rcx: RowCtx<'_>, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn project_switches(&self, rcx: RowCtx<'_>, cx: &mut ModelCx<Self>) -> Widget {
         let RowCtx { columns, row, .. } = rcx;
         let root = self.project_root(cx);
         let muted = cx.theme().muted_foreground;
@@ -38,18 +38,18 @@ impl PluginsSettingsPanel {
             let entry_id = row.entry.id.clone();
             let root = root.clone();
             Some(
-                h_flex()
-                    .gap_2()
+                hstack()
+                    .gap(8.0)
                     .items_center()
                     .justify_end()
                     .child(
-                        div()
+                        block()
                             .text_secondary(false, cx)
-                            .text_color(muted)
+                            .ink(muted)
                             .child(fade_text(label.into_owned())),
                     )
                     .child(
-                        div().debug_selector(move || id.clone()).child(
+                        block().test_id(move || id.clone()).child(
                             Switch::new(ss!(
                                 "plugin-project-switch-{}-{}",
                                 scope_key(scope),
@@ -57,7 +57,7 @@ impl PluginsSettingsPanel {
                             ))
                             .checked(on)
                             .disabled(busy || via.is_none())
-                            .on_click(cx.listener(
+                            .on_activate(cx.handler(
                                 move |this, checked: &bool, _, cx| {
                                     let Some(via) = via.clone() else {
                                         return;
@@ -74,18 +74,18 @@ impl PluginsSettingsPanel {
                     ),
             )
         });
-        kids!(v_flex()
-            .flex_none()
+        kids!(vstack()
+            .fixed()
             .items_end()
-            .gap_1(), if pending => Spinner::new().small().color(muted), ..switches)
-        .into_any_element()
+            .gap(4.0), if pending => Spinner::new().small().color(muted), ..switches)
+        .widget()
     }
 
     pub(super) fn readiness(
         &self,
         rcx: RowCtx<'_>,
-        cx: &mut Context<Self>,
-    ) -> impl gpui::IntoElement + use<> {
+        cx: &mut ModelCx<Self>,
+    ) -> impl crate::scene::IntoWidget + use<> {
         let RowCtx {
             columns, row, kind, ..
         } = rcx;
@@ -134,12 +134,12 @@ impl PluginsSettingsPanel {
                 (account.id.clone(), row.entry.id.clone(), root.clone());
             let install_button = (ready.is_none() && install).then(|| {
                 let button_id = format!("plugin-ready-install-{}-{}", account.id, row.entry.id);
-                Button::new(SharedString::from(button_id.clone()))
-                    .debug_selector(move || button_id.clone())
+                Button::new(SmolStr::from(button_id.clone()))
+                    .test_id(move || button_id.clone())
                     .ghost_xs()
                     .disabled(account.busy())
                     .label(t!("install_in", name = account.name))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_activate(cx.handler(move |this, _, _, cx| {
                         this.run(
                             &account_id,
                             &entry_id,
@@ -152,36 +152,31 @@ impl PluginsSettingsPanel {
                     }))
             });
             kids!(
-                v_flex()
-                    .debug_selector(move || id.clone())
-                    .w_full()
-                    .gap_0p5(),
+                vstack().test_id(move || id.clone()).fill_width().gap(2.0),
                 kids!(
-                    h_flex().w_full().flex_wrap().items_center().gap_1p5(),
+                    hstack().fill_width().flex_wrap().items_center().gap(6.0),
                     material::status_dot(account.color),
-                    div()
-                        .text_color(muted)
-                        .child(fade_text(account.name.clone())),
-                    div().text_color(color).child(fade_text(state.into_owned())),
+                    block().ink(muted).child(fade_text(account.name.clone())),
+                    block().ink(color).child(fade_text(state.into_owned())),
                     ..install_button
                 ),
                 ..why.map(|why| {
-                    div()
-                        .w_full()
-                        .pl_3p5()
-                        .text_color(muted)
+                    block()
+                        .fill_width()
+                        .pad_left(14.0)
+                        .ink(muted)
                         .child(why.into_owned())
                 })
             )
         });
-        v_flex()
-            .w_full()
-            .gap_1()
+        vstack()
+            .fill_width()
+            .gap(4.0)
             .text_secondary(self.touch, cx)
             .children(items)
     }
 
-    pub(super) fn row_menu(&self, rcx: RowCtx<'_>, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn row_menu(&self, rcx: RowCtx<'_>, cx: &mut ModelCx<Self>) -> Widget {
         let RowCtx {
             columns,
             row,
@@ -231,15 +226,15 @@ impl PluginsSettingsPanel {
         }
         let id = format!("plugin-menu-{}-{}", scope_key(scope), row.entry.id);
         if items.is_empty() {
-            return div().w(px(MENU_WIDTH)).flex_none().into_any_element();
+            return block().width(MENU_WIDTH).fixed().widget();
         }
         let busy = columns.iter().any(Account::busy);
-        div()
-            .w(px(MENU_WIDTH))
-            .flex_none()
+        block()
+            .width(MENU_WIDTH)
+            .fixed()
             .dbg(id.clone())
             .child(
-                Button::new(SharedString::from(id))
+                Button::new(SmolStr::from(id))
                     .ghost_xs()
                     .disabled(busy)
                     .icon(IconName::Ellipsis)
@@ -251,7 +246,7 @@ impl PluginsSettingsPanel {
                         menu
                     }),
             )
-            .into_any_element()
+            .widget()
     }
 
     pub(super) fn project_section(
@@ -260,9 +255,9 @@ impl PluginsSettingsPanel {
         columns: &[Account],
         project: Option<tcode_core::project::Project>,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let projects = self.store.read(cx).projects();
         let picked = project.as_ref().map(|project| project.id.clone());
         let label = project
@@ -286,11 +281,11 @@ impl PluginsSettingsPanel {
                 menu
             });
         let lead = kids!(
-            h_flex().items_center().gap_2(),
+            hstack().items_center().gap(8.0),
             picker,
             fade_text(t!("project_shared"))
         )
-        .into_any_element();
+        .widget();
         let body = match &project {
             None => note_card(ts!("project_needed"), cx),
             Some(_) => {

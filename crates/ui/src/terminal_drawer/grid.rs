@@ -1,147 +1,168 @@
 use super::*;
+use fuju::{Canvas, Element, Font, Path, Size};
 
-pub(super) fn snapped_grid_origin(bounds: Bounds<Pixels>, scale_factor: f32) -> Point<Pixels> {
-    let snap_down = |value: Pixels| px((f32::from(value) * scale_factor).floor() / scale_factor);
-    point(snap_down(bounds.origin.x), snap_down(bounds.origin.y))
+#[derive(Clone, Copy)]
+pub(crate) struct CellGrid {
+    pub width: f32,
+    pub height: f32,
+    pub palette: TerminalPalette,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn paint_terminal_grid(
-    bounds: Bounds<Pixels>,
-    window: &mut Window,
-    cx: &mut App,
-    paint_data: &GridPaintData,
-    palette: TerminalPalette,
-    cell_width: f32,
-    cell_height: f32,
-    show_cursor: bool,
-) -> Option<Bounds<Pixels>> {
-    let scale_factor = window.scale_factor();
-    let snap_down = |value: Pixels| px((f32::from(value) * scale_factor).floor() / scale_factor);
-    let snap_up = |value: Pixels| px((f32::from(value) * scale_factor).ceil() / scale_factor);
-    let origin = snapped_grid_origin(bounds, scale_factor);
-
-    let rows = || paint_data.rows.iter().enumerate();
-    let backgrounds =
-        rows().flat_map(|(row, paint)| paint.backgrounds.iter().map(move |rect| (row, rect)));
-    let selections =
-        rows().flat_map(|(row, paint)| paint.selections.iter().map(move |rect| (row, rect)));
-    for (row, background) in backgrounds.chain(selections) {
-        let left = origin.x + px(background.start_col as f32 * cell_width);
-        let right =
-            origin.x + px((background.start_col + background.cell_count) as f32 * cell_width);
-        let left = snap_down(left);
-        let background_bounds = Bounds::new(
-            point(left, origin.y + px(row as f32 * cell_height)),
-            size(snap_up(right) - left, px(cell_height)),
-        );
-        window.paint_quad(fill(background_bounds, background.color));
+impl CellGrid {
+    pub(super) fn rect(self, row: usize, col: usize, cells: usize) -> Rect {
+        Rect::new(
+            col as f32 * self.width,
+            row as f32 * self.height,
+            cells as f32 * self.width,
+            self.height,
+        )
+    }
+    fn background(self, canvas: &mut Canvas, row: usize, bg: &BackgroundRect) {
+        canvas.fill(self.rect(row, bg.start_col, bg.cell_count), bg.color, 0.);
     }
 
-    let cursor_bounds = paint_data.cursor.map(|cursor| {
-        Bounds::new(
-            point(
-                origin.x + px(cursor.start_col as f32 * cell_width),
-                origin.y + px(cursor.row as f32 * cell_height),
-            ),
-            size(px(cursor.cell_count as f32 * cell_width), px(cell_height)),
-        )
-    });
-    if show_cursor
-        && let Some(cursor) = paint_data.cursor.filter(|cursor| cursor.visible)
-        && let Some(cursor_bounds) = cursor_bounds
-    {
+    fn cursor(self, canvas: &mut Canvas, cursor: CursorPaint) {
+        let r = self.rect(cursor.row, cursor.start_col, cursor.cell_count);
         match (cursor.focused, cursor.shape) {
-            (false, _) => {
-                let t = px(1.);
-                window.paint_quad(fill(
-                    Bounds::new(cursor_bounds.origin, size(cursor_bounds.size.width, t)),
-                    cursor.color,
-                ));
-                window.paint_quad(fill(
-                    Bounds::new(
-                        point(cursor_bounds.left(), cursor_bounds.bottom() - t),
-                        size(cursor_bounds.size.width, t),
-                    ),
-                    cursor.color,
-                ));
-                window.paint_quad(fill(
-                    Bounds::new(cursor_bounds.origin, size(t, cursor_bounds.size.height)),
-                    cursor.color,
-                ));
-                window.paint_quad(fill(
-                    Bounds::new(
-                        point(cursor_bounds.right() - t, cursor_bounds.top()),
-                        size(t, cursor_bounds.size.height),
-                    ),
-                    cursor.color,
-                ));
-            }
-            (_, CursorShape::Beam) => window.paint_quad(fill(
-                Bounds::new(
-                    cursor_bounds.origin,
-                    size(px(2.), cursor_bounds.size.height),
-                ),
-                cursor.color,
-            )),
-            (_, CursorShape::Underline) => window.paint_quad(fill(
-                Bounds::new(
-                    point(cursor_bounds.left(), cursor_bounds.bottom() - px(2.)),
-                    size(cursor_bounds.size.width, px(2.)),
-                ),
-                cursor.color,
-            )),
-            (_, CursorShape::Block) => window.paint_quad(fill(cursor_bounds, cursor.color)),
             (_, CursorShape::Hidden) => {}
+            (false, _) => canvas.draw(fuju::Paint::Quad {
+                rect: r,
+                color: Color::TRANSPARENT,
+                radius: 0.,
+                border: 1.,
+                border_color: cursor.color,
+            }),
+            (_, CursorShape::Beam) => canvas.fill(Rect { width: 2., ..r }, cursor.color, 0.),
+            (_, CursorShape::Underline) => canvas.fill(
+                Rect {
+                    y: r.bottom() - 2.,
+                    height: 2.,
+                    ..r
+                },
+                cursor.color,
+                0.,
+            ),
+            (_, CursorShape::Block) => canvas.fill(r, cursor.color, 0.),
         }
     }
 
-    let font = terminal_font();
-    for (row, run) in
-        rows().flat_map(|(row, paint)| paint.text_runs.iter().map(move |run| (row, run)))
-    {
-        let mut run_font = font.clone();
-        run_font.weight = if run.style.bold {
-            FontWeight::BOLD
-        } else {
-            FontWeight::NORMAL
+    fn run(
+        self,
+        canvas: &mut Canvas,
+        row: usize,
+        run: &BatchedTextRun,
+        font: &Font,
+        baseline: f32,
+    ) {
+        let style = run.style;
+        let color = terminal_color(if style.cursor { style.bg } else { style.fg }, self.palette);
+        let rect = self.rect(row, run.start_col, run.cell_count);
+        let font = Font {
+            italic: style.italic,
+            weight: if style.bold { 700 } else { 400 },
+            ..font.clone()
         };
-        run_font.style = if run.style.italic {
-            FontStyle::Italic
-        } else {
-            FontStyle::Normal
-        };
-        let foreground = if run.style.cursor {
-            terminal_color(run.style.bg, palette)
-        } else {
-            terminal_color(run.style.fg, palette)
-        };
-        let text_run = TextRun {
-            len: run.text.len(),
-            font: run_font,
-            color: foreground,
-            background_color: None,
-            strikethrough: None,
-            underline: run.style.underline.then_some(UnderlineStyle {
-                thickness: px(1.),
-                color: Some(foreground),
-                wavy: run.style.underline_wavy,
-            }),
-        };
-        let shaped = window.text_system().shape_line(
-            run.text.clone(),
-            px(TERMINAL_FONT_SIZE),
-            &[text_run],
-            Some(px(cell_width)),
+        canvas.text(
+            Point::new(rect.x, rect.y + baseline),
+            run.text.as_str(),
+            font,
+            color,
         );
-        let position = point(
-            origin.x + px(run.start_col as f32 * cell_width),
-            origin.y + px(row as f32 * cell_height),
-        );
-        let _ = shaped.paint(position, px(cell_height), TextAlign::Left, None, window, cx);
+        if !style.underline {
+            return;
+        }
+        let y = (rect.y + baseline + 2.).min(rect.bottom() - 1.);
+        if style.underline_wavy {
+            let mut wave = Path::new();
+            wave.move_to(Point::new(rect.x, y));
+            let mut x = rect.x;
+            let mut rise = 1.;
+            while x < rect.right() {
+                x = (x + 2.).min(rect.right());
+                wave.line_to(Point::new(x, y + rise));
+                rise = -rise;
+            }
+            canvas.path(wave, color, 1.);
+        } else {
+            canvas.fill(Rect::new(rect.x, y, rect.width, 1.), color, 0.);
+        }
     }
 
-    cursor_bounds
+    fn preedit(
+        self,
+        canvas: &mut Canvas,
+        cursor: CursorPaint,
+        text: &str,
+        font: Font,
+        baseline: f32,
+    ) {
+        let rect = self.rect(cursor.row, cursor.start_col, cursor.cell_count);
+        let width = (canvas.fonts.measure(text, &font).width / self.width)
+            .ceil()
+            .max(1.)
+            * self.width;
+        let rect = Rect {
+            x: rect.x.min(canvas.size.width - width).max(0.),
+            width,
+            ..rect
+        };
+        canvas.fill(rect, self.palette.background, 0.);
+        canvas.text(
+            Point::new(rect.x, rect.y + baseline),
+            text,
+            font,
+            self.palette.foreground,
+        );
+        canvas.fill(
+            Rect::new(rect.x, rect.bottom() - 1., width, 1.),
+            self.palette.foreground,
+            0.,
+        );
+    }
+}
+
+pub(crate) struct TerminalRows {
+    pub grid: CellGrid,
+    pub data: GridPaintData,
+    pub cursor: bool,
+    pub preedit: Option<String>,
+}
+
+impl Element for TerminalRows {
+    fn measure(&mut self, limits: fuju::Limits, _: &dyn fuju::TextSystem) -> Size {
+        limits.constrain(Size::new(
+            0.,
+            self.data.rows.len() as f32 * self.grid.height,
+        ))
+    }
+
+    fn paint(&self, canvas: &mut Canvas) {
+        let grid = self.grid;
+        let font = terminal_font();
+        let metrics = canvas.fonts.measure("M", &font);
+        let baseline = (grid.height + metrics.ascent - metrics.descent) / 2.;
+        for (i, row) in self.data.rows.iter().enumerate() {
+            for bg in row.backgrounds.iter().chain(&row.selections) {
+                grid.background(canvas, i, bg);
+            }
+        }
+        let cursor = self.data.cursor.filter(|_| self.cursor);
+        if let Some(cursor) = cursor.filter(|c| c.visible)
+            && self.preedit.is_none()
+        {
+            grid.cursor(canvas, cursor);
+        }
+        for (i, row) in self.data.rows.iter().enumerate() {
+            for run in &row.text_runs {
+                grid.run(canvas, i, run, &font, baseline);
+            }
+        }
+        if let Some(cursor) = cursor
+            && let Some(text) = self.preedit.as_deref()
+        {
+            grid.preedit(canvas, cursor, text, font, baseline);
+        }
+    }
 }
 
 pub(crate) fn layout_grid(
@@ -371,7 +392,7 @@ pub(super) fn layout_row(
     paint
 }
 
-pub(super) fn push_background(backgrounds: &mut Vec<BackgroundRect>, col: usize, color: Hsla) {
+pub(super) fn push_background(backgrounds: &mut Vec<BackgroundRect>, col: usize, color: Color) {
     if let Some(previous) = backgrounds.last_mut()
         && previous.start_col + previous.cell_count == col
         && previous.color == color

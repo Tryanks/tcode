@@ -6,8 +6,8 @@ impl PluginsSettingsPanel {
         columns: &[Account],
         accounts: &[Account],
         compact: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let mut names: Vec<ProviderPluginMarketplace> = Vec::new();
         for account in columns {
             for marketplace in account
@@ -30,7 +30,7 @@ impl PluginsSettingsPanel {
             });
         let success = cx.theme().success_foreground;
         let muted = cx.theme().muted_foreground;
-        let mut rows: Vec<AnyElement> = names
+        let mut rows: Vec<Widget> = names
             .into_iter()
             .map(|marketplace| {
                 let cells = columns.iter().map(|account| {
@@ -43,14 +43,14 @@ impl PluginsSettingsPanel {
                     });
                     let pending = account.pending(&marketplace.name) || account.pending(&marketplace.source);
                     let id = format!("plugin-marketplace-{}-{}", account.id, marketplace.name);
-                    let content: AnyElement = if pending {
-                        Spinner::new().small().color(muted).into_any_element()
+                    let content: Widget = if pending {
+                        Spinner::new().small().color(muted).widget()
                     } else if added {
-                        div()
+                        block()
                             .text_secondary(self.touch, cx)
-                            .text_color(success)
+                            .ink(success)
                             .child(fade_text(tr!("providers.plugins.added")))
-                            .into_any_element()
+                            .widget()
                     } else if can_add {
                         let (profile_id, source) = (account.id.clone(), marketplace.source.clone());
                         let store = self.store.clone();
@@ -59,28 +59,28 @@ impl PluginsSettingsPanel {
                             .small()
                             .disabled(account.busy())
                             .label(tr!("providers.plugins.add"))
-                            .on_click(move |_, _, cx| {
+                            .on_activate(move |_, _, cx| {
                                 let (profile_id, source) = (profile_id.clone(), source.clone());
                                 store.update(cx, |store, _| {
                                     store.add_provider_marketplace(profile_id, source, None)
                                 });
                             })
-                            .into_any_element()
+                            .widget()
                     } else {
-                        div().text_color(muted).child("—").into_any_element()
+                        block().ink(muted).child("—").widget()
                     };
-                    let cell = div().debug_selector(move || id.clone());
+                    let cell = block().test_id(move || id.clone());
                     if compact {
-                        cell.w_full()
+                        cell.fill_width()
                             .child(
-                                kids!(h_flex()
-                                    .w_full()
-                                    .gap_2()
+                                kids!(hstack()
+                                    .fill_width()
+                                    .gap(8.0)
                                     .items_center(), material::status_dot(account.color), fade_flex(account.name.clone()), content),
                             )
-                            .into_any_element()
+                            .widget()
                     } else {
-                        cell.w(px(CELL_WIDTH)).flex().justify_center().child(content).into_any_element()
+                        cell.width(CELL_WIDTH).horizontal().justify_center().child(content).widget()
                     }
                 });
                 let removals: Vec<(String, RemoveMarketplace)> = columns
@@ -102,12 +102,12 @@ impl PluginsSettingsPanel {
                         )
                     })
                     .collect();
-                let menu: AnyElement = if removals.is_empty() {
-                    div().w(px(MENU_WIDTH)).into_any_element()
+                let menu: Widget = if removals.is_empty() {
+                    block().width(MENU_WIDTH).widget()
                 } else {
-                    div()
-                        .w(px(MENU_WIDTH))
-                        .flex_none()
+                    block()
+                        .width(MENU_WIDTH)
+                        .fixed()
                         .child(
                             Button::new(ss!("plugin-marketplace-menu-{}", marketplace.name))
                                 .ghost_xs()
@@ -119,14 +119,14 @@ impl PluginsSettingsPanel {
                                     menu
                                 }),
                         )
-                        .into_any_element()
+                        .widget()
                 };
-                let describe = kids!(v_flex()
+                let describe = kids!(vstack()
                     .grow_min()
-                    .gap_0p5(), kids!(h_flex()
+                    .gap(2.0), kids!(hstack()
                             .flex_wrap()
                             .items_center()
-                            .gap_2(), crate::typography::body(fade_text(marketplace.name.clone()), self.touch, cx), material::semantic_chip(
+                            .gap(8.0), crate::typography::body(fade_text(marketplace.name.clone()), self.touch, cx), material::semantic_chip(
                                 source_kind_label(marketplace.kind),
                                 cx.theme().muted,
                                 muted,
@@ -134,14 +134,14 @@ impl PluginsSettingsPanel {
                             )), crate::typography::meta_mono(marketplace.source.clone(), self.touch, cx));
                 if compact {
                     kids!(material::group_row_stacked(cx)
-                        .gap_2(), kids!(h_flex().w_full().items_start().gap_2(), describe, menu), ..cells)
-                        .into_any_element()
+                        .gap(8.0), kids!(hstack().fill_width().items_start().gap(8.0), describe, menu), ..cells)
+                        .widget()
                 } else {
                     kids!(material::group_row_stacked(cx)
-                        .flex_row()
+                        .horizontal()
                         .items_center()
-                        .gap_3(), Icon::new(IconName::Puzzle).text_color(muted), describe, h_flex().flex_none().children(cells), menu)
-                        .into_any_element()
+                        .gap(12.0), Icon::new(IconName::Puzzle).ink(muted), describe, hstack().fixed().children(cells), menu)
+                        .widget()
                 }
             })
             .collect();
@@ -161,7 +161,7 @@ impl PluginsSettingsPanel {
                             .ghost_sm()
                             .icon(IconName::Plus)
                             .label(tr!("providers.plugins.add_marketplace"))
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                            .on_activate(cx.handler(move |this, _, window, cx| {
                                 this.open_add_source(
                                     AddedSource::Marketplace,
                                     accounts.clone(),
@@ -171,7 +171,7 @@ impl PluginsSettingsPanel {
                                 )
                             })),
                     )
-                    .into_any_element(),
+                    .widget(),
             );
         }
         let body = if listing {
@@ -185,7 +185,7 @@ impl PluginsSettingsPanel {
         } else if rows.is_empty() {
             note_card(tr_s!("providers.plugins.no_marketplaces"), cx)
         } else {
-            material::grouped(rows, cx).into_any_element()
+            material::grouped(rows, cx).widget()
         };
         self.section(
             tr_s!("providers.plugins.marketplaces"),
@@ -202,9 +202,9 @@ impl PluginsSettingsPanel {
         &mut self,
         kind: ProviderKind,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let accounts = self.accounts(kind, cx);
         self.sync_browse(&accounts, cx);
         let page = match &self.browse.answer {
@@ -225,12 +225,12 @@ impl PluginsSettingsPanel {
             .map(|(name, label, count)| {
                 let id = format!("plugins-filter-{}", name.as_deref().unwrap_or("all"));
                 let selected = filter == name;
-                TabItem::new(SharedString::from(id), label)
+                TabItem::new(SmolStr::from(id), label)
                     .count(count as usize)
                     .selected(selected)
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_activate(cx.handler(move |this, _, _, cx| {
                         this.browse.marketplace = name.clone();
-                        cx.notify();
+                        cx.changed();
                     }))
             })
             .collect::<Vec<_>>();
@@ -253,20 +253,20 @@ impl PluginsSettingsPanel {
                 cx,
             )
         } else {
-            let rows: Vec<AnyElement> = page
+            let rows: Vec<Widget> = page
                 .offers
                 .iter()
                 .map(|offer| self.browse_row(kind, &accounts, offer, compact, window, cx))
                 .collect();
-            material::grouped(rows, cx).into_any_element()
+            material::grouped(rows, cx).widget()
         };
         let more = (page.matched as usize > page.offers.len()).then(|| {
-            h_flex().w_full().justify_center().child(
+            hstack().fill_width().justify_center().child(
                 Button::new_dbg("plugins-browse-more")
                     .ghost_sm()
                     .label(tr!("providers.plugins.show_more"))
                     .disabled(self.browse.task.is_some())
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_activate(cx.handler(|this, _, _, cx| {
                         if let Some(asked) = this.browse.asked.clone() {
                             let limit = asked.limit + BROWSE_PAGE;
                             this.ask_browse(BrowseRequest { limit, ..asked }, cx);
@@ -275,7 +275,7 @@ impl PluginsSettingsPanel {
             )
         });
         kids!(
-            v_flex().w_full().gap_3(),
+            vstack().fill_width().gap(12.0),
             self.back_bar(kind.display_name().to_string(), compact, cx),
             crate::typography::title(
                 tr!("providers.plugins.browse_title", name = kind.display_name()),
@@ -286,10 +286,10 @@ impl PluginsSettingsPanel {
             body,
             ..more
         )
-        .into_any_element()
+        .widget()
     }
 
-    fn sync_browse(&mut self, accounts: &[Account], cx: &mut Context<Self>) {
+    fn sync_browse(&mut self, accounts: &[Account], cx: &mut ModelCx<Self>) {
         let mut request = BrowseRequest {
             accounts: accounts.to_vec(),
             project: self.project_root(cx),
@@ -308,7 +308,7 @@ impl PluginsSettingsPanel {
         self.ask_browse(request, cx);
     }
 
-    fn ask_browse(&mut self, request: BrowseRequest, cx: &mut Context<Self>) {
+    fn ask_browse(&mut self, request: BrowseRequest, cx: &mut ModelCx<Self>) {
         let profile_ids = request
             .accounts
             .iter()
@@ -330,19 +330,19 @@ impl PluginsSettingsPanel {
             _ = this.update(cx, |this, cx| {
                 this.browse.answer = Some(answer);
                 this.browse.task = None;
-                cx.notify();
+                cx.changed();
             });
         }));
-        cx.notify();
+        cx.changed();
     }
 
-    fn browse_failure(&self, error: String, cx: &mut Context<Self>) -> AnyElement {
+    fn browse_failure(&self, error: String, cx: &mut ModelCx<Self>) -> Widget {
         material::notice(material::StatusTone::Danger, cx)
             .dbg("plugins-browse-failed")
             .child(kids!(
-                h_flex().w_full().items_start().gap_3(),
+                hstack().fill_width().items_start().gap(12.0),
                 kids!(
-                    v_flex().grow_min().gap_1(),
+                    vstack().grow_min().gap(4.0),
                     crate::typography::body(tr!("providers.plugins.browse_failed"), false, cx),
                     crate::typography::meta_mono(verbatim(error, cx), false, cx)
                 ),
@@ -351,13 +351,13 @@ impl PluginsSettingsPanel {
                     .small()
                     .label(tr!("providers.plugins.retry"))
                     .disabled(self.browse.task.is_some())
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_activate(cx.handler(|this, _, _, cx| {
                         if let Some(asked) = this.browse.asked.clone() {
                             this.ask_browse(asked, cx);
                         }
                     }))
             ))
-            .into_any_element()
+            .widget()
     }
 
     pub(super) fn browse_row(
@@ -366,9 +366,9 @@ impl PluginsSettingsPanel {
         accounts: &[Account],
         offer: &PluginOffer,
         compact: bool,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        _: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let entry = &offer.entry;
         let muted = cx.theme().muted_foreground;
         let installed_in: Vec<&Account> = accounts
@@ -385,7 +385,7 @@ impl PluginsSettingsPanel {
             .any(|account| !install_scopes(offer, &account.id).is_empty());
         let pending = accounts.iter().any(|account| account.pending(&entry.id));
         let row_id = format!("plugin-available-{}", entry.id);
-        let install: Option<AnyElement> = installable.then(|| {
+        let install: Option<Widget> = installable.then(|| {
             let open = self
                 .install
                 .as_ref()
@@ -397,21 +397,21 @@ impl PluginsSettingsPanel {
                 .outline()
                 .small()
                 .label(tr!("providers.plugins.install_more"))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_activate(cx.handler(move |this, _, _, cx| {
                     this.begin_install(&drafted, &accounts_for, cx)
                 }));
-            let panel = cx.entity();
+            let panel = cx.owner();
             let accounts = accounts.to_vec();
             let popover = Popover::new(ss!("plugin-install-{}", entry.id))
                 .open(open)
-                .anchor(gpui::Anchor::TopRight)
+                .anchor(crate::scene::Anchor::TopRight)
                 .on_open_change({
                     let panel = panel.clone();
                     move |open, _, cx| {
                         if !*open {
                             panel.update(cx, |this, cx| {
                                 this.install = None;
-                                cx.notify();
+                                cx.changed();
                             });
                         }
                     }
@@ -425,7 +425,7 @@ impl PluginsSettingsPanel {
             let touch = self.touch;
             popover
                 .content(move |_, _, cx| install_body(&panel, kind, &accounts, &offer, touch, cx))
-                .into_any_element()
+                .widget()
         });
         let badges = installed_in.iter().map(|account| {
             material::status_chip(
@@ -435,27 +435,27 @@ impl PluginsSettingsPanel {
             )
         });
         kids!(material::group_row_stacked(cx)
-            .id_dbg(SharedString::from(row_id))
-            .flex_row()
+            .id_dbg(SmolStr::from(row_id))
+            .horizontal()
             .items_start()
-            .gap_3(), if !compact => Icon::new(IconName::Puzzle).text_color(muted).mt_0p5(), kids!(v_flex()
+            .gap(12.0), if !compact => Icon::new(IconName::Puzzle).ink(muted).margin_top(2.0), kids!(vstack()
                     .grow_min()
-                    .gap_0p5()
+                    .gap(2.0)
                     .child(
-                        kids!(h_flex()
-                            .w_full()
+                        kids!(hstack()
+                            .fill_width()
                             .flex_wrap()
                             .items_center()
-                            .gap_2(), fade_box(entry.name.clone())
+                            .gap(8.0), fade_box(entry.name.clone())
                                     .text_body(self.touch, cx)
                                     .font_medium(), source_chip(entry, cx), ..badges, if pending => Spinner::new().xsmall().color(muted)),
                     )
                     .when_some(entry.description.clone(), |col, description| {
                         col.child(crate::typography::secondary(description, self.touch, cx))
-                    }), ..components_line(entry, self.touch, cx), if entry.source.kind == PluginSourceKind::Command => div()
+                    }), ..components_line(entry, self.touch, cx), if entry.source.kind == PluginSourceKind::Command => block()
                                 .text_secondary(self.touch, cx)
-                                .text_color(cx.theme().warning_foreground)
-                                .child(tr!("providers.plugins.command_source"))), ..install.map(|install| div().flex_none().child(install)))
-            .into_any_element()
+                                .ink(cx.theme().warning_foreground)
+                                .child(tr!("providers.plugins.command_source"))), ..install.map(|install| block().fixed().child(install)))
+            .widget()
     }
 }

@@ -1,46 +1,35 @@
-//! Presence for a view the platform draws itself, outside GPUI's scene: an
-//! embedded web page.
-//!
-//! Gap: gpui-base's presence fades GPUI content, and GPUI cannot fade over a
-//! native view, which composites above GPUI's base content; gpui-webview
-//! offers `set_visible` and bounds, no opacity. So the view's own alpha
-//! (`NSView.alphaValue`, `UIView.alpha`) follows a gpui-base [`Presence`],
-//! and the view is hidden only once its exit has played. An AppKit view is
-//! hit-tested at any alpha, so a leaving view is covered by a hitbox on
-//! GPUI's overlay surface, which takes the pointer before the native view
-//! does; a view that cannot be covered that way stops taking input through
-//! [`NativeView::set_inert`].
 use crate::ui_prelude::*;
 
 use crate::motion::STEP;
 use std::time::Duration;
 
-use gpui::{Bounds, HitboxBehavior, canvas, deferred};
-use gpui_base::motion::{Presence, Transition};
+use fuju::Rect;
+
+use crate::motion::{Curve, Presence};
 
 const LEAVE: Duration = Duration::from_millis(120);
 
 pub(crate) trait NativeView: 'static {
-    fn shown(&self, cx: &App) -> bool;
-    fn hide(&self, cx: &mut App);
-    fn set_alpha(&self, alpha: f32, cx: &App);
-    fn set_inert(&self, _inert: bool, _cx: &App) {}
-    fn bounds(&self, cx: &App) -> Bounds<Pixels>;
+    fn shown(&self, cx: &ClientUi) -> bool;
+    fn hide(&self, cx: &mut ClientUi);
+    fn set_alpha(&self, alpha: f32, cx: &ClientUi);
+    fn set_inert(&self, _inert: bool, _cx: &ClientUi) {}
+    fn bounds(&self, cx: &ClientUi) -> Rect;
 }
 
 pub(crate) struct NativeFade<V> {
-    id: ElementId,
+    id: ViewKey,
     views: ListViews<V>,
 }
 
-pub(crate) type NativeEntry<V> = (SharedString, V, bool);
+pub(crate) type NativeEntry<V> = (SmolStr, V, bool);
 
-type ListViews<V> = Box<dyn FnOnce(&App) -> Vec<NativeEntry<V>>>;
+type ListViews<V> = Box<dyn FnOnce(&ClientUi) -> Vec<NativeEntry<V>>>;
 
 impl<V: NativeView> NativeFade<V> {
     pub(crate) fn new(
-        id: impl Into<ElementId>,
-        views: impl FnOnce(&App) -> Vec<NativeEntry<V>> + 'static,
+        id: impl Into<ViewKey>,
+        views: impl FnOnce(&ClientUi) -> Vec<NativeEntry<V>> + 'static,
     ) -> Self {
         Self {
             id: id.into(),
@@ -49,51 +38,49 @@ impl<V: NativeView> NativeFade<V> {
     }
 }
 
-impl<V: NativeView> IntoElement for NativeFade<V> {
-    type Element = gpui::Deferred;
-
-    fn into_element(self) -> Self::Element {
+impl<V: NativeView> crate::scene::Control for NativeFade<V> {
+    fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
         let Self { id, views } = self;
-        deferred(
-            canvas(
-                move |_, window, cx| {
-                    let mut covers = Vec::new();
-                    for (key, view, present) in views(cx) {
-                        let shown = view.shown(cx);
-                        let present = present && shown;
-                        let sample = Presence::new(
-                            ElementId::NamedChild(std::sync::Arc::new(id.clone()), key),
-                            present,
-                        )
-                        .transition(Transition::new(if !shown {
-                            Duration::ZERO
-                        } else if present {
-                            STEP
-                        } else {
-                            LEAVE
-                        }))
-                        .sample(window, cx);
-                        if !shown {
-                            continue;
-                        }
-                        if !sample.should_render() {
-                            view.hide(cx);
-                            continue;
-                        }
-                        view.set_alpha(sample.progress, cx);
-                        view.set_inert(!present, cx);
-                        if !present {
-                            covers.push(view.bounds(cx));
-                        }
-                    }
-                    for bounds in covers {
-                        window.insert_hitbox(bounds, HitboxBehavior::BlockMouse);
-                    }
-                },
-                |_, _, _, _| {},
+        let mut covers = Vec::new();
+        for (key, view, present) in views(cx) {
+            let shown = view.shown(cx);
+            let present = present && shown;
+            let sample = Presence::new(
+                ViewKey::Child(std::sync::Arc::new(id.clone()), key),
+                present,
             )
+            .transition(Curve::new(if !shown {
+                Duration::ZERO
+            } else if present {
+                STEP
+            } else {
+                LEAVE
+            }))
+            .sample(window, cx);
+            if !shown {
+                continue;
+            }
+            if !sample.should_render() {
+                view.hide(cx);
+                continue;
+            }
+            view.set_alpha(sample.progress, cx);
+            view.set_inert(!present, cx);
+            if !present {
+                covers.push(view.bounds(cx));
+            }
+        }
+        block()
             .absolute()
-            .size_0(),
-        )
+            .size(0.)
+            .children(covers.into_iter().map(|bounds| {
+                block()
+                    .absolute()
+                    .left(bounds.x)
+                    .top(bounds.y)
+                    .width(bounds.width)
+                    .height(bounds.height)
+                    .on_input(false, |_, _, _, cx| cx.stop_propagation())
+            }))
     }
 }

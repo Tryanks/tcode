@@ -6,39 +6,39 @@ use tcode_protocol::MessageMark;
 pub(super) struct ReadingOrigin {
     turn: usize,
     identity: u64,
-    offset: Pixels,
+    offset: f32,
 }
 
 impl ReadingOrigin {
-    fn capture(view: &TimelineView, cx: &App) -> Option<Self> {
-        let top = view.list_state.logical_scroll_top();
-        let row = view.rows.get(top.item_ix)?;
+    fn capture(view: &TimelineView, cx: &ClientUi) -> Option<Self> {
+        let top = view.list_state.top();
+        let row = view.rows.get(top.index)?;
         Some(Self {
             turn: view
                 .workspace_store
                 .read(cx)
                 .absolute_turn_for(view.session_id.as_deref(), row.turn),
             identity: row.identity,
-            offset: top.offset_in_item,
+            offset: top.offset,
         })
     }
 
-    pub(super) fn resolve(self, view: &TimelineView, cx: &App) -> Option<ListOffset> {
+    pub(super) fn resolve(self, view: &TimelineView, cx: &ClientUi) -> Option<ListPosition> {
         let first = view
             .workspace_store
             .read(cx)
             .absolute_turn_for(view.session_id.as_deref(), 0);
-        let item_ix = rows_of_turn(&view.rows, self.turn.checked_sub(first)?)
+        let index = rows_of_turn(&view.rows, self.turn.checked_sub(first)?)
             .find(|&i| view.rows[i].identity == self.identity)?;
-        Some(ListOffset {
-            item_ix,
-            offset_in_item: self.offset,
+        Some(ListPosition {
+            index,
+            offset: self.offset,
         })
     }
 }
 
 impl TimelineView {
-    pub(crate) fn has_directory(&self, cx: &App) -> bool {
+    pub(crate) fn has_directory(&self, cx: &ClientUi) -> bool {
         let store = self.workspace_store.read(cx);
         let session = self.session_id.as_deref();
         store.history_available_for(session)
@@ -61,17 +61,17 @@ impl TimelineView {
                 .unwrap_or(false)
     }
 
-    pub(crate) fn open_directory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_directory(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(session) = self.session_id.clone() else {
             return;
         };
-        let timeline = cx.entity().downgrade();
+        let timeline = cx.owner().downgrade();
         let store = self.workspace_store.clone();
         let legacy = !store
             .read(cx)
             .host_takes(tcode_protocol::BuildVersion::takes_thread_messages);
-        let dialog = cx.new(|cx: &mut Context<Directory>| {
-            let input = cx.new(|cx| InputState::new(window, cx));
+        let dialog = cx.model(|cx: &mut ModelCx<Directory>| {
+            let input = cx.model(|cx| InputState::new(window, cx));
             let subscriptions = vec![
                 cx.subscribe(&input, |this, _, event, cx| {
                     if matches!(event, InputEvent::Change) {
@@ -94,7 +94,7 @@ impl TimelineView {
                 messages: Vec::new(),
                 current: None,
                 total: 0,
-                list: ListState::new(0, ListAlignment::Top, px(120.)),
+                list: RowList::new(0, 120.),
                 task: None,
                 error: None,
                 pending: None,
@@ -111,7 +111,7 @@ impl TimelineView {
         });
     }
 
-    fn reading_message(&self, messages: &[MessageMark], cx: &App) -> Option<usize> {
+    fn reading_message(&self, messages: &[MessageMark], cx: &ClientUi) -> Option<usize> {
         let list = &self.list_state;
         if let Some(id) = &self.located
             && let Some(mark) = messages.iter().find(|m| &m.entry_id == id)
@@ -124,9 +124,9 @@ impl TimelineView {
         if self.at_start() {
             return messages.first().map(|m| m.number);
         }
-        let bounds = list.viewport_bounds();
-        let y = bounds.top() + bounds.size.height / 3.;
-        let top = list.logical_scroll_top().item_ix;
+        let bounds = list.viewport();
+        let y = bounds.y + bounds.height / 3.;
+        let top = list.top().index;
         let reading = (top..self.rows.len())
             .find(|&i| list.bounds_for_item(i).is_some_and(|row| row.bottom() > y))
             .unwrap_or(top);
@@ -145,43 +145,39 @@ impl TimelineView {
     }
 
     fn at_start(&self) -> bool {
-        self.list_state.scroll_px_offset_for_scrollbar().y >= px(-1.)
-            && self.history_placeholder_height == px(0.)
+        -self.list_state.offset() >= -1. && self.history_placeholder_height == 0.
     }
 
     pub(super) fn at_end(&self) -> bool {
-        self.list_state.is_following_tail()
-            || self.list_state.max_offset_for_scrollbar().y
-                + self.list_state.scroll_px_offset_for_scrollbar().y
-                <= px(1.)
+        self.list_state.following() || self.list_state.limit() + -self.list_state.offset() <= 1.
     }
 
-    pub(super) fn return_to_reading(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn return_to_reading(&mut self, cx: &mut ModelCx<Self>) {
         if let Some(top) = self
             .reading_origin
             .take()
             .and_then(|origin| origin.resolve(self, cx))
         {
             self.located = None;
-            self.jump_to_row(top.item_ix, false, cx);
-            self.list_state.scroll_to(top);
-            self.sync_markdown_residency(Some(top.item_ix), cx);
+            self.jump_to_row(top.index, false, cx);
+            self.list_state.restore(top);
+            self.sync_markdown_residency(Some(top.index), cx);
         }
-        cx.notify();
+        cx.changed();
     }
 }
 
 struct Directory {
-    timeline: WeakEntity<TimelineView>,
-    store: Entity<WorkspaceStore>,
+    timeline: WeakModel<TimelineView>,
+    store: Model<WorkspaceStore>,
     session: String,
     legacy: bool,
-    input: Entity<InputState>,
+    input: Model<InputState>,
     searching: bool,
     messages: Vec<MessageMark>,
     current: Option<usize>,
     total: usize,
-    list: ListState,
+    list: RowList,
     task: Option<Task<()>>,
     pending: Option<usize>,
     error: Option<String>,
@@ -189,7 +185,7 @@ struct Directory {
 }
 
 impl Directory {
-    fn load(&mut self, cx: &mut Context<Self>) {
+    fn load(&mut self, cx: &mut ModelCx<Self>) {
         self.error = None;
         self.pending = None;
         let query = self.input.read(cx).value().trim().to_owned();
@@ -199,9 +195,7 @@ impl Directory {
         self.task = Some(cx.spawn(async move |this, cx| {
             let searching = !query.is_empty();
             if searching {
-                cx.background_executor()
-                    .timer(Duration::from_millis(150))
-                    .await;
+                cx.clock().sleep(Duration::from_millis(150)).await;
             }
             let result = if legacy {
                 store
@@ -245,20 +239,20 @@ impl Directory {
                         } else {
                             sheet.current.unwrap_or(1).saturating_sub(4)
                         };
-                        sheet.list.scroll_to(ListOffset {
-                            item_ix: start,
-                            offset_in_item: px(0.),
+                        sheet.list.restore(ListPosition {
+                            index: start,
+                            offset: 0.,
                         });
                         sheet.messages = messages;
                     }
                 }
-                cx.notify();
+                cx.changed();
             });
         }));
-        cx.notify();
+        cx.changed();
     }
 
-    fn land(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn land(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(target) = self.pending.and_then(|i| self.messages.get(i)) else {
             return;
         };
@@ -296,7 +290,7 @@ impl Directory {
                 } else {
                     timeline.point_out(target.entry_id.clone(), cx);
                 }
-                cx.notify();
+                cx.changed();
             });
             self.close(window, cx);
             return;
@@ -317,15 +311,15 @@ impl Directory {
         if self.error.is_some() {
             self.pending = None;
         }
-        cx.notify();
+        cx.changed();
     }
 
-    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn close(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         self.pending = None;
         window.close_dialog(cx);
     }
 
-    fn row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&self, index: usize, cx: &mut ModelCx<Self>) -> Widget {
         let m = &self.messages[index];
         let current = Some(m.number) == self.current;
         let label = if m.text.is_empty() {
@@ -350,7 +344,7 @@ impl Directory {
         };
         crate::material::selectable_row_two_line(
             crate::material::accessible_clickable(
-                h_flex().w_full(),
+                hstack().fill_width(),
                 ("message-mark", m.number),
                 Role::Button,
                 format!("{} {label} {time}", m.number),
@@ -361,53 +355,53 @@ impl Directory {
             true,
             cx,
         )
-        .gap_2()
+        .gap(8.0)
         .child(
-            div()
-                .flex_none()
+            block()
+                .fixed()
                 .text_secondary(true, cx)
                 .child(m.number.to_string()),
         )
         .child(
-            div()
+            block()
                 .grow_clip()
                 .text_body(true, cx)
                 .line_clamp(2)
                 .child(label),
         )
-        .child(div().flex_none().text_secondary(true, cx).child(time))
-        .on_click(cx.listener(move |this, _, window, cx| {
+        .child(block().fixed().text_secondary(true, cx).child(time))
+        .on_activate(cx.handler(move |this, _, window, cx| {
             this.pending = Some(index);
             this.land(window, cx)
         }))
-        .into_any_element()
+        .widget()
     }
 }
 
-impl Render for Directory {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for Directory {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let title = if self.legacy {
             tr!("chat.turn_directory")
         } else {
             tr!("chat.message_directory")
         };
         let busy = self.task.is_some() || self.pending.is_some();
-        let header = h_flex()
-            .w_full()
+        let header = hstack()
+            .fill_width()
             .items_center()
-            .gap_1()
-            .map(|row| {
+            .gap(4.0)
+            .map_view(|row| {
                 if self.searching {
                     row.child(
-                        div().grow_min().child(
+                        block().grow_min().child(
                             Input::new(&self.input).placeholder(tr!("chat.directory_search")),
                         ),
                     )
                 } else {
-                    row.child(div().grow_min().text_title(cx).child(fade_text(title)))
+                    row.child(block().grow_min().text_title(cx).child(fade_text(title)))
                         .when_some(self.current, |row, n| {
                             row.child(
-                                div()
+                                block()
                                     .text_secondary(true, cx)
                                     .child(format!("{n} / {}", self.total)),
                             )
@@ -423,14 +417,11 @@ impl Render for Directory {
                                         true,
                                     )
                                     .dbg("directory-search")
-                                    .on_click(cx.listener(
-                                        |this, _, window, cx| {
-                                            this.searching = true;
-                                            this.input
-                                                .update(cx, |input, cx| input.focus(window, cx));
-                                            cx.notify()
-                                        },
-                                    )),
+                                    .on_activate(cx.handler(|this, _, window, cx| {
+                                        this.searching = true;
+                                        this.input.update(cx, |input, cx| input.focus(window, cx));
+                                        cx.changed()
+                                    })),
                                 )
                             },
                         )
@@ -443,11 +434,11 @@ impl Render for Directory {
                     tr_s!("chat.directory_close"),
                     true,
                 )
-                .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
+                .on_activate(cx.handler(|this, _, window, cx| this.close(window, cx))),
             );
         let body = if let Some(message) = &self.error {
-            v_flex()
-                .gap_2()
+            vstack()
+                .gap(8.0)
                 .items_center()
                 .child(message.clone())
                 .child(
@@ -455,45 +446,44 @@ impl Render for Directory {
                         .outline()
                         .touch(true)
                         .label(tr!("chat.directory_retry"))
-                        .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
+                        .on_activate(cx.handler(|this, _, _, cx| this.load(cx))),
                 )
-                .into_any_element()
+                .widget()
         } else if busy || self.messages.is_empty() {
-            div()
-                .py_4()
+            block()
+                .pad_y(16.0)
                 .text_secondary(true, cx)
                 .child(if busy {
                     tr!("chat.directory_loading")
                 } else {
                     tr!("chat.directory_empty")
                 })
-                .into_any_element()
+                .widget()
         } else {
             let height =
-                px(crate::material::selectable_row_two_line_height(true)
-                    * self.messages.len() as f32);
+                crate::material::selectable_row_two_line_height(true) * self.messages.len() as f32;
             let list = list(
                 self.list.clone(),
                 cx.processor(|this, index, _, cx| this.row(index, cx)),
             )
-            .size_full();
+            .fill();
             crate::scroll::page_viewport(
                 "message-directory-list",
                 &self.list,
-                div()
+                block()
                     .id("message-directory-rows")
                     .role(Role::ListBox)
-                    .w_full()
-                    .h(height.min(window.viewport_size().height * 0.55))
-                    .min_h_0()
+                    .fill_width()
+                    .height(height.min(window.viewport_size().height * 0.55))
+                    .min_height(0.0)
                     .child(list),
             )
-            .into_any_element()
+            .widget()
         };
-        v_flex()
-            .w_full()
-            .min_h_0()
-            .gap_1()
+        vstack()
+            .fill_width()
+            .min_height(0.0)
+            .gap(4.0)
             .child(header)
             .child(body)
     }

@@ -1,8 +1,8 @@
 use crate::ui_prelude::*;
 use std::path::Path;
 
+use crate::scene::Decorate as _;
 use agent::McpRegistration;
-use gpui_base::StyledExt as _;
 use serde::Deserialize;
 use tcode_core::control::{action, typed};
 use tcode_core::notice::{TerminalEnding, TerminalNotice};
@@ -78,7 +78,7 @@ impl ToolView for TerminalView<'_> {
             .argument(argument.and_then(Argument::mono))
     }
 
-    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
+    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Widget {
         let given = self
             .input
             .command
@@ -117,9 +117,9 @@ fn run_record(entry: &TimelineEntry) -> Option<(&agent::ControlAction, u64)> {
 fn compose_run(
     view: &mut TimelineView,
     entry: &TimelineEntry,
-    _: &mut Window,
-    cx: &mut Context<TimelineView>,
-) -> AnyElement {
+    _: &mut Surface,
+    cx: &mut ModelCx<TimelineView>,
+) -> Widget {
     let Some((run, terminal)) = run_record(entry) else {
         unreachable!("the card claims run records only");
     };
@@ -144,9 +144,9 @@ fn compose_run(
                 .dbg(format!("terminal-run-show-{id}"))
                 .ghost_sm()
                 .touch(touch)
-                .flex_none()
+                .fixed()
                 .label(tr!("chat.terminal.show"))
-                .on_click(move |event, window, cx| on_click(event, window, cx))
+                .on_activate(move |event, window, cx| on_click(event, window, cx))
         });
     let command = bounded_text(
         entry,
@@ -165,7 +165,7 @@ fn compose_run(
         crate::typography::secondary(tr!("chat.terminal.cut", count = bytes), touch, cx)
     });
     let label = run.detail.clone().map(|label| {
-        div()
+        block()
             .full_min()
             .text_token(&cx.theme().tokens.typography.sm)
             .child(label)
@@ -173,11 +173,11 @@ fn compose_run(
     let card = kids!(
         event_card::event_card(cx).dbg(origin.to_string()),
         kids!(
-            event_card::header(true, cx).min_h(px(CARD_HEADER_HEIGHT)),
+            event_card::header(true, cx).min_height(CARD_HEADER_HEIGHT),
             event_card::icon_tile(IconName::SquareTerminal, cx),
             kids!(
-                v_flex().grow_clip().items_start().gap(px(2.)),
-                div()
+                vstack().grow_clip().items_start().gap(2.),
+                block()
                     .full_min()
                     .text_token(&cx.theme().tokens.typography.sm)
                     .font_medium()
@@ -189,7 +189,7 @@ fn compose_run(
         ),
         kids!(event_card::section(cx), command, ..cut)
     );
-    view.side_origins.mark(origin, px(event_card::RADIUS), card)
+    view.side_origins.mark(origin, event_card::RADIUS, card)
 }
 
 pub(in crate::chat) fn ending_sentence(ending: TerminalEnding) -> String {

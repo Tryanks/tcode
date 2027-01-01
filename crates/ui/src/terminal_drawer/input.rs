@@ -1,145 +1,115 @@
 use super::*;
+use fuju::{Editor, Event, TextEdit, TextInputState, TextSelection};
+use std::cell::Cell;
 
-pub(super) struct TerminalInputHandler {
-    pub(super) drawer: Entity<TerminalDrawer>,
-    pub(super) terminal_id: u64,
-    pub(super) cursor_bounds: Option<Bounds<Pixels>>,
-    pub(super) cell_width: Pixels,
+pub(super) struct TerminalInput {
+    pub terminal: Option<u64>,
+    pub state: TextInputState,
+    pub bounds: Rc<Cell<Rect>>,
+    pub grids: Rc<RefCell<HashMap<u64, GridGeometry>>>,
+    pub cursor: Option<(usize, usize)>,
 }
 
-impl InputHandler for TerminalInputHandler {
-    fn paste(&mut self, item: ClipboardItem, _window: &mut Window, cx: &mut App) {
-        if let Some(text) = item.text() {
-            let terminal_id = self.terminal_id;
-            self.drawer.update(cx, |drawer, cx| {
-                drawer.paste_to_terminal(terminal_id, &text, cx)
-            });
+impl fuju::Element for TerminalInput {
+    fn text_input(&self) -> Option<TextInputState> {
+        self.terminal.map(|_| self.state.clone())
+    }
+
+    fn caret(&self) -> Option<Rect> {
+        let grids = self.grids.borrow();
+        let grid = grids.get(&self.terminal?)?;
+        let (row, col) = self.cursor.unwrap_or_default();
+        let prefix = &self.state.text[..self.state.selection.cursor];
+        let cells = unicode_width::UnicodeWidthStr::width(prefix);
+        let x = (col + cells).min(grid.cols.saturating_sub(1)) as f32 * grid.cell_width;
+        let offset = grid.bounds.origin() - self.bounds.get().origin();
+        Some(Rect::new(
+            offset.x + x,
+            offset.y + row as f32 * grid.cell_height,
+            grid.cell_width,
+            grid.cell_height,
+        ))
+    }
+}
+
+impl MarkedText {
+    pub(super) fn new(terminal_id: u64) -> Self {
+        let mut editor = Editor::default();
+        editor.options.purpose = fuju::InputPurpose::Terminal;
+        editor.multiline = true;
+        Self {
+            terminal_id,
+            editor,
         }
     }
+}
 
-    fn selected_text_range(
-        &mut self,
-        _ignore_disabled_input: bool,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> Option<UTF16Selection> {
-        Some(UTF16Selection {
-            range: 0..0,
-            reversed: false,
-        })
-    }
-
-    fn marked_text_range(&mut self, _window: &mut Window, cx: &mut App) -> Option<Range<usize>> {
-        self.drawer
-            .read(cx)
+impl TerminalDrawer {
+    pub(super) fn terminal_event(&mut self, id: u64, event: &Event, cx: &mut ModelCx<Self>) {
+        let edit = match event {
+            Event::Paste(text) => {
+                self.paste_to_terminal(id, text, cx);
+                cx.stop_propagation();
+                return;
+            }
+            Event::Text(text) => TextEdit::Replace {
+                range: None,
+                text: text.clone(),
+            },
+            Event::Preedit { text, selection } => TextEdit::Mark {
+                range: None,
+                text: text.clone(),
+                selection: selection
+                    .as_ref()
+                    .map(|range| TextSelection::new(range.start, range.end)),
+            },
+            Event::Edit(edit) => edit.clone(),
+            Event::Focus(false) => {
+                if self.marked_text.take().is_some() {
+                    cx.changed();
+                }
+                return;
+            }
+            Event::Copy => {
+                if let Some(selected) = self.current(cx).and_then(|t| t.selected_text()) {
+                    cx.copy_text(selected.text);
+                    cx.stop_propagation();
+                }
+                return;
+            }
+            _ => return,
+        };
+        let mut marked = self
             .marked_text
-            .as_ref()
-            .filter(|marked| marked.terminal_id == self.terminal_id)
-            .map(|marked| 0..marked.text.encode_utf16().count())
-    }
-
-    fn text_for_range(
-        &mut self,
-        _range_utf16: Range<usize>,
-        _adjusted_range: &mut Option<Range<usize>>,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> Option<String> {
-        None
-    }
-
-    fn replace_text_in_range(
-        &mut self,
-        _replacement_range: Option<Range<usize>>,
-        text: &str,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let terminal_id = self.terminal_id;
-        let text = text.to_string();
-        self.drawer.update(cx, |drawer, cx| {
-            drawer.marked_text = None;
-            drawer.restart_blink(cx);
-            drawer.bell_tabs.remove(&terminal_id);
-            if !text.is_empty() {
-                drawer.send_committed_text(terminal_id, &text, cx);
-            }
-            cx.notify();
-        });
-        window.invalidate_character_coordinates();
-    }
-
-    fn replace_and_mark_text_in_range(
-        &mut self,
-        _range_utf16: Option<Range<usize>>,
-        new_text: &str,
-        _new_selected_range: Option<Range<usize>>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let terminal_id = self.terminal_id;
-        let marked_text = (!new_text.is_empty()).then(|| MarkedText {
-            terminal_id,
-            text: new_text.to_string(),
-        });
-        self.drawer.update(cx, |drawer, cx| {
-            drawer.marked_text = marked_text;
-            cx.notify();
-        });
-        window.invalidate_character_coordinates();
-    }
-
-    fn unmark_text(&mut self, window: &mut Window, cx: &mut App) {
-        let terminal_id = self.terminal_id;
-        self.drawer.update(cx, |drawer, cx| {
-            if drawer
-                .marked_text
-                .as_ref()
-                .is_some_and(|marked| marked.terminal_id == terminal_id)
-            {
-                drawer.marked_text = None;
-                cx.notify();
-            }
-        });
-        window.invalidate_character_coordinates();
-    }
-
-    fn bounds_for_range(
-        &mut self,
-        range_utf16: Range<usize>,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> Option<Bounds<Pixels>> {
-        let mut bounds = self.cursor_bounds?;
-        bounds.origin.x += self.cell_width * range_utf16.start as f32;
-        Some(bounds)
-    }
-
-    fn character_index_for_point(
-        &mut self,
-        _point: Point<Pixels>,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> Option<usize> {
-        None
-    }
-
-    fn apple_press_and_hold_enabled(&mut self) -> bool {
-        false
+            .take()
+            .filter(|m| m.terminal_id == id)
+            .unwrap_or_else(|| MarkedText::new(id));
+        let accepted = marked.editor.apply(&edit);
+        if marked.editor.is_composing() {
+            self.marked_text = Some(marked);
+        } else if accepted && !marked.editor.text().is_empty() {
+            self.restart_blink(cx);
+            self.bell_tabs.remove(&id);
+            self.send_committed_text(id, marked.editor.text(), cx);
+        }
+        if accepted {
+            cx.stop_propagation();
+        }
+        cx.changed();
     }
 }
 
 pub(super) fn terminal_clipboard_shortcut(
     key: &str,
-    modifiers: gpui::Modifiers,
+    modifiers: fuju::Modifiers,
     use_platform_modifier: bool,
 ) -> Option<ClipboardShortcut> {
     let chord = if use_platform_modifier {
-        modifiers.platform && !modifiers.control && !modifiers.shift
+        modifiers.meta && !modifiers.ctrl && !modifiers.shift
     } else {
-        modifiers.control && modifiers.shift && !modifiers.platform
+        modifiers.ctrl && modifiers.shift && !modifiers.meta
     };
-    if !chord || modifiers.alt || modifiers.function {
+    if !chord || modifiers.alt {
         return None;
     }
     match key.to_ascii_lowercase().as_str() {
@@ -150,13 +120,13 @@ pub(super) fn terminal_clipboard_shortcut(
 }
 
 pub(super) fn terminal_link_modifier(
-    modifiers: gpui::Modifiers,
+    modifiers: fuju::Modifiers,
     use_platform_modifier: bool,
 ) -> bool {
     if use_platform_modifier {
-        modifiers.platform
+        modifiers.meta
     } else {
-        modifiers.control
+        modifiers.ctrl
     }
 }
 
@@ -169,13 +139,26 @@ pub(super) fn prepare_terminal_paste(text: &str, bracketed_paste: bool) -> Strin
 }
 
 pub(super) fn terminal_key_bytes(
-    keystroke: &gpui::Keystroke,
+    keystroke: &fuju::KeyInput,
     mode: Mode,
     keyboard_mode: tcode_protocol::terminal::KeyboardModes,
     modify_other_keys: Option<u8>,
 ) -> Option<Vec<u8>> {
+    let logical = if keystroke.modifiers.alt || keystroke.modifiers.ctrl {
+        keystroke.unmodified.as_deref().unwrap_or(&keystroke.key)
+    } else {
+        &keystroke.key
+    };
+    let key = match logical {
+        " " => "space".to_owned(),
+        "Meta" => "super".to_owned(),
+        other => other
+            .strip_prefix("Arrow")
+            .unwrap_or(other)
+            .to_ascii_lowercase(),
+    };
     mappings::key_bytes(
-        &keystroke.key,
+        &key,
         term_modifiers(keystroke.modifiers),
         mode,
         keyboard_mode,
@@ -184,20 +167,20 @@ pub(super) fn terminal_key_bytes(
     )
 }
 
-pub(super) fn term_modifiers(modifiers: gpui::Modifiers) -> TermModifiers {
+pub(super) fn term_modifiers(modifiers: fuju::Modifiers) -> TermModifiers {
     TermModifiers {
         shift: modifiers.shift,
         alt: modifiers.alt,
-        control: modifiers.control,
-        platform: modifiers.platform,
+        control: modifiers.ctrl,
+        platform: modifiers.meta,
     }
 }
 
-pub(super) fn term_mouse_button(button: MouseButton) -> Option<TermMouseButton> {
+pub(super) fn term_mouse_button(button: PointerButton) -> Option<TermPointerButton> {
     match button {
-        MouseButton::Left => Some(TermMouseButton::Left),
-        MouseButton::Middle => Some(TermMouseButton::Middle),
-        MouseButton::Right => Some(TermMouseButton::Right),
+        PointerButton::Primary => Some(TermPointerButton::Left),
+        PointerButton::Middle => Some(TermPointerButton::Middle),
+        PointerButton::Secondary => Some(TermPointerButton::Right),
         _ => None,
     }
 }

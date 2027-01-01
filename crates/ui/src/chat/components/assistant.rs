@@ -4,9 +4,9 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
+use crate::scene::{Activation, Block};
 use crate::widgets::copy::{action_button, copy_button};
 use crate::widgets::menu::{ContextMenuExt as _, CopyText, PopupMenu};
-use gpui::{ClickEvent, Div};
 
 use crate::markdown::parse::ParsedDocument;
 use crate::markdown::{MarkdownState, MarkdownView, MenuExtension};
@@ -16,17 +16,17 @@ use super::super::model::{MdSync, md_sync};
 use super::super::{AskAboutSelection, ForkThroughTurn, QuoteSelection, TimelineView};
 
 pub(crate) struct MdState {
-    pub(crate) state: Entity<MarkdownState>,
+    pub(crate) state: Model<MarkdownState>,
     pub(crate) synced: Arc<str>,
     synced_from: Weak<TimelineEntry>,
     streaming: Cell<bool>,
-    pub(crate) quotes: Option<gpui::Subscription>,
+    pub(crate) quotes: Option<crate::session::Subscription>,
 }
 
 impl MdState {
-    pub(crate) fn new(text: &str, cx: &mut App) -> Self {
+    pub(crate) fn new(text: &str, cx: &mut ClientUi) -> Self {
         Self {
-            state: cx.new(|cx| MarkdownState::new(text, cx)),
+            state: cx.model(|cx| MarkdownState::new(text, cx)),
             synced: Arc::from(text),
             synced_from: Weak::new(),
             streaming: Cell::new(false),
@@ -34,9 +34,9 @@ impl MdState {
         }
     }
 
-    pub(crate) fn from_parsed(text: &str, parsed: ParsedDocument, cx: &mut App) -> Self {
+    pub(crate) fn from_parsed(text: &str, parsed: ParsedDocument, cx: &mut ClientUi) -> Self {
         Self {
-            state: cx.new(|cx| MarkdownState::from_parsed(text, parsed, cx)),
+            state: cx.model(|cx| MarkdownState::from_parsed(text, parsed, cx)),
             synced: Arc::from(text),
             synced_from: Weak::new(),
             streaming: Cell::new(false),
@@ -44,19 +44,19 @@ impl MdState {
         }
     }
 
-    pub(crate) fn in_scene(self, scene: &crate::motion::Epoch, cx: &mut App) -> Self {
+    pub(crate) fn in_scene(self, scene: &crate::motion::Epoch, cx: &mut ClientUi) -> Self {
         self.state.update(cx, |state, _| state.set_scene(scene));
         self
     }
 
-    pub(crate) fn set_streaming(&self, streaming: bool, cx: &mut App) {
+    pub(crate) fn set_streaming(&self, streaming: bool, cx: &mut ClientUi) {
         if self.streaming.replace(streaming) != streaming {
             self.state
                 .update(cx, |state, cx| state.set_streaming(streaming, cx));
         }
     }
 
-    pub(crate) fn settle(&self, cx: &mut App) {
+    pub(crate) fn settle(&self, cx: &mut ClientUi) {
         if self.state.read(cx).revealing() {
             self.state.update(cx, |state, cx| state.settle(cx));
         }
@@ -66,12 +66,17 @@ impl MdState {
         std::ptr::eq(self.synced_from.as_ptr(), Arc::as_ptr(entry))
     }
 
-    pub(crate) fn sync_from(&mut self, entry: &Arc<TimelineEntry>, text: String, cx: &mut App) {
+    pub(crate) fn sync_from(
+        &mut self,
+        entry: &Arc<TimelineEntry>,
+        text: String,
+        cx: &mut ClientUi,
+    ) {
         self.sync(text, cx);
         self.synced_from = Arc::downgrade(entry);
     }
 
-    pub(crate) fn sync(&mut self, text: String, cx: &mut App) {
+    pub(crate) fn sync(&mut self, text: String, cx: &mut ClientUi) {
         match md_sync(&self.synced, &text) {
             MdSync::Noop => {}
             MdSync::Push(delta) => {
@@ -93,7 +98,7 @@ pub(crate) struct AssistantData<'a> {
     pub(crate) copy_text: Arc<str>,
     pub(crate) summarized: bool,
     pub(crate) cwd: &'a Path,
-    pub(crate) markdown: Option<Entity<MarkdownState>>,
+    pub(crate) markdown: Option<Model<MarkdownState>>,
     pub(crate) pinned: bool,
     pub(crate) compact: bool,
     pub(crate) actions: MessageActions,
@@ -106,7 +111,7 @@ pub(crate) struct AssistantData<'a> {
 
 #[derive(Clone)]
 pub(crate) struct QuoteMenu {
-    pub(crate) timeline: gpui::WeakEntity<TimelineView>,
+    pub(crate) timeline: crate::session::WeakModel<TimelineView>,
     pub(crate) ask: bool,
 }
 
@@ -117,7 +122,7 @@ pub(crate) struct TurnFork {
     pub(crate) on_fork: ForkHandler,
 }
 
-type ForkHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+type ForkHandler = Rc<dyn Fn(usize, &mut Surface, &mut ClientUi)>;
 
 impl PartialEq for TurnFork {
     fn eq(&self, other: &Self) -> bool {
@@ -132,7 +137,7 @@ pub(crate) enum MessageActions {
     InFooter,
 }
 
-fn hover_key(id: &str) -> SharedString {
+fn hover_key(id: &str) -> SmolStr {
     ss!("assistant-{id}")
 }
 
@@ -150,21 +155,21 @@ impl EndingActions {
         hover: &crate::motion::ListHover,
         motion: &crate::motion::owned::Owned,
         text: &Arc<str>,
-        on_copy: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> AnyElement {
+        on_copy: impl Fn(&Activation, &mut Surface, &mut ClientUi) + 'static,
+        window: &mut Surface,
+        cx: &mut ClientUi,
+    ) -> Widget {
         let key = format!("assistant:{}", self.id);
         let selector = format!("copy-{key}");
         let (focus, focused) = crate::motion::focus_ring::focus_reveal(
-            &ElementId::from(SharedString::from(selector.clone())),
+            &ViewKey::from(SmolStr::from(selector.clone())),
             true,
             window,
             cx,
         );
         let fork_selector = format!("fork-{}", self.id);
         let (fork_focus, fork_focused) = crate::motion::focus_ring::focus_reveal(
-            &ElementId::from(SharedString::from(fork_selector)),
+            &ViewKey::from(SmolStr::from(fork_selector)),
             true,
             window,
             cx,
@@ -179,7 +184,7 @@ impl EndingActions {
         };
         let copy = copy_button(&key, self.copied, self.compact, on_copy, cx)
             .touch_in_row(self.compact)
-            .track_focus(&focus)
+            .focus_target(&focus)
             .motion(motion)
             .dbg(selector)
             .context_menu({
@@ -198,14 +203,14 @@ impl EndingActions {
         );
         action_row(self.compact)
             .opacity(reveal)
-            .child(kids!(h_flex().gap(ACTION_GAP).items_center(), copy, ..fork))
-            .into_any_element()
+            .child(kids!(hstack().gap(ACTION_GAP).items_center(), copy, ..fork))
+            .widget()
     }
 
     pub(crate) fn on_hover(
         &self,
         hover: &crate::motion::ListHover,
-    ) -> Option<impl Fn(&bool, &mut Window, &mut App) + 'static> {
+    ) -> Option<impl Fn(&bool, &mut Surface, &mut ClientUi) + 'static> {
         (!self.compact).then(|| hover.on_hover(hover_key(&self.id)))
     }
 }
@@ -213,12 +218,12 @@ impl EndingActions {
 fn fork_action(
     id: &str,
     fork: Option<TurnFork>,
-    focus: Option<gpui::FocusHandle>,
+    focus: Option<crate::session::Focus>,
     compact: bool,
     motion: &crate::motion::owned::Owned,
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<AnyElement> {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Option<Widget> {
     let selector = format!("fork-{id}");
     motion
         .shown(ss!("fork-fold-{id}"), fork, window, cx)
@@ -229,7 +234,7 @@ fn fork_action(
                 on_fork,
             } = shown.value.clone();
             let button = action_button(
-                SharedString::from(selector.clone()),
+                SmolStr::from(selector.clone()),
                 IconName::GitBranch,
                 if blocked {
                     tr_s!("fork.blocked")
@@ -242,17 +247,17 @@ fn fork_action(
             .touch_in_row(compact)
             .motion(motion)
             .dbg(selector)
-            .on_click(move |_, window, cx| on_fork(turn, window, cx));
+            .on_activate(move |_, window, cx| on_fork(turn, window, cx));
             let button = match &focus {
-                Some(focus) => button.track_focus(focus),
+                Some(focus) => button.focus_target(focus),
                 None => button,
             };
-            shown.fold_across_gap(ACTION_GAP, button.into_any_element())
+            shown.fold_across_gap(ACTION_GAP, button.widget())
         })
 }
 
 pub(crate) fn message_items(text: Arc<str>, file: &'static str) -> MenuExtension {
-    Rc::new(move |menu: PopupMenu, _: &mut Window, cx: &mut App| {
+    Rc::new(move |menu: PopupMenu, _: &mut Surface, cx: &mut ClientUi| {
         menu.menu(tr_s!("chat.copy_message"), CopyText(text.to_string()))
             .save_text(tr_s!("chat.save_message"), file, text.to_string(), cx)
     })
@@ -266,46 +271,48 @@ fn answer_menu_items(
 ) -> MenuExtension {
     let message = message_items(text, "message.md");
     let id = id.to_owned();
-    Rc::new(move |menu: PopupMenu, window: &mut Window, cx: &mut App| {
-        let quoted = quote.as_ref().filter(|quote| {
-            quote
-                .timeline
-                .upgrade()
-                .and_then(|timeline| timeline.read(cx).selected_quote(cx))
-                .is_some_and(|(source, _)| source.entry_id == id)
-        });
-        let menu = match quoted {
-            Some(quote) => {
-                let menu = menu.menu(tr_s!("quote.action"), QuoteSelection);
-                let menu = if quote.ask {
-                    menu.menu(tr_s!("side_question.action"), AskAboutSelection)
-                } else {
-                    menu
-                };
-                menu.separator()
+    Rc::new(
+        move |menu: PopupMenu, window: &mut Surface, cx: &mut ClientUi| {
+            let quoted = quote.as_ref().filter(|quote| {
+                quote
+                    .timeline
+                    .upgrade()
+                    .and_then(|timeline| timeline.read(cx).selected_quote(cx))
+                    .is_some_and(|(source, _)| source.entry_id == id)
+            });
+            let menu = match quoted {
+                Some(quote) => {
+                    let menu = menu.menu(tr_s!("quote.action"), QuoteSelection);
+                    let menu = if quote.ask {
+                        menu.menu(tr_s!("side_question.action"), AskAboutSelection)
+                    } else {
+                        menu
+                    };
+                    menu.separator()
+                }
+                None => menu,
+            };
+            let menu = message(menu, window, cx);
+            match &fork {
+                Some(fork) => menu.separator().menu_with_enable(
+                    tr_s!("fork.action"),
+                    ForkThroughTurn { turn: fork.turn },
+                    !fork.blocked,
+                ),
+                None => menu,
             }
-            None => menu,
-        };
-        let menu = message(menu, window, cx);
-        match &fork {
-            Some(fork) => menu.separator().menu_with_enable(
-                tr_s!("fork.action"),
-                ForkThroughTurn { turn: fork.turn },
-                !fork.blocked,
-            ),
-            None => menu,
-        }
-    })
+        },
+    )
 }
 
 const MESSAGE_GAP: f32 = 2.;
-const ACTION_GAP: gpui::Pixels = px(2.);
+const ACTION_GAP: f32 = 2.;
 
 pub(crate) fn assistant(
     data: AssistantData<'_>,
-    on_copy: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> AnyElement {
+    on_copy: impl Fn(&Activation, &mut Surface, &mut ClientUi) + 'static,
+    cx: &ClientUi,
+) -> Widget {
     let AssistantData {
         image_host,
         id,
@@ -324,7 +331,7 @@ pub(crate) fn assistant(
     } = data;
     let menu_items = answer_menu_items(id, copy_text.clone(), fork.clone(), quote);
     let content = markdown.map_or_else(
-        || div().child(copy_text.to_string()).into_any_element(),
+        || block().child(copy_text.to_string()).widget(),
         |markdown| {
             MarkdownView::new(&markdown)
                 .compact_headings(true)
@@ -332,22 +339,22 @@ pub(crate) fn assistant(
                 .image_host(image_host)
                 .base_dir(cwd)
                 .menu_extension(menu_items.clone())
-                .into_any_element()
+                .widget()
         },
     );
-    let body = div()
-        .w_full()
+    let body = block()
+        .fill_width()
         .text_token(&crate::typography::chat_prose(cx))
         .child(content);
     let message = kids!(
-        v_flex().w_full().items_start().gap(px(MESSAGE_GAP)),
+        vstack().fill_width().items_start().gap(MESSAGE_GAP),
         body,
-        if summarized => div()
+        if summarized => block()
             .text_xs_tok(cx)
             .muted_fg(cx)
             .child(tr!("chat.message_summarized"))
     );
-    let margin_menu = move |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
+    let margin_menu = move |menu: PopupMenu, window: &mut Surface, cx: &mut ModelCx<PopupMenu>| {
         menu_items(menu, window, cx)
     };
 
@@ -365,9 +372,9 @@ pub(crate) fn assistant(
         };
     let on_hover = hover.on_hover(hover_key.clone());
     kids!(
-        v_flex()
+        vstack()
             .id(hover_key.clone())
-            .w_full()
+            .fill_width()
             .items_start()
             .when(reveals, |message| message.on_hover(on_hover)),
         message,
@@ -376,7 +383,7 @@ pub(crate) fn assistant(
                 Some(fold) => {
                     let reveal = hover.reveal(&hover_key, window, cx);
                     let actions = kids!(
-                        h_flex().gap(ACTION_GAP).items_center(),
+                        hstack().gap(ACTION_GAP).items_center(),
                         copy_button(&key, copied, compact, on_copy, cx)
                             .touch_in_row(compact)
                             .motion(&motion)
@@ -386,8 +393,8 @@ pub(crate) fn assistant(
                         ..fork_action(&fork_id, fork.clone(), None, compact, &motion, window, cx,)
                     );
                     fold.fold(
-                        div()
-                            .pt(px(MESSAGE_GAP))
+                        block()
+                            .pad_top(MESSAGE_GAP)
                             .child(reserve_action_row(actions, reveal, pinned, compact)),
                     )
                 }
@@ -396,15 +403,15 @@ pub(crate) fn assistant(
         })
     )
     .context_menu(margin_menu)
-    .into_any_element()
+    .widget()
 }
 
 pub(crate) fn reserve_action_row(
-    actions: impl IntoElement,
+    actions: impl IntoWidget,
     reveal: f32,
     pinned: bool,
     compact: bool,
-) -> Div {
+) -> Block {
     action_row(compact)
         .when(!pinned && !compact, |this| {
             this.opacity(reveal)
@@ -413,14 +420,14 @@ pub(crate) fn reserve_action_row(
         .child(actions)
 }
 
-fn action_row(compact: bool) -> Div {
-    div()
-        .h(px(if compact {
+fn action_row(compact: bool) -> Block {
+    block()
+        .height(if compact {
             crate::material::TOUCH_TARGET
         } else {
             crate::material::CHAT_ACTION_ROW_HEIGHT
-        }))
-        .flex()
+        })
+        .horizontal()
         .items_center()
 }
 
@@ -429,16 +436,14 @@ mod tests {
     use super::MdState;
     use crate::chat::model::plain_text_as_markdown;
     use crate::markdown::MarkdownState;
-    use gpui::{AppContext as _, Entity, TestAppContext};
+    use crate::session::Model;
+    use crate::test_frames::TestPage;
 
-    fn rendered(state: &Entity<MarkdownState>, cx: &mut TestAppContext) -> String {
+    fn rendered(state: &Model<MarkdownState>, cx: &mut TestPage) -> String {
         state.read_with(cx, |state, _| state.rendered_text())
     }
 
-    fn rendered_links(
-        state: &Entity<MarkdownState>,
-        cx: &mut TestAppContext,
-    ) -> Vec<(String, String)> {
+    fn rendered_links(state: &Model<MarkdownState>, cx: &mut TestPage) -> Vec<(String, String)> {
         use crate::markdown::nodes::BlockNode;
         fn collect(block: &BlockNode, out: &mut Vec<(String, String)>) {
             match block {
@@ -476,8 +481,9 @@ mod tests {
         })
     }
 
-    #[gpui::test]
-    fn plain_text_markdown_escapes_inline_and_block_syntax(cx: &mut TestAppContext) {
+    #[test]
+    fn plain_text_markdown_escapes_inline_and_block_syntax() {
+        let cx = &mut crate::test_frames::TestPage::new();
         cx.update(crate::test_client::init);
         cx.update(crate::markdown::init);
         let cases = [
@@ -509,7 +515,7 @@ mod tests {
             ]);
         for (input, expected) in cases {
             let markdown = plain_text_as_markdown(input);
-            let state = cx.update(|cx| cx.new(|cx| MarkdownState::new(&markdown, cx)));
+            let state = cx.update(|cx| cx.model(|cx| MarkdownState::new(&markdown, cx)));
             assert_eq!(rendered(&state, cx), expected, "input: {input:?}");
             assert!(
                 rendered_links(&state, cx).is_empty(),
@@ -518,8 +524,9 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn plain_text_markdown_renders_composer_mentions_as_hyperlinks(cx: &mut TestAppContext) {
+    #[test]
+    fn plain_text_markdown_renders_composer_mentions_as_hyperlinks() {
+        let cx = &mut crate::test_frames::TestPage::new();
         use tcode_core::mention::{AgentTarget, MentionRef, link};
         cx.update(crate::test_client::init);
         cx.update(crate::markdown::init);
@@ -551,7 +558,7 @@ mod tests {
         let input = format!("{dir}\n{thread}\n{agent}\n看{file} and [prefix {special}\n!{file}");
 
         let markdown = plain_text_as_markdown(&input);
-        let state = cx.update(|cx| cx.new(|cx| MarkdownState::new(&markdown, cx)));
+        let state = cx.update(|cx| cx.model(|cx| MarkdownState::new(&markdown, cx)));
         assert_eq!(
             rendered(&state, cx),
             "@.agents\n@Fix *panic* in [PR #1]\n@gpt-5.4:codex\n看@annotations.rs and [prefix @*[a_b]*.md\n!@annotations.rs\n"
@@ -581,10 +588,9 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn a_message_shows_its_latest_text_across_append_rewrite_shrink_and_clear(
-        cx: &mut TestAppContext,
-    ) {
+    #[test]
+    fn a_message_shows_its_latest_text_across_append_rewrite_shrink_and_clear() {
+        let cx = &mut crate::test_frames::TestPage::new();
         cx.update(crate::test_client::init);
         cx.update(crate::markdown::init);
         let mut md = cx.update(|cx| MdState::new("", cx));
@@ -604,10 +610,9 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn a_marker_still_arriving_is_not_shown_until_it_is_whole_or_the_message_ends(
-        cx: &mut TestAppContext,
-    ) {
+    #[test]
+    fn a_marker_still_arriving_is_not_shown_until_it_is_whole_or_the_message_ends() {
+        let cx = &mut crate::test_frames::TestPage::new();
         cx.update(crate::test_client::init);
         cx.update(crate::markdown::init);
         let whole = "Here: :codex-file-citation{path=\"/out/a.pdf\"} done";

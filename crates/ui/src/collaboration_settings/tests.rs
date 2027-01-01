@@ -1,14 +1,14 @@
 use super::*;
 use crate::settings_page::SettingsPage;
 use crate::test_client::{ScriptedHost, add_root_view};
+use crate::test_frames::{Driver, TestPage};
 use crate::test_frames::{click, draw_settled, resize};
 use agent::{ModelSpec, OptionDescriptor, OptionRole, ProviderKind, SelectOption};
-use gpui::{TestAppContext, VisualTestContext};
 use tcode_protocol::{
     Command, ProvidersStatus, Query, QueryResponse, ServerEvent, SettingsPatch, Topic,
 };
 
-fn host_with_models(cx: &mut TestAppContext) -> ScriptedHost {
+fn host_with_models(cx: &mut TestPage) -> ScriptedHost {
     let host = ScriptedHost::local(cx);
     let model = |id: &str| ModelSpec {
         id: id.into(),
@@ -46,13 +46,13 @@ fn host_with_models(cx: &mut TestAppContext) -> ScriptedHost {
 fn open_settings<'a>(
     host: &ScriptedHost,
     templates: &Templates,
-    cx: &'a mut TestAppContext,
-) -> &'a mut VisualTestContext {
-    cx.run_until_parked();
+    cx: &'a mut TestPage,
+) -> &'a mut Driver {
+    cx.flush();
     let store = host.store.clone();
-    let window_state = cx.new(|_| WindowState::default());
+    let window_state = cx.model(|_| WindowState::default());
     let (page, cx) = add_root_view(cx, move |window, cx| {
-        cx.new(|cx| SettingsPage::new(store, window_state, window, cx))
+        cx.model(|cx| SettingsPage::new(store, window_state, window, cx))
     });
     cx.update(|_, cx| cx.set_reduce_motion(true));
     resize(cx, 1200., 1200.);
@@ -98,10 +98,9 @@ fn seed_team(host: &ScriptedHost) {
     });
 }
 
-#[gpui::test]
-fn team_templates_are_opt_in_and_suggest_assignments_for_the_chosen_models(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn team_templates_are_opt_in_and_suggest_assignments_for_the_chosen_models() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let host = host_with_models(cx);
     let mut templates = Templates::bundled();
     templates.plans.push(PlanTemplate {
@@ -174,13 +173,14 @@ fn team_templates_are_opt_in_and_suggest_assignments_for_the_chosen_models(
     assert_eq!(docs.lead_mandate, "Check the docs.");
 }
 
-#[gpui::test]
-fn a_scheme_made_dual_keeps_both_kinds_while_open_and_saves_two_models(cx: &mut TestAppContext) {
+#[test]
+fn a_scheme_made_dual_keeps_both_kinds_while_open_and_saves_two_models() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let host = host_with_models(cx);
     seed_team(&host);
     let cx = open_settings(&host, &Templates::bundled(), cx);
     click(cx, "collaboration-row-scheme");
-    let convert = |cx: &mut VisualTestContext| {
+    let convert = |cx: &mut Driver| {
         click(cx, "collaboration-more-trigger");
         click(cx, "collaboration-convert");
     };
@@ -193,7 +193,7 @@ fn a_scheme_made_dual_keeps_both_kinds_while_open_and_saves_two_models(cx: &mut 
     click(cx, "collaboration-effort-executor");
     click(cx, "collaboration-effort-row-2");
     convert(cx);
-    assert!(cx.debug_bounds("collaboration-member-0").is_some());
+    assert!(cx.bounds("collaboration-member-0").is_some());
     convert(cx);
     click(cx, "collaboration-save");
 
@@ -212,8 +212,9 @@ fn a_scheme_made_dual_keeps_both_kinds_while_open_and_saves_two_models(cx: &mut 
     );
 }
 
-#[gpui::test]
-fn an_edit_left_unsaved_is_still_there_to_save_after_leaving_the_plan(cx: &mut TestAppContext) {
+#[test]
+fn an_edit_left_unsaved_is_still_there_to_save_after_leaving_the_plan() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let host = host_with_models(cx);
     seed_team(&host);
     let cx = open_settings(&host, &Templates::bundled(), cx);
@@ -232,8 +233,9 @@ fn an_edit_left_unsaved_is_still_there_to_save_after_leaving_the_plan(cx: &mut T
     assert_eq!(saved.lead.model, "fast");
 }
 
-#[gpui::test]
-fn starting_a_thread_from_a_plan_opens_a_draft_that_uses_it(cx: &mut TestAppContext) {
+#[test]
+fn starting_a_thread_from_a_plan_opens_a_draft_that_uses_it() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let host = host_with_models(cx);
     seed_team(&host);
     let cx = open_settings(&host, &Templates::bundled(), cx);
@@ -252,7 +254,7 @@ fn starting_a_thread_from_a_plan_opens_a_draft_that_uses_it(cx: &mut TestAppCont
             "draft".into(),
         ))),
     );
-    cx.run_until_parked();
+    cx.flush();
     assert!(host.commands().into_iter().any(|(_, command)| matches!(
         command,
         Command::SetActiveCollaboration { session_id, collaboration_id }

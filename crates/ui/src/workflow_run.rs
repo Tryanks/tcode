@@ -221,11 +221,11 @@ impl PhaseHead {
         self.total > 0
     }
 
-    pub(crate) fn counts(&self, cx: &App) -> gpui::Div {
+    pub(crate) fn counts(&self, cx: &ClientUi) -> crate::scene::Block {
         let failed = (self.failed > 0).then(|| {
-            div()
-                .flex_none()
-                .text_color(cx.theme().danger_foreground)
+            block()
+                .fixed()
+                .ink(cx.theme().danger_foreground)
                 .child(tr_s!("workflow.failed", count = self.failed))
         });
         let counted = if self.started() {
@@ -234,9 +234,9 @@ impl PhaseHead {
             tr_s!("workflow.not_started")
         };
         kids!(
-            h_flex().flex_none().gap_2().whitespace_nowrap(),
+            hstack().fixed().gap(8.0).single_line(),
             ..failed,
-            div().flex_none().child(counted)
+            block().fixed().child(counted)
         )
     }
 }
@@ -423,20 +423,20 @@ impl Run {
 }
 
 pub(crate) fn elapsed(
-    id: SharedString,
+    id: SmolStr,
     since: Option<u64>,
     ran: Option<u64>,
-    store: &Entity<WorkspaceStore>,
-    cx: &App,
-) -> Option<AnyElement> {
+    store: &Model<WorkspaceStore>,
+    cx: &ClientUi,
+) -> Option<Widget> {
     if let Some(ran) = ran {
-        return Some(fade_text(crate::chat::format_elapsed_seconds(ran)).into_any_element());
+        return Some(fade_text(crate::chat::format_elapsed_seconds(ran)).widget());
     }
     let since = store.read(cx).host_moment_here(since?);
     Some(
         crate::widgets::clock::Clock::since(id, since, |elapsed| {
             crate::chat::format_elapsed_seconds(elapsed).into()
         })
-        .into_any_element(),
+        .widget(),
     )
 }

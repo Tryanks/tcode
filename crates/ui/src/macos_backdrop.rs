@@ -1,14 +1,5 @@
-//! The macOS window backdrop: one Liquid Glass `NSGlassEffectView` under the
-//! GPUI view (two while the theme glides), left exactly as AppKit builds it.
-//!
-//! GPUI's `WindowBackgroundAppearance::Blurred` strips its material down to a
-//! colorless blur and has no Liquid Glass option, so the window opens
-//! `Transparent` and the system glass goes underneath instead. The glass
-//! carries its own tint, honours Reduce Transparency and the Liquid Glass
-//! slider, and follows the appearance it is given.
 use crate::ui_prelude::*;
 
-use gpui::Global;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly as _};
 use objc2_app_kit::{
@@ -29,17 +20,14 @@ struct SystemBackdrop {
     /// Each with the alpha it had when the glide under way began.
     leaving: Vec<(Retained<NSGlassEffectView>, f64)>,
 }
-impl Global for SystemBackdrop {}
 
 /// Whether the window carries a system material that already tints the
 /// backdrop, so the theme canvas must not tint it a second time.
-pub(crate) fn installed(cx: &App) -> bool {
+pub(crate) fn installed(cx: &ClientUi) -> bool {
     cx.has_global::<SystemBackdrop>()
 }
 
-/// Slide the glass under GPUI's view. A no-op if the native window cannot be
-/// reached, in which case the theme canvas keeps tinting the transparent window.
-pub(crate) fn install(window: &Window, cx: &mut App) {
+pub fn install(window: &impl HasWindowHandle, cx: &mut ClientUi) {
     let Ok(handle) = HasWindowHandle::window_handle(window) else {
         return;
     };
@@ -49,9 +37,9 @@ pub(crate) fn install(window: &Window, cx: &mut App) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
-    // SAFETY: GPUI hands out its live NSView, which outlives this call.
-    let gpui_view: &NSView = unsafe { handle.ns_view.cast().as_ref() };
-    let Some(content) = gpui_view.window().and_then(|window| window.contentView()) else {
+    // SAFETY: The platform window owns this live NSView, which outlives this call.
+    let host_view: &NSView = unsafe { handle.ns_view.cast().as_ref() };
+    let Some(content) = host_view.window().and_then(|window| window.contentView()) else {
         return;
     };
     let glass = new_glass(&content, mtm);
@@ -85,7 +73,7 @@ fn appearance(mode: ThemeMode) -> Option<Retained<NSAppearance>> {
 /// The glass follows the window's appearance, but the theme mode can be forced
 /// from Settings; pin the glass to the theme so a dark palette never sits on
 /// light glass. At once: a glass still fading out goes with it.
-pub(crate) fn sync_appearance(mode: ThemeMode, cx: &mut App) {
+pub(crate) fn sync_appearance(mode: ThemeMode, cx: &mut ClientUi) {
     let Some(backdrop) = cx.try_global::<SystemBackdrop>() else {
         return;
     };
@@ -107,7 +95,7 @@ pub(crate) fn sync_appearance(mode: ThemeMode, cx: &mut App) {
 /// So a glass of the new appearance goes in under the one shown, which fades
 /// out over it on the glide's own frames ([`glide_step`]) and then leaves, as
 /// `motion::native_fade` fades the web views it has no other way to fade.
-pub(crate) fn glide_appearance(mode: ThemeMode, cx: &mut App) {
+pub(crate) fn glide_appearance(mode: ThemeMode, cx: &mut ClientUi) {
     let Some(backdrop) = cx.try_global::<SystemBackdrop>() else {
         return;
     };
@@ -137,7 +125,7 @@ pub(crate) fn glide_appearance(mode: ThemeMode, cx: &mut App) {
 
 /// How far the theme's glide has come, from 0 to 1: each glass leaving has
 /// faded out by as much, and goes once the glide is done.
-pub(crate) fn glide_step(progress: f32, cx: &mut App) {
+pub(crate) fn glide_step(progress: f32, cx: &mut ClientUi) {
     let Some(backdrop) = cx.try_global::<SystemBackdrop>() else {
         return;
     };

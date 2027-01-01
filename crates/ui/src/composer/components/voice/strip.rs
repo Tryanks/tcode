@@ -1,6 +1,8 @@
 use crate::motion::Instant;
 use crate::ui_prelude::*;
-use gpui::{Bounds, ContentMask, Hsla, Subscription, canvas, fill, point, size};
+use fuju::{Color, Rect};
+
+use crate::session::Subscription;
 use tcode_client::speech::{LEVEL_PERIOD, SpeechStatus, recording_seconds};
 
 use super::client::SpeechState;
@@ -42,15 +44,15 @@ impl Playhead {
 }
 
 pub(super) struct TakeStrip {
-    state: Entity<SpeechState>,
+    state: Model<SpeechState>,
     compact: bool,
     playhead: Playhead,
     _state: Subscription,
 }
 
 impl TakeStrip {
-    pub(super) fn new(state: Entity<SpeechState>, compact: bool, cx: &mut Context<Self>) -> Self {
-        let _state = cx.observe(&state, |_, _, cx| cx.notify());
+    pub(super) fn new(state: Model<SpeechState>, compact: bool, cx: &mut ModelCx<Self>) -> Self {
+        let _state = cx.observe(&state, |_, _, cx| cx.changed());
         Self {
             state,
             compact,
@@ -59,14 +61,14 @@ impl TakeStrip {
         }
     }
 
-    pub(super) fn set_compact(&mut self, compact: bool, cx: &mut Context<Self>) {
+    pub(super) fn set_compact(&mut self, compact: bool, cx: &mut ModelCx<Self>) {
         self.compact = compact;
-        cx.notify();
+        cx.changed();
     }
 }
 
-impl Render for TakeStrip {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for TakeStrip {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let state = self.state.read(cx);
         let recording = state.active_take().is_some();
         let hearing = recording && state.status() == SpeechStatus::Recording;
@@ -74,7 +76,7 @@ impl Render for TakeStrip {
         let heard = state.levels().heard();
         let levels: Vec<f32> = state.levels().recent().collect();
         let at = if recording {
-            let now = cx.background_executor().now();
+            let now = cx.clock().now();
             self.playhead.advance(heard, now, !cx.reduce_motion())
         } else {
             self.playhead.at
@@ -86,15 +88,11 @@ impl Render for TakeStrip {
         let (loud, quiet) = (cx.theme().foreground, cx.theme().muted_foreground);
         let ink = crate::motion::step("take-ink", if hearing { loud } else { quiet }, window, cx);
         let typography = &cx.theme().tokens.typography;
-        let (height, bar) = if self.compact {
-            (px(32.), px(3.))
-        } else {
-            (px(24.), px(2.))
-        };
+        let (height, bar) = if self.compact { (32., 3.) } else { (24., 2.) };
         let time = kids!(
-            h_flex()
-                .flex_none()
-                .whitespace_nowrap()
+            hstack()
+                .fixed()
+                .single_line()
                 .gap_sm(cx)
                 .font_family(typography.mono.clone())
                 .text_token(if self.compact {
@@ -102,13 +100,13 @@ impl Render for TakeStrip {
                 } else {
                     &typography.mono_md
                 }),
-            div().text_color(ink).child(stopwatch(millis)),
-            ..limit.map(|limit| div().text_color(quiet).child(format!("/ {}", clock(limit))))
+            block().ink(ink).child(stopwatch(millis)),
+            ..limit.map(|limit| block().ink(quiet).child(format!("/ {}", clock(limit))))
         );
         kids!(
-            h_flex().w_full().items_center().gap_md(cx),
+            hstack().fill_width().items_center().gap_md(cx),
             time,
-            waveform(levels, heard, at, bar, height, ink)
+            waveform(levels, heard, at, (bar, height), ink, window.scale_factor())
         )
     }
 }
@@ -126,41 +124,35 @@ fn waveform(
     levels: Vec<f32>,
     heard: u64,
     at: f64,
-    bar: Pixels,
-    height: Pixels,
-    ink: Hsla,
-) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds: Bounds<Pixels>, _, window, _| {
-            let dot = px(1. / window.scale_factor());
-            let pitch = window.pixel_snap(bar + px(GAP));
-            let bar = window.pixel_snap(bar).max(dot);
-            let pitch = pitch.max(bar + dot);
-            let newest =
-                window.pixel_snap(bounds.right() - pitch * (at - heard as f64 + 1.) as f32);
-            let middle = bounds.center().y;
-            let fade = px(EDGE_FADE).min(bounds.size.width / 2.);
-            window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                for (back, level) in levels.iter().rev().enumerate() {
-                    let left = newest - pitch * back as f32;
-                    if left >= bounds.right() {
-                        continue;
-                    }
-                    if left + bar <= bounds.left() {
-                        break;
-                    }
-                    let tall =
-                        window.pixel_snap((bounds.size.height * level.clamp(0., 1.)).max(bar));
-                    let top = window.pixel_snap(middle - tall / 2.);
-                    let rect = Bounds::new(point(left, top), size(bar, tall));
-                    let shown = ((left + bar / 2. - bounds.left()) / fade).clamp(0., 1.);
-                    window.paint_quad(fill(rect, ink.opacity(shown)).corner_radii(bar / 2.));
-                }
-            });
-        },
-    )
-    .flex_1()
-    .min_w_0()
-    .h(height)
+    (bar, height): (f32, f32),
+    ink: Color,
+    scale: f32,
+) -> impl IntoWidget {
+    let snap = move |x: f32| (x * scale).round() / scale;
+    let dot = 1. / scale;
+    let pitch = snap(bar + GAP);
+    let bar = snap(bar).max(dot);
+    let pitch = pitch.max(bar + dot);
+    crate::scene::canvas(move |canvas| {
+        let width = canvas.size.width;
+        let newest = snap(width - pitch * (at - heard as f64 + 1.) as f32);
+        let fade = EDGE_FADE.min(width / 2.).max(dot);
+        for (back, level) in levels.iter().rev().enumerate() {
+            let x = newest - pitch * back as f32;
+            if x >= width {
+                continue;
+            }
+            if x + bar <= 0. {
+                break;
+            }
+            let h = snap((canvas.size.height * level.clamp(0., 1.)).max(bar));
+            let y = snap((canvas.size.height - h) / 2.);
+            let shown = ((x + bar / 2.) / fade).clamp(0., 1.);
+            canvas.fill(Rect::new(x, y, bar, h), ink.opacity(shown), bar / 2.);
+        }
+    })
+    .clip()
+    .grow()
+    .min_width(0.)
+    .height(height)
 }

@@ -250,7 +250,7 @@ impl TimelineView {
         &mut self,
         turn: usize,
         key: &str,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         if !self.expanded.remove(key) {
             self.expanded.insert(key.to_string());
@@ -264,7 +264,7 @@ impl TimelineView {
         (turn, entry_id): (usize, &str),
         key: &str,
         expanded: bool,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         if let Some(session_key) = self.session_key.as_deref() {
             self.auto_activity_expansions.insert(
@@ -276,7 +276,7 @@ impl TimelineView {
             );
         }
         self.remeasure_activity(turn, entry_id, cx);
-        cx.notify();
+        cx.changed();
     }
 
     pub(in crate::chat) fn note_overflow(
@@ -284,7 +284,7 @@ impl TimelineView {
         turn: usize,
         key: &str,
         over: bool,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let changed = if over {
             self.overflowing.insert(key.to_owned())
@@ -296,10 +296,10 @@ impl TimelineView {
         }
     }
 
-    fn remeasure_expanded(&mut self, turn: usize, cx: &mut Context<Self>) {
+    fn remeasure_expanded(&mut self, turn: usize, cx: &mut ModelCx<Self>) {
         self.timeline_stale = true;
         self.remeasure_turn(turn);
-        cx.notify();
+        cx.changed();
     }
 
     pub(in crate::chat) fn auto_activity_expanded(
@@ -308,7 +308,7 @@ impl TimelineView {
         key: &str,
         enabled: bool,
         recency: AutoActivityRecency,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> bool {
         let Some(session_key) = self.session_key.clone() else {
             return false;
@@ -318,13 +318,13 @@ impl TimelineView {
             key,
             enabled,
             recency,
-            cx.background_executor().now(),
+            cx.clock().now(),
         );
         if let Some((generation, delay)) = auto.collapse {
             let collapse_key = key.to_string();
             let collapse_entry_id = entry_id.to_string();
             let collapse_session_key = session_key.clone();
-            let timer = cx.background_executor().timer(delay);
+            let timer = cx.clock().sleep(delay);
             cx.spawn(async move |this, cx| {
                 timer.await;
                 let _ = this.update(cx, |this, cx| {
@@ -335,7 +335,7 @@ impl TimelineView {
                     ) && this.session_key.as_deref() == Some(collapse_session_key.as_str())
                     {
                         this.remeasure_activity(turn, &collapse_entry_id, cx);
-                        cx.notify();
+                        cx.changed();
                     }
                 });
             })
@@ -349,16 +349,14 @@ impl TimelineView {
 mod tests {
     use super::*;
     use crate::chat::tests::*;
+    use crate::test_frames::{Driver, TestPage};
     use crate::test_frames::{draw_settled, resize};
     use agent::test_support::ev;
-    use gpui::{TestAppContext, VisualTestContext};
 
-    fn open_pair(
-        cx: &mut TestAppContext,
-    ) -> (TwoThreads, Entity<ChatView>, &mut VisualTestContext) {
+    fn open_pair(cx: &mut TestPage) -> (TwoThreads, Model<ChatView>, &mut Driver) {
         let threads = seed_two_threads(cx, Timeline::default(), Timeline::default());
         cx.update(|cx| cx.set_reduce_motion(true));
-        let window_state = cx.new(|_| WindowState::default());
+        let window_state = cx.model(|_| WindowState::default());
         let (store, first) = (threads.store.clone(), threads.first.clone());
         let (view, cx) = add_chat_window(cx, |window, cx| {
             ChatView::new(store, window_state, Some(first), window, cx)
@@ -367,11 +365,7 @@ mod tests {
         (threads, view, cx)
     }
 
-    fn start_turn(
-        threads: &mut TwoThreads,
-        thread: &str,
-        cx: &mut VisualTestContext,
-    ) -> ScriptedHandles {
+    fn start_turn(threads: &mut TwoThreads, thread: &str, cx: &mut Driver) -> ScriptedHandles {
         let turn = scripted_turn(
             &threads.scripts,
             &mut threads.live.driver,
@@ -387,7 +381,7 @@ mod tests {
         threads: &mut TwoThreads,
         turn: &ScriptedHandles,
         event: agent::AgentEvent,
-        cx: &mut VisualTestContext,
+        cx: &mut Driver,
     ) {
         let (agent::AgentEvent::ItemStarted(item) | agent::AgentEvent::ItemCompleted(item)) =
             &event
@@ -427,13 +421,14 @@ mod tests {
         })
     }
 
-    fn advance(ms: u64, cx: &mut VisualTestContext) {
-        cx.executor().advance_clock(Duration::from_millis(ms));
+    fn advance(ms: u64, cx: &mut Driver) {
+        cx.advance(Duration::from_millis(ms));
         draw_settled(cx);
     }
 
-    #[gpui::test]
-    fn an_edit_before_its_diff_leaves_the_latest_open(cx: &mut TestAppContext) {
+    #[test]
+    fn an_edit_before_its_diff_leaves_the_latest_open() {
+        let cx = &mut crate::test_frames::TestPage::new();
         use agent::{FileChange, FileChangeKind, ItemStatus};
 
         let (mut threads, _view, cx) = open_pair(cx);
@@ -482,12 +477,13 @@ mod tests {
             command_open(cx, "done").is_none(),
             "the command stayed open after the edit opened on its diff"
         );
-        assert!(cx.debug_bounds("file-edit-diff").is_some());
+        assert!(cx.bounds("file-edit-diff").is_some());
         threads.shutdown(cx);
     }
 
-    #[gpui::test]
-    fn a_pending_collapse_stays_with_its_thread(cx: &mut TestAppContext) {
+    #[test]
+    fn a_pending_collapse_stays_with_its_thread() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let (mut threads, view, cx) = open_pair(cx);
         let (first, second) = (threads.first.clone(), threads.second.clone());
 

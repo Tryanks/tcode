@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 
-use gpui::{TestAppContext, VisualTestContext};
+use crate::test_frames::{Driver, TestPage};
 use tcode_protocol::{
     ClientPayload, Command, GroupDeviceAccess, GroupInfo, GroupMachineInfo, HostingState,
     MoveBlocker, ProjectMovePreview, Query, QueryResponse, ServerEvent, Topic,
@@ -17,9 +17,9 @@ struct Holder {
 }
 
 impl Holder {
-    fn sync(&self, cx: &mut VisualTestContext) {
+    fn sync(&self, cx: &mut Driver) {
         self.host.poll();
-        cx.run_until_parked();
+        cx.flush();
         draw_settled(cx);
     }
 
@@ -59,7 +59,7 @@ impl Holder {
             .collect()
     }
 
-    fn answer_preview(&self, id: u64, preview: ProjectMovePreview, cx: &mut VisualTestContext) {
+    fn answer_preview(&self, id: u64, preview: ProjectMovePreview, cx: &mut Driver) {
         self.host
             .reply_query(id, Ok(QueryResponse::ProjectMovePreview(preview)));
         self.sync(cx);
@@ -98,9 +98,7 @@ fn preview(blockers: Vec<MoveBlocker>) -> ProjectMovePreview {
     }
 }
 
-fn holder_window(
-    cx: &mut TestAppContext,
-) -> (Entity<WorkspaceStore>, Holder, &mut VisualTestContext) {
+fn holder_window(cx: &mut TestPage) -> (Model<WorkspaceStore>, Holder, &mut Driver) {
     let host = ScriptedHost::manual(
         WorkspaceAttachment::Remote {
             host_id: "home".into(),
@@ -127,8 +125,9 @@ fn holder_window(
     (store, holder, cx)
 }
 
-#[gpui::test]
-fn a_move_is_sent_to_the_holder_with_the_place_typed_and_the_box_as_left(cx: &mut TestAppContext) {
+#[test]
+fn a_move_is_sent_to_the_holder_with_the_place_typed_and_the_box_as_left() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let (store, holder, cx) = holder_window(cx);
     cx.update(|window, cx| open(store.clone(), "app".into(), window, cx));
     draw_settled(cx);
@@ -175,7 +174,7 @@ fn a_move_is_sent_to_the_holder_with_the_place_typed_and_the_box_as_left(cx: &mu
     );
     holder.sync(cx);
     assert!(
-        cx.debug_bounds("move-project-machine-home").is_none(),
+        cx.bounds("move-project-machine-home").is_none(),
         "the machine that holds the project is not a destination"
     );
     for (chosen, listed) in [
@@ -189,14 +188,13 @@ fn a_move_is_sent_to_the_holder_with_the_place_typed_and_the_box_as_left(cx: &mu
         ),
     ] {
         assert!(
-            cx.debug_bounds(chosen).is_none() && cx.debug_bounds(listed).is_some(),
+            cx.bounds(chosen).is_none() && cx.bounds(listed).is_some(),
             "a machine that takes no projects, or accepts nothing, is listed with the setting that keeps it out and cannot be chosen: {listed}"
         );
     }
     assert!(
-        cx.debug_bounds("move-project-machine-refused-newcomer")
-            .is_none()
-            && cx.debug_bounds("move-project-machine-newcomer").is_none(),
+        cx.bounds("move-project-machine-refused-newcomer").is_none()
+            && cx.bounds("move-project-machine-newcomer").is_none(),
         "a machine whose settings have not arrived yet is not listed"
     );
 
@@ -208,12 +206,12 @@ fn a_move_is_sent_to_the_holder_with_the_place_typed_and_the_box_as_left(cx: &mu
     assert_eq!(machine, "lab");
     holder.answer_preview(id, preview(Vec::new()), cx);
     click(cx, "move-project-root");
-    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+    cx.keys(if cfg!(target_os = "macos") {
         "cmd-a"
     } else {
         "ctrl-a"
     });
-    cx.simulate_input("/srv/app");
+    cx.type_text("/srv/app");
     click(cx, "move-project-ignored");
     click(cx, "move-project-apply");
     assert_eq!(
@@ -227,8 +225,9 @@ fn a_move_is_sent_to_the_holder_with_the_place_typed_and_the_box_as_left(cx: &mu
     );
 }
 
-#[gpui::test]
-fn a_move_is_cancelled_only_by_confirming_the_question_in_its_view(cx: &mut TestAppContext) {
+#[test]
+fn a_move_is_cancelled_only_by_confirming_the_question_in_its_view() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let (store, holder, cx) = holder_window(cx);
     holder.host.push(
         Topic::ProjectMoves,
@@ -253,7 +252,7 @@ fn a_move_is_cancelled_only_by_confirming_the_question_in_its_view(cx: &mut Test
 
     click(cx, "move-progress-cancel");
     assert!(
-        cx.debug_bounds("move-progress-cancel").is_none(),
+        cx.bounds("move-progress-cancel").is_none(),
         "the view asks in place of its progress"
     );
     click(cx, "move-progress-keep");
@@ -270,8 +269,9 @@ fn a_move_is_cancelled_only_by_confirming_the_question_in_its_view(cx: &mut Test
     );
 }
 
-#[gpui::test]
-fn the_move_is_offered_when_the_only_other_machine_refuses_moves(cx: &mut TestAppContext) {
+#[test]
+fn the_move_is_offered_when_the_only_other_machine_refuses_moves() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let (store, holder, cx) = holder_window(cx);
     let group = |other: GroupMachineInfo| {
         ServerEvent::HostingReplaced(Box::new(HostingState {

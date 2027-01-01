@@ -1,9 +1,23 @@
-use std::rc::Rc;
-
+use crate::scene::Action;
+use crate::scene::BlockKey;
+use crate::scene::Shortcut;
+use crate::session::ClientUi;
 use crate::widgets::kbd::Kbd;
-use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, Modifiers, NoAction};
+macro_rules! commands {
+    ($ns:ident, [$($name:ident),* $(,)?]) => {
+        $(#[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Deserialize)]
+        pub(crate) struct $name;)*
+    };
+}
+pub(crate) use commands;
 
+commands!(
+    navigation,
+    [Cancel, SelectUp, SelectDown, SelectLeft, SelectRight]
+);
 crate::actions!(tcode =>
+    pub(crate) struct Confirm {pub secondary:bool}
+
     pub(crate) enum NavigateThread {
         Index(usize),
         Next,
@@ -11,66 +25,55 @@ crate::actions!(tcode =>
     }
 );
 
-pub(crate) fn init(cx: &mut App) {
+pub(crate) fn init(cx: &mut ClientUi) {
     cx.on_action(crate::shell::navigate_thread);
     crate::shell::init_pane_actions(cx);
     cx.on_action(crate::shell::undo_thread_action);
     let bindings = [
         secondary("secondary-z", crate::sidebar::ThreadUndo, None, cx),
-        secondary("secondary-c", gpui_base::input::Copy, Some("TcodeDiff"), cx),
-        #[cfg(target_os = "ios")]
-        KeyBinding::new("cmd-c", gpui_base::input::Copy, Some("TcodeDiff")),
-        secondary("secondary-z", gpui_base::input::Undo, Some("Input"), cx),
+        secondary(
+            "secondary-c",
+            crate::widgets::input::Copy,
+            Some("TcodeDiff"),
+            cx,
+        ),
+        Shortcut::new("secondary-c", crate::widgets::input::Copy, Some("Input")),
+        Shortcut::new("secondary-x", crate::widgets::input::Cut, Some("Input")),
+        Shortcut::new("secondary-z", crate::widgets::input::Undo, Some("Input")),
     ];
     cx.bind_keys(bindings);
-    #[cfg(target_os = "ios")]
-    cx.bind_keys([
-        KeyBinding::new("cmd-a", gpui_base::input::SelectAll, Some("Input")),
-        KeyBinding::new("cmd-c", gpui_base::input::Copy, Some("Input")),
-        KeyBinding::new("cmd-x", gpui_base::input::Cut, Some("Input")),
-        KeyBinding::new("cmd-v", gpui_base::input::Paste, Some("Input")),
-        KeyBinding::new("cmd-z", gpui_base::input::Undo, Some("Input")),
-        KeyBinding::new("cmd-shift-z", gpui_base::input::Redo, Some("Input")),
-    ]);
-    #[cfg(target_family = "wasm")]
-    cx.bind_keys([KeyBinding::new("ctrl-v", NoAction, Some("Input"))]);
     for number in 1..=9 {
         let key = format!("secondary-{number}");
         let bindings = [
             secondary(&key, NavigateThread::Index(number - 1), None, cx),
-            secondary(
-                &key,
-                NoAction,
-                Some("ModelPicker || ModelPicker > Input"),
-                cx,
-            ),
+            secondary(&key, BlockKey, Some("ModelPicker"), cx),
         ];
         cx.bind_keys(bindings);
     }
     cx.bind_keys([
-        KeyBinding::new("ctrl-tab", NavigateThread::Next, None),
-        KeyBinding::new("ctrl-shift-tab", NavigateThread::Previous, None),
+        Shortcut::new("ctrl-tab", NavigateThread::Next, None),
+        Shortcut::new("ctrl-shift-tab", NavigateThread::Previous, None),
     ]);
     let panes = pane_bindings(cx);
     let terminal = Some(crate::terminal_drawer::CONTEXT);
-    let undo = secondary("secondary-z", NoAction, terminal, cx);
+    let undo = secondary("secondary-z", BlockKey, terminal, cx);
     let blanks: Vec<_> = panes
         .iter()
-        .map(|(key, _)| secondary(key, NoAction, terminal, cx))
+        .map(|(key, _)| secondary(key, BlockKey, terminal, cx))
         .collect();
     cx.bind_keys(panes.into_iter().map(|(_, binding)| binding));
     cx.bind_keys([
-        KeyBinding::new(
+        Shortcut::new(
             "escape",
             crate::panes::ClosePane,
             Some(crate::panes::WAITING_CONTEXT),
         ),
-        KeyBinding::new(
+        Shortcut::new(
             "escape",
             crate::chat::CloseSide,
             Some(crate::chat::SIDE_CONTEXT),
         ),
-        KeyBinding::new(
+        Shortcut::new(
             "escape",
             crate::panes::CloseRightPanel,
             Some(crate::panes::RIGHT_PANEL_CONTEXT),
@@ -79,17 +82,17 @@ pub(crate) fn init(cx: &mut App) {
     cx.bind_keys(blanks);
     cx.bind_keys([
         undo,
-        KeyBinding::new(
+        Shortcut::new(
             "escape",
-            NoAction,
+            BlockKey,
             Some(crate::terminal_drawer::TAKES_ESCAPE),
         ),
-        KeyBinding::new("tab", NoAction, terminal),
-        KeyBinding::new("shift-tab", NoAction, terminal),
+        Shortcut::new("tab", BlockKey, terminal),
+        Shortcut::new("shift-tab", BlockKey, terminal),
         #[cfg(target_os = "macos")]
-        KeyBinding::new("cmd-c", NoAction, terminal),
+        Shortcut::new("cmd-c", BlockKey, terminal),
         #[cfg(not(target_os = "macos"))]
-        KeyBinding::new("ctrl-c", NoAction, terminal),
+        Shortcut::new("ctrl-c", BlockKey, terminal),
     ]);
 }
 
@@ -97,24 +100,20 @@ pub(crate) fn secondary<A: Action>(
     keystrokes: &str,
     action: A,
     context: Option<&str>,
-    cx: &App,
-) -> KeyBinding {
-    let context = context.map(|context| {
-        Rc::new(KeyBindingContextPredicate::parse(context).expect("valid key context"))
-    });
-    KeyBinding::load(keystrokes, Box::new(action), context, false, None, cx)
-        .expect("valid keystroke")
+    _: &ClientUi,
+) -> Shortcut {
+    Shortcut::new(keystrokes, action, context)
 }
 
-fn pane_bindings(cx: &App) -> Vec<(&'static str, KeyBinding)> {
+fn pane_bindings(cx: &ClientUi) -> Vec<(&'static str, Shortcut)> {
     use crate::panes::{
         CloseOtherPanes, ClosePane, FocusPane, MoveThreadToPane, PaneLayout, Side, SplitDown,
         SplitRight, SwapPane, ZoomPane,
     };
-    fn bind(key: &'static str, action: impl Action, cx: &App) -> (&'static str, KeyBinding) {
+    fn bind(key: &'static str, action: impl Action, cx: &ClientUi) -> (&'static str, Shortcut) {
         (key, secondary(key, action, None, cx))
     }
-    let [move_left, move_right, move_up, move_down] = if cx.platform_info().is_mac() {
+    let [move_left, move_right, move_up, move_down] = if cx.apple_keys() {
         [
             "secondary-ctrl-left",
             "secondary-ctrl-right",
@@ -152,15 +151,10 @@ fn pane_bindings(cx: &App) -> Vec<(&'static str, KeyBinding)> {
     ]
 }
 
-pub(crate) fn format_secondary_shortcut(key: &str, cx: &App) -> String {
-    let os = cx.platform_info().os;
+pub(crate) fn format_secondary_shortcut(key: &str, cx: &ClientUi) -> String {
     Kbd::format(
-        &Keystroke {
-            modifiers: Modifiers::secondary_key(cx),
-            key: key.to_owned(),
-            key_char: None,
-        },
-        os,
+        &fuju::KeyInput::press(crate::scene::key_name(key), cx.primary_modifier()),
+        cx.convention,
     )
 }
 
@@ -168,64 +162,67 @@ pub(crate) fn format_secondary_shortcut(key: &str, cx: &App) -> String {
 mod tests {
     use std::{cell::RefCell, rc::Rc};
 
-    use gpui::{
-        AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-        KeyDownEvent, ParentElement as _, Render, TestAppContext, VisualTestContext, Window, div,
-    };
+    use crate::scene::{Component, Container as _, Interactive as _, IntoWidget, block};
+    use crate::session::{Focus, Model, ModelCx, Surface};
+    use crate::test_frames::{Driver, TestPage};
 
     struct Harness {
-        terminal: FocusHandle,
-        composer: FocusHandle,
+        terminal: Focus,
+        composer: Focus,
         keys: Vec<String>,
     }
 
-    impl Render for Harness {
-        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            div()
+    impl Component for Harness {
+        fn view(&mut self, _window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
+            block()
                 .child(
-                    div()
-                        .key_context(crate::terminal_drawer::CONTEXT)
-                        .track_focus(&self.terminal)
-                        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                            this.keys
-                                .push(event.keystroke.unparse(cx.platform_info().os));
+                    block()
+                        .shortcuts(crate::terminal_drawer::CONTEXT)
+                        .focus_target(&self.terminal)
+                        .on_key(cx.handler(|this, event: &fuju::KeyInput, _, _| {
+                            this.keys.push(format!(
+                                "{}{}",
+                                if event.modifiers.shift { "shift-" } else { "" },
+                                event.key.to_ascii_lowercase()
+                            ));
                         })),
                 )
                 .child(
-                    div()
-                        .key_context(crate::composer::CONTEXT)
-                        .child(div().track_focus(&self.composer)),
+                    block()
+                        .shortcuts(crate::composer::CONTEXT)
+                        .child(block().focus_target(&self.composer)),
                 )
         }
     }
 
-    fn mount(cx: &mut TestAppContext) -> (Entity<Harness>, &mut VisualTestContext) {
+    fn mount(cx: &mut TestPage) -> (Model<Harness>, &mut Driver) {
         cx.update(|cx| {
             crate::test_client::init(cx);
             super::init(cx);
         });
         let built = Rc::new(RefCell::new(None));
         let capture = built.clone();
-        let (_, cx) = cx.add_window_view(move |window, cx| {
-            let harness = cx.new(|cx| Harness {
+        let (_, cx) = cx.mount(move |window, cx| {
+            let harness = cx.model(|cx| Harness {
                 terminal: cx.focus_handle().tab_stop(true),
                 composer: cx.focus_handle().tab_stop(true),
                 keys: Vec::new(),
             });
             *capture.borrow_mut() = Some(harness.clone());
-            gpui_base::Root::new(harness, window, cx)
+            crate::overlay::Root::new(harness, window, cx)
         });
         let harness = built.borrow_mut().take().unwrap();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.flush();
         (harness, cx)
     }
 
-    #[gpui::test]
-    fn root_focus_traversal_leaves_terminal_its_keys(cx: &mut TestAppContext) {
+    #[test]
+    fn root_focus_traversal_leaves_terminal_its_keys() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let (harness, cx) = mount(cx);
         let terminal = harness.read_with(cx, |harness, _| harness.terminal.clone());
         cx.update(|window, cx| terminal.focus(window, cx));
-        cx.simulate_keystrokes("tab shift-tab");
+        cx.keys("tab shift-tab");
         harness.read_with(cx, |harness, _| {
             assert_eq!(harness.keys, ["tab", "shift-tab"]);
         });

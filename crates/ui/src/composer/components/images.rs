@@ -3,7 +3,7 @@ use crate::attachments::{TransferLink, TransferVerdict, transfer_verdict};
 use crate::motion::STEP;
 use crate::thread_export::format_size;
 use crate::widgets::menu::ContextMenuExt as _;
-use gpui::StyledImage as _;
+
 use image::GenericImageView as _;
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -184,12 +184,12 @@ pub(super) fn confirm_large_transfer(
     link: crate::attachments::TransferLink,
     name: String,
     size: u64,
-    window: &mut Window,
-    cx: &mut Context<Attached>,
-    proceed: impl FnOnce(&mut Attached, &mut Window, &mut Context<Attached>) + 'static,
-    release: impl FnOnce(&mut Attached, &mut Context<Attached>) + 'static,
+    window: &mut Surface,
+    cx: &mut ModelCx<Attached>,
+    proceed: impl FnOnce(&mut Attached, &mut Surface, &mut ModelCx<Attached>) + 'static,
+    release: impl FnOnce(&mut Attached, &mut ModelCx<Attached>) + 'static,
 ) {
-    let attached = cx.entity();
+    let attached = cx.owner();
     let outcome = Rc::new(RefCell::new(Some((proceed, release))));
     window.open_alert_dialog(cx, move |alert, _, _| {
         let confirmed = attached.clone();
@@ -197,7 +197,7 @@ pub(super) fn confirm_large_transfer(
         let release = {
             let attached = attached.clone();
             let outcome = outcome.clone();
-            move |cx: &mut App| {
+            move |cx: &mut ClientUi| {
                 if let Some((_, release)) = outcome.borrow_mut().take() {
                     attached.update(cx, |attached, cx| release(attached, cx));
                 }
@@ -234,8 +234,8 @@ impl Attached {
         mime: String,
         source: PendingImageSource,
         sizing: Sizing,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> bool {
         if let Err(err) = validate_attachment(&name, &mime, 0) {
             window.notify_error(attach_error_message(&err), cx);
@@ -246,31 +246,29 @@ impl Attached {
             && !matches!(self.link(cx), TransferLink::Local | TransferLink::Lan);
         self.image_loads += 1;
         let order = self.next_image_order();
-        cx.notify();
+        cx.changed();
         let result_name = name.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let prepared = cx
-                .background_executor()
-                .spawn(async move {
-                    let bytes = match source {
-                        PendingImageSource::Bytes(bytes) => bytes,
-                        PendingImageSource::Path(path) => {
-                            std::fs::read(path).map_err(|error| AddImageError::Read {
-                                name: name.clone(),
-                                error,
-                            })?
-                        }
-                    };
-                    let fitted = fit_for_upload(&mime, bytes, shrinks).map_err(|error| {
-                        AddImageError::Decode {
+            let prepared = crate::session::background(async move {
+                let bytes = match source {
+                    PendingImageSource::Bytes(bytes) => bytes,
+                    PendingImageSource::Path(path) => {
+                        std::fs::read(path).map_err(|error| AddImageError::Read {
                             name: name.clone(),
                             error,
-                        }
-                    })?;
-                    let dir = attachments_dir.ok_or_else(no_session)?;
-                    Ok::<_, AddImageError>((dir, fitted))
-                })
-                .await;
+                        })?
+                    }
+                };
+                let fitted = fit_for_upload(&mime, bytes, shrinks).map_err(|error| {
+                    AddImageError::Decode {
+                        name: name.clone(),
+                        error,
+                    }
+                })?;
+                let dir = attachments_dir.ok_or_else(no_session)?;
+                Ok::<_, AddImageError>((dir, fitted))
+            })
+            .await;
             let _ = this.update_in(cx, |attached, window, cx| {
                 let (dir, fitted) = match prepared {
                     Ok(prepared) => prepared,
@@ -297,7 +295,7 @@ impl Attached {
         true
     }
 
-    fn offer_size_switch(&self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn offer_size_switch(&self, index: usize, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(image) = self.images.get(index) else {
             return;
         };
@@ -337,7 +335,7 @@ impl Attached {
                 tr!("attach.scaled_confirm"),
             )
         };
-        let attached = cx.entity();
+        let attached = cx.owner();
         let order = image.order;
         window.confirm_dialog(
             cx,
@@ -354,8 +352,8 @@ impl Attached {
         &mut self,
         order: u64,
         size: SentSize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(image) = self.images.iter().find(|image| image.order == order) else {
             return;
@@ -376,16 +374,16 @@ impl Attached {
             return;
         }
         self.image_loads += 1;
-        cx.notify();
+        cx.changed();
         self.persist_image(upload, window, cx);
     }
 
-    fn image_load_ended(&mut self, cx: &mut Context<Self>) {
+    fn image_load_ended(&mut self, cx: &mut ModelCx<Self>) {
         self.image_loads = self.image_loads.saturating_sub(1);
-        cx.notify();
+        cx.changed();
     }
 
-    fn image_verdict(&self, size: u64, cx: &App) -> TransferVerdict {
+    fn image_verdict(&self, size: u64, cx: &ClientUi) -> TransferVerdict {
         transfer_verdict(
             self.link(cx),
             size,
@@ -393,7 +391,7 @@ impl Attached {
         )
     }
 
-    fn image_refusal(&self, upload: &ImageUpload, cx: &App) -> Option<gpui::SharedString> {
+    fn image_refusal(&self, upload: &ImageUpload, cx: &ClientUi) -> Option<smol_str::SmolStr> {
         let name = &upload.name;
         let image = upload.size.image();
         let size = image.bytes.len() as u64;
@@ -406,7 +404,7 @@ impl Attached {
             .then(|| crate::attachments::transfer_rejected_message(name, size, limit).into())
     }
 
-    fn admit_image(&mut self, upload: ImageUpload, window: &mut Window, cx: &mut Context<Self>) {
+    fn admit_image(&mut self, upload: ImageUpload, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if let Some(refusal) = self.image_refusal(&upload, cx) {
             self.image_load_ended(cx);
             window.notify_error(refusal, cx);
@@ -444,8 +442,8 @@ impl Attached {
     fn notify_add_image_error(
         &self,
         error: AddImageError,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let message = match error {
             AddImageError::Read { name, error } => {
@@ -461,14 +459,14 @@ impl Attached {
         window.notify_error(message, cx);
     }
 
-    fn persist_image(&mut self, upload: ImageUpload, window: &mut Window, cx: &mut Context<Self>) {
+    fn persist_image(&mut self, upload: ImageUpload, window: &mut Surface, cx: &mut ModelCx<Self>) {
         self.uploads.push_back(upload);
         if !self.uploading {
             self.persist_next_image(window, cx);
         }
     }
 
-    fn persist_next_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn persist_next_image(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(upload) = self.uploads.pop_front() else {
             return;
         };
@@ -498,7 +496,7 @@ impl Attached {
         });
     }
 
-    fn place_image(&mut self, path: PathBuf, upload: ImageUpload, cx: &mut Context<Self>) {
+    fn place_image(&mut self, path: PathBuf, upload: ImageUpload, cx: &mut ModelCx<Self>) {
         let ImageUpload {
             name,
             size,
@@ -527,7 +525,7 @@ impl Attached {
         self.discard_image_file(unused, cx);
     }
 
-    fn discard_image_file(&self, path: PathBuf, cx: &mut Context<Self>) {
+    fn discard_image_file(&self, path: PathBuf, cx: &mut ModelCx<Self>) {
         if let Some(store) = self.store.upgrade() {
             store
                 .update(cx, |store, cx| store.remove_user_file(path, cx))
@@ -540,8 +538,8 @@ impl Attached {
         name: String,
         mime: String,
         bytes: Vec<u8>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> bool {
         self.add_image(
             name,
@@ -556,8 +554,8 @@ impl Attached {
     pub(in super::super) fn add_paths(
         &mut self,
         paths: impl IntoIterator<Item = PathBuf>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> bool {
         let mut accepted = false;
         let mut files = Vec::new();
@@ -578,8 +576,8 @@ impl Attached {
     pub(in super::super) fn add_image_path(
         &mut self,
         path: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> bool {
         let name = path
             .file_name()
@@ -596,19 +594,19 @@ impl Attached {
         )
     }
 
-    pub(in super::super) fn remove_image(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(in super::super) fn remove_image(&mut self, index: usize, cx: &mut ModelCx<Self>) {
         if index < self.images.len() {
             let removed = self.images.remove(index);
             self.discard_image_file(removed.path, cx);
-            cx.notify();
+            cx.changed();
         }
     }
 
     pub(in super::super) fn open_image_preview(
         &self,
         index: usize,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) {
         let Some(image) = self.images.get(index) else {
             return;
@@ -633,62 +631,50 @@ impl Attached {
 }
 
 impl Composer {
-    pub(in super::super) fn paste_clipboard_image(
+    pub(in super::super) fn paste_attachments(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> bool {
-        let mut accepted_image = cx
-            .read_from_clipboard()
-            .is_some_and(|item| self.paste_images(&item, window, cx));
-        if !accepted_image && let Some((mime, bytes)) = crate::pasteboard::read_pasteboard_image() {
-            accepted_image = self.attached.update(cx, |attached, cx| {
-                attached.add_image_bytes("pasted-image".to_string(), mime, bytes, window, cx)
-            });
-        }
-        accepted_image
-    }
-
-    pub(in super::super) fn paste_images(
-        &mut self,
-        item: &gpui::ClipboardItem,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let mut accepted_image = false;
-        for entry in &item.entries {
-            match entry {
-                ClipboardEntry::Image(image) => {
-                    let mime = image.format().mime_type().to_string();
-                    let bytes = image.bytes().to_vec();
-                    accepted_image |= self.attached.update(cx, |attached, cx| {
-                        attached.add_image_bytes(
-                            "pasted-image".to_string(),
-                            mime,
-                            bytes,
-                            window,
-                            cx,
-                        )
+        use crate::pasteboard::Contents;
+        match crate::pasteboard::read(cx) {
+            Some(Contents::Paths(paths)) => self
+                .attached
+                .update(cx, |attached, cx| attached.add_paths(paths, window, cx)),
+            Some(Contents::Files(files)) => {
+                let attached = self.attached.clone();
+                let input = self.input.clone();
+                let target = input.read(cx).paste_target();
+                cx.spawn(async move |this, cx| {
+                    let entries = files.await;
+                    let _ = this.update_in(cx, |composer, window, cx| {
+                        if composer.attached != attached
+                            || composer.input != input
+                            || !composer.interactive(cx)
+                        {
+                            return;
+                        }
+                        if entries.is_empty() {
+                            input.update(cx, |state, cx| state.paste_at(target, cx));
+                        } else {
+                            composer.add_dropped_entries(entries, window, cx);
+                        }
                     });
-                }
-                ClipboardEntry::ExternalPaths(paths) => {
-                    accepted_image |= self.attached.update(cx, |attached, cx| {
-                        attached.add_paths(paths.paths().to_vec(), window, cx)
-                    });
-                }
-                ClipboardEntry::String(_) => {}
+                })
+                .detach();
+                true
             }
+            None => false,
         }
-        accepted_image
     }
 
     pub(in super::super) fn render_image_strip(
         &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let attached = self.attached.read(cx);
-        let mut thumbs: Vec<(gpui::SharedString, StripItem)> = attached
+        let mut thumbs: Vec<(smol_str::SmolStr, StripItem)> = attached
             .images
             .iter()
             .enumerate()
@@ -710,7 +696,7 @@ impl Composer {
             (0..attached.image_loads)
                 .map(|slot| (format!("loading-{slot}").into(), StripItem::Loading)),
         );
-        let strip = (!thumbs.is_empty()).then(|| (gpui::SharedString::from("strip"), thumbs));
+        let strip = (!thumbs.is_empty()).then(|| (smol_str::SmolStr::from("strip"), thumbs));
         crate::motion::keyed::keyed_owned(
             &self.motion,
             self.motion_key("image-strip"),
@@ -722,7 +708,7 @@ impl Composer {
                 crate::motion::keyed::keyed_owned(
                     &self.motion,
                     self.motion_key("image-thumbs"),
-                    crate::motion::keyed::Fold::Across(px(0.)),
+                    crate::motion::keyed::Fold::Across(0.),
                     thumbs.clone(),
                     window,
                     cx,
@@ -732,7 +718,7 @@ impl Composer {
                                 self.render_thumb(key, *index, image, window, cx)
                             }
                             StripItem::File(index) => self.render_file_chip(key, *index, cx),
-                            StripItem::Loading => Button::new(gpui::ElementId::NamedChild(
+                            StripItem::Loading => Button::new(crate::scene::ViewKey::Child(
                                 std::sync::Arc::new("thumb".into()),
                                 key.clone(),
                             ))
@@ -742,32 +728,32 @@ impl Composer {
                             .icon(IconName::Image)
                             .loading(true)
                             .aria_label(tr!("composer.loading"))
-                            .into_any_element(),
+                            .widget(),
                         };
-                        div()
-                            .min_w_0()
-                            .pr_1()
-                            .pt_1()
+                        block()
+                            .min_width(0.0)
+                            .pad_right(4.0)
+                            .pad_top(4.0)
                             .child(thumb)
-                            .into_any_element()
+                            .widget()
                     },
                 )
-                .render(h_flex().w_full().flex_wrap().pt_0p5())
+                .render(hstack().fill_width().flex_wrap().pad_top(2.0))
             },
         )
-        .render(v_flex().w_full())
+        .render(vstack().fill_width())
     }
 
     fn render_thumb(
         &self,
-        key: &gpui::SharedString,
+        key: &smol_str::SmolStr,
         index: usize,
         image: &PendingImage,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let path = image.path.clone();
-        let preview: gpui::ImageSource = crate::store::image_preview(
+        let preview: crate::scene::PictureSource = crate::store::image_preview(
             self.workspace_store.read(cx).image_host(),
             path.clone(),
             18.,
@@ -803,39 +789,39 @@ impl Composer {
             })
         });
         let id = |part: &'static str| {
-            gpui::ElementId::NamedChild(std::sync::Arc::new(part.into()), key.clone())
+            crate::scene::ViewKey::Child(std::sync::Arc::new(part.into()), key.clone())
         };
         kids!(
             Button::new(id("thumb"))
-                .debug_selector(move || format!("attached-image-{index}"))
+                .test_id(move || format!("attached-image-{index}"))
                 .secondary()
                 .small()
                 .chip()
                 .aria_label(name.clone())
-                .max_w(px(if sent_as.is_some() { 360. } else { 220. }))
-                .overflow_hidden()
+                .max_width(if sent_as.is_some() { 360. } else { 220. })
+                .clip()
                 .when_some(sent_as.clone(), |chip, (_, detail)| chip.tooltip(detail)),
-            img(preview)
+            crate::scene::picture(preview)
                 .opacity(arrival)
                 .id("attachment-image")
-                .size(px(18.))
-                .rounded(crate::material::radius_chip(cx))
+                .size(18.)
+                .round(crate::material::radius_chip(cx))
                 .with_fallback(crate::image_viewer::unpreviewed(false, false, cx)),
-            div()
+            block()
                 .clip_min()
                 .text_meta_mono(self.compact, cx)
                 .child(fade_text(name))
         )
         .when_some(sent_as, |chip, (label, _)| {
             chip.child(
-                div()
-                    .flex_none()
+                block()
+                    .fixed()
                     .text_meta_mono(self.compact, cx)
                     .muted_fg(cx)
                     .child(fade_text(label)),
             )
         })
-        .on_click({
+        .on_activate({
             let attached = self.attached.clone();
             move |_, window, cx| {
                 attached.update(cx, |attached, cx| {
@@ -848,7 +834,7 @@ impl Composer {
                 .ghost_xs()
                 .icon(IconName::Close)
                 .aria_label(tr!("composer.remove_image"))
-                .on_click({
+                .on_activate({
                     let attached = self.attached.clone();
                     move |_, _, cx| {
                         cx.stop_propagation();
@@ -872,7 +858,7 @@ impl Composer {
                 )
         })
         .touch(crate::window_seam::is_mobile(cx))
-        .into_any_element()
+        .widget()
     }
 }
 

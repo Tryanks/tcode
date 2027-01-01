@@ -1,17 +1,14 @@
 use super::*;
 use crate::test_client::{ScriptedHost, push_query};
 use crate::test_frames::draw_settled;
-use gpui::{TestAppContext, VisualTestContext};
+use crate::test_frames::{Driver, TestPage};
 use tcode_core::usage::UsageTokens;
 use tcode_protocol::{ClientPayload, ModelUsage, Query, QueryResponse, decode_client_line};
 
-fn open<'a>(
-    hosts: &[&ScriptedHost],
-    cx: &'a mut TestAppContext,
-) -> (Entity<UsagePage>, &'a mut VisualTestContext) {
+fn open<'a>(hosts: &[&ScriptedHost], cx: &'a mut TestPage) -> (Model<UsagePage>, &'a mut Driver) {
     let stores: Vec<_> = hosts.iter().map(|host| host.store.clone()).collect();
-    let (page, cx) = cx.add_window_view(|_, cx| {
-        let window_state = cx.new(|_| WindowState::default());
+    let (page, cx) = cx.mount(|_, cx| {
+        let window_state = cx.model(|_| WindowState::default());
         let mut page = UsagePage::new(window_state, cx);
         let current = stores[0].clone();
         page.set_hosts(stores, &current, cx);
@@ -61,7 +58,7 @@ fn report(boundaries: &[u64], used_bucket: usize, output: u64) -> UsageReport {
     }
 }
 
-fn answer(host: &ScriptedHost, id: u64, report: UsageReport, cx: &mut VisualTestContext) {
+fn answer(host: &ScriptedHost, id: u64, report: UsageReport, cx: &mut Driver) {
     push_query(
         &host.incoming,
         id,
@@ -70,10 +67,9 @@ fn answer(host: &ScriptedHost, id: u64, report: UsageReport, cx: &mut VisualTest
     draw_settled(cx);
 }
 
-#[gpui::test]
-fn all_time_takes_the_finest_step_that_reaches_every_machines_first_record(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn all_time_takes_the_finest_step_that_reaches_every_machines_first_record() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let desk = ScriptedHost::local(cx);
     let laptop = ScriptedHost::remote_at(47, cx);
     let (page, cx) = open(&[&desk, &laptop], cx);
@@ -99,8 +95,9 @@ fn all_time_takes_the_finest_step_that_reaches_every_machines_first_record(
     assert!(asked(&desk).is_empty() && asked(&laptop).is_empty());
 }
 
-#[gpui::test]
-fn several_machines_are_summed_and_each_keeps_a_line(cx: &mut TestAppContext) {
+#[test]
+fn several_machines_are_summed_and_each_keeps_a_line() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let desk = ScriptedHost::local(cx);
     let laptop = ScriptedHost::remote_at(47, cx);
     let boundaries = [0, 10, 20];

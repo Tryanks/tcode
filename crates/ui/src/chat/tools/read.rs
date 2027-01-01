@@ -1,9 +1,8 @@
-use crate::scroll::AutoscrollTarget as _;
 use crate::ui_prelude::*;
 use std::sync::Arc;
 
+use crate::scene::RichText;
 use agent::ToolFamily;
-use gpui::StyledText;
 
 use super::window::{Argument, Header, Verb};
 use super::{Bound, Call, ToolCtx, ToolView, copy_pairs, output_section, thumbnails};
@@ -64,7 +63,7 @@ impl ToolView for Read<'_> {
         )
     }
 
-    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
+    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Widget {
         let images = thumbnails(call, ctx);
         let text = call.output.unwrap_or_default();
         if call.status == agent::ItemStatus::Failed || !call.images.is_empty() {
@@ -93,7 +92,7 @@ impl ToolView for Read<'_> {
 
 struct ShownLines {
     highlighted: Arc<crate::highlight::HighlightedSource>,
-    numbers: SharedString,
+    numbers: SmolStr,
     folds: bool,
     hidden: usize,
     beyond: Option<usize>,
@@ -142,7 +141,7 @@ impl ShownLines {
     }
 }
 
-fn code(call: &Call<'_>, read: &Read<'_>, output: &str, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
+fn code(call: &Call<'_>, read: &Read<'_>, output: &str, ctx: &mut ToolCtx<'_, '_>) -> Widget {
     let key = format!("tool-text-{}-content", call.id());
     let open = ctx.is_open(&key);
     let theme = ctx.highlight_theme();
@@ -162,37 +161,36 @@ fn code(call: &Call<'_>, read: &Read<'_>, output: &str, ctx: &mut ToolCtx<'_, '_
     let cx = ctx.app();
     let theme = cx.theme();
     let mono = theme.mono_font_family.clone();
-    let block = kids!(h_flex()
-        .id(SharedString::from(key.clone()))
-        .full_min()
-        .items_start()
-        .gap_3()
-        .font_family(mono)
-        .text_token(&theme.tokens.typography.xs)
-        .when(open, |block| block.max_h(px(360.)).overflow_y_scroll()), if read.first_line.is_some() => div()
-                    .flex_none()
-                    .text_right()
-                    .text_color(theme.muted_foreground)
-                    .whitespace_nowrap()
-                    .child(numbers.clone()), div()
-                .grow_clip()
-                .whitespace_nowrap()
-                .text_color(theme.foreground)
-                .child(
-                    StyledText::new(highlighted.source().clone())
-                        .with_highlights(highlighted.runs().cloned()),
-                ))
-        .autoscroll_target();
+    let block = kids!(hstack()
+    .id(SmolStr::from(key.clone()))
+    .full_min()
+    .items_start()
+    .gap(12.0)
+    .font_family(mono)
+    .text_token(&theme.tokens.typography.xs)
+    .when(open, |block| block.max_height(360.).overflow_y_scroll()), if read.first_line.is_some() => crate::scene::block()
+                .fixed()
+                .text_right()
+                .ink(theme.muted_foreground)
+                .single_line()
+                .child(numbers.clone()), crate::scene::block()
+            .grow_clip()
+            .single_line()
+            .ink(theme.foreground)
+            .child(
+                RichText::new(highlighted.source().clone())
+                    .with_highlights(highlighted.runs().cloned()),
+            ));
     let beyond = beyond.map(|count| {
         crate::typography::secondary(tr!("tools.lines_not_shown", count = count), false, cx)
-            .into_any_element()
+            .widget()
     });
     let note = read.note.map(|note| {
-        div()
+        crate::scene::block()
             .text_secondary(false, cx)
             .whitespace_normal()
             .child(note.to_owned())
-            .into_any_element()
+            .widget()
     });
     let control = folds.then(|| {
         let label = if open {
@@ -203,8 +201,8 @@ fn code(call: &Call<'_>, read: &Read<'_>, output: &str, ctx: &mut ToolCtx<'_, '_
         .into_owned();
         let on_click = ctx.toggle(call.entry, key.clone());
         let selector = format!("{key}-more");
-        h_flex()
-            .child(div().dbg(selector).child(
+        hstack()
+            .child(crate::scene::block().dbg(selector).child(
                 super::super::components::changed_files::quiet_control(
                     ss!("{key}-more"),
                     label.into(),
@@ -212,15 +210,15 @@ fn code(call: &Call<'_>, read: &Read<'_>, output: &str, ctx: &mut ToolCtx<'_, '_
                     ctx.app(),
                 ),
             ))
-            .into_any_element()
+            .widget()
     });
     let selector = key.clone();
     kids!(
-        v_flex().full_min().gap_1().dbg(selector),
+        vstack().full_min().gap(4.0).dbg(selector),
         block,
         ..beyond,
         ..control,
         ..note
     )
-    .into_any_element()
+    .widget()
 }

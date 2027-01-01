@@ -1,7 +1,7 @@
 use super::*;
 
 impl AppShell {
-    pub(super) fn return_keyboard(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn return_keyboard(&self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let state = self.window_state.read(cx);
         let page = !state.compact || state.destination() == Destination::Thread;
         if state.route() != Route::Chat || !page || crate::window_seam::is_mobile(cx) {
@@ -21,27 +21,24 @@ impl AppShell {
 
     pub(super) fn pane_controls(
         &self,
-        pane: &Entity<ThreadPanel>,
-        window: &Window,
-        cx: &App,
+        pane: &Model<ThreadPanel>,
+        window: &Surface,
+        cx: &ClientUi,
     ) -> Option<PaneControls> {
         if self.compact(cx) {
             return None;
         }
         let column = self.column.as_ref()?;
         let panes = column.panes(cx);
-        let closable = pane
-            .read(cx)
-            .group()
-            .is_some_and(|group| group.read(cx).is_closable(cx));
+        let closable = panes.len() > 1 && panes.contains(pane);
         let zoomed = column.zoom.is_zoomed();
         let split = |placement| self.split_allowed(pane, placement, window, cx);
         let covered = column.zoom.pane().is_some();
         let neighbours =
             Side::ALL.map(|side| !covered && self.neighbour_of(pane, side, cx).is_some());
         Some(PaneControls {
-            split_right: split(gpui_base::Placement::Right),
-            split_down: split(gpui_base::Placement::Bottom),
+            split_right: split(crate::overlay::Placement::Right),
+            split_down: split(crate::overlay::Placement::Bottom),
             close: panes.len() > 1 && (closable || zoomed),
             close_others: panes.len() > 1,
             zoom: panes.len() > 1,
@@ -51,15 +48,15 @@ impl AppShell {
         })
     }
 
-    pub(super) fn acting_pane(&self) -> Option<Entity<ThreadPanel>> {
+    pub(super) fn acting_pane(&self) -> Option<Model<ThreadPanel>> {
         Some(self.column.as_ref()?.current_pane.clone())
     }
 
     pub(super) fn on_dropped_files(
         &mut self,
         dropped: tcode_client::host::DroppedFiles,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if dropped.entries.is_empty()
             || crate::overlay::dialog_open(window, cx)
@@ -91,8 +88,8 @@ impl AppShell {
         &self,
         position: Option<(f32, f32)>,
         compact: bool,
-        cx: &App,
-    ) -> Option<Entity<ThreadPanel>> {
+        cx: &ClientUi,
+    ) -> Option<Model<ThreadPanel>> {
         let column = self.column.as_ref()?;
         if compact {
             return Some(column.page().clone());
@@ -104,25 +101,29 @@ impl AppShell {
             .cloned();
         match position {
             Some((x, y)) => {
-                let point = gpui::point(px(x), px(y));
+                let point = fuju::Point::new(x, y);
                 if let Some(pane) = zoomed {
-                    pane.read(cx).bounds().contains(&point).then_some(pane)
+                    pane.read(cx).bounds().contains(point).then_some(pane)
                 } else {
                     column
                         .panes(cx)
                         .into_iter()
-                        .find(|pane| pane.read(cx).bounds().contains(&point))
+                        .find(|pane| pane.read(cx).bounds().contains(point))
                 }
             }
             None => zoomed.or_else(|| Some(column.current_pane.clone())),
         }
     }
 
-    pub(super) fn page_thread(&self, cx: &App) -> Option<ThreadKey> {
+    pub(super) fn page_thread(&self, cx: &ClientUi) -> Option<ThreadKey> {
         self.column.as_ref()?.page().read(cx).thread(cx)
     }
 
-    pub(super) fn pane_showing(&self, thread: &ThreadKey, cx: &App) -> Option<Entity<ThreadPanel>> {
+    pub(super) fn pane_showing(
+        &self,
+        thread: &ThreadKey,
+        cx: &ClientUi,
+    ) -> Option<Model<ThreadPanel>> {
         self.column
             .as_ref()?
             .panes(cx)
@@ -132,49 +133,41 @@ impl AppShell {
 
     pub(super) fn add_pane(
         &mut self,
-        from: &Entity<ThreadPanel>,
+        from: &Model<ThreadPanel>,
         host: &HostKey,
-        placement: gpui_base::Placement,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<Entity<ThreadPanel>> {
+        placement: crate::overlay::Placement,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Option<Model<ThreadPanel>> {
         if self.compact(cx) || !self.split_allowed(from, placement, window, cx) {
             return None;
         }
         let column = self.column.as_ref()?;
-        let node = from.read(cx).group()?.read(cx).node();
+        let node = column
+            .thread_panes
+            .read(cx)
+            .tree()
+            .find_panel_node(from.id().into())?;
         let link = self.link_of(host)?;
         let (store, preview) = (link.store.clone(), link.preview.clone());
         let area = column.thread_panes.clone();
         let pane = self.new_pane(&store, &preview, window, cx);
         self.column.as_mut()?.zoom.zoom_out();
         let before = self.glide_before_edit(window, cx);
-        area.update(cx, |area, cx| {
-            area.add_panel(pane.clone(), DockPlacement::Center, None, window, cx);
-            area.move_panel(
-                PanelId::from(pane.entity_id()),
-                InsertTarget::Split {
-                    node,
-                    placement,
-                    size: None,
-                },
-                window,
-                cx,
-            );
-        });
+        area.update(cx, |area, cx| area.add(node, placement, pane.clone(), cx));
         self.glide_after_edit(before, cx);
         self.set_current_pane(&pane, cx);
         window.focus(&pane.focus_handle(cx), cx);
-        cx.notify();
+        cx.changed();
         Some(pane)
     }
 
     pub(super) fn split_pane(
         &mut self,
-        from: &Entity<ThreadPanel>,
-        placement: gpui_base::Placement,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        from: &Model<ThreadPanel>,
+        placement: crate::overlay::Placement,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let (store, beside) = {
             let from = from.read(cx);
@@ -192,10 +185,10 @@ impl AppShell {
     pub(super) fn open_in_new_pane(
         &mut self,
         thread: ThreadKey,
-        from: &Entity<ThreadPanel>,
-        placements: &[gpui_base::Placement],
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        from: &Model<ThreadPanel>,
+        placements: &[crate::overlay::Placement],
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> bool {
         if self.compact(cx) {
             return false;
@@ -219,18 +212,12 @@ impl AppShell {
     pub(super) fn drop_thread(
         &mut self,
         thread: ThreadKey,
-        target: gpui_base::dock::DropTarget,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        pane: Model<ThreadPanel>,
+        placement: Option<crate::overlay::Placement>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(column) = self.column.as_ref() else {
-            return;
-        };
-        let Some(pane) = column.panes(cx).into_iter().find(|pane| {
-            pane.read(cx)
-                .group()
-                .is_some_and(|group| group.read(cx).node() == target.node())
-        }) else {
             return;
         };
         let into = column.drop_landing.take();
@@ -249,7 +236,7 @@ impl AppShell {
         if column.zoom.pane().is_some() {
             return;
         }
-        match target.placement() {
+        match placement {
             Some(placement) => {
                 if !self.open_in_new_pane(thread, &pane, &[placement], window, cx) {
                     return;
@@ -265,7 +252,7 @@ impl AppShell {
         }
     }
 
-    pub(super) fn drop_target(&self, window: &Window, cx: &App) -> Option<gpui::Bounds<Pixels>> {
+    pub(super) fn drop_target(&self, window: &Surface, cx: &ClientUi) -> Option<fuju::Rect> {
         let column = self.column.as_ref()?;
         let thread = self.sidebar.read(cx).dragged_session()?;
         if column.zoom.pane().is_some() || self.pane_showing(thread, cx).is_some() {
@@ -273,8 +260,9 @@ impl AppShell {
         }
         column.panes(cx).iter().find_map(|pane| {
             let panel = pane.read(cx);
-            let indicator = panel.group()?.read(cx).context(cx).drop_indicator()?;
-            if !indicator.bounds().contains(&window.mouse_position())
+            let bounds = panel.bounds();
+            let at = window.mouse_position();
+            if !bounds.contains(at)
                 || panel
                     .chat()
                     .read(cx)
@@ -283,19 +271,18 @@ impl AppShell {
             {
                 return None;
             }
-            let (bounds, to) = (indicator.bounds(), indicator.to());
-            indicator
-                .placement()
+            let (placement, region) = crate::panes::dock::landing(bounds, at);
+            placement
                 .is_none_or(|placement| self.split_allowed(pane, placement, window, cx))
-                .then(|| gpui::Bounds::new(bounds.origin + to.origin(), to.size()))
+                .then_some(region)
         })
     }
 
     pub(super) fn close_pane(
         &mut self,
-        pane: &Entity<ThreadPanel>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        pane: &Model<ThreadPanel>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if self.compact(cx) {
             return;
@@ -315,20 +302,17 @@ impl AppShell {
 
     pub(super) fn close_pane_into(
         &mut self,
-        pane: &Entity<ThreadPanel>,
-        next: impl FnOnce(&[Entity<ThreadPanel>], usize) -> Option<Entity<ThreadPanel>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        pane: &Model<ThreadPanel>,
+        next: impl FnOnce(&[Model<ThreadPanel>], usize) -> Option<Model<ThreadPanel>>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> bool {
         let Some(column) = self.column.as_mut() else {
             return false;
         };
-        let Some(group) = pane.read(cx).group() else {
-            return false;
-        };
         column.zoom.zoom_out();
         let panes = column.panes(cx);
-        if panes.len() < 2 || !group.read(cx).is_closable(cx) {
+        if panes.len() < 2 || !panes.contains(pane) {
             return false;
         }
         let at = panes.iter().position(|held| held == pane).unwrap_or(0);
@@ -341,22 +325,21 @@ impl AppShell {
         true
     }
 
-    pub(super) fn glide_out(&mut self, pane: &Entity<ThreadPanel>, cx: &mut Context<Self>) {
+    pub(super) fn glide_out(&mut self, pane: &Model<ThreadPanel>, cx: &mut ModelCx<Self>) {
         pane.update(cx, |pane, cx| pane.set_closing(cx));
         let Some(column) = self.column.as_mut() else {
             return;
         };
         let area = column.thread_panes.read(cx);
-        let size = area.bounds().size;
-        if let Some(tree) = area.layout(DockPlacement::Center).cloned() {
-            column
-                .glides
-                .close(&tree, size, PanelId::from(pane.entity_id()));
+        let size = area.bounds().size();
+        {
+            let tree = area.tree().clone();
+            column.glides.close(&tree, size, PanelId::from(pane.id()));
         }
-        cx.notify();
+        cx.changed();
     }
 
-    pub(super) fn remove_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn remove_closed(&mut self, _window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(column) = self.column.as_ref() else {
             return;
         };
@@ -367,7 +350,7 @@ impl AppShell {
                 let pane = pane.read(cx);
                 (pane.store().clone(), pane.thread(cx))
             };
-            area.update(cx, |area, cx| area.remove_panel(pane, window, cx));
+            area.update(cx, |area, cx| area.remove(pane, cx));
             if let Some(thread) = thread
                 && store.read(cx).is_thread_open(&thread.session_id)
                 && self.pane_showing(&thread, cx).is_none()
@@ -380,15 +363,15 @@ impl AppShell {
 
     pub(super) fn glide_before_edit(
         &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        _window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Option<crate::panes::Before> {
         let column = self.column.as_ref()?;
         let area = column.thread_panes.clone();
         let (targets, before) = {
             let area = area.read(cx);
-            let tree = area.layout(DockPlacement::Center)?;
-            let size = area.bounds().size;
+            let tree = area.tree();
+            let size = area.bounds().size();
             (
                 column.glides.targets(tree, size),
                 column.glides.before(tree, size),
@@ -396,7 +379,7 @@ impl AppShell {
         };
         area.update(cx, |area, cx| {
             for (node, sizes) in targets {
-                area.set_split_sizes(node, sizes, window, cx);
+                area.set_split_sizes(node, sizes, cx);
             }
         });
         Some(before)
@@ -405,7 +388,7 @@ impl AppShell {
     pub(super) fn glide_after_edit(
         &mut self,
         before: Option<crate::panes::Before>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(before) = before else {
             return;
@@ -414,14 +397,15 @@ impl AppShell {
             return;
         };
         let area = column.thread_panes.read(cx);
-        let size = area.bounds().size;
-        if let Some(tree) = area.layout(DockPlacement::Center).cloned() {
+        let size = area.bounds().size();
+        {
+            let tree = area.tree().clone();
             column.glides.begin(&before, &tree, size);
         }
-        cx.notify();
+        cx.changed();
     }
 
-    pub(super) fn glide_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn glide_panes(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let compact = self.compact(cx);
         let column_shown = !compact;
         let Some(column) = self.column.as_mut() else {
@@ -447,18 +431,12 @@ impl AppShell {
         let area = column.thread_panes.clone();
         let (tree, size) = {
             let area = area.read(cx);
-            (
-                area.layout(DockPlacement::Center).cloned(),
-                area.bounds().size,
-            )
-        };
-        let Some(tree) = tree else {
-            return;
+            (area.tree().clone(), area.bounds().size())
         };
         if let Some((wider, taller)) = jumped
-            && size.width > px(0.)
+            && size.width > 0.
         {
-            let now = gpui::size(size.width + wider, size.height + taller);
+            let now = fuju::Size::new(size.width + wider, size.height + taller);
             column.glides.resize(&tree, size, now);
         }
         if let Some((axis, at)) = handle_held
@@ -467,7 +445,7 @@ impl AppShell {
             let painted = |panel| {
                 panes
                     .iter()
-                    .find(|pane| PanelId::from(pane.entity_id()) == panel)
+                    .find(|pane| PanelId::from(pane.id()) == panel)
                     .map(|pane| pane.read(cx).bounds())
             };
             column.held_split = crate::panes::held_split(tree.root(), axis, at, &painted);
@@ -482,13 +460,13 @@ impl AppShell {
         };
         area.update(cx, |area, cx| {
             for (node, sizes) in frame.sizes {
-                area.set_split_sizes(node, sizes, window, cx);
+                area.set_split_sizes(node, sizes, cx);
             }
         });
         for pane in &panes {
             let held = frame
                 .holds
-                .get(&PanelId::from(pane.entity_id()))
+                .get(&PanelId::from(pane.id()))
                 .copied()
                 .unwrap_or_default();
             ThreadPanel::set_held(pane, held, cx);
@@ -500,10 +478,10 @@ impl AppShell {
 
     pub(super) fn even_split(
         &mut self,
-        axis: gpui::Axis,
-        at: gpui::Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        axis: crate::scene::Axis,
+        at: fuju::Point,
+        _window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(column) = self.column.as_mut() else {
             return;
@@ -511,19 +489,13 @@ impl AppShell {
         let area = column.thread_panes.clone();
         let (tree, size) = {
             let area = area.read(cx);
-            (
-                area.layout(DockPlacement::Center).cloned(),
-                area.bounds().size,
-            )
-        };
-        let Some(tree) = tree else {
-            return;
+            (area.tree().clone(), area.bounds().size())
         };
         let panes = column.all_panes(cx);
         let painted = |panel| {
             panes
                 .iter()
-                .find(|pane| PanelId::from(pane.entity_id()) == panel)
+                .find(|pane| PanelId::from(pane.id()) == panel)
                 .map(|pane| pane.read(cx).bounds())
         };
         let Some(split) = crate::panes::held_split(tree.root(), axis, at, &painted) else {
@@ -533,31 +505,23 @@ impl AppShell {
             return;
         };
         column.glides.stop(split);
-        area.update(cx, |area, cx| {
-            area.set_split_sizes(split, sizes, window, cx)
-        });
+        area.update(cx, |area, cx| area.set_split_sizes(split, sizes, cx));
     }
 
-    pub(super) fn land_glides(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn land_glides(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(column) = self.column.as_mut() else {
             return;
         };
         let area = column.thread_panes.clone();
         let (tree, size) = {
             let area = area.read(cx);
-            (
-                area.layout(DockPlacement::Center).cloned(),
-                area.bounds().size,
-            )
-        };
-        let Some(tree) = tree else {
-            return;
+            (area.tree().clone(), area.bounds().size())
         };
         let frame = column.glides.land(&tree, size);
         let panes = column.all_panes(cx);
         area.update(cx, |area, cx| {
             for (node, sizes) in frame.sizes {
-                area.set_split_sizes(node, sizes, window, cx);
+                area.set_split_sizes(node, sizes, cx);
             }
         });
         for pane in panes {
@@ -568,9 +532,9 @@ impl AppShell {
 
     pub(super) fn toggle_zoom(
         &mut self,
-        pane: Entity<ThreadPanel>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        pane: Model<ThreadPanel>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if self.compact(cx) {
             return;
@@ -592,10 +556,10 @@ impl AppShell {
             column.zoom.zoom_in(pane.clone(), cx);
             self.set_current_pane(&pane, cx);
         }
-        cx.notify();
+        cx.changed();
     }
 
-    pub(super) fn zoom_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn zoom_panes(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let compact = self.compact(cx);
         let Some(column) = self.column.as_mut() else {
             return;
@@ -613,23 +577,23 @@ impl AppShell {
     pub(super) fn render_chat_column(
         &self,
         collapsed: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ClientUi,
+    ) -> Widget {
         let Some(column) = self.column.as_ref() else {
-            return gpui::Empty.into_any_element();
+            return crate::scene::block().widget();
         };
         let area = column.thread_panes.read(cx).bounds();
-        let surface = div()
-            .size_full()
-            .bg(crate::material::content_surface(cx))
-            .shadow_sm();
+        let surface = block()
+            .fill()
+            .background(crate::material::content_surface(cx))
+            .shadow_small();
         crate::window_seam::inset_from_seam(
             surface,
             "chat-column-seam",
-            gpui::Edges {
+            crate::window_seam::Sides {
                 left: collapsed,
-                ..gpui::Edges::all(true)
+                ..crate::window_seam::Sides::ALL
             },
             window,
             cx,
@@ -638,18 +602,18 @@ impl AppShell {
             surface.opacity(opacity)
         })
         .child(
-            kids!(div()
-                .relative()
-                .size_full(), column.thread_panes.clone(), ..column.zoom.render(area, cx), if column.layout_swap.leaving() => crate::motion::shield()),
+            kids!(block()
+
+                .fill(), column.thread_panes.clone(), ..column.zoom.render(area, cx), if column.layout_swap.leaving() => crate::motion::shield()),
         )
-        .into_any_element()
+        .widget()
     }
 
     pub(super) fn focus_pane(
         &mut self,
         direction: FocusPane,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if self.compact(cx) {
             return;
@@ -681,10 +645,10 @@ impl AppShell {
 
     pub(super) fn neighbour_of(
         &self,
-        pane: &Entity<ThreadPanel>,
+        pane: &Model<ThreadPanel>,
         side: Side,
-        cx: &App,
-    ) -> Option<Entity<ThreadPanel>> {
+        cx: &ClientUi,
+    ) -> Option<Model<ThreadPanel>> {
         let panes = self.column.as_ref()?.panes(cx);
         let bounds: Vec<_> = panes.iter().map(|pane| pane.read(cx).bounds()).collect();
         let at = panes.iter().position(|held| held == pane)?;
@@ -693,9 +657,9 @@ impl AppShell {
 
     pub(super) fn close_other_panes(
         &mut self,
-        pane: Entity<ThreadPanel>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        pane: Model<ThreadPanel>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if self.compact(cx) {
             return;
@@ -715,11 +679,11 @@ impl AppShell {
 
     pub(super) fn swap_pane(
         &mut self,
-        from: Entity<ThreadPanel>,
+        from: Model<ThreadPanel>,
         side: Side,
         follow: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if self.compact(cx)
             || self
@@ -732,7 +696,7 @@ impl AppShell {
         let Some(to) = self.neighbour_of(&from, side, cx) else {
             return;
         };
-        let drawn = |pane: &Entity<ThreadPanel>| {
+        let drawn = |pane: &Model<ThreadPanel>| {
             let pane = pane.read(cx);
             pane.session_id().is_some().then(|| pane.chat_drawn(cx))
         };
@@ -751,10 +715,10 @@ impl AppShell {
 
     pub(super) fn run_on_pane(
         &mut self,
-        pane: Entity<ThreadPanel>,
+        pane: Model<ThreadPanel>,
         command: PaneCommand,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         match command {
             PaneCommand::Split(placement) => self.split_pane(&pane, placement, window, cx),
@@ -769,26 +733,23 @@ impl AppShell {
         }
     }
 
-    pub(super) fn panel_thread(&self, panel: PanelId, cx: &App) -> Option<ThreadKey> {
+    pub(super) fn panel_thread(&self, panel: PanelId, cx: &ClientUi) -> Option<ThreadKey> {
         self.column
             .as_ref()?
             .thread_panes
             .read(cx)
             .panel(panel)?
-            .view()
-            .downcast::<ThreadPanel>()
-            .ok()?
             .read(cx)
             .thread(cx)
     }
 
     pub(super) fn column_min_width(
         &self,
-        tree: &gpui_base::dock::PaneTree,
+        tree: &crate::panes::dock::PaneTree,
         thread_of: &dyn Fn(PanelId) -> Option<ThreadKey>,
         collapsed: bool,
         fullscreen: bool,
-        cx: &App,
+        cx: &ClientUi,
     ) -> f32 {
         let Some(current) = self.current_link(cx) else {
             return CHAT_MIN_WIDTH;
@@ -820,10 +781,10 @@ impl AppShell {
 
     pub(super) fn split_allowed(
         &self,
-        pane: &Entity<ThreadPanel>,
-        placement: gpui_base::Placement,
-        window: &Window,
-        cx: &App,
+        pane: &Model<ThreadPanel>,
+        placement: crate::overlay::Placement,
+        window: &Surface,
+        cx: &ClientUi,
     ) -> bool {
         let Some(column) = self.column.as_ref() else {
             return false;
@@ -834,34 +795,34 @@ impl AppShell {
         let Some(mut tree) = column.final_layout(cx) else {
             return false;
         };
-        let Some(node) = tree.find_panel_node(PanelId::from(pane.entity_id())) else {
+        let Some(node) = tree.find_panel_node(PanelId::from(pane.id())) else {
             return false;
         };
-        tree.split(node, PanelId::from_u64(u64::MAX), placement, None);
+        tree.split(node, PanelId::planned(0), placement);
         self.column_fits(&tree, &|panel| self.panel_thread(panel, cx), window, cx)
     }
 
     pub(super) fn column_fits(
         &self,
-        tree: &gpui_base::dock::PaneTree,
+        tree: &crate::panes::dock::PaneTree,
         thread_of: &dyn Fn(PanelId) -> Option<ThreadKey>,
-        window: &Window,
-        cx: &App,
+        window: &Surface,
+        cx: &ClientUi,
     ) -> bool {
         let Some(column) = self.column.as_ref() else {
             return false;
         };
         let collapsed = DevicePreferences::sidebar_collapsed(cx);
         let sidebar = if collapsed {
-            px(0.)
+            0.
         } else {
             column.sidebar_width.get()
         };
-        px(self.column_min_width(tree, thread_of, collapsed, window.is_fullscreen(), cx))
+        (self.column_min_width(tree, thread_of, collapsed, window.is_fullscreen(), cx))
             <= window.viewport_size().width - sidebar
     }
 
-    pub(super) fn spread_agents(&self, cx: &App) -> Option<Vec<String>> {
+    pub(super) fn spread_agents(&self, cx: &ClientUi) -> Option<Vec<String>> {
         let current_pane = &self.column.as_ref()?.current_pane;
         let parent = current_pane.read(cx).session_id()?;
         let store = current_pane.read(cx).store().read(cx);
@@ -882,9 +843,9 @@ impl AppShell {
     pub(super) fn plan_layout(
         &self,
         layout: PaneLayout,
-        window: &Window,
-        cx: &App,
-    ) -> Option<(gpui_base::dock::PaneTree, Vec<(PanelId, Slot)>)> {
+        window: &Surface,
+        cx: &ClientUi,
+    ) -> Option<(crate::panes::dock::PaneTree, Vec<(PanelId, Slot)>)> {
         if self.compact(cx) {
             return None;
         }
@@ -921,12 +882,8 @@ impl AppShell {
                 (fills, count)
             }
         };
-        let mut tree = column
-            .thread_panes
-            .read(cx)
-            .layout(DockPlacement::Center)?
-            .clone();
-        let anchor = PanelId::from(current_pane.entity_id());
+        let mut tree = column.thread_panes.read(cx).tree().clone();
+        let anchor = PanelId::from(current_pane.id());
         for panel in tree.panels().collect::<Vec<_>>() {
             if panel != anchor {
                 tree.remove_panel(panel);
@@ -937,8 +894,8 @@ impl AppShell {
             let mut ids = vec![anchor];
             for (ix, (from, placement)) in layout.splits(count).into_iter().enumerate() {
                 let node = tree.find_panel_node(ids[from])?;
-                let id = PanelId::from_u64(u64::MAX - ix as u64);
-                tree.split(node, id, placement, None);
+                let id = PanelId::planned(ix);
+                tree.split(node, id, placement);
                 ids.push(id);
             }
             let slots: Vec<_> = tree.panels().zip(fills.iter().cloned()).collect();
@@ -955,8 +912,8 @@ impl AppShell {
     pub(super) fn apply_layout(
         &mut self,
         layout: PaneLayout,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(plan) = self.plan_layout(layout, window, cx) else {
             return;
@@ -986,10 +943,10 @@ impl AppShell {
         let current_pane = column.current_pane.clone();
         self.pane_entered(current_pane.clone(), cx);
         window.focus(&current_pane.focus_handle(cx), cx);
-        cx.notify();
+        cx.changed();
     }
 
-    pub(super) fn swap_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn swap_layout(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let compact = self.compact(cx);
         let Some(column) = self.column.as_mut() else {
             return;
@@ -1005,16 +962,14 @@ impl AppShell {
 
     pub(super) fn layout_unchanged(
         &self,
-        (tree, slots): &(gpui_base::dock::PaneTree, Vec<(PanelId, Slot)>),
-        cx: &App,
+        (tree, slots): &(crate::panes::dock::PaneTree, Vec<(PanelId, Slot)>),
+        cx: &ClientUi,
     ) -> bool {
         let Some(column) = self.column.as_ref() else {
             return false;
         };
         let area = column.thread_panes.read(cx);
-        let Some(now) = area.layout(DockPlacement::Center) else {
-            return false;
-        };
+        let now = area.tree();
         if !column.glides.is_idle()
             || column
                 .all_panes(cx)
@@ -1024,22 +979,22 @@ impl AppShell {
             return false;
         }
         let shown = |planned: PanelId| match slots.iter().find(|(panel, _)| *panel == planned) {
-            Some((_, Slot::Pane(pane))) => Some(PanelId::from(pane.entity_id())),
+            Some((_, Slot::Pane(pane))) => Some(PanelId::from(pane.id())),
             _ => None,
         };
         crate::panes::same_layout(
             now.root(),
             tree.root(),
             &|now, planned| shown(planned) == Some(now),
-            area.bounds().size,
+            area.bounds().size(),
         )
     }
 
     pub(super) fn install_layout(
         &mut self,
         layout: PaneLayout,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.land_glides(window, cx);
         let Some(plan) = self.plan_layout(layout, window, cx) else {
@@ -1075,13 +1030,7 @@ impl AppShell {
             };
             panes.insert(panel, pane);
         }
-        area.update(cx, |area, cx| {
-            area.set_center(
-                crate::panes::layout_of(tree.root(), &|panel| panes.get(&panel).cloned()),
-                window,
-                cx,
-            );
-        });
+        area.update(cx, |area, cx| area.replace(tree, &panes, cx));
         let kept: Vec<_> = panes.values().cloned().collect();
         for pane in before {
             if !kept.contains(&pane)
@@ -1099,10 +1048,10 @@ impl AppShell {
         }
         self.pane_entered(current_pane.clone(), cx);
         window.focus(&current_pane.focus_handle(cx), cx);
-        cx.notify();
+        cx.changed();
     }
 
-    pub(super) fn sync_panes(&mut self, window: &mut Window, cx: &mut App) {
+    pub(super) fn sync_panes(&mut self, window: &mut Surface, cx: &mut ClientUi) {
         let Some(column) = self.column.as_ref() else {
             return;
         };
@@ -1124,7 +1073,7 @@ impl AppShell {
                         crate::panes::edges_of(
                             tree.root(),
                             crate::chat::WindowEdges::BOTH,
-                            PanelId::from(pane.entity_id()),
+                            PanelId::from(pane.id()),
                         )
                     })
                     .unwrap_or(crate::chat::WindowEdges::BOTH);
@@ -1139,7 +1088,7 @@ impl AppShell {
         for (pane, edges) in edges {
             let recedes = among_others && !compact && pane != column.current_pane;
             let close = crate::motion::shown(
-                gpui::ElementId::NamedInteger("pane-close".into(), pane.entity_id().as_u64()),
+                crate::scene::ViewKey::Indexed("pane-close".into(), pane.id().as_u64()),
                 (among_others && !compact).then(|| pane.downgrade()),
                 window,
                 cx,
@@ -1164,9 +1113,9 @@ impl AppShell {
         };
         column
             .handed
-            .retain(|chat, _| handed.iter().any(|(handed, _)| handed.entity_id() == *chat));
+            .retain(|chat, _| handed.iter().any(|(handed, _)| handed.id() == *chat));
         for (chat, now) in handed {
-            let last = column.handed.get(&chat.entity_id());
+            let last = column.handed.get(&chat.id());
             if last.is_none_or(|last| last.edges != now.edges) {
                 ChatView::set_edges(&chat, now.edges, cx);
             }
@@ -1179,7 +1128,7 @@ impl AppShell {
             if last.is_none_or(|last| last.host != now.host) {
                 ChatView::set_named_host(&chat, now.host.clone(), cx);
             }
-            column.handed.insert(chat.entity_id(), now);
+            column.handed.insert(chat.id(), now);
         }
         let Some(column) = self.column.as_ref() else {
             return;
@@ -1187,9 +1136,10 @@ impl AppShell {
         let shown = self.shown_threads(tree.as_ref(), cx);
         let hovered = self.sidebar.read(cx).hovered_thread();
         for pane in column.panes(cx) {
-            let hovered = shown.map.iter().any(|cell| {
-                cell.pane == pane.entity_id() && hovered.is_some() && cell.row == hovered
-            });
+            let hovered = shown
+                .map
+                .iter()
+                .any(|cell| cell.pane == pane.id() && hovered.is_some() && cell.row == hovered);
             ThreadPanel::set_row_hovered(&pane, hovered, cx);
         }
         SessionsSidebar::set_shown(&self.sidebar, shown, cx);
@@ -1197,8 +1147,8 @@ impl AppShell {
 
     pub(super) fn shown_threads(
         &self,
-        tree: Option<&gpui_base::dock::PaneTree>,
-        cx: &App,
+        tree: Option<&crate::panes::dock::PaneTree>,
+        cx: &ClientUi,
     ) -> crate::sidebar::ShownThreads {
         let Some(column) = self.column.as_ref() else {
             return Default::default();
@@ -1206,7 +1156,7 @@ impl AppShell {
         if self.compact(cx) {
             return Default::default();
         }
-        let row = |pane: &Entity<ThreadPanel>| {
+        let row = |pane: &Model<ThreadPanel>| {
             let pane = pane.read(cx);
             let store = pane.store().read(cx);
             Some(store.thread_key(&store.roster_row(pane.session_id()?)))
@@ -1216,31 +1166,28 @@ impl AppShell {
             None => column.panes(cx),
         };
         let rows: Vec<_> = panes.iter().map(|pane| (pane, row(pane))).collect();
-        let bounds = gpui::Bounds::new(gpui::Point::default(), {
-            column.thread_panes.read(cx).bounds().size
+        let bounds = fuju::Rect::at(fuju::Point::default(), {
+            column.thread_panes.read(cx).bounds().size()
         });
         let mut rects = Vec::new();
         if let Some(tree) = tree.filter(|_| panes.len() > 1) {
             crate::panes::pane_rects(tree.root(), bounds, &mut rects);
         }
-        let share = |of: Pixels, whole: Pixels| of / whole.max(px(1.));
+        let share = |of: f32, whole: f32| of / whole.max(1.);
         let map = rects
             .into_iter()
             .filter_map(|(panel, rect)| {
                 let (pane, row) = rows
                     .iter()
-                    .find(|(pane, _)| PanelId::from(pane.entity_id()) == panel)?;
+                    .find(|(pane, _)| PanelId::from(pane.id()) == panel)?;
                 Some(crate::sidebar::MapCell {
-                    pane: pane.entity_id(),
+                    pane: pane.id(),
                     row: row.clone(),
-                    rect: gpui::bounds(
-                        gpui::point(
-                            share(rect.left(), bounds.size.width),
-                            share(rect.top(), bounds.size.height),
-                        ),
-                        gpui::size(
-                            share(rect.size.width, bounds.size.width),
-                            share(rect.size.height, bounds.size.height),
+                    rect: fuju::Rect::at(
+                        fuju::Point::new(share(rect.x, bounds.width), share(rect.y, bounds.height)),
+                        fuju::Size::new(
+                            share(rect.width, bounds.width),
+                            share(rect.height, bounds.height),
                         ),
                     ),
                 })

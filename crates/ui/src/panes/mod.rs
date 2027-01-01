@@ -1,16 +1,14 @@
 use crate::motion::Instant;
+use crate::motion::Interpolate as _;
 use crate::motion::STEP;
+use crate::overlay::Placement;
+use crate::scene::Build as _;
+use crate::scene::{Axis, Block, Focusable};
+use crate::session::{Focus, Subscription, WeakModel};
 use crate::ui_prelude::*;
-use gpui::{
-    Along as _, AnyView, Axis, Bounds, Div, Empty, EventEmitter, FocusHandle, Focusable, Point,
-    Size, Stateful, Subscription, WeakEntity, actions,
-};
-use gpui_base::dock::{
-    DockAreaRenderer, DockLayout, NodeId, PaneNode, PaneRef, Panel, PanelEvent, PanelId, TabGroup,
-    TabGroupContext, TabGroupRenderer,
-};
-use gpui_base::motion::Interpolate as _;
-use gpui_base::{ElementExt as _, Placement, ResizeHandleContext};
+use dock::{Along, NodeId, PaneNode, PaneRef, PanelId};
+use fuju::{Point, Rect, Size};
+pub(crate) mod dock;
 use serde::Deserialize;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -31,7 +29,7 @@ use crate::store::{HostKey, ThreadKey, WorkspaceStore};
 
 const ROW_HOVERED_FILL: f32 = 0.6;
 
-actions!(
+crate::shortcut::commands!(
     tcode,
     [SplitRight, SplitDown, ClosePane, CloseOtherPanes, ZoomPane]
 );
@@ -151,31 +149,30 @@ impl PaneLayout {
 
 pub(crate) const MAX_PANES: usize = 6;
 
-type Entered = Rc<dyn Fn(Entity<ThreadPanel>, &mut Window, &mut App)>;
+type Entered = Rc<dyn Fn(Model<ThreadPanel>, &mut Surface, &mut ClientUi)>;
 
 pub(crate) struct ThreadPanel {
-    chat: Entity<ChatView>,
-    frame: Entity<crate::chat::ChatFrame>,
-    drawer: Entity<Drawer>,
-    split: Entity<drawer::Split>,
-    preview: Rc<std::cell::RefCell<Option<Entity<crate::preview_panel::PreviewPanel>>>>,
-    conversation: Rc<Cell<Bounds<Pixels>>>,
+    chat: Model<ChatView>,
+    frame: Model<crate::chat::ChatFrame>,
+    drawer: Model<Drawer>,
+    split: Model<drawer::Split>,
+    preview: Rc<std::cell::RefCell<Option<Model<crate::preview_panel::PreviewPanel>>>>,
+    conversation: Rc<Cell<Rect>>,
     session_id: Option<String>,
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     moved_away: Option<MovedAway>,
-    focus_handle: FocusHandle,
-    group: Option<WeakEntity<TabGroup>>,
-    bounds: Rc<Cell<Bounds<Pixels>>>,
-    slot: Rc<Cell<Bounds<Pixels>>>,
+    focus_handle: Focus,
+    bounds: Rc<Cell<Rect>>,
+    slot: Rc<Cell<Rect>>,
     among_others: bool,
     row_hovered: bool,
     zoom: PaneZoom,
     closing: bool,
-    lease: Option<(Entity<WorkspaceStore>, String)>,
+    lease: Option<(Model<WorkspaceStore>, String)>,
     fading_out: bool,
     awaiting: bool,
     held: Held,
-    flight: Option<(Bounds<Pixels>, Instant)>,
+    flight: Option<(Rect, Instant)>,
     motion: crate::motion::owned::Owned,
     on_entered: Entered,
     _focus: Subscription,
@@ -185,11 +182,11 @@ pub(crate) struct ThreadPanel {
 
 impl ThreadPanel {
     pub(crate) fn new(
-        chat: Entity<ChatView>,
+        chat: Model<ChatView>,
         drawer: Drawer,
-        on_entered: impl Fn(Entity<ThreadPanel>, &mut Window, &mut App) + 'static,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        on_entered: impl Fn(Model<ThreadPanel>, &mut Surface, &mut ClientUi) + 'static,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         let focus_handle = cx.focus_handle();
         let focus = cx.on_focus(&focus_handle, window, |panel, window, cx| {
@@ -204,7 +201,7 @@ impl ThreadPanel {
             &focus_handle,
             window,
             clone_move!(on_entered => move |_, window, cx| {
-                let (pane, on_entered) = (cx.entity(), on_entered.clone());
+                let (pane, on_entered) = (cx.owner(), on_entered.clone());
                 window.defer(cx, move |window, cx| on_entered(pane, window, cx));
             }),
         );
@@ -214,8 +211,8 @@ impl ThreadPanel {
         let release = cx.on_release(|panel: &mut Self, cx| panel.hold(None, cx));
         let preview = drawer.preview();
         let drawer = {
-            let pane = cx.weak_entity();
-            cx.new(|_| drawer.in_pane(pane))
+            let pane = cx.weak();
+            cx.model(|_| drawer.in_pane(pane))
         };
         let mut panel = Self {
             session_id: None,
@@ -232,7 +229,6 @@ impl ThreadPanel {
             drawer,
             conversation: Rc::default(),
             focus_handle,
-            group: None,
             bounds: Rc::default(),
             slot: Rc::default(),
             among_others: false,
@@ -255,7 +251,7 @@ impl ThreadPanel {
         panel
     }
 
-    fn hold(&mut self, session_id: Option<&str>, cx: &mut App) {
+    fn hold(&mut self, session_id: Option<&str>, cx: &mut ClientUi) {
         let lease = session_id.map(|session_id| {
             let store = self.chat.read(cx).workspace_store().clone();
             (store, session_id.to_owned())
@@ -271,11 +267,11 @@ impl ThreadPanel {
         }
     }
 
-    pub(crate) fn chat(&self) -> Entity<ChatView> {
+    pub(crate) fn chat(&self) -> Model<ChatView> {
         self.chat.clone()
     }
 
-    pub(crate) fn frame(&self) -> Entity<crate::chat::ChatFrame> {
+    pub(crate) fn frame(&self) -> Model<crate::chat::ChatFrame> {
         self.frame.clone()
     }
 
@@ -287,24 +283,24 @@ impl ThreadPanel {
         self.session_id.as_deref()
     }
 
-    pub(crate) fn store(&self) -> &Entity<WorkspaceStore> {
+    pub(crate) fn store(&self) -> &Model<WorkspaceStore> {
         &self.store
     }
 
-    pub(crate) fn host(&self, cx: &App) -> HostKey {
+    pub(crate) fn host(&self, cx: &ClientUi) -> HostKey {
         self.store.read(cx).host_key()
     }
 
-    pub(crate) fn thread(&self, cx: &App) -> Option<ThreadKey> {
+    pub(crate) fn thread(&self, cx: &ClientUi) -> Option<ThreadKey> {
         Some(self.store.read(cx).thread_key(self.session_id.as_deref()?))
     }
 
     pub(crate) fn replace_chat(
         &mut self,
-        chat: Entity<ChatView>,
-        from: Option<Bounds<Pixels>>,
-        cx: &mut Context<Self>,
-    ) -> Entity<ChatView> {
+        chat: Model<ChatView>,
+        from: Option<Rect>,
+        cx: &mut ModelCx<Self>,
+    ) -> Model<ChatView> {
         let session_id = chat.read(cx).session_id().map(str::to_owned);
         self.store = chat.read(cx).workspace_store().clone();
         self.frame = chat.read(cx).frame();
@@ -318,20 +314,20 @@ impl ThreadPanel {
         self.session_id = session_id;
         self.flight = from
             .filter(|from| !cx.reduce_motion() && *from != self.conversation_bounds())
-            .map(|from| (from, cx.background_executor().now()));
-        cx.notify();
+            .map(|from| (from, cx.clock().now()));
+        cx.changed();
         replaced
     }
 
-    pub(crate) fn chat_drawn(&self, cx: &App) -> Bounds<Pixels> {
+    pub(crate) fn chat_drawn(&self, cx: &ClientUi) -> Rect {
         let to = self.conversation_bounds();
         match self.flight {
-            Some((from, at)) => from.interpolate(&to, flight_progress(at, cx)),
+            Some((from, at)) => from.interpolate(to, flight_progress(at, cx)),
             None => to,
         }
     }
 
-    pub(crate) fn set_session(&mut self, session_id: Option<String>, cx: &mut Context<Self>) {
+    pub(crate) fn set_session(&mut self, session_id: Option<String>, cx: &mut ModelCx<Self>) {
         let fading_out = session_id.is_none()
             && self.among_others
             && (self.session_id.is_some() || self.fading_out);
@@ -347,51 +343,51 @@ impl ThreadPanel {
             self.chat
                 .update(cx, |chat, cx| chat.set_session(session_id, cx));
         }
-        cx.notify();
+        cx.changed();
     }
 
-    pub(crate) fn show_moved_away(&mut self, moved: MovedAway, cx: &mut Context<Self>) {
+    pub(crate) fn show_moved_away(&mut self, moved: MovedAway, cx: &mut ModelCx<Self>) {
         self.set_session(None, cx);
         self.moved_away = Some(moved);
-        cx.notify();
+        cx.changed();
     }
 
-    fn await_chat(&mut self, awaiting: bool, cx: &mut Context<Self>) {
+    fn await_chat(&mut self, awaiting: bool, cx: &mut ModelCx<Self>) {
         if self.awaiting != awaiting {
             self.awaiting = awaiting;
             ChatView::set_held(&self.chat, awaiting, cx);
         }
     }
 
-    pub(crate) fn set_among_others(this: &Entity<Self>, among_others: bool, cx: &mut App) {
+    pub(crate) fn set_among_others(this: &Model<Self>, among_others: bool, cx: &mut ClientUi) {
         if this.read(cx).among_others != among_others {
             this.update(cx, |pane, cx| {
                 pane.among_others = among_others;
-                cx.notify();
+                cx.changed();
             });
         }
     }
 
-    pub(crate) fn set_row_hovered(this: &Entity<Self>, hovered: bool, cx: &mut App) {
+    pub(crate) fn set_row_hovered(this: &Model<Self>, hovered: bool, cx: &mut ClientUi) {
         if this.read(cx).row_hovered != hovered {
             this.update(cx, |pane, cx| {
                 pane.row_hovered = hovered;
-                cx.notify();
+                cx.changed();
             });
         }
     }
 
-    pub(crate) fn set_zoom(this: &Entity<Self>, zoom: PaneZoom, cx: &mut App) {
+    pub(crate) fn set_zoom(this: &Model<Self>, zoom: PaneZoom, cx: &mut ClientUi) {
         if this.read(cx).zoom != zoom {
             this.update(cx, |pane, cx| {
                 pane.zoom = zoom;
                 pane.set_preview_covered(zoom.beneath, cx);
-                cx.notify();
+                cx.changed();
             });
         }
     }
 
-    pub(crate) fn slot(&self) -> Bounds<Pixels> {
+    pub(crate) fn slot(&self) -> Rect {
         self.slot.get()
     }
 
@@ -399,83 +395,71 @@ impl ThreadPanel {
         self.closing
     }
 
-    pub(crate) fn set_closing(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn set_closing(&mut self, cx: &mut ModelCx<Self>) {
         self.closing = true;
-        cx.notify();
+        cx.changed();
     }
 
-    pub(crate) fn set_held(this: &Entity<Self>, held: Held, cx: &mut App) {
+    pub(crate) fn set_held(this: &Model<Self>, held: Held, cx: &mut ClientUi) {
         if this.read(cx).held != held {
             this.update(cx, |pane, cx| {
                 pane.held = held;
-                cx.notify();
+                cx.changed();
             });
         }
     }
 
-    pub(crate) fn group(&self) -> Option<Entity<TabGroup>> {
-        self.group.as_ref()?.upgrade()
-    }
-
-    pub(crate) fn bounds(&self) -> Bounds<Pixels> {
+    pub(crate) fn bounds(&self) -> Rect {
         self.bounds.get()
     }
 
-    fn act(&self, command: PaneCommand, cx: &mut Context<Self>) {
-        crate::shell::pane_command(cx.entity(), command, cx);
+    fn act(&self, command: PaneCommand, cx: &mut ModelCx<Self>) {
+        crate::shell::pane_command(cx.owner(), command, cx);
     }
 
-    fn press_catcher(&self, cx: &Context<Self>) -> impl IntoElement {
-        let (pane, on_entered) = (cx.weak_entity(), self.on_entered.clone());
-        div()
-            .fill_abs()
-            .capture_any_mouse_down(move |_, window, cx| {
-                if let Some(pane) = pane.upgrade() {
-                    on_entered(pane, window, cx);
-                }
-            })
-    }
-
-    fn flying_chat(&self, cx: &App) -> AnyElement {
+    fn flying_chat(&self, cx: &ClientUi) -> Widget {
         let at = self.chat_drawn(cx);
-        let size = self.conversation_bounds().size;
+        let size = self.conversation_bounds().size();
         let session = self.session_id.clone().unwrap_or_default();
-        div()
-            .size_full()
-            .child(gpui::deferred(
-                gpui::anchored()
-                    .position_mode(gpui::AnchoredPositionMode::Window)
-                    .position(at.origin)
+        block()
+            .fill()
+            .child(
+                block()
+                    .popup(crate::overlay::floating(
+                        fuju::PopupMode::Passive,
+                        fuju::Placement::At(at.origin()),
+                    ))
+                    .dbg(format!("flying-chat-{session}"))
+                    .width(at.width)
+                    .height(at.height)
+                    .clip()
+                    .background(
+                        crate::material::opaque_canvas(cx)
+                            .blend(crate::material::content_surface(cx)),
+                    )
+                    .shadow_small()
                     .child(
-                        div()
-                            .dbg(format!("flying-chat-{session}"))
-                            .w(at.size.width)
-                            .h(at.size.height)
-                            .overflow_hidden()
-                            .bg(crate::material::opaque_canvas(cx)
-                                .blend(crate::material::content_surface(cx)))
-                            .shadow_sm()
-                            .child(div().w(size.width).h(size.height).child(self.frame.clone())),
+                        block()
+                            .width(size.width)
+                            .height(size.height)
+                            .child(self.frame.clone()),
                     ),
-            ))
-            .into_any_element()
+            )
+            .widget()
     }
 }
 
-fn flight_progress(at: Instant, cx: &App) -> f32 {
-    crate::motion::Curve::new(STEP)
-        .progress(cx.background_executor().now().saturating_duration_since(at))
+fn flight_progress(at: Instant, cx: &ClientUi) -> f32 {
+    crate::motion::Curve::new(STEP).progress(cx.clock().now().saturating_duration_since(at))
 }
-
-impl EventEmitter<PanelEvent> for ThreadPanel {}
 
 impl Focusable for ThreadPanel {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
+    fn focus_handle(&self, _: &ClientUi) -> Focus {
         self.focus_handle.clone()
     }
 }
 
-pub(crate) type OpenMachine = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(crate) type OpenMachine = Rc<dyn Fn(&mut Surface, &mut ClientUi)>;
 
 #[derive(Clone)]
 pub(crate) struct MovedAway {
@@ -490,10 +474,10 @@ impl ThreadPanel {
     }
 
     pub(super) fn conversation(
-        this: &Entity<Self>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> AnyElement {
+        this: &Model<Self>,
+        window: &mut Surface,
+        cx: &mut ClientUi,
+    ) -> Widget {
         const WAITING: usize = 0;
         const CHAT: usize = 1;
         const MOVED: usize = 2;
@@ -535,14 +519,14 @@ impl ThreadPanel {
             let open = moved.open.map(|(label, open)| {
                 Button::new_dbg("moved-away-open")
                     .label(label)
-                    .on_click(move |_, window, cx| open(window, cx))
+                    .on_activate(move |_, window, cx| open(window, cx))
             });
             layers.push((
                 MOVED,
-                kids!(v_flex()
+                kids!(vstack()
                     .dbg("moved-away-pane")
-                    .relative()
-                    .size_full(), crate::material::empty_state(
+
+                    .fill(), crate::material::empty_state(
                             Icon::new(IconName::ArrowRightLeft),
                             if moved.project {
                                 tr!("machines.move.project_moved", machine = moved.machine)
@@ -552,12 +536,12 @@ impl ThreadPanel {
                             "",
                             cx,
                         )
-                        .children(open), if waiting => div()
+                        .children(open), if waiting => block()
                                 .absolute()
                                 .top(spacing)
                                 .right(spacing)
                                 .child(close_button("moved-away-close", this.downgrade())))
-                .into_any_element(),
+                .widget(),
             ));
         }
         if content.shows(WAITING) {
@@ -565,20 +549,20 @@ impl ThreadPanel {
             layers.push((
                 WAITING,
                 kids!(
-                    v_flex().dbg("waiting-pane").relative().size_full(),
+                    vstack().dbg("waiting-pane").fill(),
                     crate::material::empty_state(
                         Icon::new(IconName::Columns2),
                         tr!("panes.waiting"),
                         "",
                         cx,
                     ),
-                    div()
+                    block()
                         .absolute()
                         .top(spacing)
                         .right(spacing)
                         .child(close_button("waiting-pane-close", this.downgrade()))
                 )
-                .into_any_element(),
+                .widget(),
             ));
         }
         if content.shows(CHAT) {
@@ -592,7 +576,7 @@ impl ThreadPanel {
                 window.request_animation_frame();
                 pane.flying_chat(cx)
             } else {
-                pane.frame.clone().into_any_element()
+                pane.frame.clone().widget()
             };
             layers.push((CHAT, chat));
             if landed {
@@ -609,12 +593,12 @@ impl ThreadPanel {
                 });
             });
         }
-        content.render(layers).size_full().into_any_element()
+        content.render(layers).fill().widget()
     }
 }
 
-impl Render for ThreadPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for ThreadPanel {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let bounds = self.bounds.clone();
         let held = self.held;
         if self.awaiting && self.chat.read(cx).appears(cx) {
@@ -624,252 +608,141 @@ impl Render for ThreadPanel {
             window.request_animation_frame();
         }
         let waiting = self.waiting();
-        kids!(div()
-            .relative()
-            .size_full()
+        let (pane, on_entered) = (cx.weak(), self.on_entered.clone());
+        let chat = self.chat.clone();
+        kids!(block()
+            .fill()
             .when(waiting || self.zoom.overlaid, |pane| {
-                pane.track_focus(&self.focus_handle)
+                pane.focus_target(&self.focus_handle)
             })
-            .when(self.zoom.overlaid, |pane| {
-                let group = self.group();
-                pane.on_drop(move |item: &gpui_base::dock::AnyDrag, window, cx| {
-                    if let Some(group) = &group {
-                        group.read(cx).context(cx).drop_item(item.clone(), None, window, cx);
-                    }
-                })
+            .capture_any_mouse_down(move |_,w,cx|{
+                if let Some(pane)=pane.upgrade(){on_entered(pane,w,cx);}
             })
-            .when(waiting, |pane| pane.key_context(WAITING_CONTEXT))
-            .on_prepaint(move |painted, window, _| {
-                bounds.set(painted.intersect(&window.content_mask().bounds));
-            })
-            .on_action(cx.listener(|this, _: &SplitRight, _, cx| {
-                this.act(PaneCommand::Split(gpui_base::Placement::Right), cx)
+            .on_drop(move |thread:&ThreadKey,w,cx|crate::shell::drop_on_pane_of(&chat,thread,w,cx))
+            .when(waiting, |pane| pane.shortcuts(WAITING_CONTEXT))
+            .on_layout(move |painted,_,_|bounds.set(painted))
+            .on_action(cx.handler(|this, _: &SplitRight, _, cx| {
+                this.act(PaneCommand::Split(crate::overlay::Placement::Right), cx)
             }))
-            .on_action(cx.listener(|this, _: &SplitDown, _, cx| {
-                this.act(PaneCommand::Split(gpui_base::Placement::Bottom), cx)
+            .on_action(cx.handler(|this, _: &SplitDown, _, cx| {
+                this.act(PaneCommand::Split(crate::overlay::Placement::Bottom), cx)
             }))
-            .on_action(cx.listener(|this, _: &ClosePane, _, cx| this.act(PaneCommand::Close, cx)))
-            .on_action(cx.listener(|this, _: &CloseOtherPanes, _, cx| {
+            .on_action(cx.handler(|this, _: &ClosePane, _, cx| this.act(PaneCommand::Close, cx)))
+            .on_action(cx.handler(|this, _: &CloseOtherPanes, _, cx| {
                 this.act(PaneCommand::CloseOthers, cx)
             }))
-            .on_action(cx.listener(|this, _: &ZoomPane, _, cx| this.act(PaneCommand::Zoom, cx)))
+            .on_action(cx.handler(|this, _: &ZoomPane, _, cx| this.act(PaneCommand::Zoom, cx)))
             .on_action(
-                cx.listener(|this, swap: &SwapPane, _, cx| this.act(PaneCommand::Swap(swap.0), cx)),
+                cx.handler(|this, swap: &SwapPane, _, cx| this.act(PaneCommand::Swap(swap.0), cx)),
             )
-            .on_action(cx.listener(|this, to: &MoveThreadToPane, _, cx| {
+            .on_action(cx.handler(|this, to: &MoveThreadToPane, _, cx| {
                 this.act(PaneCommand::Move(to.0), cx)
-            })), div()
-                    .overflow_hidden()
-                    .map(|content| match held.size.width {
-                        Some(width) => content.w(width).flex_none(),
-                        None => content.w_full(),
+            })), block()
+                    .clip()
+                    .map_view(|content| match held.size.width {
+                        Some(width) => content.width(width).fixed(),
+                        None => content.fill_width(),
                     })
-                    .map(|content| match held.size.height {
-                        Some(height) => content.h(height).flex_none(),
-                        None => content.h_full(),
+                    .map_view(|content| match held.size.height {
+                        Some(height) => content.height(height).fixed(),
+                        None => content.fill_height(),
                     })
                     .opacity(held.opacity)
-                    .child(crate::motion::faded::faded(
-                        held.opacity,
-                        self.split.clone(),
-                    )), if self.closing => crate::motion::shield(), self.press_catcher(cx))
+                    .child(self.split.clone()), if self.closing => crate::motion::shield())
     }
 }
 
-impl Panel for ThreadPanel {
-    fn panel_name(&self) -> &'static str {
-        "thread"
-    }
-
-    fn on_added_to(&mut self, group: WeakEntity<TabGroup>, _: &mut Window, _: &mut Context<Self>) {
-        self.group = Some(group);
-    }
-}
-
-pub(crate) fn close_button(id: &'static str, pane: WeakEntity<ThreadPanel>) -> Button {
-    crate::widgets::button::close_button(id, tr!("panes.close")).on_click(move |_, _, cx| {
+pub(crate) fn close_button(id: &'static str, pane: WeakModel<ThreadPanel>) -> Button {
+    crate::widgets::button::close_button(id, tr!("panes.close")).on_activate(move |_, _, cx| {
         if let Some(pane) = pane.upgrade() {
             crate::shell::pane_command(pane, PaneCommand::Close, cx);
         }
     })
 }
 
-pub(crate) type DropTarget = Rc<dyn Fn(&Window, &App) -> Option<Bounds<Pixels>>>;
+pub(crate) type DropTarget = Rc<dyn Fn(&Surface, &ClientUi) -> Option<Rect>>;
 
-pub(crate) struct ThreadPanes {
-    drop_target: DropTarget,
-    handle_held: HandleHeld,
-    even_split: EvenSplit,
-}
+pub(crate) type HandleHeld = Rc<Cell<Option<(Axis, Point)>>>;
 
-pub(crate) type HandleHeld = Rc<Cell<Option<(Axis, Point<Pixels>)>>>;
+pub(crate) type EvenSplit = Rc<dyn Fn(Axis, Point, &mut Surface, &mut ClientUi)>;
 
-pub(crate) type EvenSplit = Rc<dyn Fn(Axis, Point<Pixels>, &mut Window, &mut App)>;
-
-impl ThreadPanes {
-    pub(crate) fn new(
-        drop_target: DropTarget,
-        handle_held: HandleHeld,
-        even_split: EvenSplit,
-    ) -> Self {
-        Self {
-            drop_target,
-            handle_held,
-            even_split,
-        }
-    }
-}
-
-impl DockAreaRenderer for ThreadPanes {
-    fn frame(&self, _: &mut Window, _: &mut App) -> Stateful<Div> {
-        let drop_target = self.drop_target.clone();
-        div()
-            .id("thread-panes")
-            .child(crate::motion::Sampled::new(move |window, cx| {
-                let target = drop_target(window, cx);
-                drop_placeholder(target, window, cx)
-            }))
-    }
-
-    fn tab_group_renderer(&self) -> Rc<dyn TabGroupRenderer> {
-        Rc::new(ThreadTabs)
-    }
-
-    fn render_split_handle(
-        &self,
-        handle: &ResizeHandleContext,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<AnyElement> {
-        if handle.is_active() {
-            self.handle_held
-                .set(Some((handle.axis(), window.mouse_position())));
-        }
-        let (axis, even_split) = (handle.axis(), self.even_split.clone());
-        Some(crate::widgets::handle_reset::line(
-            handle,
-            Rc::new(move |event, window, cx| even_split(axis, event.position(), window, cx)),
-            cx,
-        ))
-    }
-}
-
-fn drop_placeholder(
-    target: Option<Bounds<Pixels>>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+fn drop_placeholder(target: Option<Rect>, window: &mut Surface, cx: &mut ClientUi) -> Widget {
     let id = "pane-drop-placeholder";
     let Some(shown) = crate::motion::shown(id, target, window, cx) else {
-        return Empty.into_any_element();
+        return crate::empty();
     };
     let travel = shown.leaving() || shown.progress() > 0.;
     let to = shown.value;
-    let mut spring = |channel, target| -> Pixels {
-        gpui_base::motion::spring(
+    let mut spring = |channel, target| -> f32 {
+        crate::motion::spring(
             (id, channel),
             target,
-            gpui_base::motion::Spring::new(STEP)
+            crate::motion::Spring::new(STEP)
                 .with_epsilon(0.25)
                 .with_travel(travel),
             window,
             cx,
         )
     };
-    let left = spring("left", to.left());
-    let top = spring("top", to.top());
-    let width = spring("width", to.size.width);
-    let height = spring("height", to.size.height);
+    let left = spring("left", to.x);
+    let top = spring("top", to.y);
+    let width = spring("width", to.width);
+    let height = spring("height", to.height);
     let inset = cx.theme().tokens.spacing.sm;
     let accent = cx.theme().primary;
-    gpui::deferred(
-        gpui::anchored()
-            .position_mode(gpui::AnchoredPositionMode::Window)
-            .position(gpui::point(left + inset, top + inset))
-            .child(
-                div()
-                    .dbg("pane-drop-indicator")
-                    .w((width - inset * 2.).max(px(0.)))
-                    .h((height - inset * 2.).max(px(0.)))
-                    .opacity(shown.progress())
-                    .rounded(crate::material::radius_card(cx))
-                    .border_1()
-                    .border_color(accent.opacity(0.5))
-                    .bg(accent.opacity(0.1)),
-            ),
-    )
-    .into_any_element()
+    block()
+        .popup(crate::overlay::floating(
+            fuju::PopupMode::Passive,
+            fuju::Placement::At(Point::new(left + inset, top + inset)),
+        ))
+        .dbg("pane-drop-indicator")
+        .width((width - inset * 2.).max(0.))
+        .height((height - inset * 2.).max(0.))
+        .opacity(shown.progress())
+        .round(crate::material::radius_card(cx))
+        .border(1.)
+        .border_color(accent.opacity(0.5))
+        .background(accent.opacity(0.1))
+        .widget()
 }
-
-struct ThreadTabs;
-
-impl TabGroupRenderer for ThreadTabs {
-    fn render_tab_bar(&self, _: &TabGroupContext, _: &mut Window, _: &mut App) -> AnyElement {
-        Empty.into_any_element()
-    }
-
-    fn render_active_panel(
-        &self,
-        panel: AnyView,
-        _: &TabGroupContext,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> AnyElement {
-        let Ok(pane) = panel.clone().downcast::<ThreadPanel>() else {
-            return panel.into_any_element();
-        };
-        let (zoom, slot, motion, hovered) = {
-            let pane = pane.read(cx);
-            (
-                pane.zoom,
-                pane.slot.clone(),
-                pane.motion.clone(),
-                pane.row_hovered,
-            )
-        };
-        let fill = cx.theme().list_active.opacity(ROW_HOVERED_FILL);
-        let fill = motion.transition(
-            "row-hovered",
-            if hovered { fill } else { fill.opacity(0.) },
-            window,
-            cx,
-        );
-        div()
-            .relative()
-            .size_full()
-            .on_prepaint(move |painted, window, _| {
-                slot.set(painted.intersect(&window.content_mask().bounds))
-            })
-            .map(|this| match zoom.overlaid {
-                true => this.child(div().size_full()),
-                false => this.child(panel),
-            })
-            .child_if(fill.a > 0., || {
-                div().dbg("pane-row-hovered").fill_abs().bg(fill)
-            })
-            .into_any_element()
-    }
+fn render_slot(panel: Model<ThreadPanel>, window: &mut Surface, cx: &mut ClientUi) -> Block {
+    let (zoom, slot, motion, hovered) = {
+        let pane = panel.read(cx);
+        (
+            pane.zoom,
+            pane.slot.clone(),
+            pane.motion.clone(),
+            pane.row_hovered,
+        )
+    };
+    let fill = cx.theme().list_active.opacity(ROW_HOVERED_FILL);
+    let fill = motion.transition(
+        "row-hovered",
+        if hovered { fill } else { fill.opacity(0.) },
+        window,
+        cx,
+    );
+    block()
+        .id(panel.id())
+        .fill()
+        .on_layout(move |rect, _, _| slot.set(rect))
+        .map_view(|this| match zoom.overlaid {
+            true => this.child(block().fill()),
+            false => this.child(panel),
+        })
+        .child_if(fill.a > 0, || {
+            block().dbg("pane-row-hovered").fill_abs().background(fill)
+        })
 }
 
 pub(crate) fn same_layout(
     now: &PaneNode,
     planned: &PaneNode,
     same: &impl Fn(PanelId, PanelId) -> bool,
-    size: Size<Pixels>,
+    size: Size,
 ) -> bool {
     match (now.kind(), planned.kind()) {
-        (
-            PaneRef::Tabs { panels: now, .. },
-            PaneRef::Tabs {
-                panels: planned, ..
-            },
-        ) => {
-            now.len() == planned.len()
-                && now
-                    .iter()
-                    .zip(planned)
-                    .all(|(now, planned)| same(*now, *planned))
-        }
+        (PaneRef::Panel(a), PaneRef::Panel(b)) => same(a, b),
         (
             PaneRef::Split {
                 axis,
@@ -889,7 +762,7 @@ pub(crate) fn same_layout(
                 .zip(planned)
                 .zip(shares.iter().zip(&planned_shares))
                 .all(|((now, planned), (share, planned_share))| {
-                    (extent * (share - planned_share)).abs() < px(1.)
+                    (extent * (share - planned_share)).abs() < 1.
                         && same_layout(
                             now,
                             planned,
@@ -902,51 +775,8 @@ pub(crate) fn same_layout(
     }
 }
 
-pub(crate) fn pane_rects(
-    node: &PaneNode,
-    area: Bounds<Pixels>,
-    rects: &mut Vec<(PanelId, Bounds<Pixels>)>,
-) {
-    match node.kind() {
-        PaneRef::Tabs { panels, active_ix } => {
-            rects.extend(panels.get(active_ix).map(|panel| (*panel, area)));
-        }
-        PaneRef::Split {
-            axis,
-            children,
-            sizes,
-        } => {
-            let extent = area.size.along(axis);
-            let mut origin = area.origin;
-            for (child, share) in children.iter().zip(glide::tree_shares(sizes, extent)) {
-                let length = extent * share;
-                let size = area.size.apply_along(axis, |_| length);
-                pane_rects(child, Bounds::new(origin, size), rects);
-                origin = origin.apply_along(axis, |at| at + length);
-            }
-        }
-    }
-}
-
-pub(crate) fn layout_of(
-    node: &PaneNode,
-    pane: &impl Fn(PanelId) -> Option<Entity<ThreadPanel>>,
-) -> DockLayout {
-    match node.kind() {
-        PaneRef::Tabs { panels, .. } => panels
-            .iter()
-            .filter_map(|panel| pane(*panel))
-            .fold(DockLayout::tabs(), DockLayout::panel),
-        PaneRef::Split { axis, children, .. } => {
-            let split = match axis {
-                Axis::Horizontal => DockLayout::h_split(),
-                Axis::Vertical => DockLayout::v_split(),
-            };
-            children.iter().fold(split, |split, child| {
-                split.child(layout_of(child, pane), None)
-            })
-        }
-    }
+pub(crate) fn pane_rects(node: &PaneNode, area: Rect, rects: &mut Vec<(PanelId, Rect)>) {
+    node.collect_rects(area, rects);
 }
 
 pub(crate) fn min_width(
@@ -955,9 +785,7 @@ pub(crate) fn min_width(
     pane_min: &impl Fn(PanelId, WindowEdges) -> f32,
 ) -> f32 {
     match node.kind() {
-        PaneRef::Tabs { panels, active_ix } => {
-            panels.get(active_ix).map_or(0., |id| pane_min(*id, edges))
-        }
+        PaneRef::Panel(id) => pane_min(id, edges),
         PaneRef::Split {
             axis: Axis::Horizontal,
             children,
@@ -978,8 +806,8 @@ pub(crate) fn min_width(
 pub(crate) fn held_split(
     node: &PaneNode,
     axis: Axis,
-    at: Point<Pixels>,
-    painted: &impl Fn(PanelId) -> Option<Bounds<Pixels>>,
+    at: Point,
+    painted: &impl Fn(PanelId) -> Option<Rect>,
 ) -> Option<NodeId> {
     let mut nearest = None;
     seams(node, axis, at, painted, &mut nearest);
@@ -989,19 +817,17 @@ pub(crate) fn held_split(
 fn seams(
     node: &PaneNode,
     axis: Axis,
-    at: Point<Pixels>,
-    painted: &impl Fn(PanelId) -> Option<Bounds<Pixels>>,
-    nearest: &mut Option<(bool, Pixels, NodeId)>,
-) -> Option<Bounds<Pixels>> {
-    let union = |bounds: &mut dyn Iterator<Item = Bounds<Pixels>>| {
+    at: Point,
+    painted: &impl Fn(PanelId) -> Option<Rect>,
+    nearest: &mut Option<(bool, f32, NodeId)>,
+) -> Option<Rect> {
+    let union = |bounds: &mut dyn Iterator<Item = Rect>| {
         bounds
             .filter(|bounds| !bounds.is_empty())
-            .reduce(|all, bounds| all.union(&bounds))
+            .reduce(|all, bounds| all.union(bounds))
     };
     match node.kind() {
-        PaneRef::Tabs { panels, .. } => {
-            union(&mut panels.iter().filter_map(|panel| painted(*panel)))
-        }
+        PaneRef::Panel(panel) => painted(panel),
         PaneRef::Split {
             axis: along,
             children,
@@ -1016,12 +842,12 @@ fn seams(
                 && let Some(drawn) = drawn
             {
                 let (pointer, off) = match axis {
-                    Axis::Horizontal => (at.x, at.y < drawn.top() || at.y > drawn.bottom()),
-                    Axis::Vertical => (at.y, at.x < drawn.left() || at.x > drawn.right()),
+                    Axis::Horizontal => (at.x, at.y < drawn.y || at.y > drawn.bottom()),
+                    Axis::Vertical => (at.y, at.x < drawn.x || at.x > drawn.right()),
                 };
-                let span = |slot: &Bounds<Pixels>| match axis {
-                    Axis::Horizontal => (slot.left(), slot.right()),
-                    Axis::Vertical => (slot.top(), slot.bottom()),
+                let span = |slot: &Rect| match axis {
+                    Axis::Horizontal => (slot.x, slot.right()),
+                    Axis::Vertical => (slot.y, slot.bottom()),
                 };
                 for pair in slots.windows(2) {
                     let seam = [
@@ -1055,7 +881,7 @@ pub(crate) fn parent_split(node: &PaneNode, child: NodeId) -> Option<NodeId> {
 
 pub(crate) fn edges_of(node: &PaneNode, edges: WindowEdges, panel: PanelId) -> Option<WindowEdges> {
     match node.kind() {
-        PaneRef::Tabs { panels, .. } => panels.contains(&panel).then_some(edges),
+        PaneRef::Panel(id) => (id == panel).then_some(edges),
         PaneRef::Split { axis, children, .. } => {
             children.iter().enumerate().find_map(|(ix, child)| {
                 let edges = match axis {
@@ -1082,25 +908,21 @@ fn row_edges(edges: WindowEdges, ix: usize) -> WindowEdges {
     }
 }
 
-pub(crate) fn neighbour(
-    from: Bounds<Pixels>,
-    panes: &[Bounds<Pixels>],
-    side: Side,
-) -> Option<usize> {
-    let across_rows = |to: &Bounds<Pixels>| to.top() < from.bottom() && to.bottom() > from.top();
-    let across_columns = |to: &Bounds<Pixels>| to.left() < from.right() && to.right() > from.left();
-    let gap = |to: &Bounds<Pixels>| -> Option<f32> {
+pub(crate) fn neighbour(from: Rect, panes: &[Rect], side: Side) -> Option<usize> {
+    let across_rows = |to: &Rect| to.y < from.bottom() && to.bottom() > from.y;
+    let across_columns = |to: &Rect| to.x < from.right() && to.right() > from.x;
+    let gap = |to: &Rect| -> Option<f32> {
         let (gap, beside) = match side {
-            Side::Left => (from.left() - to.right(), across_rows(to)),
-            Side::Right => (to.left() - from.right(), across_rows(to)),
-            Side::Up => (from.top() - to.bottom(), across_columns(to)),
-            Side::Down => (to.top() - from.bottom(), across_columns(to)),
+            Side::Left => (from.x - to.right(), across_rows(to)),
+            Side::Right => (to.x - from.right(), across_rows(to)),
+            Side::Up => (from.y - to.bottom(), across_columns(to)),
+            Side::Down => (to.y - from.bottom(), across_columns(to)),
         };
         let gap = f32::from(gap);
         (beside && gap >= -1.).then_some(gap)
     };
     let center = from.center();
-    let offset = |to: &Bounds<Pixels>| {
+    let offset = |to: &Rect| {
         let offset = to.center() - center;
         f32::from(offset.x).abs() + f32::from(offset.y).abs()
     };

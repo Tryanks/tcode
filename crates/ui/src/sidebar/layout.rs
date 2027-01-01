@@ -4,9 +4,9 @@ impl SessionsSidebar {
     pub(super) fn render_grouped_layout(
         &mut self,
         lists: ThreadLists,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> (gpui::AnyElement, gpui::AnyElement) {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> (crate::scene::Widget, crate::scene::Widget) {
         let mut rows = self.grouped_rows_folding(&lists, cx);
         let hosts = self.hosts.len();
         if lists.iter().all(|lists| lists.groups.is_empty()) {
@@ -83,60 +83,63 @@ impl SessionsSidebar {
             }),
         )
         .grow_min_h()
-        .pb_2();
-        let thread_list = kids!(v_flex()
-        .id("grouped-thread-list")
-        .grow_min_h()
-        .relative(), crate::scroll::sticky_header(
-            "grouped-settled-sticky",
-            &self.grouped_list_state,
-            crate::scroll::page_viewport(
-                "grouped-thread-bounce",
+        .pad_bottom(8.0);
+        let thread_list = kids!(
+            vstack().id("grouped-thread-list").grow_min_h(),
+            crate::scroll::sticky_header(
+                "grouped-settled-sticky",
                 &self.grouped_list_state,
-                thread_list,
+                crate::scroll::page_viewport(
+                    "grouped-thread-bounce",
+                    &self.grouped_list_state,
+                    thread_list,
+                ),
+                cx.processor(move |this, top: usize, window, cx| {
+                    let section = shelf_section(&sticky.rows, top, |row| {
+                        matches!(
+                            row,
+                            GroupedListRow::Thread(_) | GroupedListRow::SettledMore { .. }
+                        )
+                    })?;
+                    let row = &sticky.rows[section.start];
+                    let GroupedListRow::Settled { host, group, .. } = row else {
+                        return None;
+                    };
+                    let of = &sticky.lists[*host];
+                    let shelf = Shelf::Project(ProjectKey {
+                        host: of.host.clone(),
+                        project_id: of.groups[*group].project.id.clone(),
+                    });
+                    this.expanded_settled
+                        .contains(&shelf)
+                        .then(|| StickyHeader {
+                            element: this.render_grouped_row(
+                                section.start,
+                                row,
+                                &sticky.lists,
+                                window,
+                                cx,
+                            ),
+                            section,
+                        })
+                }),
             ),
-            cx.processor(move |this, top: usize, window, cx| {
-                let section = shelf_section(&sticky.rows, top, |row| {
-                    matches!(row, GroupedListRow::Thread(_) | GroupedListRow::SettledMore { .. })
-                })?;
-                let row = &sticky.rows[section.start];
-                let GroupedListRow::Settled { host, group, .. } = row else {
-                    return None;
-                };
-                let of = &sticky.lists[*host];
-                let shelf = Shelf::Project(ProjectKey {
-                    host: of.host.clone(),
-                    project_id: of.groups[*group].project.id.clone(),
-                });
-                this.expanded_settled.contains(&shelf).then(|| StickyHeader {
-                    element: this.render_grouped_row(
-                        section.start,
-                        row,
-                        &sticky.lists,
-                        window,
-                        cx,
-                    ),
-                    section,
-                })
-            }),
-        ), if !window.is_inspector_picking(cx) => thread_list_scrollbar(
+            thread_list_scrollbar(
                 "grouped-thread-scrollbar",
                 &self.grouped_list_state,
                 crate::material::selectable_row_height(false),
-            ))
-        .into_any_element();
-        (
-            self.render_projects_header(cx).into_any_element(),
-            thread_list,
+            )
         )
+        .widget();
+        (self.render_projects_header(cx).widget(), thread_list)
     }
 
     pub(super) fn render_flat_layout(
         &mut self,
         lists: ThreadLists,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> (gpui::AnyElement, gpui::AnyElement) {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> (crate::scene::Widget, crate::scene::Widget) {
         let scope = self.project_scope().cloned();
         let ThreadRows {
             pinned,
@@ -299,44 +302,49 @@ impl SessionsSidebar {
             }),
         )
         .grow_min_h()
-        .into_any_element();
+        .widget();
         (
-            self.render_flat_header(window, cx).into_any_element(),
-            kids!(v_flex()
-            .id("flat-thread-list")
-            .grow_min_h()
-            .relative()
-            .on_drop(cx.listener(|this, _: &AnyDrag, window, cx| this.drop_thread(window, cx)))
-            .on_drag_move(
-                cx.listener(|this, event: &gpui::DragMoveEvent<AnyDrag>, _, cx| {
-                    this.drag_left_list(event, cx);
-                    this.drag_auto_scroll(event, cx)
-                }),
-            ), crate::scroll::sticky_header(
-                "flat-settled-sticky",
-                &self.flat_list_state,
-                crate::scroll::page_viewport(
-                    "flat-thread-bounce",
+            self.render_flat_header(window, cx).widget(),
+            kids!(
+                vstack()
+                    .id("flat-thread-list")
+                    .grow_min_h()
+                    .on_drop(
+                        cx.handler(|this, _: &ThreadKey, window, cx| this.drop_thread(window, cx))
+                    )
+                    .on_drag_move::<ThreadKey>(cx.handler(
+                        |this, event: &crate::scene::DragMove, _, cx| {
+                            this.drag_left_list(event, cx);
+                            this.drag_auto_scroll(event, cx)
+                        }
+                    ),),
+                crate::scroll::sticky_header(
+                    "flat-settled-sticky",
                     &self.flat_list_state,
-                    thread_list,
+                    crate::scroll::page_viewport(
+                        "flat-thread-bounce",
+                        &self.flat_list_state,
+                        thread_list,
+                    ),
+                    cx.processor(move |this, top: usize, window, cx| {
+                        let section = shelf_section(&sticky.rows, top, |row| {
+                            matches!(row, FlatListRow::Thread(_) | FlatListRow::More(_))
+                        })?;
+                        (matches!(sticky.rows[section.start], FlatListRow::Settled)
+                            && this.expanded_settled.contains(&Shelf::Recent))
+                        .then(|| StickyHeader {
+                            element: this.render_flat_row(&sticky, section.start, window, cx),
+                            section,
+                        })
+                    }),
                 ),
-                cx.processor(move |this, top: usize, window, cx| {
-                    let section = shelf_section(&sticky.rows, top, |row| {
-                        matches!(row, FlatListRow::Thread(_) | FlatListRow::More(_))
-                    })?;
-                    (matches!(sticky.rows[section.start], FlatListRow::Settled)
-                        && this.expanded_settled.contains(&Shelf::Recent))
-                    .then(|| StickyHeader {
-                        element: this.render_flat_row(&sticky, section.start, window, cx),
-                        section,
-                    })
-                }),
-            ), if !window.is_inspector_picking(cx) => thread_list_scrollbar(
+                thread_list_scrollbar(
                     "flat-thread-scrollbar",
                     &self.flat_list_state,
                     FLAT_ROW_HEIGHT,
-                ))
-            .into_any_element(),
+                )
+            )
+            .widget(),
         )
     }
 
@@ -344,9 +352,9 @@ impl SessionsSidebar {
         &mut self,
         frame: &FlatFrame,
         index: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Widget {
         let Some(row) = frame.rows.get(index) else {
             return crate::empty();
         };
@@ -354,11 +362,11 @@ impl SessionsSidebar {
         let listed = match row {
             FlatListRow::Thread(listed) => listed,
             FlatListRow::Boundary(section, empty) => {
-                return div()
-                    .w_full()
-                    .px_2()
+                return block()
+                    .fill_width()
+                    .pad_x(8.0)
                     .child(self.render_drag_boundary(*section, *empty, scope, window, cx))
-                    .into_any_element();
+                    .widget();
             }
             FlatListRow::Settled => {
                 let header = self.render_settled_header(
@@ -369,20 +377,25 @@ impl SessionsSidebar {
                     cx,
                 );
                 return self
-                    .drop_zone(div().w_full().child(header), DropZone::Settled, scope, cx)
-                    .into_any_element();
+                    .drop_zone(
+                        block().fill_width().child(header),
+                        DropZone::Settled,
+                        scope,
+                        cx,
+                    )
+                    .widget();
             }
             FlatListRow::More(count) => {
                 return self.render_settled_more(&Shelf::Recent, *count, cx);
             }
             FlatListRow::Empty => return self.render_active_empty(cx),
             FlatListRow::Hint(hint) => {
-                return div()
-                    .w_full()
-                    .px_2()
-                    .pb_2()
+                return block()
+                    .fill_width()
+                    .pad_x(8.0)
+                    .pad_bottom(8.0)
                     .child(empty_row(hint.clone(), cx))
-                    .into_any_element();
+                    .widget();
             }
         };
         let project_name = listed
@@ -405,10 +418,10 @@ impl SessionsSidebar {
             .map(|store| store.read(cx).host_title());
         let thread =
             self.render_flat_thread(listed, &of.flags, project_name, host_name, window, cx);
-        let row = div()
-            .w_full()
-            .px_2()
-            .pb(px(row::DESKTOP_ROW_GAP))
+        let row = block()
+            .fill_width()
+            .pad_x(8.0)
+            .pad_bottom(row::DESKTOP_ROW_GAP)
             .child(drag_ghost::slot(
                 arrange::thread_slot(&listed.name),
                 thread,
@@ -419,6 +432,6 @@ impl SessionsSidebar {
             thread: listed.key(),
             section: tcode_core::thread_sort::thread_section(&listed.meta),
         };
-        self.drop_zone(row, zone, scope, cx).into_any_element()
+        self.drop_zone(row, zone, scope, cx).widget()
     }
 }

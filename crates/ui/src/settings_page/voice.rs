@@ -10,9 +10,9 @@ const LICENSE: &str = "https://github.com/modelscope/FunASR/blob/main/MODEL_LICE
 impl SettingsPage {
     pub(super) fn render_voice(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         let hearing = self.records_voice.then(|| {
             crate::settings_rows::settings_group(
                 t!("hearing_section"),
@@ -21,7 +21,7 @@ impl SettingsPage {
             )
         });
         let Some(speech) = self.speech.clone() else {
-            return kids!(v_flex(), ..hearing);
+            return kids!(vstack(), ..hearing);
         };
         let uses_model = cfg!(not(target_os = "macos")) || DevicePreferences::model_dictation(cx);
         let engine = cfg!(target_os = "macos").then(|| {
@@ -37,14 +37,14 @@ impl SettingsPage {
             .filter(|status| uses_model || status.state != SpeechModelState::Absent)
             .map(|status| self.speech_model_group(&speech, status, window, cx));
         kids!(
-            v_flex().gap(crate::material::section_gap(cx)),
+            vstack().gap(crate::material::section_gap(cx)),
             ..hearing,
             ..engine,
             ..model
         )
     }
 
-    fn hearing_row(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn hearing_row(&self, cx: &mut ModelCx<Self>) -> Widget {
         let send = DevicePreferences::send_recordings(cx).unwrap_or(false);
         let option =
             |value: bool, id: &'static str, label: String, description: String| SelectRowOption {
@@ -84,16 +84,15 @@ impl SettingsPage {
         .render_with(self.flip_row("voice-hearing", cx), cx)
     }
 
-    fn voice_engine_row(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn voice_engine_row(&self, cx: &mut ModelCx<Self>) -> Widget {
         let model = DevicePreferences::model_dictation(cx);
-        let option =
-            |value: bool, id: &'static str, label: SharedString, description| SelectRowOption {
-                value,
-                id: id.into(),
-                label,
-                description: Some(description),
-                selected: value == model,
-            };
+        let option = |value: bool, id: &'static str, label: SmolStr, description| SelectRowOption {
+            value,
+            id: id.into(),
+            label,
+            description: Some(description),
+            selected: value == model,
+        };
         let (system, local) = (t!("engine.system"), t!("engine.model"));
         crate::settings_rows::SelectRow::new(
             "voice-engine",
@@ -123,9 +122,9 @@ impl SettingsPage {
         &self,
         speech: &ModelSpeech,
         status: SpeechModelStatus,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         let compact = self.window_state.read(cx).compact;
         let size = crate::thread_export::format_size(status.size);
         let description = match status.state {
@@ -148,20 +147,20 @@ impl SettingsPage {
                     } else {
                         t!("model.download")
                     })
-                    .on_click(move |_, _, _| model.download()),
+                    .on_activate(move |_, _, _| model.download()),
             ),
             SpeechModelState::Downloading { .. } => Some(
                 Button::new("speech-model-cancel")
                     .outline_sm()
                     .label(t!("model.cancel"))
-                    .on_click(move |_, _, _| model.cancel_download()),
+                    .on_activate(move |_, _, _| model.cancel_download()),
             ),
             SpeechModelState::Ready => Some(
                 Button::new("speech-model-delete")
                     .danger()
                     .outline_sm()
                     .label(t!("model.delete"))
-                    .on_click(move |_, _, _| model.delete()),
+                    .on_activate(move |_, _, _| model.delete()),
             ),
             SpeechModelState::Unsupported => None,
         };
@@ -176,7 +175,7 @@ impl SettingsPage {
         let layout = row
             .row(
                 labels,
-                action.map_or_else(|| div().into_any_element(), IntoElement::into_any_element),
+                action.map_or_else(|| block().widget(), IntoWidget::widget),
                 cx,
             )
             .dbg("settings-speech-model-row");
@@ -189,21 +188,24 @@ impl SettingsPage {
         let progress =
             crate::motion::shown("speech-model-progress", progress, window, cx).map(|shown| {
                 shown.fold(
-                    div().px(px(crate::material::CARD_INSET)).pb(px(10.)).child(
-                        Progress::new("speech-model-progress")
-                            .small()
-                            .value(shown.value),
-                    ),
+                    block()
+                        .pad_x(crate::material::CARD_INSET)
+                        .pad_bottom(10.)
+                        .child(
+                            Progress::new("speech-model-progress")
+                                .small()
+                                .value(shown.value),
+                        ),
                 )
             });
         let error =
             crate::motion::shown("speech-model-error", status.error, window, cx).map(|shown| {
                 shown.fold(
-                    div()
-                        .px(px(crate::material::CARD_INSET))
-                        .pb(px(10.))
+                    block()
+                        .pad_x(crate::material::CARD_INSET)
+                        .pad_bottom(10.)
                         .text_secondary(compact, cx)
-                        .text_color(cx.theme().danger_foreground)
+                        .ink(cx.theme().danger_foreground)
                         .child(t!("model.failed", error = shown.value.clone())),
                 )
             });
@@ -221,18 +223,18 @@ impl SettingsPage {
         };
         let insecure = speech.recognizer.availability("en-US") == Err(Unavailable::InsecurePage);
         kids!(
-            v_flex(),
+            vstack(),
             crate::material::group_caption(t!("model_section"), cx),
             card,
             crate::settings_rows::footnote(place, compact, cx),
             if insecure => crate::settings_rows::footnote(t!("insecure"), compact, cx),
             kids!(
-                h_flex()
+                hstack()
                     .flex_wrap()
                     .items_center()
-                    .gap_1()
-                    .pl(px(crate::material::CARD_INSET))
-                    .pt(cx.theme().tokens.spacing.sm)
+                    .gap(4.0)
+                    .pad_left(crate::material::CARD_INSET)
+                    .pad_top(cx.theme().tokens.spacing.sm)
                     .text_secondary(compact, cx),
                 fade_text(t!("model.attribution")),
                 crate::settings_rows::external_link(

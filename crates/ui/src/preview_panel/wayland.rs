@@ -5,12 +5,14 @@ use std::ops::Range;
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
 
+use crate::scene::{
+    Container as _, Decorate as _, Focusable as _, Interactive as _, IntoWidget as _, Widget, block,
+};
+use crate::session::{AsyncUi, ClientUi, Focus, Model, Surface};
+use fuju::{Cursor, Modifiers, Rect};
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, ClipboardItem, CursorStyle,
-    DispatchEventResult, Entity, FocusHandle, Focusable as _, InputHandler,
-    InteractiveElement as _, IntoElement as _, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
-    ModifiersChangedEvent, ParentElement as _, Pixels, PlatformInput, Styled as _, UTF16Selection,
-    Window, WindowCompositionSurface, canvas, div, point, px, size,
+    AnyWindowHandle, DispatchEventResult, InputHandler, ModifiersChangedEvent, PlatformInput,
+    UTF16Selection, WindowCompositionSurface, canvas,
 };
 use gpui_webview::WebView;
 use gtk::prelude::*;
@@ -19,7 +21,7 @@ use wayland_nest::{Caret, Crop, Event, Nest, Placement, ViewId};
 use webkit2gtk::{HitTestResultExt as _, WebViewExt as _};
 use wry::{WebViewBuilderExtUnix as _, WebViewExtUnix as _};
 
-pub(super) fn active(window: &Window) -> bool {
+pub(super) fn active(window: &Surface) -> bool {
     matches!(
         window.display_handle().map(|handle| handle.as_raw()),
         Ok(RawDisplayHandle::Wayland(_))
@@ -31,14 +33,14 @@ struct Host {
     slots: RefCell<HashMap<ViewId, Rc<Slot>>>,
     next_view: Cell<u64>,
     quitting: Cell<bool>,
-    cursors: Vec<(gdk::Cursor, CursorStyle)>,
+    cursors: Vec<(gdk::Cursor, Cursor)>,
 }
 
 thread_local! {
     static HOST: OnceCell<Result<Rc<Host>, String>> = const { OnceCell::new() };
 }
 
-fn host(window: &Window, cx: &mut App) -> Result<Rc<Host>, String> {
+fn host(window: &Surface, cx: &mut ClientUi) -> Result<Rc<Host>, String> {
     HOST.with(|host| host.get_or_init(|| start(window, cx)).clone())
 }
 
@@ -46,7 +48,7 @@ fn current_host() -> Option<Rc<Host>> {
     HOST.with(|host| host.get().and_then(|host| host.as_ref().ok().cloned()))
 }
 
-fn start(window: &Window, cx: &mut App) -> Result<Rc<Host>, String> {
+fn start(window: &Surface, cx: &mut ClientUi) -> Result<Rc<Host>, String> {
     let display = match window.display_handle().map_err(|e| e.to_string())?.as_raw() {
         RawDisplayHandle::Wayland(handle) => handle.display,
         _ => return Err("the window is not on Wayland".into()),
@@ -88,7 +90,7 @@ fn start(window: &Window, cx: &mut App) -> Result<Rc<Host>, String> {
             };
             match event {
                 Event::Copied(text) => {
-                    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text)));
+                    cx.update(|cx| cx.copy_text(text));
                 }
                 Event::Paste(paste) => {
                     paste.answer(
@@ -107,36 +109,36 @@ fn start(window: &Window, cx: &mut App) -> Result<Rc<Host>, String> {
     Ok(host)
 }
 
-const CSS_CURSORS: &[(&str, CursorStyle)] = &[
-    ("default", CursorStyle::Arrow),
-    ("pointer", CursorStyle::PointingHand),
-    ("text", CursorStyle::IBeam),
-    ("vertical-text", CursorStyle::IBeamCursorForVerticalLayout),
-    ("crosshair", CursorStyle::Crosshair),
-    ("grab", CursorStyle::OpenHand),
-    ("grabbing", CursorStyle::ClosedHand),
-    ("not-allowed", CursorStyle::OperationNotAllowed),
-    ("no-drop", CursorStyle::OperationNotAllowed),
-    ("alias", CursorStyle::DragLink),
-    ("copy", CursorStyle::DragCopy),
-    ("context-menu", CursorStyle::ContextualMenu),
-    ("col-resize", CursorStyle::ResizeColumn),
-    ("row-resize", CursorStyle::ResizeRow),
-    ("ew-resize", CursorStyle::ResizeLeftRight),
-    ("e-resize", CursorStyle::ResizeRight),
-    ("w-resize", CursorStyle::ResizeLeft),
-    ("ns-resize", CursorStyle::ResizeUpDown),
-    ("n-resize", CursorStyle::ResizeUp),
-    ("s-resize", CursorStyle::ResizeDown),
-    ("nwse-resize", CursorStyle::ResizeUpLeftDownRight),
-    ("nw-resize", CursorStyle::ResizeUpLeftDownRight),
-    ("se-resize", CursorStyle::ResizeUpLeftDownRight),
-    ("nesw-resize", CursorStyle::ResizeUpRightDownLeft),
-    ("ne-resize", CursorStyle::ResizeUpRightDownLeft),
-    ("sw-resize", CursorStyle::ResizeUpRightDownLeft),
+const CSS_CURSORS: &[(&str, Cursor)] = &[
+    ("default", Cursor::Arrow),
+    ("pointer", Cursor::PointingHand),
+    ("text", Cursor::IBeam),
+    ("vertical-text", Cursor::IBeamCursorForVerticalLayout),
+    ("crosshair", Cursor::Crosshair),
+    ("grab", Cursor::OpenHand),
+    ("grabbing", Cursor::ClosedHand),
+    ("not-allowed", Cursor::OperationNotAllowed),
+    ("no-drop", Cursor::OperationNotAllowed),
+    ("alias", Cursor::DragLink),
+    ("copy", Cursor::DragCopy),
+    ("context-menu", Cursor::ContextualMenu),
+    ("col-resize", Cursor::ResizeColumn),
+    ("row-resize", Cursor::ResizeRow),
+    ("ew-resize", Cursor::ResizeLeftRight),
+    ("e-resize", Cursor::ResizeRight),
+    ("w-resize", Cursor::ResizeLeft),
+    ("ns-resize", Cursor::ResizeUpDown),
+    ("n-resize", Cursor::ResizeUp),
+    ("s-resize", Cursor::ResizeDown),
+    ("nwse-resize", Cursor::ResizeUpLeftDownRight),
+    ("nw-resize", Cursor::ResizeUpLeftDownRight),
+    ("se-resize", Cursor::ResizeUpLeftDownRight),
+    ("nesw-resize", Cursor::ResizeUpRightDownLeft),
+    ("ne-resize", Cursor::ResizeUpRightDownLeft),
+    ("sw-resize", Cursor::ResizeUpRightDownLeft),
 ];
 
-fn css_cursors() -> Vec<(gdk::Cursor, CursorStyle)> {
+fn css_cursors() -> Vec<(gdk::Cursor, Cursor)> {
     let Some(display) = gdk::Display::default() else {
         return Vec::new();
     };
@@ -148,8 +150,8 @@ fn css_cursors() -> Vec<(gdk::Cursor, CursorStyle)> {
 
 pub(super) fn build(
     builder: wry::WebViewBuilder,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) -> wry::Result<WebView> {
     let error = |message: String| wry::Error::Io(std::io::Error::other(message));
     let host = host(window, cx).map_err(error)?;
@@ -196,7 +198,7 @@ pub(super) fn build(
         geometry: Cell::new(None),
         placement: Cell::new(None),
         gtk_visible: Cell::new(webkit.is_visible()),
-        cursor: Cell::new(CursorStyle::Arrow),
+        cursor: Cell::new(Cursor::Arrow),
         css_cursor: Cell::new(None),
         hovered: Cell::new(false),
         focus: view.focus_handle(cx),
@@ -258,11 +260,11 @@ fn connect_webkit(webkit: &webkit2gtk::WebView, slot: &Rc<Slot>) {
             return;
         };
         let cursor = if hit.context_is_link() {
-            CursorStyle::PointingHand
+            Cursor::PointingHand
         } else if hit.context_is_editable() {
-            CursorStyle::IBeam
+            Cursor::IBeam
         } else {
-            CursorStyle::Arrow
+            Cursor::Arrow
         };
         if slot.cursor.replace(cursor) != cursor {
             slot.refresh_window();
@@ -313,8 +315,8 @@ struct SentModifiers {
 
 #[derive(Clone, Copy, PartialEq)]
 struct Geometry {
-    document: Bounds<Pixels>,
-    visible: Bounds<Pixels>,
+    document: Rect,
+    visible: Rect,
     scale: f32,
 }
 
@@ -335,11 +337,11 @@ impl Geometry {
         }
     }
 
-    fn window_bounds(&self, caret: Caret) -> Bounds<Pixels> {
-        let logical = |value: i32| px(value as f32 / self.scale);
-        Bounds::new(
-            self.document.origin + point(logical(caret.x), logical(caret.y)),
-            size(logical(caret.width), logical(caret.height)),
+    fn window_bounds(&self, caret: Caret) -> Rect {
+        let logical = |value: i32| (value as f32 / self.scale);
+        Rect::at(
+            self.document.origin + fuju::Point::new(logical(caret.x), logical(caret.y)),
+            fuju::Size::new(logical(caret.width), logical(caret.height)),
         )
     }
 }
@@ -350,14 +352,14 @@ struct Slot {
     gtk_window: gtk::Window,
     surface: WindowCompositionSurface,
     window: AnyWindowHandle,
-    cx: AsyncApp,
+    cx: AsyncUi,
     geometry: Cell<Option<Geometry>>,
     placement: Cell<Option<Placement>>,
     gtk_visible: Cell<bool>,
-    cursor: Cell<CursorStyle>,
-    css_cursor: Cell<Option<CursorStyle>>,
+    cursor: Cell<Cursor>,
+    css_cursor: Cell<Option<Cursor>>,
     hovered: Cell<bool>,
-    focus: FocusHandle,
+    focus: Focus,
     focused: Cell<bool>,
     modifiers: Cell<SentModifiers>,
     held: RefCell<HashMap<String, u32>>,
@@ -370,7 +372,7 @@ impl Slot {
         current_host()
     }
 
-    fn layout(&self, document: Bounds<Pixels>, clip: Bounds<Pixels>, scale: f32) {
+    fn layout(&self, document: Rect, clip: Rect, scale: f32) {
         let geometry = Geometry {
             document,
             visible: document.intersect(&clip),
@@ -445,7 +447,7 @@ impl Slot {
         }
     }
 
-    fn key(&self, keystroke: &Keystroke, pressed: bool) -> bool {
+    fn key(&self, keystroke: &fuju::KeyInput, pressed: bool) -> bool {
         let Some(host) = self.nest() else {
             return false;
         };
@@ -459,12 +461,12 @@ impl Slot {
             return true;
         }
         let shortcut = modifiers.control || modifiers.alt || modifiers.platform;
-        let typed = match &keystroke.key_char {
+        let typed = match &keystroke.text {
             Some(text) if !shortcut => text,
             _ => &keystroke.key,
         };
         let Some((code, shift)) = wayland_nest::evdev_key(typed) else {
-            let Some(text) = keystroke.key_char.as_deref().filter(|_| !shortcut) else {
+            let Some(text) = keystroke.text.as_deref().filter(|_| !shortcut) else {
                 return false;
             };
             if self.composing.take().is_some() {
@@ -547,8 +549,8 @@ impl InputHandler for PageInput {
     fn selected_text_range(
         &mut self,
         _: bool,
-        _: &mut Window,
-        _: &mut App,
+        _: &mut Surface,
+        _: &mut ClientUi,
     ) -> Option<UTF16Selection> {
         let end = self.0.composing.borrow().as_deref().map_or(0, utf16_len);
         Some(UTF16Selection {
@@ -557,7 +559,7 @@ impl InputHandler for PageInput {
         })
     }
 
-    fn marked_text_range(&mut self, _: &mut Window, _: &mut App) -> Option<Range<usize>> {
+    fn marked_text_range(&mut self, _: &mut Surface, _: &mut ClientUi) -> Option<Range<usize>> {
         Some(0..utf16_len(self.0.composing.borrow().as_deref()?))
     }
 
@@ -565,8 +567,8 @@ impl InputHandler for PageInput {
         &mut self,
         _: Range<usize>,
         _: &mut Option<Range<usize>>,
-        _: &mut Window,
-        _: &mut App,
+        _: &mut Surface,
+        _: &mut ClientUi,
     ) -> Option<String> {
         None
     }
@@ -575,8 +577,8 @@ impl InputHandler for PageInput {
         &mut self,
         _: Option<Range<usize>>,
         text: &str,
-        _: &mut Window,
-        _: &mut App,
+        _: &mut Surface,
+        _: &mut ClientUi,
     ) {
         let composing = self.0.composing.take();
         let Some(host) = self.0.nest() else {
@@ -594,8 +596,8 @@ impl InputHandler for PageInput {
         _: Option<Range<usize>>,
         text: &str,
         selected: Option<Range<usize>>,
-        _: &mut Window,
-        _: &mut App,
+        _: &mut Surface,
+        _: &mut ClientUi,
     ) {
         let Some(host) = self.0.nest() else {
             return;
@@ -609,7 +611,7 @@ impl InputHandler for PageInput {
         host.nest.compose_text(text.into(), Some(cursor));
     }
 
-    fn unmark_text(&mut self, _: &mut Window, _: &mut App) {
+    fn unmark_text(&mut self, _: &mut Surface, _: &mut ClientUi) {
         if let Some(text) = self.0.composing.take()
             && let Some(host) = self.0.nest()
         {
@@ -620,17 +622,17 @@ impl InputHandler for PageInput {
     fn bounds_for_range(
         &mut self,
         _: Range<usize>,
-        _: &mut Window,
-        _: &mut App,
-    ) -> Option<Bounds<Pixels>> {
+        _: &mut Surface,
+        _: &mut ClientUi,
+    ) -> Option<Rect> {
         Some(self.0.geometry.get()?.window_bounds(self.0.caret.get()?))
     }
 
     fn character_index_for_point(
         &mut self,
-        _: gpui::Point<Pixels>,
-        _: &mut Window,
-        _: &mut App,
+        _: fuju::Point,
+        _: &mut Surface,
+        _: &mut ClientUi,
     ) -> Option<usize> {
         None
     }
@@ -651,7 +653,7 @@ fn byte_offset(text: &str, utf16: usize) -> usize {
     text.len()
 }
 
-pub(super) fn element(view: Entity<WebView>, cx: &App) -> AnyElement {
+pub(super) fn element(view: Model<WebView>, cx: &ClientUi) -> Widget {
     let webkit = view.read(cx).raw().webview().as_ptr() as usize;
     let slot = current_host().and_then(|host| {
         host.slots
@@ -661,19 +663,18 @@ pub(super) fn element(view: Entity<WebView>, cx: &App) -> AnyElement {
             .cloned()
     });
     let Some(slot) = slot else {
-        return view.into_any_element();
+        return view.widget();
     };
     let (down, up, changed, laid_out, painted) =
         (slot.clone(), slot.clone(), slot.clone(), slot.clone(), slot);
-    div()
-        .size_full()
-        .relative()
-        .on_key_down(move |event: &KeyDownEvent, _, cx| {
+    block()
+        .fill()
+        .on_key(move |event: &fuju::KeyInput, _, cx| {
             if down.key(&event.keystroke, true) {
                 cx.stop_propagation();
             }
         })
-        .on_key_up(move |event: &KeyUpEvent, _, cx| {
+        .on_key_release(move |event: &fuju::KeyInput, _, cx| {
             if up.key(&event.keystroke, false) {
                 cx.stop_propagation();
             }
@@ -702,9 +703,9 @@ pub(super) fn element(view: Entity<WebView>, cx: &App) -> AnyElement {
                 },
             )
             .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
+            .top(0.0)
+            .left(0.0)
+            .fill(),
         )
-        .into_any_element()
+        .widget()
 }

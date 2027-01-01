@@ -3,7 +3,7 @@ use tcode_core::mention::MentionRef;
 
 use crate::store::{HostKey, ImageHost, WorkspaceStore};
 
-pub(crate) fn machine_of(store: &Entity<WorkspaceStore>, cx: &App) -> Option<String> {
+pub(crate) fn machine_of(store: &Model<WorkspaceStore>, cx: &ClientUi) -> Option<String> {
     match store.read(cx).host_key() {
         HostKey::Remote(id) => Some(id),
         HostKey::Local => crate::shell::machine_directory(cx)?
@@ -15,9 +15,9 @@ pub(crate) fn machine_of(store: &Entity<WorkspaceStore>, cx: &App) -> Option<Str
 
 pub(crate) fn written(
     target: MentionRef,
-    home: &Entity<WorkspaceStore>,
-    reader: Option<&Entity<WorkspaceStore>>,
-    cx: &App,
+    home: &Model<WorkspaceStore>,
+    reader: Option<&Model<WorkspaceStore>>,
+    cx: &ClientUi,
 ) -> MentionRef {
     let reader = reader.and_then(|reader| machine_of(reader, cx));
     target.written_for(machine_of(home, cx).as_deref(), reader.as_deref())
@@ -25,13 +25,13 @@ pub(crate) fn written(
 
 pub(crate) struct Place {
     pub(crate) machine: Option<String>,
-    pub(crate) store: Option<Entity<WorkspaceStore>>,
+    pub(crate) store: Option<Model<WorkspaceStore>>,
 }
 
 pub(crate) fn resolve(
     target: &MentionRef,
-    conversation: Option<&Entity<WorkspaceStore>>,
-    cx: &App,
+    conversation: Option<&Model<WorkspaceStore>>,
+    cx: &ClientUi,
 ) -> Place {
     match target.machine() {
         Some(machine) => Place {
@@ -45,7 +45,7 @@ pub(crate) fn resolve(
     }
 }
 
-pub(crate) fn conversation_of(host: ImageHost, cx: &App) -> Option<Entity<WorkspaceStore>> {
+pub(crate) fn conversation_of(host: ImageHost, cx: &ClientUi) -> Option<Model<WorkspaceStore>> {
     if host == ImageHost::NONE {
         return None;
     }
@@ -56,8 +56,8 @@ pub(crate) fn conversation_of(host: ImageHost, cx: &App) -> Option<Entity<Worksp
 
 pub(crate) fn absolute(
     target: MentionRef,
-    conversation: Option<&Entity<WorkspaceStore>>,
-    cx: &App,
+    conversation: Option<&Model<WorkspaceStore>>,
+    cx: &ClientUi,
 ) -> MentionRef {
     let home = conversation.and_then(|store| machine_of(store, cx));
     target.written_for(home.as_deref(), None)
@@ -65,9 +65,9 @@ pub(crate) fn absolute(
 
 pub(crate) fn open_action(
     target: &MentionRef,
-    conversation: Option<&Entity<WorkspaceStore>>,
-    cx: &App,
-) -> Option<Box<dyn gpui::Action>> {
+    conversation: Option<&Model<WorkspaceStore>>,
+    cx: &ClientUi,
+) -> Option<Box<dyn crate::scene::Action>> {
     let MentionRef::Thread { id, position, .. } = target else {
         return None;
     };
@@ -90,8 +90,8 @@ pub(crate) fn open_action(
 
 pub(crate) fn project_action(
     target: &MentionRef,
-    conversation: Option<&Entity<WorkspaceStore>>,
-    cx: &App,
+    conversation: Option<&Model<WorkspaceStore>>,
+    cx: &ClientUi,
 ) -> Option<crate::sidebar::StartDraftForProject> {
     let MentionRef::Project { id, .. } = target else {
         return None;
@@ -126,17 +126,17 @@ pub(crate) fn project_action(
 
 pub(crate) fn open_thread(
     target: &MentionRef,
-    conversation: Option<&Entity<WorkspaceStore>>,
-    window: &mut Window,
-    cx: &mut App,
+    conversation: Option<&Model<WorkspaceStore>>,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     if let Some(action) = open_action(target, conversation, cx) {
         window.dispatch_action(action, cx);
     }
 }
 
-pub(crate) fn peers(store: &Entity<WorkspaceStore>, cx: &App) -> Vec<Entity<WorkspaceStore>> {
-    let reaching = |store: &Entity<WorkspaceStore>| {
+pub(crate) fn peers(store: &Model<WorkspaceStore>, cx: &ClientUi) -> Vec<Model<WorkspaceStore>> {
+    let reaching = |store: &Model<WorkspaceStore>| {
         store
             .read(cx)
             .scope()
@@ -161,8 +161,8 @@ pub(crate) fn peers(store: &Entity<WorkspaceStore>, cx: &App) -> Vec<Entity<Work
 
 pub(crate) fn absolute_text(
     text: &str,
-    conversation: Option<&Entity<WorkspaceStore>>,
-    cx: &App,
+    conversation: Option<&Model<WorkspaceStore>>,
+    cx: &ClientUi,
 ) -> String {
     let mut out = String::with_capacity(text.len());
     let mut cursor = 0;

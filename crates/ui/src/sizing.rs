@@ -1,16 +1,15 @@
-use gpui::{Pixels, px};
 use serde::{Deserialize, Serialize};
 
 const VIEWPORT_INSET: f32 = 32.;
 const VIEWPORT_FLOOR: f32 = 120.;
 
-pub fn fit_viewport(desired: f32, available: Pixels) -> Pixels {
-    px(desired.min((f32::from(available) - VIEWPORT_INSET).max(VIEWPORT_FLOOR)))
+pub fn fit_viewport(desired: f32, available: f32) -> f32 {
+    desired.min((available - VIEWPORT_INSET).max(VIEWPORT_FLOOR))
 }
 
-#[derive(Clone, Default, Copy, PartialEq, Eq, Debug, Deserialize, Serialize)]
+#[derive(Clone, Default, Copy, PartialEq, Debug, Deserialize, Serialize)]
 pub enum Size {
-    Size(Pixels),
+    Size(f32),
     XSmall,
     Small,
     #[default]
@@ -18,8 +17,8 @@ pub enum Size {
     Large,
 }
 
-impl From<Pixels> for Size {
-    fn from(size: Pixels) -> Self {
+impl From<f32> for Size {
+    fn from(size: f32) -> Self {
         Self::Size(size)
     }
 }

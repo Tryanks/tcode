@@ -3,7 +3,9 @@ use crate::ui_prelude::*;
 use std::path::{Path, PathBuf};
 
 use agent::ItemContent;
-use gpui::{ImageSource, ObjectFit, Role, StyledImage as _, img};
+
+use crate::scene::ImageFit;
+use fuju::Role;
 use tcode_core::session::{EntryContent, TimelineEntry};
 
 use crate::store::ImageHost;
@@ -15,10 +17,10 @@ pub(crate) fn image_tiles(
     cwd: &Path,
     session_id: &str,
     motion: &crate::motion::owned::Owned,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let tiles: Vec<(SharedString, Tile)> = entries
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
+    let tiles: Vec<(SmolStr, Tile)> = entries
         .iter()
         .flat_map(|entry| {
             let EntryContent::Item(item) = &entry.content else {
@@ -90,50 +92,50 @@ impl Tile {
         }
     }
 
-    pub(crate) fn key(&self) -> SharedString {
+    pub(crate) fn key(&self) -> SmolStr {
         ss!("image-read-{}-{}", self.entry_id, self.index)
     }
 }
 
 pub(crate) fn tile_row(
     host: ImageHost,
-    id: SharedString,
-    tiles: Vec<(SharedString, Tile)>,
+    id: SmolStr,
+    tiles: Vec<(SmolStr, Tile)>,
     session_id: &str,
     motion: &crate::motion::owned::Owned,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let count = tiles.len() as u64;
     let session_id = session_id.to_owned();
     let glide = motion.glide_state(format!("{id}-glide"));
     let row = crate::motion::keyed::keyed_owned(
         motion,
         id,
-        crate::motion::keyed::Fold::Across(px(0.)),
+        crate::motion::keyed::Fold::Across(0.),
         tiles,
         window,
         cx,
         |_, tile, _, cx| item_tile(host, tile.clone(), &session_id, motion, cx),
     )
-    .render(h_flex().w_full().gap_2().flex_wrap());
+    .render(hstack().fill_width().gap(8.0).flex_wrap());
     crate::motion::SizeGlide::new(&glide, row)
         .on_change(count)
-        .into_any_element()
+        .widget()
 }
 
 pub(crate) fn sampled_tile_row(
     host: ImageHost,
-    id: SharedString,
-    tiles: Vec<(SharedString, Tile)>,
+    id: SmolStr,
+    tiles: Vec<(SmolStr, Tile)>,
     session_id: String,
     motion: &crate::motion::owned::Owned,
-) -> AnyElement {
+) -> Widget {
     let motion = motion.clone();
     crate::motion::Sampled::new(move |window, cx| {
         tile_row(host, id, tiles, &session_id, &motion, window, cx)
     })
-    .into_any_element()
+    .widget()
 }
 
 pub(crate) fn item_tile(
@@ -141,8 +143,8 @@ pub(crate) fn item_tile(
     tile: Tile,
     session_id: &str,
     motion: &crate::motion::owned::Owned,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     let Tile {
         entry_id,
         copy: copy_items,
@@ -162,14 +164,14 @@ pub(crate) fn item_tile(
     };
     let original = item_original(host, session_id, &entry_id, index, preview());
     crate::material::accessible_clickable(
-        gpui::div()
-            .w(px(120.))
-            .h(px(80.))
-            .flex_shrink_0()
-            .cursor_pointer()
-            .rounded(crate::material::radius_card(cx))
-            .overflow_hidden()
-            .bg(cx.theme().muted)
+        crate::scene::block()
+            .width(120.)
+            .height(80.)
+            .flex_shrink(0.)
+            .pointer()
+            .round(crate::material::radius_card(cx))
+            .clip()
+            .background(cx.theme().muted)
             .child(crate::motion::Sampled::new({
                 let source = preview();
                 let id = ss!("image-read-{entry_id}-{index}");
@@ -183,14 +185,14 @@ pub(crate) fn item_tile(
                         window,
                         cx,
                     );
-                    img(source)
+                    crate::scene::picture(source)
                         .id("tool-image")
-                        .w_full()
-                        .h_full()
-                        .object_fit(ObjectFit::Cover)
+                        .fill_width()
+                        .fill_height()
+                        .object_fit(ImageFit::Cover)
                         .opacity(arrived)
                         .with_fallback(crate::image_viewer::unpreviewed(true, false, cx))
-                        .into_any_element()
+                        .widget()
                 }
             })),
         ss!("image-read-{entry_id}-{index}"),
@@ -199,7 +201,7 @@ pub(crate) fn item_tile(
         cx,
     )
     .dbg(format!("image-read-{entry_id}-{index}"))
-    .on_click({
+    .on_activate({
         let (original, title) = (original.clone(), title.clone());
         move |_, window, cx| {
             crate::image_viewer::open(original.clone(), title.clone(), window, cx);
@@ -218,7 +220,7 @@ pub(crate) fn item_tile(
             .fold(menu, |menu, (label, text)| menu.menu(label, CopyText(text)))
     })
     .touch(crate::window_seam::is_mobile(cx))
-    .into_any_element()
+    .widget()
 }
 
 pub(crate) fn item_original(
@@ -226,7 +228,7 @@ pub(crate) fn item_original(
     session_id: &str,
     entry_id: &str,
     index: usize,
-    preview: ImageSource,
+    preview: crate::scene::PictureSource,
 ) -> crate::image_viewer::ViewerSource {
     crate::image_viewer::ViewerSource::original(
         host,

@@ -28,9 +28,9 @@ impl Drop for TestLocaleGuard {
 
 #[cfg(test)]
 pub(crate) fn assert_follows_language_switch(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut crate::test_frames::Driver,
     key: &str,
-    shown: impl Fn(&mut gpui::VisualTestContext) -> String,
+    shown: impl Fn(&mut crate::test_frames::Driver) -> String,
 ) {
     cx.update(|window, cx| {
         apply_locale(Some(LANGUAGE_SIMPLIFIED_CHINESE));

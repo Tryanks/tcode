@@ -1,7 +1,7 @@
 use super::*;
 use crate::test_client::ScriptedHost;
+use crate::test_frames::TestPage;
 use crate::test_frames::{draw_settled, resize, tap};
-use gpui::TestAppContext;
 use tcode_protocol::{
     PullRequestCapabilities, PullRequestComment, PullRequestPatch, Query, QueryResponse,
     ServerEvent, Topic,
@@ -11,8 +11,8 @@ const HEAD: &str = "2222222222222222222222222222222222222222";
 
 struct Mounted<'a> {
     host: ScriptedHost,
-    view: Entity<PullRequestView>,
-    cx: &'a mut gpui::VisualTestContext,
+    view: Model<PullRequestView>,
+    cx: &'a mut crate::test_frames::Driver,
 }
 
 impl Mounted<'_> {
@@ -95,26 +95,27 @@ fn files(range: std::ops::Range<usize>, next_cursor: Option<&str>) -> PullReques
     }
 }
 
-struct PhonePage(Entity<PullRequestView>);
-impl Render for PhonePage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+struct PhonePage(Model<PullRequestView>);
+impl Component for PhonePage {
+    fn view(&mut self, _: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let actions = self.0.update(cx, |view, cx| view.nav_actions(cx));
-        v_flex()
-            .size_full()
+        vstack()
+            .fill()
             .child(
-                h_flex().children(actions.into_iter().enumerate().map(|(index, action)| {
-                    div()
-                        .debug_selector(move || format!("phone-action-{index}"))
+                hstack().children(actions.into_iter().enumerate().map(|(index, action)| {
+                    block()
+                        .test_id(move || format!("phone-action-{index}"))
                         .child(action)
                 })),
             )
-            .child(div().flex_1().child(self.0.clone()))
+            .child(block().grow().child(self.0.clone()))
     }
 }
 
-#[gpui::test]
-fn the_phone_navigation_menu_delivers_its_link_action(cx: &mut TestAppContext) {
-    use gpui::VisualContext as _;
+#[test]
+fn the_phone_navigation_menu_delivers_its_link_action() {
+    let cx = &mut crate::test_frames::TestPage::new();
+
     let Mounted { host, view, cx } = mount(cx);
     let session = pr_session(
         agent::ProviderKind::Codex,
@@ -130,7 +131,7 @@ fn the_phone_navigation_menu_delivers_its_link_action(cx: &mut TestAppContext) {
         }),
     );
     draw_settled(cx);
-    cx.run_until_parked();
+    cx.flush();
     host.store
         .update(cx, |store, cx| store.show_alone("session".into(), cx));
     view.update(cx, |view, cx| {
@@ -140,13 +141,10 @@ fn the_phone_navigation_menu_delivers_its_link_action(cx: &mut TestAppContext) {
     cx.replace_root_view(|_, _| PhonePage(view.clone()));
     resize(cx, 393., 852.);
     draw_settled(cx);
-    let more = cx.debug_bounds("phone-action-1").unwrap().center();
+    let more = cx.bounds("phone-action-1").unwrap().center();
     tap(cx, 1, more);
     draw_settled(cx);
-    let link = cx
-        .debug_bounds("menu-item-3")
-        .expect("link menu item")
-        .center();
+    let link = cx.bounds("menu-item-3").expect("link menu item").center();
     tap(cx, 1, link);
     draw_settled(cx);
     let commands = host.commands();
@@ -159,13 +157,12 @@ fn the_phone_navigation_menu_delivers_its_link_action(cx: &mut TestAppContext) {
     );
 }
 
-fn mount(cx: &mut TestAppContext) -> Mounted<'_> {
+fn mount(cx: &mut TestPage) -> Mounted<'_> {
     let host = ScriptedHost::local(cx);
     cx.update(crate::markdown::init);
-    let window_state = cx.new(|_| WindowState::default());
+    let window_state = cx.model(|_| WindowState::default());
     let store = host.store.clone();
-    let (view, cx) =
-        cx.add_window_view(|_, cx| PullRequestView::new(store, window_state.clone(), cx));
+    let (view, cx) = cx.mount(|_, cx| PullRequestView::new(store, window_state.clone(), cx));
     resize(cx, 1200., 800.);
     view.update(cx, |view, cx| {
         view.show(
@@ -203,8 +200,9 @@ fn conversation() -> PullRequestConversation {
     }
 }
 
-#[gpui::test]
-fn an_expiry_reread_keeps_the_pages_read_after_page_one_and_the_scroll(cx: &mut TestAppContext) {
+#[test]
+fn an_expiry_reread_keeps_the_pages_read_after_page_one_and_the_scroll() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let m = mount(cx);
     m.cx.update(|_, cx| cx.set_reduce_motion(true));
     let later = 3600;
@@ -225,7 +223,7 @@ fn an_expiry_reread_keeps_the_pages_read_after_page_one_and_the_scroll(cx: &mut 
         .find_map(|(id, read)| (read == PullRequestRead::Files { cursor: None }).then_some(id))
         .expect("an expired page 1 is read again");
 
-    let scroll_to = |cx: &mut gpui::VisualTestContext, file: usize| {
+    let scroll_to = |cx: &mut crate::test_frames::Driver, file: usize| {
         m.view.update(cx, |view, cx| {
             view.page()
                 .unwrap()
@@ -234,7 +232,7 @@ fn an_expiry_reread_keeps_the_pages_read_after_page_one_and_the_scroll(cx: &mut 
                 .as_ref()
                 .unwrap()
                 .scroll_to_file(file, cx);
-            cx.notify();
+            cx.changed();
         });
         draw_settled(cx);
     };
@@ -255,11 +253,11 @@ fn an_expiry_reread_keeps_the_pages_read_after_page_one_and_the_scroll(cx: &mut 
             .as_ref()
             .unwrap()
             .unified_list
-            .scroll_by(px(7.));
-        cx.notify();
+            .scroll_by(7.);
+        cx.changed();
     });
     draw_settled(m.cx);
-    let top_of = |cx: &mut gpui::VisualTestContext| {
+    let top_of = |cx: &mut crate::test_frames::Driver| {
         m.view.read_with(cx, |view, _| {
             view.page()
                 .unwrap()
@@ -268,7 +266,7 @@ fn an_expiry_reread_keeps_the_pages_read_after_page_one_and_the_scroll(cx: &mut 
                 .as_ref()
                 .unwrap()
                 .unified_list
-                .logical_scroll_top()
+                .top()
         })
     };
     let before_append = top_of(m.cx);
@@ -280,8 +278,8 @@ fn an_expiry_reread_keeps_the_pages_read_after_page_one_and_the_scroll(cx: &mut 
     draw_settled(m.cx);
     let after_append = top_of(m.cx);
     assert_eq!(
-        (after_append.item_ix, after_append.offset_in_item),
-        (before_append.item_ix, before_append.offset_in_item),
+        (after_append.index, after_append.offset),
+        (before_append.index, before_append.offset),
         "paging keeps the same source row and exact offset"
     );
     scroll_to(m.cx, 120);
@@ -309,8 +307,9 @@ fn an_expiry_reread_keeps_the_pages_read_after_page_one_and_the_scroll(cx: &mut 
     assert!(m.reads().is_empty());
 }
 
-#[gpui::test]
-fn a_reread_with_a_new_comment_keeps_the_readers_place(cx: &mut TestAppContext) {
+#[test]
+fn a_reread_with_a_new_comment_keeps_the_readers_place() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let m = mount(cx);
     let with_comments = |count: usize| {
         let mut conv = conversation();
@@ -338,25 +337,17 @@ fn a_reread_with_a_new_comment_keeps_the_readers_place(cx: &mut TestAppContext) 
         .update(m.cx, |view, cx| view.select_tab(Tab::Conversation, cx));
     draw_settled(m.cx);
     m.view.update(m.cx, |view, cx| {
-        view.page()
-            .unwrap()
-            .conversation_view
-            .list
-            .scroll_by(px(1500.));
-        cx.notify();
+        view.page().unwrap().conversation_view.list.scroll_by(1500.);
+        cx.changed();
     });
     draw_settled(m.cx);
-    let top = |cx: &mut gpui::VisualTestContext| {
+    let top = |cx: &mut crate::test_frames::Driver| {
         m.view.read_with(cx, |view, _| {
-            view.page()
-                .unwrap()
-                .conversation_view
-                .list
-                .logical_scroll_top()
+            view.page().unwrap().conversation_view.list.top()
         })
     };
     let before = top(m.cx);
-    assert!(before.item_ix > 0, "the reader scrolled into the comments");
+    assert!(before.index > 0, "the reader scrolled into the comments");
     let (reread, _) = m
         .reads()
         .into_iter()
@@ -366,14 +357,15 @@ fn a_reread_with_a_new_comment_keeps_the_readers_place(cx: &mut TestAppContext) 
     draw_settled(m.cx);
     let after = top(m.cx);
     assert_eq!(
-        (after.item_ix, after.offset_in_item),
-        (before.item_ix, before.offset_in_item),
+        (after.index, after.offset),
+        (before.index, before.offset),
         "a new comment below keeps the row and offset the reader was at"
     );
 }
 
-#[gpui::test]
-fn the_labels_row_is_absent_where_the_host_has_no_labels(cx: &mut TestAppContext) {
+#[test]
+fn the_labels_row_is_absent_where_the_host_has_no_labels() {
+    let cx = &mut crate::test_frames::TestPage::new();
     for (labels, applied, shown) in [
         (true, false, true),
         (false, false, false),
@@ -422,9 +414,9 @@ fn the_labels_row_is_absent_where_the_host_has_no_labels(cx: &mut TestAppContext
         m.view
             .update(m.cx, |view, cx| view.select_tab(Tab::Conversation, cx));
         draw_settled(m.cx);
-        assert!(m.cx.debug_bounds("pr-meta-reviewers").is_some());
+        assert!(m.cx.bounds("pr-meta-reviewers").is_some());
         assert_eq!(
-            m.cx.debug_bounds("pr-meta-labels").is_some(),
+            m.cx.bounds("pr-meta-labels").is_some(),
             shown,
             "labels offered: {labels}, applied: {applied}"
         );

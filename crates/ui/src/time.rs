@@ -1,46 +1,73 @@
 use crate::ui_prelude::*;
-use gpui::BackgroundExecutor;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
+
+#[derive(Clone)]
+pub struct Clock {
+    source: fuju::Clock,
+    started: Instant,
+    wall: SystemTime,
+}
+
+impl Clock {
+    pub(crate) fn new(source: fuju::Clock) -> Self {
+        let elapsed = source.elapsed().unwrap_or_default();
+        Self {
+            source,
+            started: Instant::now() - elapsed,
+            wall: SystemTime::now() - elapsed,
+        }
+    }
+
+    pub fn now(&self) -> Instant {
+        self.started + self.source.elapsed().unwrap_or_default()
+    }
+    pub fn wall_time(&self) -> SystemTime {
+        self.wall + self.source.elapsed().unwrap_or_default()
+    }
+    pub fn sleep(&self, delay: Duration) -> impl Future<Output = ()> + use<> {
+        let wait = self.source.sleep(delay);
+        async move {
+            if wait.await.is_err() {
+                std::future::pending().await
+            }
+        }
+    }
+}
 
 crate::tr_scope!("time.");
-#[cfg(not(target_family = "wasm"))]
 use std::time::UNIX_EPOCH;
-#[cfg(target_family = "wasm")]
-use web_time::UNIX_EPOCH;
 
-fn since_epoch(executor: &BackgroundExecutor) -> Duration {
-    let now = executor.scheduler_executor().scheduler().clock().utc_now();
+fn since_epoch(executor: &Clock) -> Duration {
+    let now = executor.wall_time();
     now.duration_since(UNIX_EPOCH).unwrap_or_default()
 }
 
-pub(crate) fn executor_millis(executor: &BackgroundExecutor) -> u64 {
+pub(crate) fn executor_millis(executor: &Clock) -> u64 {
     since_epoch(executor).as_millis() as u64
 }
 
-pub(crate) fn now_local(cx: &App) -> chrono::DateTime<chrono::Local> {
-    (std::time::UNIX_EPOCH + since_epoch(cx.background_executor())).into()
+pub(crate) fn now_local(cx: &ClientUi) -> chrono::DateTime<chrono::Local> {
+    (std::time::UNIX_EPOCH + since_epoch(cx.clock())).into()
 }
 
-pub(crate) fn now_millis(cx: &App) -> u64 {
-    executor_millis(cx.background_executor())
+pub(crate) fn now_millis(cx: &ClientUi) -> u64 {
+    executor_millis(cx.clock())
 }
 
-pub(crate) fn now_secs(cx: &App) -> u64 {
+pub(crate) fn now_secs(cx: &ClientUi) -> u64 {
     now_millis(cx) / 1000
 }
 
 struct Minutes {
-    _tick: gpui::Task<()>,
+    _tick: crate::session::Task<()>,
 }
 
-pub(crate) fn redraw_each_minute(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
-    window.use_keyed_state(id, cx, |_, cx| Minutes {
+pub(crate) fn redraw_each_minute(id: impl Into<ViewKey>, window: &mut Surface, cx: &mut ClientUi) {
+    window.local(id, cx, |_, cx| Minutes {
         _tick: cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_secs(60))
-                    .await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                cx.clock().sleep(Duration::from_secs(60)).await;
+                if this.update(cx, |_, cx| cx.changed()).is_err() {
                     break;
                 }
             }

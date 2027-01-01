@@ -1,28 +1,28 @@
 use crate::overlay::DialogActions;
+use crate::session::Subscription;
 use crate::store::{StoreChange, TopicKind, WorkspaceStore};
 use crate::ui_prelude::*;
 use crate::widgets::input::{Input, InputEvent, InputState};
 use agent::ProviderKind;
-use gpui::Subscription;
 use tcode_core::provider_status::{AuthStatus, ProviderLogin};
 
 crate::tr_scope!("providers.login.");
 
 pub(crate) struct ProviderLoginDialog {
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     provider: ProviderKind,
     profile_id: String,
-    code: Entity<InputState>,
+    code: Model<InputState>,
     seen_login: bool,
     _subscriptions: [Subscription; 2],
 }
 
 pub(crate) fn open(
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     provider: ProviderKind,
     profile_id: String,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     store.update(cx, |store, _| {
         store.start_provider_login(profile_id.clone())
@@ -31,13 +31,13 @@ pub(crate) fn open(
 }
 
 pub(crate) fn show(
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     provider: ProviderKind,
     profile_id: String,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
-    let dialog = cx.new(|cx| {
+    let dialog = cx.model(|cx| {
         ProviderLoginDialog::new(store.clone(), provider, profile_id.clone(), window, cx)
     });
     window.open_sheet_dialog(cx, dialog, move |builder, dialog, _, cx| {
@@ -53,13 +53,13 @@ pub(crate) fn show(
 
 impl ProviderLoginDialog {
     fn new(
-        store: Entity<WorkspaceStore>,
+        store: Model<WorkspaceStore>,
         provider: ProviderKind,
         profile_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
-        let code = cx.new(|cx| InputState::new(window, cx).placeholder(t!("code_hint")));
+        let code = cx.model(|cx| InputState::new(window, cx).placeholder(t!("code_hint")));
         let subscriptions = [
             cx.subscribe_in(
                 &store,
@@ -86,7 +86,7 @@ impl ProviderLoginDialog {
         }
     }
 
-    fn follow_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn follow_host(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let snapshot = self
             .store
             .read(cx)
@@ -102,10 +102,10 @@ impl ProviderLoginDialog {
             window.close_dialog(cx);
             return;
         }
-        cx.notify();
+        cx.changed();
     }
 
-    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn submit(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let code = self.code.read(cx).value().trim().to_owned();
         if code.is_empty() {
             return;
@@ -118,19 +118,19 @@ impl ProviderLoginDialog {
         });
     }
 
-    fn retry(&mut self, cx: &mut Context<Self>) {
+    fn retry(&mut self, cx: &mut ModelCx<Self>) {
         let profile_id = self.profile_id.clone();
         self.store
             .update(cx, |store, _| store.start_provider_login(profile_id));
     }
 
-    fn cancel(&mut self, cx: &mut Context<Self>) {
+    fn cancel(&mut self, cx: &mut ModelCx<Self>) {
         let profile_id = self.profile_id.clone();
         self.store
             .update(cx, |store, _| store.cancel_provider_login(profile_id));
     }
 
-    fn shown(&self, cx: &App) -> Shown {
+    fn shown(&self, cx: &ClientUi) -> Shown {
         let Some(snapshot) = self
             .store
             .read(cx)
@@ -163,19 +163,19 @@ enum Shown {
     Failed(Option<String>),
 }
 
-impl Render for ProviderLoginDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for ProviderLoginDialog {
+    fn view(&mut self, _window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let mut actions = DialogActions::new().child(
             Button::new("provider-login-cancel")
                 .ghost()
                 .label(tr!("settings.cancel"))
-                .on_click(cx.listener(|this, _, window, cx| {
+                .on_activate(cx.handler(|this, _, window, cx| {
                     this.cancel(cx);
                     window.close_dialog(cx);
                 })),
         );
         let body = match self.shown(cx) {
-            Shown::Waiting => v_flex().child(crate::typography::secondary(
+            Shown::Waiting => vstack().child(crate::typography::secondary(
                 tr!(
                     "providers.login.waiting",
                     name = self.provider.display_name()
@@ -188,15 +188,15 @@ impl Render for ProviderLoginDialog {
                     Button::new("provider-login-continue")
                         .primary()
                         .label(t!("continue"))
-                        .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
+                        .on_activate(cx.handler(|this, _, window, cx| this.submit(window, cx))),
                 );
-                v_flex()
-                    .gap_4()
+                vstack()
+                    .gap(16.0)
                     .child(crate::typography::secondary(t!("instructions"), false, cx))
                     .when_some(url, |body, url| {
                         let copy = url.clone();
                         body.child(kids!(
-                            h_flex().gap_2(),
+                            hstack().gap(8.0),
                             Button::new("provider-login-open")
                                 .label(t!("open_browser"))
                                 .click_url(url),
@@ -207,17 +207,17 @@ impl Render for ProviderLoginDialog {
                         ))
                     })
                     .child(kids!(
-                        v_flex().gap_1p5(),
+                        vstack().gap(6.0),
                         crate::fade_caption(t!("code"), cx),
                         Input::new(&self.code)
                     ))
             }
             Shown::Device(url, code) => kids!(
-                v_flex().gap_4(),
+                vstack().gap(16.0),
                 crate::typography::secondary(t!("device_instructions"), false, cx),
                 kids!(
-                    h_flex().gap_2().items_center(),
-                    div()
+                    hstack().gap(8.0).items_center(),
+                    block()
                         .dbg("provider-login-device-code")
                         .text_title(cx)
                         .text_code(cx)
@@ -242,16 +242,16 @@ impl Render for ProviderLoginDialog {
                         .label(t!("retry"))
                         .click(cx, |this, _, _, cx| this.retry(cx)),
                 );
-                v_flex().when_some(message, |body, message| {
+                vstack().when_some(message, |body, message| {
                     body.child(
-                        div()
+                        block()
                             .text_secondary(false, cx)
-                            .text_color(cx.theme().danger_foreground)
+                            .ink(cx.theme().danger_foreground)
                             .child(t!("failed", message = message)),
                     )
                 })
             }
         };
-        kids!(v_flex().gap_4(), body, actions)
+        kids!(vstack().gap(16.0), body, actions)
     }
 }

@@ -1,4 +1,11 @@
 use crate::dsl::StyledUiExt as _;
+use crate::scene::{
+    Activation, Block, Build, Container, Control, Decorate, Interactive, IntoWidget, Skin, ViewKey,
+    Widget, block,
+};
+use crate::scene::{Build as _, Decorate as _};
+use crate::session::Model;
+use crate::session::{ClientUi, ModelCx, Surface};
 use crate::widgets::TooltipTrigger as _;
 use crate::{
     icon::Icon,
@@ -9,18 +16,13 @@ use crate::{
     typography::TextRole as _,
     widgets::menu::{ContextMenuExt as _, PopupMenu},
 };
-use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Hsla, InteractiveElement,
-    IntoElement, ParentElement, Pixels, Refineable as _, RenderOnce, SharedString, Stateful,
-    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div, point,
-    prelude::FluentBuilder, px,
-};
-use gpui_base::{ElementExt as _, StyledExt as _, Tab, Tabs};
+use fuju::{Color, Rect};
+use smol_str::SmolStr;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
-type MenuBuilder = Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
-type ElementBuilder = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+type ClickHandler = Rc<dyn Fn(&Activation, &mut Surface, &mut ClientUi)>;
+type MenuBuilder = Rc<dyn Fn(PopupMenu, &mut Surface, &mut ModelCx<PopupMenu>) -> PopupMenu>;
+type ElementBuilder = Rc<dyn Fn(&mut Surface, &mut ClientUi) -> Widget>;
 
 const INDICATOR: f32 = 2.;
 
@@ -36,22 +38,22 @@ enum Form {
 
 #[derive(Clone)]
 pub struct TabItem {
-    id: ElementId,
-    label: SharedString,
+    id: ViewKey,
+    label: SmolStr,
     icon: Option<Icon>,
     selected: bool,
     count: Option<usize>,
-    note: Option<SharedString>,
-    outline: Option<Hsla>,
-    tooltip: Option<SharedString>,
+    note: Option<SmolStr>,
+    outline: Option<Color>,
+    tooltip: Option<SmolStr>,
     leading: Option<ElementBuilder>,
     trailing: Option<ElementBuilder>,
-    on_click: Option<ClickHandler>,
+    on_activate: Option<ClickHandler>,
     context_menu: Option<MenuBuilder>,
 }
 
 impl TabItem {
-    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+    pub fn new(id: impl Into<ViewKey>, label: impl Into<SmolStr>) -> Self {
         Self {
             id: id.into(),
             label: label.into(),
@@ -63,38 +65,35 @@ impl TabItem {
             tooltip: None,
             leading: None,
             trailing: None,
-            on_click: None,
+            on_activate: None,
             context_menu: None,
         }
     }
     crate::builders!(into into => pub icon(impl Into<Icon>));
     crate::builders!(val => pub selected(bool));
-    crate::builders!(some => pub count(usize), pub note(SharedString), pub outline(Hsla), pub tooltip(SharedString));
+    crate::builders!(some => pub count(usize), pub note(SmolStr), pub outline(Color), pub tooltip(SmolStr));
     crate::builders!(rc =>
-        pub leading(impl Fn(&mut Window, &mut App) -> AnyElement + 'static),
-        pub trailing(impl Fn(&mut Window, &mut App) -> AnyElement + 'static),
-        pub on_click(impl Fn(&ClickEvent, &mut Window, &mut App) + 'static),
-        pub context_menu(impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static),
+        pub leading(impl Fn(&mut Surface, &mut ClientUi) -> Widget + 'static),
+        pub trailing(impl Fn(&mut Surface, &mut ClientUi) -> Widget + 'static),
+        pub on_activate(impl Fn(&Activation, &mut Surface, &mut ClientUi) + 'static),
+        pub context_menu(impl Fn(PopupMenu, &mut Surface, &mut ModelCx<PopupMenu>) -> PopupMenu + 'static),
     );
 }
 
-impl FluentBuilder for TabItem {}
-
-#[derive(IntoElement)]
 pub struct TabBar {
-    id: ElementId,
+    id: ViewKey,
     form: Form,
     compact: bool,
     icon_only: bool,
     hairline: bool,
-    edge_fades: Option<Hsla>,
-    label_max_w: Option<Pixels>,
-    aria_label: Option<SharedString>,
+    edge_fades: Option<Color>,
+    label_max_w: Option<f32>,
+    aria_label: Option<SmolStr>,
     items: Vec<TabItem>,
-    style: StyleRefinement,
+    style: Skin,
 }
 impl TabBar {
-    pub fn new(id: impl Into<ElementId>) -> Self {
+    pub fn new(id: impl Into<ViewKey>) -> Self {
         Self {
             id: id.into(),
             form: Form::Underline,
@@ -105,13 +104,13 @@ impl TabBar {
             label_max_w: None,
             aria_label: None,
             items: Vec::new(),
-            style: StyleRefinement::default(),
+            style: Skin::default(),
         }
     }
     crate::builders!(set => pub underline: form = Form::Underline, pub segmented: form = Form::Segmented, pub rail: form = Form::Rail, pub list: form = Form::List, pub folder: form = Form::Folder, pub outlined: form = Form::Outlined);
     crate::builders!(val => pub hairline(bool), pub compact(bool), pub icon_only(bool));
-    crate::builders!(some => pub edge_fades(Hsla));
-    crate::builders!(into into => pub label_max_w(impl Into<Pixels>));
+    crate::builders!(some => pub edge_fades(Color));
+    crate::builders!(into into => pub label_max_w(impl Into<f32>));
     crate::builders!(opt_str => pub aria_label);
     pub fn item(mut self, item: TabItem) -> Self {
         self.items.push(item);
@@ -196,29 +195,34 @@ fn underline_inset(m: &Metrics, compact: bool, icon_only: bool, trailing: bool) 
     }
 }
 
-type Places = Rc<RefCell<HashMap<SharedString, Bounds<Pixels>>>>;
-type Place = Box<dyn Fn(&SharedString, Bounds<Pixels>, Bounds<Pixels>) -> Bounds<Pixels>>;
+#[derive(Default)]
+struct TabBounds {
+    items: HashMap<SmolStr, Rect>,
+    strip: Rect,
+}
+type Places = Model<TabBounds>;
+type Place = Box<dyn Fn(&SmolStr, Rect, Rect) -> Rect>;
 
 pub(crate) struct Glide {
     places: Places,
-    weights: Vec<(SharedString, f32)>,
+    weights: Vec<(SmolStr, f32)>,
 }
 
 #[derive(Default)]
 struct Selection {
-    from: Vec<(SharedString, f32)>,
-    to: Option<SharedString>,
+    from: Vec<(SmolStr, f32)>,
+    to: Option<SmolStr>,
     change: u64,
 }
 
 impl Glide {
     pub(crate) fn new(
-        id: &ElementId,
-        selected: Option<SharedString>,
-        window: &mut Window,
-        cx: &mut App,
+        id: &ViewKey,
+        selected: Option<SmolStr>,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) -> Self {
-        let state = window.use_keyed_state((id.clone(), "glide"), cx, |_, _| Selection::default());
+        let state = window.local((id.clone(), "glide"), cx, |_, _| Selection::default());
         let progress_id = |change: u64| (id.clone(), crate::ss!("glide-{change}"));
         let (to, change) = {
             let state = state.read(cx);
@@ -253,96 +257,97 @@ impl Glide {
             state.update(cx, |state, _| state.from.clear());
         }
         Self {
-            places: Places::default(),
+            places: window.local((id.clone(), "tab-measures"), cx, |_, _| {
+                TabBounds::default()
+            }),
             weights,
         }
     }
 
-    pub(crate) fn measure<E: ParentElement>(&self, key: SharedString, el: E) -> E {
+    pub(crate) fn measure<E: Interactive>(&self, key: SmolStr, el: E) -> E {
         let places = self.places.clone();
-        el.on_prepaint(move |bounds, _, _| {
-            places.borrow_mut().insert(key.clone(), bounds);
+        el.on_layout(move |bounds, _, cx| {
+            places.update(cx, |measures, cx| {
+                if measures.items.insert(key.clone(), bounds) != Some(bounds) {
+                    cx.changed();
+                }
+            })
         })
     }
 
-    fn mark(
-        &self,
-        place: impl Fn(&SharedString, Bounds<Pixels>, Bounds<Pixels>) -> Bounds<Pixels> + 'static,
-        style: StyleRefinement,
-    ) -> AnyElement {
+    fn mark(&self, place: impl Fn(&SmolStr, Rect, Rect) -> Rect + 'static, style: Skin) -> Widget {
         Mark {
             places: self.places.clone(),
             weights: self.weights.clone(),
             place: Box::new(place),
             style,
         }
-        .into_any_element()
+        .widget()
     }
 
-    pub(crate) fn flat_pill(&self, cx: &App) -> AnyElement {
-        let mut pill = div()
-            .rounded(outlined_radius(cx) - px(1.))
-            .bg(cx.theme().muted);
+    pub(crate) fn flat_pill(&self, cx: &ClientUi) -> Widget {
+        let mut pill = block()
+            .round(outlined_radius(cx) - 1.)
+            .background(cx.theme().muted);
         self.mark(|_, item, _| item, pill.style().clone())
     }
-    pub(crate) fn pill(&self, dim: bool, cx: &App) -> AnyElement {
+    pub(crate) fn pill(&self, dim: bool, cx: &ClientUi) -> Widget {
         let raised = raised_segment(cx);
-        let mut pill = div()
-            .rounded(segment_radius(cx))
-            .bg(if dim { raised.opacity(0.5) } else { raised })
-            .shadow_xs();
+        let mut pill = block()
+            .round(segment_radius(cx))
+            .background(if dim { raised.opacity(0.5) } else { raised })
+            .shadow_small();
         let mut style = pill.style().clone();
         if dim {
-            for shadow in style.box_shadow.iter_mut().flatten() {
+            for shadow in &mut style.props.shadows {
                 shadow.color = shadow.color.opacity(0.5);
             }
         }
         self.mark(|_, item, _| item, style)
     }
 
-    pub(crate) fn rail(&self, cx: &App) -> AnyElement {
-        let style = div()
-            .rounded(cx.theme().tokens.radius.md)
-            .bg(cx.theme().list_active)
+    pub(crate) fn rail(&self, cx: &ClientUi) -> Widget {
+        let style = block()
+            .round(cx.theme().tokens.radius.md)
+            .background(cx.theme().list_active)
             .style()
             .clone();
         self.mark(|_, item, _| item, style)
     }
 
-    fn selection(&self, form: Form, cx: &App) -> AnyElement {
+    fn selection(&self, form: Form, cx: &ClientUi) -> Widget {
         let theme = cx.theme();
         let selection = match form {
-            Form::Folder => div()
-                .bg(material::content_surface(cx))
-                .border_1()
-                .border_b_0()
+            Form::Folder => block()
+                .background(material::content_surface(cx))
+                .border(1.)
+                .border_bottom(0.)
                 .border_color(theme.border),
-            Form::Outlined => div().bg(theme.muted).border_1().border_color(theme.primary),
-            _ => div().bg(theme.muted),
+            Form::Outlined => block()
+                .background(theme.muted)
+                .border(1.)
+                .border_color(theme.primary),
+            _ => block().background(theme.muted),
         };
         let mut selection = shaped(selection, form, cx);
         self.mark(|_, item, _| item, selection.style().clone())
     }
 }
 
-fn shaped<E: Styled>(el: E, form: Form, cx: &App) -> E {
+fn shaped<E: Decorate>(el: E, form: Form, cx: &ClientUi) -> E {
     match form {
-        Form::Folder => el.rounded_t(material::radius_button(cx)),
-        _ => el.rounded(surface_radius(form, cx)),
+        Form::Folder => el.round_top(material::radius_button(cx)),
+        _ => el.round(surface_radius(form, cx)),
     }
 }
 
-fn blend(
-    from: &[(SharedString, f32)],
-    to: Option<&SharedString>,
-    progress: f32,
-) -> Vec<(SharedString, f32)> {
+fn blend(from: &[(SmolStr, f32)], to: Option<&SmolStr>, progress: f32) -> Vec<(SmolStr, f32)> {
     let progress = if from.is_empty() {
         1.
     } else {
         progress.clamp(0., 1.)
     };
-    let mut weights: Vec<(SharedString, f32)> = from
+    let mut weights: Vec<(SmolStr, f32)> = from
         .iter()
         .map(|(key, weight)| (key.clone(), weight * (1. - progress)))
         .collect();
@@ -358,97 +363,75 @@ fn blend(
 
 struct Mark {
     places: Places,
-    weights: Vec<(SharedString, f32)>,
+    weights: Vec<(SmolStr, f32)>,
     place: Place,
-    style: StyleRefinement,
+    style: Skin,
 }
 
-impl gpui::Element for Mark {
-    crate::element_head!((), ());
-
-    fn request_layout(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (gpui::LayoutId, ()) {
-        let style = gpui::Style {
-            position: gpui::Position::Absolute,
-            inset: gpui::Edges::all(px(0.).into()),
-            ..Default::default()
-        };
-        (window.request_layout(style, None, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut Window,
-        _: &mut App,
-    ) {
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        list: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let places = self.places.borrow();
+impl Control for Mark {
+    fn compose(self, _: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
+        let places = self.places.read(cx);
+        let list = places.strip;
         let (mut total, mut edges) = (0f32, [0f32; 4]);
         for (key, weight) in &self.weights {
-            let Some(item) = places.get(key) else {
+            let Some(item) = places.items.get(key) else {
                 continue;
             };
             let mark = (self.place)(key, *item, list);
-            for (edge, value) in
-                edges
-                    .iter_mut()
-                    .zip([mark.left(), mark.top(), mark.right(), mark.bottom()])
+            for (edge, value) in edges
+                .iter_mut()
+                .zip([mark.x, mark.y, mark.right(), mark.bottom()])
             {
-                *edge += value.as_f32() * weight;
+                *edge += value * weight;
             }
             total += weight;
         }
+        let marker = block()
+            .absolute()
+            .inset(0.)
+            .pointer_events(fuju::PointerEvents::None)
+            .on_layout(move |bounds, _, cx| {
+                self.places.update(cx, |places, cx| {
+                    if places.strip != bounds {
+                        places.strip = bounds;
+                        cx.changed();
+                    }
+                })
+            });
         if total <= 0. {
-            return;
+            return marker;
         }
-        let [left, top, right, bottom] = edges.map(|edge| px(edge / total));
-        let mut style = gpui::Style::default();
-        style.refine(&self.style);
-        style.paint(
-            Bounds::from_corners(point(left, top), point(right, bottom)),
-            window,
-            cx,
-            |_, _| {},
-        );
+        let [left, top, right, bottom] = edges.map(|edge| edge / total);
+        marker.child(
+            Block {
+                skin: self.style,
+                ..block()
+            }
+            .absolute()
+            .left(left - list.x)
+            .top(top - list.y)
+            .width((right - left).max(0.))
+            .height((bottom - top).max(0.)),
+        )
     }
 }
 
 pub(crate) fn label_color(
-    id: &ElementId,
+    id: &ViewKey,
     channel: &'static str,
-    target: Hsla,
-    window: &mut Window,
-    cx: &mut App,
-) -> Hsla {
+    target: Color,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Color {
     crate::motion::step((id.clone(), channel), target, window, cx)
 }
 
-pub(crate) fn item_key(id: &ElementId) -> SharedString {
+pub(crate) fn item_key(id: &ViewKey) -> SmolStr {
     id.to_string().into()
 }
 
-impl RenderOnce for TabBar {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl Control for TabBar {
+    fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
         let Self {
             id,
             form,
@@ -467,7 +450,7 @@ impl RenderOnce for TabBar {
             .into_iter()
             .map(|item| (item_key(&item.id), item))
             .collect();
-        let positions: HashMap<SharedString, usize> = keyed
+        let positions: HashMap<SmolStr, usize> = keyed
             .iter()
             .enumerate()
             .map(|(ix, (key, _))| (key.clone(), ix))
@@ -477,12 +460,12 @@ impl RenderOnce for TabBar {
             .find(|(_, item)| item.selected)
             .map(|(key, _)| key.clone());
         let glide = Glide::new(&id, selected, window, cx);
-        let insets: Rc<RefCell<HashMap<SharedString, (f32, f32)>>> = Rc::default();
+        let insets: Rc<RefCell<HashMap<SmolStr, (f32, f32)>>> = Rc::default();
         let fold = match form {
-            Form::Underline => Fold::Across(px(UNDERLINE_GAP)),
-            Form::Folder => Fold::Across(px(FOLDER_GAP)),
-            Form::Outlined => Fold::Across(px(OUTLINED_GAP)),
-            Form::Segmented => Fold::Share(px(SEGMENT_GAP)),
+            Form::Underline => Fold::Across(UNDERLINE_GAP),
+            Form::Folder => Fold::Across(FOLDER_GAP),
+            Form::Outlined => Fold::Across(OUTLINED_GAP),
+            Form::Segmented => Fold::Share(SEGMENT_GAP),
             Form::Rail | Form::List => Fold::Down,
         };
         let tabs = keyed_in(
@@ -528,22 +511,23 @@ impl RenderOnce for TabBar {
             glide.mark(
                 move |key, tab, list| {
                     let (start, end) = insets.borrow().get(key).copied().unwrap_or((pad, pad));
-                    Bounds::from_corners(
-                        point(tab.left() + px(start), list.bottom() - px(INDICATOR)),
-                        point(tab.right() - px(end), list.bottom()),
+                    Rect::from_corners(
+                        fuju::Point::new(tab.x + start, list.bottom() - INDICATOR),
+                        fuju::Point::new(tab.right() - end, list.bottom()),
                     )
                 },
-                div()
-                    .rounded(px(INDICATOR / 2.))
-                    .bg(cx.theme().foreground)
+                block()
+                    .round(INDICATOR / 2.)
+                    .background(cx.theme().foreground)
                     .style()
                     .clone(),
             )
         });
         let list = crate::kids!(
-            Tabs::new(id.clone())
-                .when_some(aria_label, |this, label| this.aria_label(label))
-                .relative(),
+            block()
+                .id(id.clone())
+                .role(fuju::Role::TabList)
+                .when_some(aria_label, |this, label| this.aria_label(label)),
             ..pill,
             ..rail,
             ..selection
@@ -551,71 +535,74 @@ impl RenderOnce for TabBar {
         match form {
             Form::Underline => {
                 let list = list
-                    .flex()
+                    .horizontal()
                     .items_center()
-                    .h_full()
-                    .min_w_full()
-                    .flex_shrink_0()
-                    .gap(px(UNDERLINE_GAP));
-                let viewport = div()
+                    .fill_height()
+                    .min_width(crate::scene::fraction(1.))
+                    .flex_shrink(0.)
+                    .gap(UNDERLINE_GAP);
+                let viewport = block()
                     .id((id.clone(), "viewport"))
-                    .flex()
-                    .h(px(m.bar))
+                    .horizontal()
+                    .height(m.bar)
                     .overflow_x_scroll_area()
                     .wheel_sideways()
                     .child(tabs.followed_by(underline).render(list));
-                crate::kids!(div()
-                    .debug_selector(|| id.to_string())
-                    .relative()
-                    .min_w_0()
-                    .max_w_full()
-                    .h(px(m.bar))
-                    .min_h(px(m.bar)), if hairline => div()
+                crate::kids!(block()
+                    .test_id(|| id.to_string())
+
+                    .min_width(0.0)
+                    .max_width(crate::scene::fraction(1.))
+                    .height(m.bar)
+                    .min_height(m.bar), if hairline => block()
                                 .absolute()
-                                .left_0()
-                                .right_0()
-                                .bottom_0()
-                                .h(px(1.))
-                                .bg(cx.theme().border), viewport)
+                                .left(0.0)
+                                .right(0.0)
+                                .bottom(0.0)
+                                .height(1.)
+                                .background(cx.theme().border), viewport)
                 .refine_style(&style)
-                .into_any_element()
+                .widget()
             }
             Form::Segmented => {
                 let list = tabs.render(segment_list(list));
                 segmented_track(id.clone(), list, compact, cx)
-                    .debug_selector(|| id.to_string())
+                    .test_id(|| id.to_string())
                     .refine_style(&style)
-                    .into_any_element()
+                    .widget()
             }
             Form::Folder | Form::Outlined => {
-                let list = list.flex().h_full().flex_shrink_0().map(|list| match form {
-                    Form::Folder => list.items_end().gap(px(FOLDER_GAP)),
-                    _ => list.items_center().gap(px(OUTLINED_GAP)),
-                });
-                div()
+                let list = list
+                    .horizontal()
+                    .fill_height()
+                    .flex_shrink(0.)
+                    .map_view(|list| match form {
+                        Form::Folder => list.items_end().gap(FOLDER_GAP),
+                        _ => list.items_center().gap(OUTLINED_GAP),
+                    });
+                block()
                     .id((id.clone(), "viewport"))
-                    .flex()
-                    .min_w_0()
-                    .max_w_full()
-                    .h(px(m.bar))
-                    .min_h(px(m.bar))
+                    .horizontal()
+                    .min_width(0.0)
+                    .max_width(crate::scene::fraction(1.))
+                    .height(m.bar)
+                    .min_height(m.bar)
                     .overflow_x_scroll_area()
                     .wheel_sideways()
                     .when_some(edge_fades, |viewport, surface| {
-                        viewport.edge_fades(surface, px(0.))
+                        viewport.edge_fades(surface, 0.)
                     })
                     .child(tabs.render(list))
-                    .debug_selector(|| id.to_string())
+                    .test_id(|| id.to_string())
                     .refine_style(&style)
-                    .into_any_element()
+                    .widget()
             }
             Form::Rail | Form::List => {
                 let list = list
-                    .debug_selector(|| id.to_string())
-                    .flex()
-                    .flex_col()
+                    .test_id(|| id.to_string())
+                    .vertical()
                     .when(icon_only, |this| this.items_center())
-                    .gap(px(2.))
+                    .gap(2.)
                     .refine_style(&style);
                 tabs.render(list)
             }
@@ -629,18 +616,18 @@ const OUTLINED_GAP: f32 = 6.;
 
 #[allow(clippy::too_many_arguments)]
 fn render_item(
-    key: &SharedString,
+    key: &SmolStr,
     item: TabItem,
     position: Option<(usize, usize)>,
     form: Form,
     compact: bool,
     icon_only: bool,
-    label_max_w: Option<Pixels>,
+    label_max_w: Option<f32>,
     m: &Metrics,
     glide: &Glide,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let TabItem {
         id,
         label,
@@ -652,7 +639,7 @@ fn render_item(
         tooltip,
         leading,
         trailing,
-        on_click,
+        on_activate,
         context_menu,
     } = item;
     let (fg, icon_fg) = {
@@ -687,12 +674,12 @@ fn render_item(
         .map(|build| build(window, cx));
     let outline = crate::motion::shown((id.clone(), "outline"), outline, window, cx).map(|shown| {
         let (selector, radius) = (format!("{id}-outline"), surface_radius(form, cx));
-        div()
-            .debug_selector(move || selector)
+        block()
+            .test_id(move || selector)
             .absolute()
-            .inset_0()
-            .rounded(radius)
-            .border_1()
+            .inset(0.0)
+            .round(radius)
+            .border(1.)
             .border_color(shown.value)
             .opacity(shown.progress())
     });
@@ -713,22 +700,24 @@ fn render_item(
         Some(tally) => crate::tr_s!("tabs.with_count", label = accessible, count = tally).into(),
         None => accessible,
     };
-    let gap = px(if compact { 8. } else { 6. });
+    let gap = if compact { 8. } else { 6. };
     let selector = id.to_string();
-    let tab = Tab::new(id.clone())
-        .debug_selector(move || selector)
-        .selected(selected)
+    let tab = crate::scene::hstack()
+        .id(id.clone())
+        .role(fuju::Role::Tab)
+        .test_id(move || selector)
+        .aria_selected(selected)
         .when_some(position, |tab, (ix, count)| tab.set_position(ix + 1, count))
-        .accessibility_label(accessible)
-        .track_focus(&focus)
-        .cursor_pointer()
+        .aria_label(accessible)
+        .focus_target(&focus)
+        .pointer()
         .gap(gap);
     let has_trailing = trailing.is_some();
     let tab = if has_trailing {
         tab
     } else {
         surface(
-            tab.text_color(fg),
+            tab.ink(fg),
             form,
             selected,
             hover_fill,
@@ -746,52 +735,45 @@ fn render_item(
     let tab = tab
         .when_some(icon, |this, icon| {
             let color = icon.explicit_text_color().unwrap_or(icon_fg);
-            let icon = if icon_only {
-                icon.size(px(m.icon))
-            } else {
-                icon
-            };
-            this.child(icon.flex_none().text_color(color))
+            let icon = if icon_only { icon.size(m.icon) } else { icon };
+            this.child(icon.fixed().ink(color))
         })
         .children(leading)
         .when(!icon_only, |this| {
             this.child(
-                div()
-                    .flex_none()
-                    .when_some(label_max_w, |label, width| {
-                        label.max_w(width).overflow_hidden()
-                    })
+                block()
+                    .fixed()
+                    .when_some(label_max_w, |label, width| label.max_width(width).clip())
                     .child(super::fade_text(label.clone())),
             )
             .when_some(note, |this, note| this.child(material::tag(note, cx)))
             .when_some(tally, |this, tally| {
                 this.child(
-                    div()
-                        .flex_none()
-                        .text_color(theme.muted_foreground)
+                    block()
+                        .fixed()
+                        .ink(theme.muted_foreground)
                         .child(tally.to_string()),
                 )
             })
         })
         .when_some(tooltip, |this, tooltip| this.with_text_tooltip(tooltip))
         .when(icon_only, |this| this.with_text_tooltip(label))
-        .when_some(on_click, |tab, handler| {
-            tab.on_click(move |event, window, cx| handler(event, window, cx))
+        .when_some(on_activate, |tab, handler| {
+            tab.on_activate(move |event, window, cx| handler(event, window, cx))
         });
     let Some(trailing) = trailing else {
         let mut tab = glide.measure(key.clone(), tab.children(outline));
-        let corners = tab.style().corner_radii.clone();
-        let tab = match context_menu {
+        tab.input().ring = Some(crate::material::focus_ring(cx));
+        return match context_menu {
             Some(builder) => tab
                 .context_menu(move |menu, window, cx| builder(menu, window, cx))
-                .into_any_element(),
-            None => tab.into_any_element(),
+                .widget(),
+            None => tab.widget(),
         };
-        return crate::motion::focus_ring::Ringed::new(tab, &focus, corners, cx).into_any_element();
     };
     let row = crate::kids!(
         surface(
-            div().id((id, "surface")).text_color(fg),
+            block().id((id, "surface")).ink(fg),
             form,
             selected,
             hover_fill,
@@ -806,63 +788,64 @@ fn render_item(
         }),
         {
             let mut tab = tab
-                .h_full()
-                .rounded(surface_radius(form, cx))
+                .fill_height()
+                .round(surface_radius(form, cx))
                 .when(matches!(form, Form::Rail | Form::List), |tab| {
                     tab.grow_min().justify_start()
                 });
-            let corners = tab.style().corner_radii.clone();
+            let corners = tab.style().props.corners;
             crate::motion::focus_ring::Ringed::new(tab, &focus, corners, cx)
         },
-        div().flex_none().flex().items_center().child(trailing),
+        block().fixed().horizontal().items_center().child(trailing),
         ..outline
     );
     let row = glide.measure(key.clone(), row);
     match context_menu {
         Some(builder) => row
             .context_menu(move |menu, window, cx| builder(menu, window, cx))
-            .into_any_element(),
-        None => row.into_any_element(),
+            .widget(),
+        None => row.widget(),
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn surface<E: Styled + InteractiveElement + ParentElement + FluentBuilder>(
+fn surface<E: Decorate + Interactive + Container + Build>(
     el: E,
     form: Form,
     selected: bool,
-    hover_fill: Hsla,
+    hover_fill: Color,
     compact: bool,
     icon_only: bool,
     trailing: bool,
     m: &Metrics,
-    cx: &App,
+    cx: &ClientUi,
 ) -> E {
     let (start, end) = underline_inset(m, compact, icon_only, trailing);
     let el = el
-        .relative()
-        .flex()
+        .horizontal()
         .items_center()
-        .flex_none()
+        .fixed()
         .text_body(compact, cx);
     match form {
         Form::Rail => material::selectable_row_under_mark(el, selected, compact, cx)
             .when(selected, |this| this.font_medium())
-            .when(icon_only, |this| this.w(px(m.item)).px_0().justify_center())
-            .when(!icon_only, |this| this.w_full().justify_start()),
+            .when(icon_only, |this| {
+                this.width(m.item).pad_x(0.0).justify_center()
+            })
+            .when(!icon_only, |this| this.fill_width().justify_start()),
         Form::List => shaped(el, form, cx)
-            .h(px(m.item))
-            .w_full()
-            .px(px(m.pad))
+            .height(m.item)
+            .fill_width()
+            .pad_x(m.pad)
             .justify_start()
             .when(selected, |this| this.font_semibold()),
         Form::Folder | Form::Outlined => shaped(el, form, cx)
-            .h(px(m.item))
-            .pl(px(6.))
-            .pr(px(m.pad))
+            .height(m.item)
+            .pad_left(6.)
+            .pad_right(m.pad)
             .when(selected, |this| this.font_semibold())
             .when(form == Form::Outlined, |this| {
-                this.border_1().border_color(if selected {
+                this.border(1.).border_color(if selected {
                     cx.theme().border.opacity(0.)
                 } else {
                     cx.theme().border
@@ -870,26 +853,26 @@ fn surface<E: Styled + InteractiveElement + ParentElement + FluentBuilder>(
             }),
         Form::Underline | Form::Segmented => el
             .font_medium()
-            .gap(px(if compact { 8. } else { 6. }))
-            .map(|this| {
+            .gap(if compact { 8. } else { 6. })
+            .map_view(|this| {
                 if icon_only {
-                    this.min_w(px(m.item)).justify_center()
+                    this.min_width(m.item).justify_center()
                 } else {
-                    this.pl(px(start)).pr(px(end))
+                    this.pad_left(start).pad_right(end)
                 }
             })
-            .map(|this| {
+            .map_view(|this| {
                 if form == Form::Segmented {
                     return segment(this, hover_fill, compact, cx);
                 }
-                this.h(px(m.item))
-                    .rounded(surface_radius(form, cx))
-                    .bg(hover_fill)
+                this.height(m.item)
+                    .round(surface_radius(form, cx))
+                    .background(hover_fill)
             }),
     }
 }
 
-fn surface_radius(form: Form, cx: &App) -> Pixels {
+fn surface_radius(form: Form, cx: &ClientUi) -> f32 {
     match form {
         Form::Segmented => segment_radius(cx),
         _ => material::radius_button(cx),
@@ -899,135 +882,144 @@ fn surface_radius(form: Form, cx: &App) -> Pixels {
 const TRACK_INSET: f32 = 2.;
 const SEGMENT_GAP: f32 = 2.;
 
-fn segment_radius(cx: &App) -> Pixels {
-    material::radius_input(cx) - px(TRACK_INSET)
+fn segment_radius(cx: &ClientUi) -> f32 {
+    material::radius_input(cx) - TRACK_INSET
 }
 
-pub(crate) fn segment_list<E: Styled>(list: E) -> E {
-    list.flex()
+pub(crate) fn segment_list<E: Decorate>(list: E) -> E {
+    list.horizontal()
         .items_center()
-        .h_full()
-        .min_w_full()
-        .flex_shrink_0()
-        .gap(px(SEGMENT_GAP))
-        .p(px(TRACK_INSET))
+        .fill_height()
+        .min_width(crate::scene::fraction(1.))
+        .flex_shrink(0.)
+        .gap(SEGMENT_GAP)
+        .pad(TRACK_INSET)
 }
 
-fn outlined_radius(cx: &App) -> Pixels {
+fn outlined_radius(cx: &ClientUi) -> f32 {
     cx.theme().tokens.radius.sm
 }
 
-pub(crate) fn outlined_segment<E: Styled>(el: E, hover_fill: Hsla, cx: &App) -> E {
-    el.relative()
-        .h_full()
-        .rounded(outlined_radius(cx) - px(1.))
-        .bg(hover_fill)
+pub(crate) fn outlined_segment<E: Decorate>(el: E, hover_fill: Color, cx: &ClientUi) -> E {
+    el.fill_height()
+        .round(outlined_radius(cx) - 1.)
+        .background(hover_fill)
 }
 
-pub(crate) fn outlined_track<E: IntoElement + Styled>(
-    id: impl Into<ElementId>,
+pub(crate) fn outlined_track<E: IntoWidget + Decorate>(
+    id: impl Into<ViewKey>,
     list: E,
     compact: bool,
-    cx: &App,
-) -> ScrollArea<Stateful<Div>> {
-    let height = px(if compact { 34. } else { 26. });
-    div()
+    cx: &ClientUi,
+) -> ScrollArea<Block> {
+    let height = if compact { 34. } else { 26. };
+    block()
         .id((id.into(), "viewport"))
-        .flex()
-        .h(height)
-        .min_h(height)
-        .min_w_0()
-        .rounded(outlined_radius(cx))
-        .border_1()
+        .horizontal()
+        .height(height)
+        .min_height(height)
+        .min_width(0.0)
+        .round(outlined_radius(cx))
+        .border(1.)
         .border_color(cx.theme().border)
         .overflow_x_scroll_area()
         .wheel_sideways()
-        .child(list.flex().h_full().min_w_full().flex_shrink_0())
+        .child(
+            list.horizontal()
+                .fill_height()
+                .min_width(crate::scene::fraction(1.))
+                .flex_shrink(0.),
+        )
 }
 
 pub(crate) fn segmented_track(
-    id: impl Into<ElementId>,
-    list: impl IntoElement,
+    id: impl Into<ViewKey>,
+    list: impl IntoWidget,
     compact: bool,
-    cx: &App,
-) -> ScrollArea<Stateful<Div>> {
+    cx: &ClientUi,
+) -> ScrollArea<Block> {
     let id = id.into();
     let height = segment_height(compact) + 2. * TRACK_INSET;
     let (track, radius) = (cx.theme().secondary, material::radius_input(cx));
-    div()
+    block()
         .id((id, "viewport"))
-        .flex()
-        .h(px(height))
-        .min_h(px(height))
-        .min_w_0()
-        .rounded(radius)
-        .bg(track)
+        .horizontal()
+        .height(height)
+        .min_height(height)
+        .min_width(0.0)
+        .round(radius)
+        .background(track)
         .overflow_x_scroll_area()
         .wheel_sideways()
         .edge_fades(track, radius)
         .child(list)
 }
 
-fn raised_segment(cx: &App) -> Hsla {
+fn raised_segment(cx: &ClientUi) -> Color {
     let theme = cx.theme();
     theme.by_mode(theme.popover, theme.foreground.opacity(0.12))
 }
 
-pub(crate) fn segment<E: Styled>(el: E, hover_fill: Hsla, compact: bool, cx: &App) -> E {
-    el.relative()
-        .h(px(segment_height(compact)))
+pub(crate) fn segment<E: Decorate>(el: E, hover_fill: Color, compact: bool, cx: &ClientUi) -> E {
+    el.height(segment_height(compact))
         .flex_grow(1.)
-        .flex_basis(px(0.))
-        .flex_shrink_0()
+        .basis(0.)
+        .flex_shrink(0.)
         .justify_center()
-        .rounded(segment_radius(cx))
-        .bg(hover_fill)
+        .round(segment_radius(cx))
+        .background(hover_fill)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{Context, Modifiers, Render, TestAppContext, VisualTestContext};
+    use crate::scene::Component;
+    use crate::session::ModelCx;
+    use crate::test_frames::{Driver, TestPage};
+    use fuju::Modifiers;
     use std::cell::Cell;
 
-    fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> gpui::Bounds<Pixels> {
-        cx.debug_bounds(selector).unwrap()
+    fn bounds(cx: &mut Driver, selector: &'static str) -> fuju::Rect {
+        cx.bounds(selector).unwrap()
     }
 
     struct Closable(Rc<Cell<(usize, usize)>>);
 
-    impl Render for Closable {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    impl Component for Closable {
+        fn view(&mut self, _: &mut Surface, _: &mut ModelCx<Self>) -> impl IntoWidget {
             let (select, close) = (self.0.clone(), self.0.clone());
             TabBar::new("bar").item(
                 TabItem::new("tab", "Terminal")
-                    .on_click(move |_, _, _| select.set((select.get().0 + 1, select.get().1)))
+                    .on_activate(move |_, _, _| select.set((select.get().0 + 1, select.get().1)))
                     .trailing(move |_, _| {
                         let close = close.clone();
                         crate::widgets::Button::new("close")
-                            .debug_selector(|| "close".into())
+                            .test_id(|| "close".into())
                             .label("x")
-                            .on_click(move |_, _, _| close.set((close.get().0, close.get().1 + 1)))
-                            .into_any_element()
+                            .on_activate(move |_, _, _| {
+                                close.set((close.get().0, close.get().1 + 1))
+                            })
+                            .widget()
                     }),
             )
         }
     }
 
-    #[gpui::test]
-    fn a_trailing_control_does_not_activate_its_tab(cx: &mut TestAppContext) {
+    #[test]
+    fn a_trailing_control_does_not_activate_its_tab() {
+        let cx = &mut crate::test_frames::TestPage::new();
         cx.update(crate::test_client::init);
         let clicks = Rc::new(Cell::new((0, 0)));
-        let (_, cx) = cx.add_window_view({
+        let (_, cx) = cx.mount({
             let clicks = clicks.clone();
             move |_, _| Closable(clicks)
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let close = bounds(cx, "close");
-        cx.simulate_click(close.center(), Modifiers::default());
+        cx.click_at(close.center(), Modifiers::default());
         assert_eq!(clicks.get(), (0, 1));
         let tab = bounds(cx, "tab");
-        cx.simulate_click(tab.center(), Modifiers::default());
+        cx.click_at(tab.center(), Modifiers::default());
         assert_eq!(clicks.get(), (1, 1));
     }
 }

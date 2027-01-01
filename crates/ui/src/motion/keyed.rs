@@ -7,83 +7,58 @@ use std::{
     sync::Arc,
 };
 
-use super::{Clock, Curve, Shown, wrap_prepaint};
-use gpui::{Bounds, Point};
+use super::{Clock, Curve, Shown};
+use fuju::{Point, Rect};
 
 #[derive(Clone, Default)]
-pub(crate) struct FlipBounds(Rc<RefCell<HashMap<SharedString, Bounds<Pixels>>>>);
+pub(crate) struct FlipBounds(Rc<RefCell<HashMap<SmolStr, Rect>>>);
 
 impl FlipBounds {
-    pub(crate) fn measure(
-        &self,
-        key: &SharedString,
-        origin: Point<Pixels>,
-        bounds: Bounds<Pixels>,
-    ) -> Point<Pixels> {
-        let now = Bounds::new(bounds.origin - origin, bounds.size);
+    pub(crate) fn measure(&self, key: &SmolStr, origin: Point, bounds: Rect) -> Point {
+        let now = Rect::at(bounds.origin() - origin, bounds.size());
         RefCell::borrow_mut(&self.0)
             .insert(key.clone(), now)
-            .map_or_else(Point::default, |last| last.origin - now.origin)
+            .map_or_else(Point::default, |last| last.origin() - now.origin())
     }
 
-    pub(crate) fn get(&self, key: &SharedString) -> Option<Bounds<Pixels>> {
+    pub(crate) fn get(&self, key: &SmolStr) -> Option<Rect> {
         self.0.borrow().get(key).copied()
     }
 
-    pub(crate) fn retain(&self, keep: impl Fn(&SharedString) -> bool) {
+    pub(crate) fn retain(&self, keep: impl Fn(&SmolStr) -> bool) {
         RefCell::borrow_mut(&self.0).retain(|key, _| keep(key));
     }
 }
 
 pub(crate) fn flip_offset(
     clock: Clock<'_>,
-    id: impl Into<ElementId>,
-    jump: Point<Pixels>,
+    id: impl Into<ViewKey>,
+    jump: Point,
     response: std::time::Duration,
-    window: &mut Window,
-    cx: &mut App,
-) -> Point<Pixels> {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Point {
     let id = id.into();
-    let jumps: Rc<Cell<Point<Pixels>>> = clock.keep(super::child_id(&id, "flip-jumps"), window, cx);
+    let jumps: Rc<Cell<Point>> = clock.keep(super::child_id(&id, "flip-jumps"), window, cx);
     if jump != Point::default() {
         jumps.set(jumps.get() + jump);
     }
     let jumps = jumps.get();
-    let mut follow = |axis: &'static str, jump: Pixels| {
+    let mut follow = |axis: &'static str, jump: f32| {
         let id = super::child_id(&id, axis);
-        px(clock.follow(id, f32::from(-jump), response, window, cx)) + jump
+        (clock.follow(id, f32::from(-jump), response, window, cx)) + jump
     };
     Point::new(follow("flip-x", jumps.x), follow("flip-y", jumps.y))
 }
 
-thread_local! {
-    static GLIDING: Cell<Point<Pixels>> = Cell::default();
-}
-
-pub(crate) fn prepaint_gliding<R>(
-    offset: Point<Pixels>,
-    window: &mut Window,
-    prepaint: impl FnOnce(&mut Window) -> R,
-) -> R {
-    let around = GLIDING.get();
-    GLIDING.set(around + offset);
-    let prepainted = window.with_element_offset(offset, prepaint);
-    GLIDING.set(around);
-    prepainted
-}
-
-pub(crate) fn gliding() -> Point<Pixels> {
-    GLIDING.get()
-}
-
-struct ListState<T> {
-    drawn: Vec<SharedString>,
-    values: HashMap<SharedString, T>,
+struct ListPosition<T> {
+    drawn: Vec<SmolStr>,
+    values: HashMap<SmolStr, T>,
     bounds: FlipBounds,
     started: bool,
 }
 
-struct Kept<T>(Rc<RefCell<ListState<T>>>);
+struct Kept<T>(Rc<RefCell<ListPosition<T>>>);
 
 impl<T> Clone for Kept<T> {
     fn clone(&self) -> Self {
@@ -93,7 +68,7 @@ impl<T> Clone for Kept<T> {
 
 impl<T> Default for Kept<T> {
     fn default() -> Self {
-        Self(Rc::new(RefCell::new(ListState {
+        Self(Rc::new(RefCell::new(ListPosition {
             drawn: Vec::new(),
             values: HashMap::new(),
             bounds: FlipBounds::default(),
@@ -102,12 +77,12 @@ impl<T> Default for Kept<T> {
     }
 }
 
-pub(crate) fn keyed<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>(
-    id: impl Into<ElementId>,
-    items: impl IntoIterator<Item = (SharedString, T)>,
-    window: &mut Window,
+pub(crate) fn keyed<T: Clone + 'static, C: BorrowMut<ClientUi>, E: IntoWidget>(
+    id: impl Into<ViewKey>,
+    items: impl IntoIterator<Item = (SmolStr, T)>,
+    window: &mut Surface,
     cx: &mut C,
-    build: impl FnMut(&SharedString, &T, &mut Window, &mut C) -> E,
+    build: impl FnMut(&SmolStr, &T, &mut Surface, &mut C) -> E,
 ) -> Keyed {
     keyed_along(
         id.into(),
@@ -121,17 +96,17 @@ pub(crate) fn keyed<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>(
     )
 }
 
-pub(crate) fn keyed_across<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>(
-    id: impl Into<ElementId>,
-    items: impl IntoIterator<Item = (SharedString, T)>,
-    window: &mut Window,
+pub(crate) fn keyed_across<T: Clone + 'static, C: BorrowMut<ClientUi>, E: IntoWidget>(
+    id: impl Into<ViewKey>,
+    items: impl IntoIterator<Item = (SmolStr, T)>,
+    window: &mut Surface,
     cx: &mut C,
-    build: impl FnMut(&SharedString, &T, &mut Window, &mut C) -> E,
+    build: impl FnMut(&SmolStr, &T, &mut Surface, &mut C) -> E,
 ) -> Keyed {
     keyed_along(
         id.into(),
         Clock::Element,
-        Fold::Across(px(0.)),
+        Fold::Across(0.),
         items,
         Curve::STEP,
         window,
@@ -143,17 +118,17 @@ pub(crate) fn keyed_across<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Fold {
     Down,
-    Across(Pixels),
-    Share(Pixels),
+    Across(f32),
+    Share(f32),
 }
 
-pub(crate) fn keyed_in<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>(
-    id: impl Into<ElementId>,
+pub(crate) fn keyed_in<T: Clone + 'static, C: BorrowMut<ClientUi>, E: IntoWidget>(
+    id: impl Into<ViewKey>,
     fold: Fold,
-    items: impl IntoIterator<Item = (SharedString, T)>,
-    window: &mut Window,
+    items: impl IntoIterator<Item = (SmolStr, T)>,
+    window: &mut Surface,
     cx: &mut C,
-    build: impl FnMut(&SharedString, &T, &mut Window, &mut C) -> E,
+    build: impl FnMut(&SmolStr, &T, &mut Surface, &mut C) -> E,
 ) -> Keyed {
     keyed_along(
         id.into(),
@@ -167,17 +142,17 @@ pub(crate) fn keyed_in<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>(
     )
 }
 
-pub(crate) fn keyed_owned<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>(
+pub(crate) fn keyed_owned<T: Clone + 'static, C: BorrowMut<ClientUi>, E: IntoWidget>(
     motion: &super::owned::Owned,
-    key: impl Into<SharedString>,
+    key: impl Into<SmolStr>,
     fold: Fold,
-    items: impl IntoIterator<Item = (SharedString, T)>,
-    window: &mut Window,
+    items: impl IntoIterator<Item = (SmolStr, T)>,
+    window: &mut Surface,
     cx: &mut C,
-    build: impl FnMut(&SharedString, &T, &mut Window, &mut C) -> E,
+    build: impl FnMut(&SmolStr, &T, &mut Surface, &mut C) -> E,
 ) -> Keyed {
-    let key: SharedString = key.into();
-    let id = ElementId::from(key.clone());
+    let key: SmolStr = key.into();
+    let id = ViewKey::from(key.clone());
     keyed_along(
         id,
         Clock::Owned(&motion.scope(&key)),
@@ -191,18 +166,18 @@ pub(crate) fn keyed_owned<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>
 }
 
 #[allow(clippy::too_many_arguments)]
-fn keyed_along<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>(
-    id: ElementId,
+fn keyed_along<T: Clone + 'static, C: BorrowMut<ClientUi>, E: IntoWidget>(
+    id: ViewKey,
     clock: Clock<'_>,
     fold: Fold,
-    items: impl IntoIterator<Item = (SharedString, T)>,
+    items: impl IntoIterator<Item = (SmolStr, T)>,
     curve: Curve,
-    window: &mut Window,
+    window: &mut Surface,
     cx: &mut C,
-    mut build: impl FnMut(&SharedString, &T, &mut Window, &mut C) -> E,
+    mut build: impl FnMut(&SmolStr, &T, &mut Surface, &mut C) -> E,
 ) -> Keyed {
-    let items: Vec<(SharedString, T)> = items.into_iter().collect();
-    let app: &mut App = cx.borrow_mut();
+    let items: Vec<(SmolStr, T)> = items.into_iter().collect();
+    let app: &mut ClientUi = cx.borrow_mut();
     let state = clock
         .keep::<Kept<T>>(super::child_id(&id, "keyed"), window, app)
         .0;
@@ -210,9 +185,9 @@ fn keyed_along<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>(
         let state = state.borrow();
         (state.drawn.clone(), state.started, state.bounds.clone())
     };
-    let present: HashSet<&SharedString> = items.iter().map(|(key, _)| key).collect();
+    let present: HashSet<&SmolStr> = items.iter().map(|(key, _)| key).collect();
 
-    let mut order: Vec<SharedString> = items.iter().map(|(key, _)| key.clone()).collect();
+    let mut order: Vec<SmolStr> = items.iter().map(|(key, _)| key.clone()).collect();
     for (index, key) in drawn.iter().enumerate() {
         if present.contains(key) {
             continue;
@@ -225,7 +200,7 @@ fn keyed_along<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>(
         order.insert(at, key.clone());
     }
 
-    let row_id = |key: &SharedString| ElementId::NamedChild(Arc::new(id.clone()), key.clone());
+    let row_id = |key: &SmolStr| ViewKey::Child(Arc::new(id.clone()), key.clone());
     let mut rows = Vec::with_capacity(order.len());
     for key in order {
         let here = present.contains(&key);
@@ -242,9 +217,9 @@ fn keyed_along<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>(
         }
     }
 
-    let now: Vec<SharedString> = rows.iter().map(|(key, ..)| key.clone()).collect();
+    let now: Vec<SmolStr> = rows.iter().map(|(key, ..)| key.clone()).collect();
     let jumped = now != drawn;
-    let leaving: Vec<(SharedString, T)> = {
+    let leaving: Vec<(SmolStr, T)> = {
         let mut state = RefCell::borrow_mut(&state);
         for (key, value) in &items {
             state.values.insert(key.clone(), value.clone());
@@ -260,32 +235,27 @@ fn keyed_along<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>(
     bounds.retain(|key| now.contains(key));
 
     let origin = Rc::new(Cell::new(Point::default()));
-    let mut values: HashMap<SharedString, T> = items.into_iter().chain(leaving).collect();
+    let mut values: HashMap<SmolStr, T> = items.into_iter().chain(leaving).collect();
     let rows = rows
         .into_iter()
         .filter_map(|(key, here, progress)| {
             let value = values.remove(&key)?;
             let id = row_id(&key);
-            let content = build(&key, &value, window, cx).into_any_element();
-            let measure = match clock {
-                Clock::Element => None,
-                Clock::Owned(_) => {
-                    Some(clock.keep(super::child_id(&id, "measure"), window, cx.borrow_mut()))
-                }
-            };
+            let content = build(&key, &value, window, cx).widget();
             let shown = Shown {
                 id: id.clone(),
                 value: (),
                 progress,
                 leaving: !here,
-                measure,
             };
             let key = key.clone();
             let wraps = matches!(fold, Fold::Across(_));
             let response = curve.duration();
             let motion = match clock {
-                Clock::Element => None,
-                Clock::Owned(motion) => Some(motion.scope(&key)),
+                Clock::Element => {
+                    window.remember::<super::owned::Owned>(super::child_id(&id, "travel"))
+                }
+                Clock::Owned(motion) => motion.scope(&key),
             };
             let bounds = bounds.clone();
             let origin = origin.clone();
@@ -294,54 +264,43 @@ fn keyed_along<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>(
                 Fold::Across(gap) => shown.fold_across_gap(gap, content),
                 Fold::Share(gap) => shown.fold_share(gap, content),
             };
-            Some(wrap_prepaint(
-                Some(id.clone()),
-                child,
-                move |_, rect, child, window, cx| {
-                    let moved = bounds.measure(&key, origin.get(), rect);
-                    let jump = if jumped || (wraps && moved.y != Pixels::ZERO) {
-                        moved
-                    } else {
-                        Point::default()
-                    };
-                    let offset = flip_offset(
-                        Clock::from(motion.as_ref()),
-                        id.clone(),
-                        jump,
-                        response,
-                        window,
-                        cx,
-                    );
-                    prepaint_gliding(offset, window, |window| {
-                        child.as_mut().expect("child").prepaint(window, cx)
-                    });
-                },
-            ))
+            Some(child.positioned(move |at, w, cx| {
+                let moved = bounds.measure(&key, origin.get(), at.bounds());
+                let jump = if jumped || wraps && moved.y != 0. {
+                    moved
+                } else {
+                    Point::ZERO
+                };
+                at.translate(flip_offset(
+                    motion.clock(),
+                    id.clone(),
+                    jump,
+                    response,
+                    w,
+                    cx,
+                ));
+            }))
         })
         .collect();
     Keyed { origin, rows }
 }
 
 pub(crate) struct Keyed {
-    origin: Rc<Cell<Point<Pixels>>>,
-    rows: Vec<AnyElement>,
+    origin: Rc<Cell<Point>>,
+    rows: Vec<Widget>,
 }
 
 impl Keyed {
-    pub(crate) fn followed_by(mut self, elements: impl IntoIterator<Item = AnyElement>) -> Self {
+    pub(crate) fn followed_by(mut self, elements: impl IntoIterator<Item = Widget>) -> Self {
         self.rows.extend(elements);
         self
     }
 
-    pub(crate) fn render(self, container: impl ParentElement + IntoElement) -> AnyElement {
+    pub(crate) fn render(self, container: impl Container + IntoWidget) -> Widget {
         let origin = self.origin;
-        wrap_prepaint(
-            None,
-            container.children(self.rows).into_any_element(),
-            move |_, bounds, child, window, cx| {
-                origin.set(bounds.origin);
-                child.as_mut().expect("child").prepaint(window, cx);
-            },
-        )
+        container
+            .children(self.rows)
+            .widget()
+            .positioned(move |at, _, _| origin.set(at.bounds().origin()))
     }
 }

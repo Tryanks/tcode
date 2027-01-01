@@ -20,12 +20,12 @@ pub struct ClientTerminal {
     id: u64,
     host: HostLink,
     model: RefCell<TerminalModel>,
-    grid: Entity<Revision>,
-    label: Entity<Revision>,
+    grid: Model<Revision>,
+    label: Model<Revision>,
 }
 
 impl ClientTerminal {
-    fn new(id: u64, host: HostLink, cx: &mut App) -> Self {
+    fn new(id: u64, host: HostLink, cx: &mut ClientUi) -> Self {
         Self {
             id,
             host,
@@ -35,11 +35,11 @@ impl ClientTerminal {
         }
     }
 
-    pub(crate) fn watch_grid(&self, cx: &App) {
+    pub(crate) fn watch_grid(&self, cx: &ClientUi) {
         Revision::watch(&self.grid, cx);
     }
 
-    pub(crate) fn watch_label(&self, cx: &App) {
+    pub(crate) fn watch_label(&self, cx: &ClientUi) {
         Revision::watch(&self.label, cx);
     }
 
@@ -218,7 +218,12 @@ impl WorkspaceStore {
         self.terminals.get(&id).cloned()
     }
 
-    pub(super) fn apply_terminal_frame(&mut self, id: u64, frame: TerminalFrame, cx: &mut App) {
+    pub(super) fn apply_terminal_frame(
+        &mut self,
+        id: u64,
+        frame: TerminalFrame,
+        cx: &mut ClientUi,
+    ) {
         if let Some(terminal) = self.terminals.get(&id) {
             terminal.apply_frame(frame);
             Revision::bump(&terminal.grid, cx);
@@ -226,7 +231,12 @@ impl WorkspaceStore {
         }
     }
 
-    pub(super) fn apply_terminal_delta(&mut self, id: u64, delta: &TerminalDelta, cx: &mut App) {
+    pub(super) fn apply_terminal_delta(
+        &mut self,
+        id: u64,
+        delta: &TerminalDelta,
+        cx: &mut ClientUi,
+    ) {
         if let Some(terminal) = self.terminals.get(&id) {
             terminal.apply_delta(delta);
             Revision::bump(&terminal.grid, cx);
@@ -236,7 +246,7 @@ impl WorkspaceStore {
         }
     }
 
-    pub(super) fn sync_terminal_topics(&mut self, cx: &mut App) {
+    pub(super) fn sync_terminal_topics(&mut self, cx: &mut ClientUi) {
         let entries: Vec<_> = self
             .threads
             .values()

@@ -6,8 +6,8 @@ const REREAD_AFTER_SECS: u64 = 10 * 60;
 const STALE_AFTER_SECS: u64 = 30 * 60;
 
 pub(crate) struct UsageGlance {
-    window_state: Entity<WindowState>,
-    hosts: Vec<Entity<WorkspaceStore>>,
+    window_state: Model<WindowState>,
+    hosts: Vec<Model<WorkspaceStore>>,
     asked_at: HashMap<HostKey, u64>,
     _device: Subscription,
     _hosts: Vec<Subscription>,
@@ -20,18 +20,18 @@ struct Reading {
 }
 
 impl UsageGlance {
-    pub(crate) fn new(window_state: Entity<WindowState>, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(window_state: Model<WindowState>, cx: &mut ModelCx<Self>) -> Self {
         let device = DevicePreferences::entity(cx);
         Self {
             window_state,
             hosts: Vec::new(),
             asked_at: HashMap::new(),
-            _device: cx.observe(&device, |_, _, cx| cx.notify()),
+            _device: cx.observe(&device, |_, _, cx| cx.changed()),
             _hosts: Vec::new(),
         }
     }
 
-    pub(crate) fn set_hosts(&mut self, hosts: Vec<Entity<WorkspaceStore>>, cx: &mut Context<Self>) {
+    pub(crate) fn set_hosts(&mut self, hosts: Vec<Model<WorkspaceStore>>, cx: &mut ModelCx<Self>) {
         if self.hosts == hosts {
             return;
         }
@@ -46,10 +46,10 @@ impl UsageGlance {
             })
             .collect();
         self.hosts = hosts;
-        cx.notify();
+        cx.changed();
     }
 
-    fn reread_old_limits(&mut self, cx: &mut Context<Self>) {
+    fn reread_old_limits(&mut self, cx: &mut ModelCx<Self>) {
         for store in &self.hosts {
             let host = store.read(cx);
             if !host.can_manage_host() || crate::sidebar::host_down(host) {
@@ -74,7 +74,7 @@ impl UsageGlance {
         }
     }
 
-    fn tightest(&self, cx: &App) -> Option<Reading> {
+    fn tightest(&self, cx: &ClientUi) -> Option<Reading> {
         self.hosts
             .iter()
             .map(|store| store.read(cx))
@@ -102,8 +102,8 @@ impl UsageGlance {
     }
 }
 
-impl Render for UsageGlance {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for UsageGlance {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         crate::time::redraw_each_minute("usage-glance-clock", window, cx);
         self.reread_old_limits(cx);
         let Some(Reading {
@@ -133,7 +133,7 @@ impl Render for UsageGlance {
         Button::new_dbg("compact-usage")
             .ghost()
             .aria_tooltip(label)
-            .with_size(px(crate::material::TOUCH_TARGET))
+            .with_size(crate::material::TOUCH_TARGET)
             .square()
             .touch(true)
             .child(crate::usage::window_ring(&limit, stale, cx))

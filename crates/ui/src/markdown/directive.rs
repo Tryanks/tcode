@@ -292,7 +292,7 @@ pub(super) fn with_source_marks(nodes: Vec<InlineNode>) -> Vec<InlineNode> {
     let whole = |nodes: &[InlineNode]| {
         nodes
             .iter()
-            .map(|node| node.text.as_ref())
+            .map(|node| node.text.as_str())
             .collect::<String>()
     };
     if !whole(&nodes).contains(SOURCE_OPEN) {

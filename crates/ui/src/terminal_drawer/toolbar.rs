@@ -13,9 +13,9 @@ impl TerminalDrawer {
         &self,
         terminals: &[(u64, Rc<crate::store::ClientTerminal>)],
         active_id: Option<u64>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui_base::Toolbar {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         let status = self
             .workspace_store
             .read(cx)
@@ -46,16 +46,16 @@ impl TerminalDrawer {
         tabs: &[TerminalTab],
         active_id: Option<u64>,
         compact: bool,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> TabBar {
         let mut tab_strip = TabBar::new("terminal-tab-list")
             .underline()
             .hairline(false)
             .compact(compact)
-            .label_max_w(px(160.))
+            .label_max_w(160_f32)
             .aria_label(t!("tabs"))
             .grow_min()
-            .mb(px(-1.));
+            .margin_bottom(-1.);
         for tab in tabs {
             let (id, label, by_model) = (tab.id, &tab.label, tab.by_model);
             let selected = active_id == Some(id);
@@ -63,7 +63,7 @@ impl TerminalDrawer {
             tab_strip = tab_strip.item(
                 TabItem::new(("terminal-tab", id), label.clone())
                     .selected(selected)
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_activate(cx.handler(move |this, _, _, cx| {
                         this.workspace_store.update(cx, |store, _cx| {
                             store.activate_terminal_for(
                                 this.session_id.clone().unwrap_or_default(),
@@ -76,21 +76,19 @@ impl TerminalDrawer {
                             .tooltip(t!("by_model").into())
                     })
                     .trailing({
-                        let drawer = cx.entity().downgrade();
+                        let drawer = cx.owner().downgrade();
                         let bell = tab.bell;
                         move |window, cx| {
                             let drawer = drawer.clone();
                             kids!(
-                                h_flex(),
+                                hstack(),
                                 ..crate::motion::shown_if(("terminal-bell", id), bell, window, cx,)
                                     .map(|shown| {
                                         shown.fold_across(
-                                            div()
-                                                .pr(cx.theme().tokens.spacing.xxs)
+                                            block()
+                                                .pad_right(cx.theme().tokens.spacing.xxs)
                                                 .text_token(&cx.theme().tokens.typography.xs)
-                                                .text_color(
-                                                    crate::material::StatusTone::Warning.mark(cx),
-                                                )
+                                                .ink(crate::material::StatusTone::Warning.mark(cx))
                                                 .child("●"),
                                         )
                                     }),
@@ -99,7 +97,7 @@ impl TerminalDrawer {
                                     .xsmall()
                                     .icon(crate::muted_icon(IconName::Close, cx))
                                     .tooltip(t!("close_tab"))
-                                    .on_click(move |_, _, cx| {
+                                    .on_activate(move |_, _, cx| {
                                         _ = drawer.update(cx, |this, cx| {
                                             this.workspace_store.update(cx, |store, cx| {
                                                 store.close_terminal_for(
@@ -111,7 +109,7 @@ impl TerminalDrawer {
                                         });
                                     })
                             )
-                            .into_any_element()
+                            .widget()
                         }
                     })
                     .context_menu({
@@ -149,9 +147,9 @@ impl TerminalDrawer {
         tabs: &[TerminalTab],
         active_id: Option<u64>,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui_base::Toolbar {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         let at_limit = self
             .workspace_store
             .read(cx)
@@ -179,9 +177,9 @@ impl TerminalDrawer {
             header = kids!(
                 header,
                 material::toolbar_icon_button("terminal-new", IconName::Plus, new_tooltip, true,)
-                    .flex_none()
+                    .fixed()
                     .disabled(at_limit)
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_activate(cx.handler(|this, _, _, cx| {
                         this.workspace_store.update(cx, |store, _cx| {
                             store.new_terminal_for(this.session_id.clone().unwrap_or_default())
                         });
@@ -192,7 +190,7 @@ impl TerminalDrawer {
                     tr!("mobile.more_actions"),
                     true,
                 )
-                .flex_none()
+                .fixed()
                 .dropdown_menu(move |menu, _, _| {
                     menu.menu_with_enable(
                         ts!("split_horizontal"),
@@ -219,10 +217,10 @@ impl TerminalDrawer {
                         shown.fold_across_gap(
                             gap,
                             Button::new("terminal-restart")
-                                .flex_none()
+                                .fixed()
                                 .ghost_sm()
                                 .label(t!("restart"))
-                                .on_click(cx.listener(|this, _, _, cx| {
+                                .on_activate(cx.handler(|this, _, _, cx| {
                                     this.workspace_store.update(cx, |store, _| {
                                         store.restart_terminal_for(
                                             this.session_id.clone().unwrap_or_default(),
@@ -234,12 +232,12 @@ impl TerminalDrawer {
                     )
                 }),
                 Button::new("terminal-split-horizontal")
-                    .flex_none()
+                    .fixed()
                     .ghost_sm_compact()
                     .label("↔")
                     .disabled(!can_split)
                     .tooltip(t!("split_horizontal"))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_activate(cx.handler(|this, _, _, cx| {
                         this.workspace_store.update(cx, |store, _cx| {
                             store.split_terminal_for(
                                 this.session_id.clone().unwrap_or_default(),
@@ -248,12 +246,12 @@ impl TerminalDrawer {
                         });
                     })),
                 Button::new("terminal-split-vertical")
-                    .flex_none()
+                    .fixed()
                     .ghost_sm_compact()
                     .label("↕")
                     .disabled(!can_split)
                     .tooltip(t!("split_vertical"))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_activate(cx.handler(|this, _, _, cx| {
                         this.workspace_store.update(cx, |store, _cx| {
                             store.split_terminal_for(
                                 this.session_id.clone().unwrap_or_default(),
@@ -262,12 +260,12 @@ impl TerminalDrawer {
                         });
                     })),
                 Button::new("terminal-new")
-                    .flex_none()
+                    .fixed()
                     .ghost_sm_compact()
                     .label("+")
                     .disabled(at_limit)
                     .tooltip(new_tooltip)
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_activate(cx.handler(|this, _, _, cx| {
                         this.workspace_store.update(cx, |store, _cx| {
                             store.new_terminal_for(this.session_id.clone().unwrap_or_default())
                         });
@@ -278,8 +276,8 @@ impl TerminalDrawer {
                     t!("close"),
                     false,
                 )
-                .flex_none()
-                .on_click(cx.listener(|this, _, _, cx| {
+                .fixed()
+                .on_activate(cx.handler(|this, _, _, cx| {
                     this.workspace_store.update(cx, |store, cx| {
                         store.close_terminal_panel_for(
                             this.session_id.clone().unwrap_or_default(),

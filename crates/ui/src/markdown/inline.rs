@@ -5,454 +5,354 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use crate::widgets::tooltip::Tooltip;
-use gpui::{
-    Bounds, CursorStyle, Element, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior,
-    InspectorElementId, InteractiveText, LayoutId, LongPressEvent, MouseButton, MouseDownEvent,
-    MouseUpEvent, Point, StyledText, TextLayout, TextRun, TextStyle, TouchPhase, point,
-};
-
 use super::{
     nodes::LinkMark,
     selection::{PaintedRun, RunOrigin},
     state::{MarkdownState, PendingContextTarget, PendingLinkMenu},
 };
+use crate::scene::{Control, Key, RunStyle, Typography};
+use crate::widgets::tooltip::Tooltip;
+use fuju::{Button, Cursor, Event, TextSpan, TextStyle};
 
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct InlineState {
-    pub(super) text: SharedString,
+    pub(super) text: SmolStr,
 }
 
 impl InlineState {
-    pub(super) fn shared(text: SharedString) -> Arc<Mutex<Self>> {
+    pub(super) fn shared(text: SmolStr) -> Arc<Mutex<Self>> {
         Arc::new(Mutex::new(Self { text }))
     }
 
-    pub(super) fn set_text(&mut self, text: SharedString) {
+    pub(super) fn set_text(&mut self, text: SmolStr) {
         self.text = text;
     }
 }
 
-pub(super) struct Inline {
-    id: ElementId,
-    math_glyph: Option<(gpui::GlyphId, Pixels)>,
-    view: Entity<MarkdownState>,
-    text: SharedString,
-    links: Rc<Vec<(Range<usize>, LinkMark)>>,
-    highlights: Vec<(Range<usize>, HighlightStyle)>,
-    font_overrides: Vec<(Range<usize>, SharedString)>,
-    interactive_text: InteractiveText,
-    text_layout: TextLayout,
-    origin: Option<RunOrigin>,
-    selected: Option<Range<usize>>,
-    highlighted: Option<Range<usize>>,
-    link_rows: Rc<Vec<LinkRow>>,
-    faded: Option<super::fade::Faded>,
+struct Segment {
+    origin: RunOrigin,
+    text: SmolStr,
+    at: usize,
 }
 
-struct LinkRow {
-    link: usize,
-    hitbox: Hitbox,
-    placement: Bounds<Pixels>,
+pub(super) struct Inline {
+    id: ViewKey,
+    view: Model<MarkdownState>,
+    text: String,
+    links: Vec<(Range<usize>, LinkMark)>,
+    highlights: Vec<(Range<usize>, RunStyle)>,
+    font_overrides: Vec<(Range<usize>, SmolStr)>,
+    segments: Vec<Segment>,
+    objects: Vec<(Range<usize>, Widget)>,
+}
+
+fn shifted(range: &Range<usize>, by: usize) -> Range<usize> {
+    range.start + by..range.end + by
 }
 
 impl Inline {
+    pub(super) fn empty(id: ViewKey, view: Model<MarkdownState>) -> Self {
+        Self {
+            id,
+            view,
+            text: String::new(),
+            links: vec![],
+            highlights: vec![],
+            font_overrides: vec![],
+            segments: vec![],
+            objects: vec![],
+        }
+    }
+
     pub(super) fn new(
-        id: impl Into<ElementId>,
-        view: Entity<MarkdownState>,
+        id: impl Into<ViewKey>,
+        view: Model<MarkdownState>,
         state: Arc<Mutex<InlineState>>,
         links: Vec<(Range<usize>, LinkMark)>,
-        highlights: Vec<(Range<usize>, HighlightStyle)>,
-        font_overrides: Vec<(Range<usize>, SharedString)>,
+        highlights: Vec<(Range<usize>, RunStyle)>,
+        font_overrides: Vec<(Range<usize>, SmolStr)>,
     ) -> Self {
-        let id = id.into();
-        let text = state.lock().unwrap().text.clone();
-        let styled_text = StyledText::new(text.clone());
-        let text_layout = styled_text.layout().clone();
         Self {
-            id: id.clone(),
-            math_glyph: None,
-            view,
-            text: text.clone(),
-            links: Rc::new(links),
+            text: state.lock().unwrap().text.to_string(),
+            links,
             highlights,
             font_overrides,
-            interactive_text: InteractiveText::new(id, styled_text),
-            text_layout,
-            origin: None,
-            selected: None,
-            highlighted: None,
-            link_rows: Rc::default(),
-            faded: None,
+            ..Self::empty(id.into(), view)
         }
     }
 
     pub(super) fn origin(mut self, origin: Option<RunOrigin>) -> Self {
-        self.origin = origin;
-        self
-    }
-
-    pub(super) fn math_glyph(mut self, glyph: gpui::GlyphId, baseline: Pixels) -> Self {
-        self.math_glyph = Some((glyph, baseline));
-        self
-    }
-
-    fn link_for_position(
-        layout: &TextLayout,
-        links: &[(Range<usize>, LinkMark)],
-        position: Point<Pixels>,
-    ) -> Option<LinkMark> {
-        Self::link_and_range_for_position(layout, links, position).map(|(_, link)| link)
-    }
-
-    fn record_link(
-        view: &Entity<MarkdownState>,
-        layout: &TextLayout,
-        links: &[(Range<usize>, LinkMark)],
-        text: &SharedString,
-        position: Point<Pixels>,
-        cx: &mut App,
-    ) {
-        let Some((range, link)) = Self::link_and_range_for_position(layout, links, position) else {
-            return;
-        };
-        let pending = PendingContextTarget::Link(PendingLinkMenu {
-            target: view.read(cx).resolve_link(&link.url, cx),
-            text: text.get(range).map(SharedString::from).unwrap_or_default(),
-            raw_url: link.url,
-        });
-        view.update(cx, |state, cx| state.set_pending_context(Some(pending), cx));
-    }
-
-    fn rows(layout: &TextLayout, range: &Range<usize>) -> Vec<(Bounds<Pixels>, Bounds<Pixels>)> {
-        let text = layout.bounds();
-        let line_height = layout.line_height();
-        let (Some(start), Some(end)) = (
-            layout.position_for_index(range.start),
-            layout.position_for_index(range.end),
-        ) else {
-            return Vec::new();
-        };
-        let last = ((end.y - start.y) / line_height).round().max(0.) as usize;
-        (0..=last)
-            .filter_map(|row| {
-                let top = start.y + line_height * row as f32;
-                let left = if row == 0 { start.x } else { text.left() };
-                let (right, edge) = if row == last {
-                    (end.x, end.x)
-                } else {
-                    let ends_at = layout
-                        .index_for_position(point(Pixels::MAX, top + line_height / 2.))
-                        .unwrap_or_else(|ix| ix);
-                    let right = layout
-                        .position_for_index(ends_at)
-                        .map_or(text.right(), |position| position.x);
-                    (right, text.right())
-                };
-                let rect =
-                    |right| Bounds::from_corners(point(left, top), point(right, top + line_height));
-                (right > left).then(|| (rect(right), rect(edge.max(left))))
-            })
-            .collect()
-    }
-
-    fn link_and_range_for_position(
-        layout: &TextLayout,
-        links: &[(Range<usize>, LinkMark)],
-        position: Point<Pixels>,
-    ) -> Option<(Range<usize>, LinkMark)> {
-        let offset = layout.index_for_position(position).ok()?;
-        links
-            .iter()
-            .find(|(range, _)| range.contains(&offset))
-            .map(|(range, link)| (range.clone(), link.clone()))
-    }
-}
-
-impl Element for Inline {
-    crate::element_head!((), Hitbox, this => Some(this.id.clone()));
-
-    fn request_layout(
-        &mut self,
-        global_id: Option<&GlobalElementId>,
-        inspector_id: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, Self::RequestLayoutState) {
-        let text_style = window.text_style();
-        let fades = self
-            .origin
-            .as_ref()
-            .map(|origin| {
-                let fades = self.view.read(cx).fades(origin, self.text.len());
-                super::stream_fade::on_chars(&self.text, fades)
-            })
-            .unwrap_or_default();
-        let faded;
-        let highlights = if fades.is_empty() {
-            &self.highlights
-        } else {
-            faded = super::stream_fade::fade_highlights(&self.highlights, &fades);
-            &faded
-        };
-        let runs = text_runs(&self.text, &text_style, highlights);
-        let len = self.text.len();
-        let font_overrides = self
-            .font_overrides
-            .iter()
-            .filter_map(|(range, family)| {
-                let start = self.text.floor_char_boundary(range.start.min(len));
-                let end = self.text.ceil_char_boundary(range.end.min(len));
-                (start < end).then(|| (start..end, family.clone()))
-            })
-            .collect::<Vec<_>>();
-        let styled_text = StyledText::new(self.text.clone())
-            .with_runs(runs)
-            .with_font_family_overrides(font_overrides);
-        self.text_layout = styled_text.layout().clone();
-        let interactive_text = InteractiveText::new(self.id.clone(), styled_text);
-        self.interactive_text = if self.links.is_empty() {
-            interactive_text
-        } else {
-            let ranges = self.links.iter().map(|(range, _)| range.clone()).collect();
-            interactive_text.on_click(ranges, |_, _, _| {})
-        };
-        let (layout, _) = self
-            .interactive_text
-            .request_layout(global_id, inspector_id, window, cx);
-        (layout, ())
-    }
-
-    fn prepaint(
-        &mut self,
-        id: Option<&GlobalElementId>,
-        inspector_id: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut Self::RequestLayoutState,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Self::PrepaintState {
-        let hitbox = self
-            .interactive_text
-            .prepaint(id, inspector_id, bounds, &mut (), window, cx);
-        let (math_glyph, layout) = (self.math_glyph, self.text_layout.clone());
-        self.faded = super::fade::prepaint(
-            bounds,
-            move || match math_glyph {
-                Some((glyph, baseline)) => Rc::new(move |window: &mut Window, _: &mut App| {
-                    paint_math_glyph(bounds, glyph, baseline, window)
-                }),
-                None => Rc::new(move |window: &mut Window, cx: &mut App| {
-                    layout.paint_background(window, cx).ok();
-                    layout.paint_foreground(window, cx).ok();
-                }),
-            },
-            window,
-            cx,
-        );
-        self.link_rows = Rc::new(
-            self.links
-                .iter()
-                .enumerate()
-                .flat_map(|(link, (range, _))| {
-                    Self::rows(&self.text_layout, range)
-                        .into_iter()
-                        .map(move |row| (link, row))
-                })
-                .map(|(link, (row, placement))| LinkRow {
-                    link,
-                    hitbox: window.insert_hitbox(row, HitboxBehavior::Normal),
-                    placement,
-                })
-                .collect(),
-        );
-        let view = self.view.read(cx);
-        if let Some(origin) = &self.origin {
-            self.highlighted = view.highlighted_range(origin, self.text.len());
-        }
-        if let (Some(origin), Some(_)) = (&self.origin, &view.selection) {
-            self.selected = view.selected_range(origin, self.text.len(), cx);
-            view.register_run(PaintedRun {
-                origin: origin.clone(),
-                text: self.text.clone(),
-                layout: self.text_layout.clone(),
-                bounds,
-                visible: window.content_mask().bounds,
+        if let Some(origin) = origin {
+            self.segments.push(Segment {
+                origin,
+                text: self.text.as_str().into(),
+                at: 0,
             });
         }
-        hitbox
+        self
     }
 
-    fn paint(
-        &mut self,
-        global_id: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut Self::RequestLayoutState,
-        hitbox: &mut Self::PrepaintState,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let text_layout = self.text_layout.clone();
-        if self.origin.is_some() && self.view.read(cx).is_selectable() {
-            window.set_cursor_style(CursorStyle::IBeam, hitbox);
-        }
-        let (math_glyph, interactive_text, selected) =
-            (self.math_glyph, &mut self.interactive_text, &self.selected);
-        if let Some(highlighted) = &self.highlighted {
-            super::selection::paint_span(
-                highlighted,
-                cx.theme().warning.opacity(0.35),
-                &text_layout,
-                bounds,
-                window,
-            );
-        }
-        super::fade::paint(self.faded.as_mut(), window, cx, |window, cx| {
-            match math_glyph {
-                Some((glyph, baseline)) => paint_math_glyph(bounds, glyph, baseline, window),
-                None => {
-                    interactive_text.paint(global_id, None, bounds, &mut (), hitbox, window, cx)
-                }
-            }
-            if let Some(selected) = selected {
-                super::selection::paint_selected(selected, &text_layout, bounds, window, cx);
-            }
-        });
-
-        let owner = window.use_keyed_state("tcode-tooltip-trigger", cx, |_, _| {
-            crate::overlay::TooltipOwner::default()
-        });
-        crate::widgets::tooltip::track_parts(
-            owner,
-            clone_move!(rows = self.link_rows, links = self.links, view = self.view => move |window, cx| {
-                if cx.has_active_drag() {
-                    return None;
-                }
-                let row = rows.iter().find(|row| row.hitbox.is_hovered(window))?;
-                let (view, url) = (view.clone(), links.get(row.link)?.1.url.clone());
-                let build: crate::overlay::TooltipBuilder = Rc::new(move |_, cx| {
-                    Tooltip::new(view.read(cx).resolve_link(&url, cx).tooltip_text())
-                });
-                Some((row.link, row.placement, build))
-            }),
-            window,
-            cx,
+    pub(super) fn push_text(&mut self, origin: RunOrigin, run: super::inline_flow::TextRun) {
+        let at = self.text.len();
+        self.text.push_str(&run.text);
+        self.links
+            .extend(run.links.into_iter().map(|(r, v)| (shifted(&r, at), v)));
+        self.highlights.extend(
+            run.highlights
+                .into_iter()
+                .map(|(r, v)| (shifted(&r, at), v)),
         );
-
-        window.on_mouse_event(clone_move!(hitbox, layout = text_layout, links = self.links, text = self.text, view = self.view => move |event: &MouseDownEvent, phase, window, cx| {
-                if !phase.bubble() || !hitbox.is_hovered(window) {
-                    return;
-                }
-                match event.button {
-                    MouseButton::Left => {
-                        let origin = Self::link_for_position(&layout, &links, event.position)
-                            .is_some()
-                            .then_some(event.position);
-                        view.update(cx, |state, _| state.link_press_origin = origin);
-                    }
-                    MouseButton::Right => {
-                        Self::record_link(&view, &layout, &links, &text, event.position, cx);
-                    }
-                    _ => {}
-                }
-            }));
-
-        window.on_mouse_event(clone_move!(hitbox, layout = text_layout, links = self.links, text = self.text, view = self.view => move |event: &LongPressEvent, phase, window, cx| {
-                if phase.capture()
-                    && event.phase == TouchPhase::Started
-                    && hitbox.is_hovered(window)
-                {
-                    Self::record_link(&view, &layout, &links, &text, event.position, cx);
-                }
-            }));
-
-        window.on_mouse_event({
-            let links = self.links.clone();
-            let layout = text_layout;
-            let hitbox = hitbox.clone();
-            let view = self.view.clone();
-            move |event: &MouseUpEvent, phase, window, cx| {
-                if !phase.bubble()
-                    || event.button != MouseButton::Left
-                    || !hitbox.is_hovered(window)
-                {
-                    return;
-                }
-                let Some(origin) = view.update(cx, |state, _| state.link_press_origin.take())
-                else {
-                    return;
-                };
-                let moved = event.position - origin;
-                if event.click_count != 1 || moved.x.abs() > px(3.) || moved.y.abs() > px(3.) {
-                    return;
-                }
-                if let Some(link) = Self::link_for_position(&layout, &links, event.position) {
-                    cx.stop_propagation();
-                    MarkdownState::open_link(&view, &link.url, window, cx);
-                }
-            }
+        self.segments.push(Segment {
+            origin,
+            text: run.text,
+            at,
         });
     }
-}
 
-fn paint_math_glyph(
-    bounds: Bounds<Pixels>,
-    glyph: gpui::GlyphId,
-    baseline: Pixels,
-    window: &mut Window,
-) {
-    let style = window.text_style();
-    let font_id = window.text_system().resolve_font(&style.font());
-    let _ = window.paint_glyph(
-        bounds.origin + point(px(0.), baseline),
-        font_id,
-        glyph,
-        style.font_size.to_pixels(window.rem_size()),
-        style.color,
-    );
-}
-
-pub(super) fn text_runs(
-    text: &str,
-    style: &TextStyle,
-    highlights: &[(Range<usize>, HighlightStyle)],
-) -> Vec<TextRun> {
-    let len = text.len();
-    if len == 0 {
-        return Vec::new();
+    pub(super) fn embed(&mut self, item: Widget) {
+        let start = self.text.len();
+        self.text.push('\u{fffc}');
+        self.objects.push((start..self.text.len(), item));
     }
-    let mut prev_end = 0;
-    let mut needs_normalize = false;
-    let mut clamped = Vec::with_capacity(highlights.len());
-    for (range, highlight) in highlights {
-        let start = text.floor_char_boundary(range.start.min(len));
-        let end = text.ceil_char_boundary(range.end.min(len));
+}
+
+fn spans(
+    text: &str,
+    style: &Typography,
+    highlights: Vec<(Range<usize>, RunStyle)>,
+    fonts: Vec<(Range<usize>, SmolStr)>,
+) -> Vec<TextSpan> {
+    let mut spans = Vec::with_capacity(highlights.len() + fonts.len());
+    for (range, run) in highlights {
+        let start = text.floor_char_boundary(range.start.min(text.len()));
+        let end = text.ceil_char_boundary(range.end.min(text.len()));
+        if start < end {
+            spans.push(run.span(start..end, style));
+        }
+    }
+    for (range, family) in fonts {
+        let start = text.floor_char_boundary(range.start.min(text.len()));
+        let end = text.ceil_char_boundary(range.end.min(text.len()));
         if start >= end {
             continue;
         }
-        if start < prev_end {
-            needs_normalize = true;
+        let font = spans
+            .iter()
+            .rev()
+            .find_map(|span| {
+                span.range
+                    .contains(&start)
+                    .then_some(span.style.font.as_ref())
+                    .flatten()
+            })
+            .unwrap_or(&style.font);
+        spans.push(TextSpan {
+            range: start..end,
+            style: TextStyle {
+                font: Some(fuju::Font {
+                    family: family.as_str().into(),
+                    ..font.clone()
+                }),
+                ..Default::default()
+            },
+        });
+    }
+    spans
+}
+
+impl Control for Inline {
+    fn compose(mut self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
+        let state = self.view.read(cx);
+        let runs = state.runs.clone();
+        let selectable = state.is_selectable() && !self.segments.is_empty();
+        let mut marks = Vec::new();
+        let mut fades = Vec::new();
+        for segment in &self.segments {
+            let Segment { origin, text, at } = segment;
+            if let Some(range) = state.highlighted_range(origin, text.len()) {
+                marks.push((shifted(&range, *at), cx.theme().warning.opacity(0.35)));
+            }
+            if let Some(range) = state.selected_range(origin, text.len(), cx) {
+                marks.push((shifted(&range, *at), cx.theme().selection));
+            }
+            fades.extend(
+                super::stream_fade::on_chars(text, state.fades(origin, text.len()))
+                    .into_iter()
+                    .map(|(r, v)| (shifted(&r, *at), v)),
+            );
         }
-        prev_end = end;
-        clamped.push((start..end, *highlight));
-    }
-    let normalized = if needs_normalize {
-        gpui::combine_highlights(std::iter::empty(), clamped).collect()
-    } else {
-        clamped
-    };
-    let mut runs = Vec::new();
-    let mut ix = 0;
-    for (range, highlight) in normalized {
-        if ix < range.start {
-            runs.push(style.clone().to_run(range.start - ix));
+        if !fades.is_empty() {
+            self.highlights = super::stream_fade::fade_highlights(&self.highlights, &fades);
         }
-        runs.push(style.clone().highlight(highlight).to_run(range.len()));
-        ix = range.end;
+        let owner = (!self.links.is_empty()).then(|| {
+            window.with_id(self.id.clone(), |w| {
+                w.local("inline-tooltip", cx, |_, _| {
+                    crate::overlay::TooltipOwner::default()
+                })
+            })
+        });
+        window.with_id(self.id.clone(), |w| {
+            for (i, (_, child)) in self.objects.iter_mut().enumerate() {
+                w.with_id(i, |w| child.resolve(w, cx));
+            }
+        });
+        let text: Arc<str> = self.text.into();
+        Widget::retained(
+            Some(Key::Named(self.id)),
+            move |branch, key, page, style| {
+                let mut props = style.label(text.clone());
+                props.text_marks = marks;
+                props.links = self.links.iter().map(|(r, _)| r.clone()).collect();
+                if selectable {
+                    props.cursor = Some(Cursor::Text);
+                }
+                props
+                    .spans
+                    .extend(spans(&text, style, self.highlights, self.font_overrides));
+                props.inline_offsets = self.objects.iter().map(|(r, _)| r.start).collect();
+                branch.node(
+                    key,
+                    props,
+                    |v, _| {
+                        let layout = v.layout_ref();
+                        for Segment { origin, text, at } in self.segments {
+                            runs.push(PaintedRun {
+                                origin,
+                                text,
+                                at,
+                                layout: layout.clone(),
+                            });
+                        }
+                        if let Some(owner) = owner {
+                            let view = self.view;
+                            let page = page.clone();
+                            let links = self.links;
+                            let hide = owner.clone();
+                            let leave = page.clone();
+                            v.on_event(move |cx, event| {
+                                if matches!(event, Event::Hover(false)) {
+                                    leave.event(cx, |window, cx| {
+                                        crate::widgets::tooltip::track_part(&hide, None, window, cx)
+                                    });
+                                }
+                                false
+                            })
+                            .on_capture(move |cx, event| {
+                                if !matches!(
+                                    event,
+                                    Event::PointerDown { .. }
+                                        | Event::PointerUp { .. }
+                                        | Event::LongPress { .. }
+                                        | Event::PointerMove(_)
+                                        | Event::PointerCancel
+                                ) {
+                                    return false;
+                                }
+                                let Some(info) = cx.event_info() else {
+                                    return false;
+                                };
+                                let position = info.position;
+                                let geometry = layout.text();
+                                let link = geometry
+                                    .as_ref()
+                                    .and_then(|g| g.character_at(position))
+                                    .and_then(|byte| {
+                                        links
+                                            .iter()
+                                            .enumerate()
+                                            .find(|(_, (r, _))| r.contains(&byte))
+                                    });
+                                page.route(cx, false, |window, cx| match event {
+                                    Event::PointerMove(_) => {
+                                        let part = link.and_then(|(index, (range, mark))| {
+                                            if cx.has_active_drag() || window.last_input_was_touch()
+                                            {
+                                                return None;
+                                            }
+                                            let row = geometry
+                                                .as_ref()?
+                                                .selection(range.clone())
+                                                .find(|r| r.contains(position))?;
+                                            let view = view.clone();
+                                            let url = mark.url.clone();
+                                            let tooltip: crate::overlay::TooltipBuilder =
+                                                Rc::new(move |_, cx| {
+                                                    Tooltip::new(
+                                                        view.read(cx)
+                                                            .resolve_link(&url, cx)
+                                                            .tooltip_text(),
+                                                    )
+                                                });
+                                            Some((index, row, tooltip))
+                                        });
+                                        crate::widgets::tooltip::track_part(
+                                            &owner, part, window, cx,
+                                        );
+                                    }
+                                    Event::PointerDown {
+                                        button: Button::Secondary,
+                                        ..
+                                    }
+                                    | Event::LongPress { .. } => {
+                                        if let Some((_, (range, mark))) = link {
+                                            let pending =
+                                                PendingContextTarget::Link(PendingLinkMenu {
+                                                    target: view
+                                                        .read(cx)
+                                                        .resolve_link(&mark.url, cx),
+                                                    text: text
+                                                        .get(range.clone())
+                                                        .unwrap_or_default()
+                                                        .into(),
+                                                    raw_url: mark.url.clone(),
+                                                });
+                                            view.update(cx, |state, cx| {
+                                                state.set_pending_context(Some(pending), cx)
+                                            });
+                                        }
+                                    }
+                                    Event::PointerDown {
+                                        button: Button::Primary,
+                                        ..
+                                    } => {
+                                        view.update(cx, |s, _| {
+                                            s.link_press_origin = link.map(|_| position)
+                                        });
+                                    }
+                                    Event::PointerCancel => {
+                                        view.update(cx, |s, _| s.link_press_origin = None);
+                                    }
+                                    Event::PointerUp {
+                                        button: Button::Primary,
+                                        ..
+                                    } => {
+                                        if let Some(origin) =
+                                            view.update(cx, |s, _| s.link_press_origin.take())
+                                            && let Some((_, (range, mark))) = link
+                                            && info.clicks == 1
+                                            && (position.x - origin.x).abs() <= 3.
+                                            && (position.y - origin.y).abs() <= 3.
+                                            && geometry
+                                                .as_ref()
+                                                .and_then(|g| g.character_at(origin))
+                                                .is_some_and(|i| range.contains(&i))
+                                        {
+                                            cx.stop_propagation();
+                                            MarkdownState::open_link(&view, &mark.url, window, cx);
+                                        }
+                                    }
+                                    _ => {}
+                                })
+                            });
+                        }
+                    },
+                    |branch| {
+                        for (index, (_, child)) in self.objects.into_iter().enumerate() {
+                            child.place(index, branch, style, page);
+                        }
+                    },
+                );
+            },
+        )
     }
-    if ix < len {
-        runs.push(style.to_run(len - ix));
-    }
-    runs
 }

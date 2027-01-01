@@ -3,16 +3,14 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::{
-    AvailableSpace, Bounds, ContentMask, GlobalElementId, InspectorElementId, LayoutId, point, size,
-};
+use fuju::{Element, LayoutChildren, Limits, Rect, Size};
 
-pub(super) const MIN_BODY: Pixels = px(72.);
+pub(super) const MIN_BODY: f32 = 72.;
 
 pub(super) struct StackCard {
-    pub(super) chrome: AnyElement,
-    pub(super) header: AnyElement,
-    pub(super) body: Option<AnyElement>,
+    pub(super) chrome: Widget,
+    pub(super) header: Widget,
+    pub(super) body: Option<Widget>,
     pub(super) rigid: bool,
     pub(super) fit: Option<Fit>,
     pub(super) presence: f32,
@@ -32,14 +30,14 @@ impl Scale {
 }
 
 pub(super) struct Fit {
-    pub(super) rows: Vec<SharedString>,
+    pub(super) rows: Vec<SmolStr>,
     pub(super) edge: f32,
     pub(super) fitted: Rc<RefCell<Fitted>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Fitted {
-    pub(super) rows: HashMap<SharedString, f32>,
+    pub(super) rows: HashMap<SmolStr, f32>,
     pub(super) more: Option<f32>,
     pub(super) shown: Option<usize>,
 }
@@ -94,9 +92,9 @@ impl Fit {
 }
 
 pub(super) struct RailStack {
-    pub(super) id: ElementId,
+    pub(super) id: ViewKey,
     pub(super) cards: Vec<StackCard>,
-    pub(super) gap: Pixels,
+    pub(super) gap: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -160,45 +158,79 @@ fn allot(demands: &[Demand], presences: &[f32], room: f32) -> Vec<f32> {
     demands.iter().map(|demand| demand.at(level)).collect()
 }
 
-pub(super) struct Placed {
-    cards: Vec<PlacedCard>,
+struct Layout {
+    cards: Vec<Card>,
+    gap: f32,
+    changed: Rc<Cell<bool>>,
 }
 
-struct PlacedCard {
-    surface: bool,
-    bounds: Bounds<Pixels>,
-    body: Bounds<Pixels>,
+struct Card {
+    chrome: usize,
+    body: Option<usize>,
+    rigid: bool,
+    fit: Option<Fit>,
+    presence: f32,
+    scale: Option<Scale>,
 }
 
-impl gpui::Element for RailStack {
-    crate::element_head!((), Placed, this => Some(this.id.clone()));
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        let mut style = gpui::Style::default();
-        style.size.width = gpui::relative(1.).into();
-        style.size.height = gpui::relative(1.).into();
-        (window.request_layout(style, None, cx), ())
+impl crate::scene::Control for RailStack {
+    fn compose(self, _: &mut Surface, _: &mut ClientUi) -> impl IntoWidget {
+        let mut group = block().fill().id(self.id);
+        let mut cards = Vec::with_capacity(self.cards.len());
+        for StackCard {
+            chrome,
+            header,
+            body,
+            rigid,
+            fit,
+            presence,
+            scale,
+        } in self.cards
+        {
+            let index = group.children.len();
+            group = group.child(chrome).child(header);
+            let body = body.map(|widget| {
+                group.children.push(widget);
+                index + 2
+            });
+            cards.push(Card {
+                chrome: index,
+                body,
+                rigid,
+                fit,
+                presence,
+                scale,
+            });
+        }
+        let changed = Rc::new(Cell::new(false));
+        group
+            .layout_children(Layout {
+                cards,
+                gap: self.gap,
+                changed: changed.clone(),
+            })
+            .widget()
+            .positioned(move |_, window, _| {
+                if changed.take() {
+                    window.request_animation_frame();
+                }
+            })
     }
+}
 
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Placed {
-        let width = bounds.size.width;
-        let natural = size(AvailableSpace::Definite(width), AvailableSpace::MinContent);
+impl Element for Layout {
+    fn layout(&mut self, limits: Limits, children: &mut LayoutChildren) -> Size {
+        let bounds = limits.min;
+        if !children.is_final() {
+            return bounds;
+        }
+        let width = bounds.width;
+        let natural = Limits {
+            min: Size::new(width, 0.),
+            max: Size::new(width, f32::INFINITY),
+        };
         let gap = f32::from(self.gap);
-        let mut room = f32::from(bounds.size.height);
+        let mut room = f32::from(bounds.height);
         let mut headers = Vec::with_capacity(self.cards.len());
         let mut demands = Vec::with_capacity(self.cards.len());
         let fitted: Vec<Option<Fitted>> = self
@@ -208,10 +240,10 @@ impl gpui::Element for RailStack {
             .collect();
         for (card, fitted) in self.cards.iter_mut().zip(&fitted) {
             let presence = card.presence.clamp(0., 1.);
-            let header = f32::from(card.header.layout_as_root(natural, window, cx).height);
-            let body = card.body.as_mut().map_or(0., |body| {
-                f32::from(body.layout_as_root(natural, window, cx).height)
-            });
+            let header = children.measure(card.chrome + 1, natural).height;
+            let body = card
+                .body
+                .map_or(0., |body| children.measure(body, natural).height);
             room -= presence * (header + gap);
             headers.push(header);
             demands.push(match (&card.fit, fitted) {
@@ -255,68 +287,33 @@ impl gpui::Element for RailStack {
             demand.min = least(demand.natural, card.rigid);
             if (height - scale.now()).abs() >= 0.5 {
                 scale.height.set(Some(height));
-                window.request_animation_frame();
+                self.changed.set(true);
             }
         }
         let shares = allot(&demands, &presences, room);
 
-        let mut placed = Vec::with_capacity(self.cards.len());
-        let mut top = bounds.origin.y;
+        let mut top = 0.;
         for (index, card) in self.cards.iter_mut().enumerate() {
             let presence = presences[index];
             let header = headers[index];
             let shown = if presence > 0. { shares[index] } else { 0. };
             let full = header + shown;
-            let height = px(full * presence);
-            let origin = point(bounds.origin.x, top);
-            let card_bounds = Bounds::new(origin, size(width, height));
-            let snap = px(0.5 / window.scale_factor());
-            let surface = card
-                .chrome
-                .layout_as_root(
-                    size(
-                        AvailableSpace::Definite(width),
-                        AvailableSpace::Definite(height),
-                    ),
-                    window,
-                    cx,
-                )
-                .height
-                <= height + snap;
-            if surface {
-                card.chrome.prepaint_at(origin, window, cx);
+            let height = full * presence;
+            let card_bounds = Rect::new(0., top, width, height);
+            if height > 0. {
+                children.place(card.chrome, card_bounds);
+                children.place_clipped(
+                    card.chrome + 1,
+                    Rect::new(0., top, width, header),
+                    card_bounds,
+                );
+                if let Some(body) = card.body
+                    && height > header
+                {
+                    let rect = Rect::new(0., top + header, width, shown);
+                    children.place_clipped(body, rect, rect.intersection(card_bounds));
+                }
             }
-            let body_origin = point(origin.x, origin.y + px(header));
-            let mut body_bounds =
-                Bounds::new(body_origin, size(width, px(shown))).intersect(&card_bounds);
-            let shows_body = body_bounds.size.height > px(0.);
-            if !shows_body {
-                body_bounds.size.height = px(0.);
-            }
-            window.with_content_mask(
-                Some(ContentMask {
-                    bounds: card_bounds,
-                }),
-                |window| {
-                    card.header.prepaint_at(origin, window, cx);
-                    if let Some(body) = card.body.as_mut().filter(|_| shows_body) {
-                        body.layout_as_root(
-                            size(
-                                AvailableSpace::Definite(width),
-                                AvailableSpace::Definite(px(shown)),
-                            ),
-                            window,
-                            cx,
-                        );
-                        window.with_content_mask(
-                            Some(ContentMask {
-                                bounds: body_bounds,
-                            }),
-                            |window| body.prepaint_at(body_origin, window, cx),
-                        );
-                    }
-                },
-            );
             if let (Some(fit), Some(began)) = (&card.fit, &fitted[index])
                 && presence > 0.
             {
@@ -324,51 +321,11 @@ impl gpui::Element for RailStack {
                 let rows = fit.fitting(&now, shown);
                 if *now != *began || now.shown != Some(rows) {
                     now.shown = Some(rows);
-                    window.request_animation_frame();
+                    self.changed.set(true);
                 }
             }
-            placed.push(PlacedCard {
-                surface,
-                bounds: card_bounds,
-                body: body_bounds,
-            });
-            top += height + px(gap * presence);
+            top += height + gap * presence;
         }
-        Placed { cards: placed }
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        placed: &mut Placed,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        for (card, place) in self.cards.iter_mut().zip(&placed.cards) {
-            if place.surface {
-                card.chrome.paint(window, cx);
-            }
-            window.with_content_mask(
-                Some(ContentMask {
-                    bounds: place.bounds,
-                }),
-                |window| {
-                    card.header.paint(window, cx);
-                    if let Some(body) = card
-                        .body
-                        .as_mut()
-                        .filter(|_| place.body.size.height > px(0.))
-                    {
-                        window.with_content_mask(
-                            Some(ContentMask { bounds: place.body }),
-                            |window| body.paint(window, cx),
-                        );
-                    }
-                },
-            );
-        }
+        bounds
     }
 }

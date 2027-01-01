@@ -21,7 +21,6 @@ pub(in crate::chat) mod web;
 pub(in crate::chat) mod window;
 pub(in crate::chat) mod workflow;
 
-use crate::scroll::AutoscrollTarget as _;
 use std::{any::Any, collections::HashMap, ops::Deref, path::Path, rc::Rc, sync::Arc};
 
 use agent::{Attachment, ItemContent, ItemStatus, ToolFamily, ToolName};
@@ -108,7 +107,7 @@ pub(crate) fn subject(name: ToolName<'_>) -> String {
 
 pub(in crate::chat) trait ToolView {
     fn header(&self, call: &Call<'_>, cwd: &Path) -> Header;
-    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> AnyElement;
+    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Widget;
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
         copy_pairs([("chat.copy_output", call.output.unwrap_or_default())])
     }
@@ -325,7 +324,7 @@ pub(in crate::chat) enum ElidedOutput {
         on_load: ClickHandler,
     },
     Loading,
-    Loaded(SharedString),
+    Loaded(SmolStr),
     Failed {
         error: String,
         on_load: ClickHandler,
@@ -334,13 +333,13 @@ pub(in crate::chat) enum ElidedOutput {
 
 pub(in crate::chat) struct ToolCtx<'a, 'b> {
     pub(in crate::chat) chat: &'a mut TimelineView,
-    pub(in crate::chat) cx: &'a mut Context<'b, TimelineView>,
+    pub(in crate::chat) cx: &'a mut ModelCx<'b, TimelineView>,
     pub(in crate::chat) cwd: &'a Path,
     pub(in crate::chat) images_inline: bool,
 }
 
 impl ToolCtx<'_, '_> {
-    pub(in crate::chat) fn app(&self) -> &App {
+    pub(in crate::chat) fn app(&self) -> &ClientUi {
         self.cx
     }
 
@@ -354,12 +353,12 @@ impl ToolCtx<'_, '_> {
 
     pub(in crate::chat) fn toggle(&mut self, entry: &TimelineEntry, key: String) -> ClickHandler {
         let (turn, entry_id) = (entry.turn, entry.id.clone());
-        Box::new(self.cx.listener(move |this, _, _, cx| {
+        Box::new(self.cx.handler(move |this, _, _, cx| {
             if !this.expanded.remove(&key) {
                 this.expanded.insert(key.clone());
             }
             this.remeasure_activity(turn, &entry_id, cx);
-            cx.notify();
+            cx.changed();
         }))
     }
 
@@ -480,7 +479,7 @@ pub(in crate::chat) fn bounded_text(
     mono: bool,
     limit: Bound,
     ctx: &mut ToolCtx<'_, '_>,
-) -> AnyElement {
+) -> Widget {
     let key = format!("tool-text-{}-{key}", entry.id);
     let open = ctx.is_open(&key);
     let shown = ctx.derived(
@@ -488,56 +487,50 @@ pub(in crate::chat) fn bounded_text(
         text,
         |text| Shown::of(text, open, limit),
     );
-    let style = |el: gpui::Div, cx: &App| {
+    let style = |el: crate::scene::Block, cx: &ClientUi| {
         el.full_min()
             .text_secondary(false, cx)
-            .text_color(cx.theme().foreground.opacity(0.85))
+            .ink(cx.theme().foreground.opacity(0.85))
             .when(mono, |el| el.mono(cx))
             .whitespace_normal()
     };
     let selector = key.clone();
-    let tagged = move |el: AnyElement| {
+    let tagged = move |el: Widget| {
         let selector = selector.clone();
-        div().full_min().dbg(selector).child(el).into_any_element()
+        block().full_min().dbg(selector).child(el).widget()
     };
     if let Shown::Whole(text) = &*shown {
-        return tagged(
-            style(div(), ctx.app())
-                .child(text.clone())
-                .into_any_element(),
-        );
+        return tagged(style(block(), ctx.app()).child(text.clone()).widget());
     }
-    let control = |label: String, ctx: &mut ToolCtx<'_, '_>| {
-        let on_click = ctx.toggle(entry, key.clone());
-        let selector = format!("{key}-more");
-        h_flex()
-            .child(
-                div()
-                    .dbg(selector)
-                    .child(super::components::changed_files::quiet_control(
+    let control =
+        |label: String, ctx: &mut ToolCtx<'_, '_>| {
+            let on_click = ctx.toggle(entry, key.clone());
+            let selector = format!("{key}-more");
+            hstack()
+                .child(block().dbg(selector).child(
+                    super::components::changed_files::quiet_control(
                         ss!("{key}-more"),
                         label.into(),
                         on_click,
                         ctx.app(),
-                    )),
-            )
-            .into_any_element()
-    };
+                    ),
+                ))
+                .widget()
+        };
     if let Shown::Open(shown) = &*shown {
         let shown = shown.clone();
         let less = control(tr_s!("tools.show_less"), ctx);
         return tagged(
             kids!(
-                v_flex().w_full().gap_1(),
-                style(div(), ctx.app())
-                    .id(SharedString::from(key.clone()))
-                    .max_h(px(OPEN_MAX_HEIGHT))
+                vstack().fill_width().gap(4.0),
+                style(block(), ctx.app())
+                    .id(SmolStr::from(key.clone()))
+                    .max_height(OPEN_MAX_HEIGHT)
                     .overflow_y_scroll()
-                    .child(shown)
-                    .autoscroll_target(),
+                    .child(shown),
                 less
             )
-            .into_any_element(),
+            .widget(),
         );
     }
     let Shown::Folded { head, hidden, tail } = &*shown else {
@@ -546,19 +539,19 @@ pub(in crate::chat) fn bounded_text(
     let more = control(tr_s!("tools.more_lines", count = hidden), ctx);
     let cx = ctx.app();
     tagged(
-        kids!(v_flex()
-            .full_min(), if !head.is_empty() => style(div(), cx).child(head.clone()), more, if !tail.is_empty() => style(div(), cx).child(tail.clone()))
-            .into_any_element(),
+        kids!(vstack()
+            .full_min(), if !head.is_empty() => style(block(), cx).child(head.clone()), more, if !tail.is_empty() => style(block(), cx).child(tail.clone()))
+            .widget(),
     )
 }
 
 enum Shown {
-    Whole(SharedString),
-    Open(SharedString),
+    Whole(SmolStr),
+    Open(SmolStr),
     Folded {
-        head: SharedString,
+        head: SmolStr,
         hidden: usize,
-        tail: SharedString,
+        tail: SmolStr,
     },
 }
 
@@ -582,7 +575,7 @@ impl Shown {
 pub(in crate::chat) fn full_output<'a>(
     call: &Call<'a>,
     ctx: &mut ToolCtx<'_, '_>,
-) -> (HeldOutput<'a>, Option<AnyElement>) {
+) -> (HeldOutput<'a>, Option<Widget>) {
     held_output(call.entry, call.output.unwrap_or_default(), ctx)
 }
 
@@ -590,7 +583,7 @@ fn held_output<'a>(
     entry: &TimelineEntry,
     output: &'a str,
     ctx: &mut ToolCtx<'_, '_>,
-) -> (HeldOutput<'a>, Option<AnyElement>) {
+) -> (HeldOutput<'a>, Option<Widget>) {
     let elided = ctx.elided(entry);
     let text = match &elided {
         Some(ElidedOutput::Loaded(full)) => HeldOutput::Loaded(full.clone()),
@@ -603,7 +596,7 @@ fn held_output<'a>(
 
 pub(in crate::chat) enum HeldOutput<'a> {
     Record(&'a str),
-    Loaded(SharedString),
+    Loaded(SmolStr),
 }
 
 impl Deref for HeldOutput<'_> {
@@ -621,7 +614,7 @@ pub(in crate::chat) fn output_section(
     call: &Call<'_>,
     limit: Bound,
     ctx: &mut ToolCtx<'_, '_>,
-) -> Option<AnyElement> {
+) -> Option<Widget> {
     let (text, control) = held_output(call.entry, call.output.unwrap_or_default(), ctx);
     if call.output.is_none() && matches!(text, HeldOutput::Record(_)) {
         return None;
@@ -629,7 +622,7 @@ pub(in crate::chat) fn output_section(
     let done = call.status != ItemStatus::InProgress;
     let text = ctx.derived(format!("tool-output-{}-{done}", call.id()), &text, |text| {
         let pretty = done.then(|| pretty_json(text)).flatten();
-        SharedString::from(pretty.unwrap_or_else(|| text.to_owned()))
+        SmolStr::from(pretty.unwrap_or_else(|| text.to_owned()))
     });
     Some(text_section(
         call.entry,
@@ -646,35 +639,35 @@ pub(in crate::chat) fn text_section(
     text: &str,
     failed: bool,
     limit: Bound,
-    control: Option<AnyElement>,
+    control: Option<Widget>,
     ctx: &mut ToolCtx<'_, '_>,
-) -> AnyElement {
+) -> Widget {
     let label = if failed {
         tr!("tools.error")
     } else {
         tr!("tools.output")
     };
     let body = if text.trim().is_empty() {
-        crate::typography::secondary(tr!("tools.no_output"), false, ctx.app()).into_any_element()
+        crate::typography::secondary(tr!("tools.no_output"), false, ctx.app()).widget()
     } else {
         bounded_text(entry, "output", text, true, limit, ctx)
     };
     let cx = ctx.app();
-    let body = div()
+    let body = block()
         .full_min()
         .when(failed, |body| {
-            body.pl_2()
-                .border_l_2()
+            body.pad_left(8.0)
+                .border_left(2.)
                 .border_color(cx.theme().danger_border)
-                .text_color(cx.theme().danger_foreground)
+                .ink(cx.theme().danger_foreground)
         })
         .child(body);
     window::section(
         &label,
-        kids!(v_flex().w_full().gap_1(), body, ..control),
+        kids!(vstack().fill_width().gap(4.0), body, ..control),
         cx,
     )
-    .into_any_element()
+    .widget()
 }
 
 pub(in crate::chat) fn pretty_json(text: &str) -> Option<String> {
@@ -727,7 +720,7 @@ pub(in crate::chat) fn elided_control(
     whole: Whole,
     id: &str,
     motion: &crate::motion::owned::Owned,
-) -> Option<AnyElement> {
+) -> Option<Widget> {
     let (current, on_load) = match elided {
         ElidedOutput::Preview {
             full_bytes,
@@ -754,19 +747,18 @@ pub(in crate::chat) fn elided_control(
                     } else {
                         None
                     };
-                    let note = |text: String| {
-                        crate::typography::secondary(text, false, cx).into_any_element()
-                    };
-                    let load = |on_load: Option<ClickHandler>, cx: &App| {
+                    let note =
+                        |text: String| crate::typography::secondary(text, false, cx).widget();
+                    let load = |on_load: Option<ClickHandler>, cx: &ClientUi| {
                         let selector = control_id.to_string();
-                        div()
-                            .dbg(selector)
-                            .child(super::components::changed_files::quiet_control(
+                        block().dbg(selector).child(
+                            super::components::changed_files::quiet_control(
                                 control_id.clone(),
                                 whole.load().into(),
                                 on_load.unwrap_or_else(|| Box::new(|_, _, _| {})),
                                 cx,
-                            ))
+                            ),
+                        )
                     };
                     let (text, offer) = match state {
                         Elision::Preview(size) => (
@@ -781,18 +773,18 @@ pub(in crate::chat) fn elided_control(
                         }
                         Elision::Failed(error) => (whole.failed(error), true),
                     };
-                    kids!(h_flex()
-                        .gap_2()
+                    kids!(hstack()
+                        .gap(8.0)
                         .items_center(), note(text), if offer => load(on_load, cx))
-                    .into_any_element()
+                    .widget()
                 },
             )
         })
-        .into_any_element(),
+        .widget(),
     )
 }
 
-pub(in crate::chat) fn thumbnails(call: &Call<'_>, ctx: &ToolCtx<'_, '_>) -> Option<AnyElement> {
+pub(in crate::chat) fn thumbnails(call: &Call<'_>, ctx: &ToolCtx<'_, '_>) -> Option<Widget> {
     thumbnails_titled(call, call.name.tool, ctx)
 }
 
@@ -800,7 +792,7 @@ pub(in crate::chat) fn thumbnails_titled(
     call: &Call<'_>,
     title: &str,
     ctx: &ToolCtx<'_, '_>,
-) -> Option<AnyElement> {
+) -> Option<Widget> {
     if call.images.is_empty() || !ctx.images_inline {
         return None;
     }
@@ -827,21 +819,21 @@ pub(in crate::chat) fn thumbnails_titled(
 
 pub(super) fn toggle_section(
     key: String,
-    label: impl Into<SharedString>,
-    body: Option<AnyElement>,
+    label: impl Into<SmolStr>,
+    body: Option<Widget>,
     on_click: ClickHandler,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     let toggle = format!("{key}-toggle");
-    let control = h_flex().child(div().dbg(toggle.clone()).child(
+    let control = hstack().child(block().dbg(toggle.clone()).child(
         super::components::changed_files::quiet_control(
-            SharedString::from(toggle),
+            SmolStr::from(toggle),
             label.into(),
             on_click,
             cx,
         ),
     ));
-    kids!(v_flex().full_min().gap_1(), control, ..body).into_any_element()
+    kids!(vstack().full_min().gap(4.0), control, ..body).widget()
 }
 
 pub(in crate::chat) fn code_section(
@@ -849,7 +841,7 @@ pub(in crate::chat) fn code_section(
     code: &str,
     language: &str,
     ctx: &mut ToolCtx<'_, '_>,
-) -> AnyElement {
+) -> Widget {
     let key = format!("tool-code-{}", call.id());
     let open = ctx.is_open(&key);
     let on_click = ctx.toggle(call.entry, key.clone());
@@ -863,40 +855,35 @@ pub(in crate::chat) fn code_section(
     toggle_section(key, label.into_owned(), block, on_click, ctx.app())
 }
 
-fn code_block(key: String, code: &str, language: &str, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
+fn code_block(key: String, code: &str, language: &str, ctx: &mut ToolCtx<'_, '_>) -> Widget {
     let source = code.trim_end();
     let theme = ctx.highlight_theme();
     let highlighted = ctx.derived(key.clone(), source, |source| {
-        crate::highlight::highlighted(
-            source.to_owned().into(),
-            SharedString::new(language),
-            &theme,
-        )
+        crate::highlight::highlighted(source.to_owned().into(), SmolStr::new(language), &theme)
     });
     let cx = ctx.app();
     let theme = cx.theme();
-    div()
-        .id(SharedString::from(key.clone()))
+    block()
+        .id(SmolStr::from(key.clone()))
         .dbg(key)
         .full_min()
-        .max_h(px(OPEN_MAX_HEIGHT))
+        .max_height(OPEN_MAX_HEIGHT)
         .overflow_y_scroll()
         .font_family(theme.mono_font_family.clone())
         .text_token(&theme.tokens.typography.xs)
-        .text_color(theme.foreground)
+        .ink(theme.foreground)
         .child(
-            gpui::StyledText::new(highlighted.source().clone())
+            crate::scene::RichText::new(highlighted.source().clone())
                 .with_highlights(highlighted.runs().cloned()),
         )
-        .autoscroll_target()
-        .into_any_element()
+        .widget()
 }
 
 pub(in crate::chat) fn raw_section(
     entry: &TimelineEntry,
     text: &str,
     ctx: &mut ToolCtx<'_, '_>,
-) -> AnyElement {
+) -> Widget {
     let key = format!("tool-raw-{}", entry.id);
     let open = ctx.is_open(&key);
     let on_click = ctx.toggle(entry, key.clone());
@@ -913,12 +900,8 @@ pub(in crate::chat) fn display_path(path: &str, cwd: &Path) -> String {
     crate::workspace_walk::relativize_to_workspace(path, cwd)
 }
 
-pub(in crate::chat) fn body(sections: impl IntoIterator<Item = AnyElement>) -> AnyElement {
-    v_flex()
-        .full_min()
-        .gap_2()
-        .children(sections)
-        .into_any_element()
+pub(in crate::chat) fn body(sections: impl IntoIterator<Item = Widget>) -> Widget {
+    vstack().full_min().gap(8.0).children(sections).widget()
 }
 
 #[cfg(test)]

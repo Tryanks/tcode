@@ -2,11 +2,11 @@ use crate::ui_prelude::*;
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use agent::{ItemContent, ItemStatus};
-use gpui::{
-    Bounds, ContentMask, FocusHandle, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Point, Rgba, canvas,
-};
-use gpui_base::ElementExt as _;
+use fuju::{Color, Point, Rect};
+
+use crate::scene::Build as _;
+use crate::scene::{Pointer, PointerButton};
+use crate::session::Focus;
 use tcode_core::session::{EntryContent, TimelineEntry};
 use tcode_protocol::{
     MAX_STORED_OUTPUT_COLS,
@@ -21,7 +21,7 @@ use crate::chat::model::one_line_with_break_markers;
 use crate::highlight;
 use crate::store::terminal::{SelectionKind, SelectionSide, TerminalModel};
 use crate::terminal_drawer::{
-    TERMINAL_CELL_HEIGHT, TERMINAL_CELL_WIDTH, TerminalPalette, layout_grid, paint_terminal_grid,
+    CellGrid, TERMINAL_CELL_HEIGHT, TERMINAL_CELL_WIDTH, TerminalPalette, TerminalRows, layout_grid,
 };
 use crate::theme::HighlightTheme;
 
@@ -83,7 +83,7 @@ pub(in crate::chat) struct ShellRun<'a> {
     pub(in crate::chat) running: bool,
 }
 
-pub(in crate::chat) fn shell_body(run: ShellRun<'_>, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
+pub(in crate::chat) fn shell_body(run: ShellRun<'_>, ctx: &mut ToolCtx<'_, '_>) -> Widget {
     let ShellRun {
         entry,
         command,
@@ -96,7 +96,7 @@ pub(in crate::chat) fn shell_body(run: ShellRun<'_>, ctx: &mut ToolCtx<'_, '_>) 
     let panel = {
         let session_id = ctx.chat.session_id.clone();
         let panel_id = id.clone();
-        let on_cols_change = ctx.cx.listener(move |_this, cols: &u16, window, cx| {
+        let on_cols_change = ctx.cx.handler(move |_this, cols: &u16, window, cx| {
             let cols = *cols;
             let panel_id = panel_id.clone();
             let session_id = session_id.clone();
@@ -129,33 +129,33 @@ pub(in crate::chat) fn shell_body(run: ShellRun<'_>, ctx: &mut ToolCtx<'_, '_>) 
     let live = live_output(entry, ctx);
     let cx = ctx.app();
     let silent = output.trim().is_empty() && !running;
-    kids!(v_flex()
+    kids!(vstack()
     .full_min()
-    .gap_1()
+    .gap(4.0)
     .dbg(format!("tool-shell-{id}")), panel, if silent => crate::typography::secondary(
             tr!("tools.no_output"),
             false,
             cx,
-        ), ..live, if !input.is_empty() => kids!(v_flex()
-                .debug_selector(clone_move!(id = entry.id => move || format!("tool-shell-input-{id}"))), crate::typography::secondary(
+        ), ..live, if !input.is_empty() => kids!(vstack()
+                .test_id(clone_move!(id = entry.id => move || format!("tool-shell-input-{id}"))), crate::typography::secondary(
                     tr!("tools.typed_input"),
                     false,
                     cx,
                 ), ..input.iter().map(|line| {
                         crate::typography::meta_mono(format!("> {line}"), false, cx)
                     })))
-    .into_any_element()
+    .widget()
 }
 
 pub(in crate::chat) struct LiveOutput {
     task_id: String,
     shown: Option<agent::BackgroundOutput>,
-    _reads: gpui::Task<()>,
+    _reads: crate::session::Task<()>,
 }
 
 const OUTPUT_READ_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 
-fn live_output(entry: &TimelineEntry, ctx: &mut ToolCtx<'_, '_>) -> Option<AnyElement> {
+fn live_output(entry: &TimelineEntry, ctx: &mut ToolCtx<'_, '_>) -> Option<Widget> {
     ctx.chat.read_live_output(entry, ctx.cx);
     let shown = ctx.chat.live_outputs.get(&entry.id)?.shown.clone()?;
     if shown.text.trim().is_empty() {
@@ -164,7 +164,7 @@ fn live_output(entry: &TimelineEntry, ctx: &mut ToolCtx<'_, '_>) -> Option<AnyEl
     let text = super::bounded_text(entry, "live", &shown.text, true, super::Bound::TAIL, ctx);
     let cx = ctx.app();
     let content = kids!(
-        v_flex().full_min().gap_1().dbg(format!("live-output-{}", entry.id)),
+        vstack().full_min().gap(4.0).dbg(format!("live-output-{}", entry.id)),
         if shown.truncated => crate::typography::secondary(
             tr!("background.output_end"),
             false,
@@ -172,11 +172,11 @@ fn live_output(entry: &TimelineEntry, ctx: &mut ToolCtx<'_, '_>) -> Option<AnyEl
         ),
         text
     );
-    Some(super::window::section(&tr!("background.output"), content, cx).into_any_element())
+    Some(super::window::section(&tr!("background.output"), content, cx).widget())
 }
 
 impl crate::chat::timeline::TimelineView {
-    fn read_live_output(&mut self, entry: &TimelineEntry, cx: &mut gpui::Context<Self>) {
+    fn read_live_output(&mut self, entry: &TimelineEntry, cx: &mut crate::session::ModelCx<Self>) {
         let task_id = self
             .workspace_store
             .read(cx)
@@ -224,11 +224,11 @@ impl crate::chat::timeline::TimelineView {
                         if live.shown.as_ref() != Some(&output) {
                             live.shown = Some(output);
                             this.remeasure_activity(turn, &entry_id, cx);
-                            cx.notify();
+                            cx.changed();
                         }
                     });
                 }
-                cx.background_executor().timer(OUTPUT_READ_EVERY).await;
+                cx.clock().sleep(OUTPUT_READ_EVERY).await;
             }
         });
         self.live_outputs.insert(
@@ -242,58 +242,56 @@ impl crate::chat::timeline::TimelineView {
     }
 }
 
-type Handler<E> = Box<dyn Fn(&E, &mut Window, &mut App) + 'static>;
+type Handler<E> = Box<dyn Fn(&E, &mut Surface, &mut ClientUi) + 'static>;
 
 pub(crate) struct OutputHandlers {
-    press: Handler<MouseDownEvent>,
-    drag: Handler<MouseMoveEvent>,
-    release: Handler<MouseUpEvent>,
-    copy: Handler<gpui_base::input::Copy>,
+    press: Handler<Pointer>,
+    drag: Handler<Pointer>,
+    release: Handler<Pointer>,
+    copy: Handler<crate::widgets::input::Copy>,
 }
 
 fn output_handlers(id: &str, ctx: &mut ToolCtx<'_, '_>) -> OutputHandlers {
     let press = {
         let id = id.to_owned();
-        ctx.cx
-            .listener(move |this, event: &MouseDownEvent, window, cx| {
-                let focus = this.command_panels.borrow_mut().press(
-                    &id,
-                    event.position,
-                    event.modifiers.shift,
-                    cx,
-                );
-                if let Some(focus) = focus {
-                    window.focus(&focus, cx);
-                    cx.stop_propagation();
-                    cx.notify();
-                }
-            })
+        ctx.cx.handler(move |this, event: &Pointer, window, cx| {
+            let focus = this.command_panels.borrow_mut().press(
+                &id,
+                event.position,
+                event.modifiers.shift,
+                cx,
+            );
+            if let Some(focus) = focus {
+                window.focus(&focus, cx);
+                cx.stop_propagation();
+                cx.changed();
+            }
+        })
     };
     let drag = {
         let id = id.to_owned();
-        ctx.cx
-            .listener(move |this, event: &MouseMoveEvent, _window, cx| {
-                if event.pressed_button == Some(MouseButton::Left)
-                    && this.command_panels.borrow_mut().drag(&id, event.position)
-                {
-                    cx.notify();
-                }
-            })
+        ctx.cx.handler(move |this, event: &Pointer, _window, cx| {
+            if event.pressed
+                && event.button == PointerButton::Primary
+                && this.command_panels.borrow_mut().drag(&id, event.position)
+            {
+                cx.changed();
+            }
+        })
     };
     let release = {
         let id = id.to_owned();
-        ctx.cx
-            .listener(move |this, _: &MouseUpEvent, _window, _cx| {
-                this.command_panels.borrow_mut().release(&id);
-            })
+        ctx.cx.handler(move |this, _: &Pointer, _window, _cx| {
+            this.command_panels.borrow_mut().release(&id);
+        })
     };
     let copy = {
         let id = id.to_owned();
         ctx.cx
-            .listener(move |this, _: &gpui_base::input::Copy, _window, cx| {
+            .handler(move |this, _: &crate::widgets::input::Copy, _window, cx| {
                 let text = this.command_panels.borrow().selected_text(&id);
                 match text {
-                    Some(text) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)),
+                    Some(text) => cx.copy_text(text),
                     None => cx.propagate(),
                 }
             })
@@ -309,7 +307,7 @@ fn output_handlers(id: &str, ctx: &mut ToolCtx<'_, '_>) -> OutputHandlers {
 const DEFAULT_COLS: u16 = 80;
 const MAX_ROWS: usize = 16;
 
-pub(crate) type ColsChangeHandler = Box<dyn Fn(&u16, &mut Window, &mut App) + 'static>;
+pub(crate) type ColsChangeHandler = Box<dyn Fn(&u16, &mut Surface, &mut ClientUi) + 'static>;
 
 pub(crate) fn clamp_cols(cols: u16) -> u16 {
     cols.min(MAX_STORED_OUTPUT_COLS)
@@ -358,8 +356,8 @@ impl CommandPanelCache {
         screen: OutputScreen<'_>,
         on_cols_change: Option<ColsChangeHandler>,
         handlers: OutputHandlers,
-        cx: &App,
-    ) -> AnyElement {
+        cx: &ClientUi,
+    ) -> Widget {
         let id = entry.id.as_str();
         let panel = self.entries.entry(entry.id.clone()).or_default();
         panel.turn = entry.turn;
@@ -375,10 +373,10 @@ impl CommandPanelCache {
     pub(crate) fn press(
         &mut self,
         id: &str,
-        position: Point<Pixels>,
+        position: Point,
         extend: bool,
-        cx: &App,
-    ) -> Option<FocusHandle> {
+        cx: &ClientUi,
+    ) -> Option<Focus> {
         let panel = self.entries.get_mut(id)?;
         let point = panel.cell_at(position)?;
         let built = panel.output_model.as_mut()?;
@@ -394,7 +392,7 @@ impl CommandPanelCache {
         Some(panel.focus.get_or_insert_with(|| cx.focus_handle()).clone())
     }
 
-    pub(crate) fn drag(&mut self, id: &str, position: Point<Pixels>) -> bool {
+    pub(crate) fn drag(&mut self, id: &str, position: Point) -> bool {
         let Some(panel) = self.entries.get_mut(id).filter(|panel| panel.selecting) else {
             return false;
         };
@@ -439,8 +437,8 @@ impl CommandPanelCache {
 
 #[derive(Clone)]
 struct CommandTheme {
-    foreground: Hsla,
-    background: Hsla,
+    foreground: Color,
+    background: Color,
     highlight_theme: Arc<HighlightTheme>,
 }
 
@@ -472,20 +470,20 @@ struct Panel {
     output_model: Option<OutputModel>,
     shown_rows: Option<usize>,
     resized: bool,
-    output_bounds: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
-    focus: Option<FocusHandle>,
+    output_bounds: Rc<std::cell::Cell<Option<Rect>>>,
+    focus: Option<Focus>,
     selecting: bool,
 }
 
 impl Panel {
-    fn cell_at(&self, position: Point<Pixels>) -> Option<(usize, usize)> {
+    fn cell_at(&self, position: Point) -> Option<(usize, usize)> {
         let bounds = self.output_bounds.get()?;
         bounds
-            .contains(&position)
+            .contains(position)
             .then(|| self.cell_clamped(position, bounds))
     }
 
-    fn cell_clamped(&self, position: Point<Pixels>, bounds: Bounds<Pixels>) -> (usize, usize) {
+    fn cell_clamped(&self, position: Point, bounds: Rect) -> (usize, usize) {
         let rows = self
             .output_model
             .as_ref()
@@ -494,7 +492,7 @@ impl Panel {
             .output_model
             .as_ref()
             .map_or(1, |built| built.model.cols().max(1));
-        let local = position - bounds.origin;
+        let local = position - bounds.origin();
         let row = (f32::from(local.y) / TERMINAL_CELL_HEIGHT).floor().max(0.) as usize;
         let col = (f32::from(local.x) / TERMINAL_CELL_WIDTH).floor().max(0.) as usize;
         (row.min(rows - 1), col.min(cols - 1))
@@ -507,8 +505,8 @@ impl Panel {
         screen: OutputScreen<'_>,
         on_cols_change: Option<ColsChangeHandler>,
         handlers: OutputHandlers,
-        cx: &App,
-    ) -> AnyElement {
+        cx: &ClientUi,
+    ) -> Widget {
         let theme = CommandTheme {
             foreground: cx.theme().foreground,
             background: cx.theme().background,
@@ -572,10 +570,10 @@ impl Panel {
             None => {
                 let rows = placeholder_rows(output, budget);
                 (
-                    div()
-                        .w_full()
-                        .h(px(rows as f32 * TERMINAL_CELL_HEIGHT))
-                        .into_any_element(),
+                    block()
+                        .fill_width()
+                        .height(rows as f32 * TERMINAL_CELL_HEIGHT)
+                        .widget(),
                     rows,
                 )
             }
@@ -589,10 +587,10 @@ impl Panel {
         let output_bounds = self.output_bounds.clone();
         let focus = self.focus.clone();
         let landed = screen.frame.is_some() as u64;
-        let panel = div()
-            .w_full()
-            .overflow_hidden()
-            .bg(palette.background)
+        let panel = block()
+            .fill_width()
+            .clip()
+            .background(palette.background)
             .child(command)
             .when(output_rows > 0, |panel| {
                 let OutputHandlers {
@@ -602,24 +600,24 @@ impl Panel {
                     copy,
                 } = handlers;
                 panel.child(
-                    div()
+                    block()
                         .id(ss!("command-output-{output_id}"))
                         .dbg(format!("command-output-{output_id}"))
-                        .overflow_hidden()
+                        .clip()
                         .cursor_text()
-                        .when_some(focus, |output, focus| output.track_focus(&focus))
-                        .on_prepaint(move |bounds, _, _| output_bounds.set(Some(bounds)))
-                        .on_mouse_down(MouseButton::Left, press)
-                        .on_mouse_move(drag)
-                        .on_mouse_up(MouseButton::Left, release)
+                        .when_some(focus, |output, focus| output.focus_target(&focus))
+                        .on_layout(move |bounds, _, _| output_bounds.set(Some(bounds)))
+                        .on_press(PointerButton::Primary, press)
+                        .on_move_pointer(drag)
+                        .on_release_pointer(PointerButton::Primary, release)
                         .on_action(copy)
                         .child(output),
                 )
             })
             .when_some(on_cols_change, |panel, on_cols_change| {
-                panel.on_prepaint(move |bounds, window, cx| {
+                panel.on_layout(move |bounds, window, cx| {
                     let measured = clamp_cols(
-                        (f32::from(bounds.size.width) / TERMINAL_CELL_WIDTH)
+                        (f32::from(bounds.width) / TERMINAL_CELL_WIDTH)
                             .floor()
                             .clamp(0., f32::from(u16::MAX)) as u16,
                     );
@@ -628,19 +626,15 @@ impl Panel {
                     }
                 })
             })
-            .into_any_element();
+            .widget();
         crate::motion::SizeGlide::new(&self.glide, panel)
             .on_change(landed)
-            .into_any_element()
+            .widget()
     }
 }
 
-fn side_of(
-    position: Point<Pixels>,
-    bounds: Bounds<Pixels>,
-    (_, col): (usize, usize),
-) -> SelectionSide {
-    let into = f32::from(position.x - bounds.origin.x) - col as f32 * TERMINAL_CELL_WIDTH;
+fn side_of(position: Point, bounds: Rect, (_, col): (usize, usize)) -> SelectionSide {
+    let into = f32::from(position.x - bounds.x) - col as f32 * TERMINAL_CELL_WIDTH;
     if into < TERMINAL_CELL_WIDTH / 2. {
         SelectionSide::Left
     } else {
@@ -668,33 +662,23 @@ fn placeholder_rows(output: &str, budget: usize) -> usize {
     trimmed.rsplit('\n').take(budget).count()
 }
 
-fn grid_element(
-    model: &TerminalModel,
-    rows: usize,
-    cols: u16,
-    palette: TerminalPalette,
-) -> AnyElement {
+fn grid_element(model: &TerminalModel, rows: usize, cols: u16, palette: TerminalPalette) -> Widget {
     let paint_data = layout_grid(model, palette, false, None, false, false);
-    canvas(
-        |_bounds, _window, _cx| (),
-        move |bounds, (), window, cx| {
-            window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                paint_terminal_grid(
-                    bounds,
-                    window,
-                    cx,
-                    &paint_data,
-                    palette,
-                    TERMINAL_CELL_WIDTH,
-                    TERMINAL_CELL_HEIGHT,
-                    false,
-                );
-            });
-        },
-    )
-    .w(px(f32::from(cols) * TERMINAL_CELL_WIDTH))
-    .h(px(rows as f32 * TERMINAL_CELL_HEIGHT))
-    .into_any_element()
+    block()
+        .clip()
+        .element(TerminalRows {
+            grid: CellGrid {
+                width: TERMINAL_CELL_WIDTH,
+                height: TERMINAL_CELL_HEIGHT,
+                palette,
+            },
+            data: paint_data,
+            cursor: false,
+            preedit: None,
+        })
+        .width(f32::from(cols) * TERMINAL_CELL_WIDTH)
+        .height(rows as f32 * TERMINAL_CELL_HEIGHT)
+        .widget()
 }
 
 fn command_model(
@@ -779,7 +763,7 @@ fn command_model(
     (model, rows)
 }
 
-fn faded_command_style(foreground: Hsla, background: Hsla) -> TerminalStyle {
+fn faded_command_style(foreground: Color, background: Color) -> TerminalStyle {
     let (r, g, b) = faded_command_rgb(foreground, background);
     TerminalStyle {
         fg: tcode_protocol::terminal::TerminalColor::Rgb { r, g, b },
@@ -787,13 +771,9 @@ fn faded_command_style(foreground: Hsla, background: Hsla) -> TerminalStyle {
     }
 }
 
-fn faded_command_rgb(foreground: Hsla, background: Hsla) -> (u8, u8, u8) {
-    let faded = Rgba::from(background).blend(Rgba::from(foreground).opacity(0.7));
-    (
-        (faded.r * 255.) as u8,
-        (faded.g * 255.) as u8,
-        (faded.b * 255.) as u8,
-    )
+fn faded_command_rgb(foreground: Color, background: Color) -> (u8, u8, u8) {
+    let faded = background.blend(foreground.opacity(0.7));
+    (faded.r, faded.g, faded.b)
 }
 
 const LONG_COMMAND_ROWS: usize = 5;

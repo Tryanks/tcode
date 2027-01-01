@@ -15,8 +15,8 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use gpui::WeakEntity;
-use gpui_base::StyledExt as _;
+use crate::scene::Decorate as _;
+use crate::session::WeakModel;
 use tcode_core::ui::RightTab;
 
 use super::{ChatView, TimelineView, command_terminals};
@@ -31,24 +31,19 @@ const SLIDE: f32 = 16.;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct BodyLayout {
-    body: Pixels,
+    body: f32,
     rail: bool,
-    width: Pixels,
-    reach: Pixels,
+    width: f32,
+    reach: f32,
     presence: f32,
     side: bool,
-    side_width: Pixels,
-    side_reach: Pixels,
+    side_width: f32,
+    side_reach: f32,
     side_presence: f32,
 }
 
 impl BodyLayout {
-    pub(super) fn of(
-        width: Pixels,
-        has_cards: bool,
-        side_share: Option<f32>,
-        compact: bool,
-    ) -> Self {
+    pub(super) fn of(width: f32, has_cards: bool, side_share: Option<f32>, compact: bool) -> Self {
         let body = f32::from(width);
         let room = (body - CHAT_CONTENT_MAX_WIDTH) / 2. - CHAT_RAIL_GAP - CHAT_RAIL_EDGE;
         let rail_width = room.clamp(CHAT_RAIL_NARROWEST, CHAT_RAIL_WIDEST);
@@ -69,16 +64,16 @@ impl BodyLayout {
                 && fits(body, CHAT_RAIL_NARROWEST, RAIL_COLUMN_MIN)
                 && has_cards
                 && !side,
-            width: px(rail_width),
-            reach: px(if compact {
+            width: rail_width,
+            reach: (if compact {
                 0.
             } else {
                 reach(body, rail_width, RAIL_COLUMN_MIN)
             }),
             presence: 0.,
             side,
-            side_width: px(side_width),
-            side_reach: px(if compact {
+            side_width: side_width,
+            side_reach: (if compact {
                 0.
             } else {
                 reach(body, side_width + CHAT_SIDE_GRIP, CHAT_CONTENT_MAX_WIDTH)
@@ -91,7 +86,7 @@ impl BodyLayout {
         self.rail
     }
 
-    pub(super) fn width(&self) -> Pixels {
+    pub(super) fn width(&self) -> f32 {
         self.width
     }
 
@@ -99,7 +94,7 @@ impl BodyLayout {
         self.side
     }
 
-    pub(super) fn side_width(&self) -> Pixels {
+    pub(super) fn side_width(&self) -> f32 {
         self.side_width
     }
 
@@ -115,7 +110,7 @@ impl BodyLayout {
         self.side_presence
     }
 
-    pub(super) fn side_share_at(&self, width: Pixels) -> f32 {
+    pub(super) fn side_share_at(&self, width: f32) -> f32 {
         let body = f32::from(self.body);
         if body <= 0. {
             return 0.;
@@ -134,11 +129,11 @@ impl BodyLayout {
         }
     }
 
-    pub(super) fn shift(&self) -> Pixels {
+    pub(super) fn shift(&self) -> f32 {
         self.blend(self.reach, self.side_reach)
     }
 
-    fn blend(&self, rail: Pixels, side: Pixels) -> Pixels {
+    fn blend(&self, rail: f32, side: f32) -> f32 {
         let rail = rail * self.presence;
         let side = side * self.side_presence;
         let both = self.presence + self.side_presence;
@@ -177,83 +172,44 @@ fn side_widest(body: f32) -> f32 {
         - CHAT_SIDE_GRIP
 }
 
-pub(super) fn slot(width: Pixels, presence: f32) -> gpui::Div {
-    div()
+pub(super) fn slot(width: f32, presence: f32) -> crate::scene::Block {
+    block()
         .absolute()
-        .top_0()
-        .bottom_0()
-        .right(px(CHAT_RAIL_EDGE - SLIDE * (1. - presence)))
-        .w(width)
+        .top(0.0)
+        .bottom(0.0)
+        .right(CHAT_RAIL_EDGE - SLIDE * (1. - presence))
+        .width(width)
         .opacity(presence)
 }
 
 pub(super) struct Slots {
-    pub(super) below_card: std::rc::Rc<std::cell::Cell<Pixels>>,
-    pub(super) slots: Vec<AnyElement>,
+    pub(super) below_card: std::rc::Rc<std::cell::Cell<f32>>,
+    pub(super) slots: Vec<Widget>,
 }
 
-impl gpui::Element for Slots {
-    crate::element_head!((), Option<AnyElement>);
+struct Reserve(Rc<Cell<f32>>);
 
-    fn request_layout(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (gpui::LayoutId, ()) {
-        let mut style = gpui::Style {
-            position: gpui::Position::Absolute,
-            ..Default::default()
-        };
-        style.inset = gpui::Edges::all(px(0.).into());
-        (window.request_layout(style, None, cx), ())
+impl fuju::Element for Reserve {
+    fn layout(&mut self, limits: fuju::Limits, children: &mut fuju::LayoutChildren) -> fuju::Size {
+        let size = limits.min;
+        let height = (size.height - self.0.get()).max(0.);
+        children.place(0, fuju::Rect::new(0., 0., size.width, height));
+        size
     }
+}
 
-    fn prepaint(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        bounds: gpui::Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<AnyElement> {
-        if self.slots.is_empty() {
-            return None;
-        }
-        let height = (bounds.size.height - self.below_card.get()).max(px(0.));
-        let mut slots = div()
-            .relative()
-            .w(bounds.size.width)
-            .h(height)
-            .children(std::mem::take(&mut self.slots))
-            .into_any_element();
-        slots.layout_as_root(
-            gpui::size(
-                gpui::AvailableSpace::Definite(bounds.size.width),
-                gpui::AvailableSpace::Definite(height),
-            ),
-            window,
-            cx,
-        );
-        slots.prepaint_at(bounds.origin, window, cx);
-        Some(slots)
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        _: gpui::Bounds<Pixels>,
-        _: &mut (),
-        slots: &mut Option<AnyElement>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        if let Some(slots) = slots {
-            slots.paint(window, cx);
-        }
+impl crate::scene::Control for Slots {
+    fn compose(self, _: &mut Surface, _: &mut ClientUi) -> impl IntoWidget {
+        block()
+            .fill_abs()
+            .pointer_events(fuju::PointerEvents::Children)
+            .layout_children(Reserve(self.below_card))
+            .child(
+                block()
+                    .fill()
+                    .pointer_events(fuju::PointerEvents::Children)
+                    .children(self.slots),
+            )
     }
 }
 
@@ -315,7 +271,7 @@ impl RailCard {
         }
     }
 
-    fn heading(self, rail: &RailView, cx: &App) -> SharedString {
+    fn heading(self, rail: &RailView, cx: &ClientUi) -> SmolStr {
         match self {
             Self::Agents => agents::title(rail, cx),
             Self::Commands => commands::title(rail),
@@ -355,7 +311,7 @@ impl RailCard {
         }
     }
 
-    fn present(self, rail: &RailView, cx: &App) -> bool {
+    fn present(self, rail: &RailView, cx: &ClientUi) -> bool {
         match self {
             Self::Goal => goal::present(rail, cx),
             Self::Plan => plan::present(rail, cx),
@@ -372,7 +328,7 @@ impl RailCard {
         }
     }
 
-    fn summary(self, rail: &RailView, cx: &App) -> Option<SharedString> {
+    fn summary(self, rail: &RailView, cx: &ClientUi) -> Option<SmolStr> {
         match self {
             Self::Goal => goal::summary(rail, cx),
             Self::Plan => plan::summary(rail, cx),
@@ -397,7 +353,7 @@ impl RailCard {
         self == Self::Screen
     }
 
-    fn fit(self, rail: &RailView, cx: &App) -> Option<stack::Fit> {
+    fn fit(self, rail: &RailView, cx: &ClientUi) -> Option<stack::Fit> {
         match self {
             Self::Commands => Some(commands::fit(rail, cx)),
             Self::Goal
@@ -415,9 +371,9 @@ impl RailCard {
     fn body(
         self,
         rail: &RailView,
-        window: &mut Window,
-        cx: &mut Context<RailView>,
-    ) -> Option<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<RailView>,
+    ) -> Option<Widget> {
         match self {
             Self::Goal => goal::body(rail, window, cx),
             Self::Plan => plan::body(rail, window, cx),
@@ -442,17 +398,17 @@ impl RailCard {
 }
 
 pub(super) struct RailView {
-    workspace_store: Entity<WorkspaceStore>,
-    window_state: Entity<WindowState>,
+    workspace_store: Model<WorkspaceStore>,
+    window_state: Model<WindowState>,
     session_id: Option<String>,
-    chat: WeakEntity<ChatView>,
-    lead: Option<WeakEntity<ChatView>>,
-    timeline: Entity<TimelineView>,
+    chat: WeakModel<ChatView>,
+    lead: Option<WeakModel<ChatView>>,
+    timeline: Model<TimelineView>,
     motion: crate::motion::owned::Owned,
     side_question_hover: crate::motion::ListHover,
     pub(super) origins: crate::motion::expand::Origins,
     layout: RailLayout,
-    below_card: Rc<Cell<Pixels>>,
+    below_card: Rc<Cell<f32>>,
     expanded: HashSet<String>,
     run_folds: crate::agents_panel::RunFolds,
     screen: screen::Screenshots,
@@ -469,13 +425,13 @@ pub(super) struct RailLayout {
 
 impl RailView {
     pub(super) fn new(
-        workspace_store: Entity<WorkspaceStore>,
-        window_state: Entity<WindowState>,
+        workspace_store: Model<WorkspaceStore>,
+        window_state: Model<WindowState>,
         session_id: Option<String>,
         scene: &crate::motion::Epoch,
-        chat: WeakEntity<ChatView>,
-        timeline: Entity<TimelineView>,
-        below_card: Rc<Cell<Pixels>>,
+        chat: WeakModel<ChatView>,
+        timeline: Model<TimelineView>,
+        below_card: Rc<Cell<f32>>,
     ) -> Self {
         Self {
             workspace_store,
@@ -499,22 +455,22 @@ impl RailView {
         }
     }
 
-    pub(super) fn set_session(&mut self, session_id: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn set_session(&mut self, session_id: Option<String>, cx: &mut ModelCx<Self>) {
         self.session_id = session_id;
         self.expanded.clear();
         self.run_folds.clear();
         changes::forget(self);
-        cx.notify();
+        cx.changed();
     }
 
-    pub(super) fn highlight_background(&mut self, item_id: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn highlight_background(&mut self, item_id: Option<String>, cx: &mut ModelCx<Self>) {
         if self.background_highlight != item_id {
             self.background_highlight = item_id;
-            cx.notify();
+            cx.changed();
         }
     }
 
-    fn background(&self, cx: &App) -> Option<super::background::Background> {
+    fn background(&self, cx: &ClientUi) -> Option<super::background::Background> {
         super::background::Background::of(
             self.workspace_store.read(cx),
             self.session_id.as_deref()?,
@@ -522,8 +478,8 @@ impl RailView {
         )
     }
 
-    fn background_place(&self, cx: &mut Context<Self>) -> Option<super::background::Place> {
-        let rail = cx.entity().downgrade();
+    fn background_place(&self, cx: &mut ModelCx<Self>) -> Option<super::background::Place> {
+        let rail = cx.owner().downgrade();
         Some(super::background::Place {
             store: self.workspace_store.clone(),
             session_id: self.session_id.clone()?,
@@ -533,13 +489,13 @@ impl RailView {
             touch: false,
             leave: None,
             redraw: Rc::new(move |cx| {
-                let _ = rail.update(cx, |_, cx| cx.notify());
+                let _ = rail.update(cx, |_, cx| cx.changed());
             }),
             opened: self.opened_wakes.clone(),
         })
     }
 
-    pub(super) fn set_lead(&mut self, lead: WeakEntity<ChatView>) {
+    pub(super) fn set_lead(&mut self, lead: WeakModel<ChatView>) {
         self.lead = Some(lead);
     }
 
@@ -547,7 +503,7 @@ impl RailView {
         self.layout = layout;
     }
 
-    pub(super) fn sync(&mut self, cx: &App) {
+    pub(super) fn sync(&mut self, cx: &ClientUi) {
         changes::forget(self);
         let (screen, commands) = (&mut self.screen, &mut self.commands);
         let store = self.workspace_store.read(cx);
@@ -575,7 +531,7 @@ impl RailView {
         }
     }
 
-    fn agent_host(&self, cx: &App) -> Option<Entity<ChatView>> {
+    fn agent_host(&self, cx: &ClientUi) -> Option<Model<ChatView>> {
         super::side::agent_host(
             &self.chat,
             self.lead.as_ref(),
@@ -586,8 +542,12 @@ impl RailView {
     }
 }
 
-impl Render for RailView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+impl Component for RailView {
+    fn view(
+        &mut self,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> impl crate::scene::IntoWidget {
         self.motion.sweep();
         self.origins.begin_frame();
         Slots {
@@ -598,7 +558,7 @@ impl Render for RailView {
 }
 
 impl RailView {
-    pub(super) fn cards(&self, cx: &App) -> Vec<RailCard> {
+    pub(super) fn cards(&self, cx: &ClientUi) -> Vec<RailCard> {
         let store = self.workspace_store.read(cx);
         let panel = Some(store.panel_state_for(self.session_id.as_deref()))
             .filter(|panel| panel.right_panel_open);
@@ -613,7 +573,7 @@ impl RailView {
             .collect()
     }
 
-    fn render_rail(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_rail(&self, window: &mut Surface, cx: &mut ModelCx<Self>) -> Option<Widget> {
         let RailLayout { body, cards } = &self.layout;
         let presence = body.presence;
         if (presence <= 0. && !body.rail) || self.window_state.read(cx).compact {
@@ -638,8 +598,8 @@ impl RailView {
         };
         Some(
             kids!(slot(body.width, presence)
-                .dbg("chat-rail"), crate::motion::faded::faded(presence, stack), if !body.rail => crate::motion::shield())
-                .into_any_element(),
+                .dbg("chat-rail"), stack, if !body.rail => crate::motion::shield())
+            .widget(),
         )
     }
 
@@ -648,26 +608,25 @@ impl RailView {
         card: RailCard,
         presence: f32,
         leaving: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> stack::StackCard {
         let key = card.key();
         let summary = card.summary(self, cx);
-        let header = div()
-            .pt(cx.theme().tokens.spacing.sm)
+        let header = block()
+            .pad_top(cx.theme().tokens.spacing.sm)
             .child(kids!(
                 crate::material::card_header_row(cx)
                     .dbg(format!("rail-card-{key}"))
-                    .relative()
                     .opacity(presence),
                 Icon::new(card.icon(self)).small().muted_fg(cx),
-                div()
-                    .flex_none()
+                block()
+                    .fixed()
                     .text_body(false, cx)
                     .font_medium()
                     .fg(cx)
                     .child(fade_text(card.heading(self, cx))),
-                div()
+                block()
                     .grow_clip()
                     .text_secondary(false, cx)
                     .child(self.motion.cross_fade_part(
@@ -675,44 +634,42 @@ impl RailView {
                         summary.unwrap_or_default(),
                         window,
                         cx,
-                        |summary, _, _| fade_text(summary.clone()).into_any_element(),
+                        |summary, _, _| fade_text(summary.clone()).widget(),
                     ),)
             ))
-            .into_any_element();
+            .widget();
         let fit = card.fit(self, cx);
         let body = card.body(self, window, cx).map(|body| {
-            div()
+            block()
                 .id(ss!("rail-card-body-{key}"))
-                .relative()
-                .size_full()
+                .fill()
                 .opacity(presence)
-                .occlude()
-                .map(|region| {
+                .map_view(|region| {
                     if card.lists_itself() || fit.is_some() {
                         region.child(body)
                     } else {
                         region.child(
-                            div().w_full().overflow_y_scrollbar().child(
-                                div()
-                                    .w_full()
-                                    .px(px(CARD_INSET))
-                                    .pb(cx.theme().tokens.spacing.sm)
+                            block().fill_width().overflow_y_scrollbar().child(
+                                block()
+                                    .fill_width()
+                                    .pad_x(CARD_INSET)
+                                    .pad_bottom(cx.theme().tokens.spacing.sm)
                                     .child(body),
                             ),
                         )
                     }
                 })
                 .child_if(leaving, crate::motion::shield)
-                .into_any_element()
+                .widget()
         });
         stack::StackCard {
             chrome: crate::material::card_raised(cx)
-                .p_0()
-                .size_full()
+                .pad(0.0)
+                .fill()
                 .opacity(presence)
                 .dbg(format!("rail-card-frame-{key}"))
-                .block_mouse_except_scroll()
-                .into_any_element(),
+                .on_press(fuju::Button::Primary, |_, _, cx| cx.stop_propagation())
+                .widget(),
             header,
             body,
             rigid: card.rigid(),
@@ -725,8 +682,9 @@ impl RailView {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_frames::{Driver, TestPage};
     use agent::{Goal, GoalStatus, PlanStep, PlanStepStatus};
-    use gpui::{AppContext as _, Bounds, TestAppContext, VisualTestContext, size};
+    use fuju::Rect;
     use tcode_core::session::Timeline;
 
     use super::*;
@@ -759,29 +717,27 @@ mod tests {
         timeline
     }
 
-    fn short_rail(
-        cx: &mut TestAppContext,
-        timeline: impl Fn() -> Timeline,
-    ) -> (TwoThreads, &mut VisualTestContext) {
+    fn short_rail(cx: &mut TestPage, timeline: impl Fn() -> Timeline) -> (TwoThreads, &mut Driver) {
         let mut threads = seed_two_threads(cx, timeline(), Timeline::default());
         let store = threads.store.clone();
-        let window_state = cx.new(|_| WindowState::default());
+        let window_state = cx.model(|_| WindowState::default());
         let (chat, cx) = crate::chat::tests::add_chat_window(cx, |window, cx| {
             ChatView::new(store, window_state, Some(threads.first.clone()), window, cx)
         });
-        cx.simulate_resize(size(px(1_400.), px(560.)));
+        cx.resize(fuju::Size::new((1_400.), 560.));
         let first = threads.first.clone();
         threads.bind(&chat, &first, cx);
         draw_settled(cx);
         (threads, cx)
     }
 
-    fn bounds(cx: &mut VisualTestContext, selector: &str) -> Option<Bounds<Pixels>> {
-        cx.debug_bounds(selector.to_owned().leak())
+    fn bounds(cx: &mut Driver, selector: &str) -> Option<Rect> {
+        cx.bounds(selector.to_owned().leak())
     }
 
-    #[gpui::test]
-    fn a_short_rail_lists_the_newest_commands_and_counts_the_rest(cx: &mut TestAppContext) {
+    #[test]
+    fn a_short_rail_lists_the_newest_commands_and_counts_the_rest() {
+        let cx = &mut crate::test_frames::TestPage::new();
         const COMMANDS: usize = 30;
         let (_threads, cx) = short_rail(cx, || timeline(COMMANDS));
         let newest = (0..COMMANDS)

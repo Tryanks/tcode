@@ -12,14 +12,15 @@ mod tests;
 pub(crate) use glance::UsageGlance;
 
 use crate::device::DevicePreferences;
+use crate::scene::Interactive as _;
+use crate::scene::Scroller;
+use crate::session::{Subscription, Task};
 use crate::settings_rows::{self, SelectRowOption};
 use crate::store::{HostKey, TopicKind, WorkspaceStore, observe_store_topics};
 use crate::ui_prelude::*;
 use crate::widgets::tabs::{TabBar, TabItem};
 use crate::window_state::{UsageRequest, WindowState};
 use chrono::{DateTime, Datelike, Local, NaiveDate, TimeDelta, Timelike};
-use gpui::{ScrollHandle, Subscription, Task};
-use gpui_base::InteractiveElementExt as _;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use tcode_core::settings::UsagePrice;
 use tcode_protocol::{BuildVersion, UsageReport, UsageScan, UsageSourceStatus, UsageTotals};
@@ -144,8 +145,8 @@ struct History {
 }
 
 pub(crate) struct UsagePage {
-    window_state: Entity<WindowState>,
-    hosts: Vec<Entity<WorkspaceStore>>,
+    window_state: Model<WindowState>,
+    hosts: Vec<Model<WorkspaceStore>>,
     only: Option<HostKey>,
     _hosts: Vec<Subscription>,
     _device: Subscription,
@@ -155,13 +156,13 @@ pub(crate) struct UsagePage {
     boundaries: Vec<u64>,
     view: View,
     group: Group,
-    scroll: ScrollHandle,
+    scroll: Scroller,
     histories: HashMap<HostKey, History>,
     limits_read: HashSet<HostKey>,
 }
 
 impl UsagePage {
-    pub(crate) fn new(window_state: Entity<WindowState>, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(window_state: Model<WindowState>, cx: &mut ModelCx<Self>) -> Self {
         let last = DevicePreferences::usage_page(cx)
             .and_then(|last| serde_json::from_value::<LastShown>(last).ok())
             .unwrap_or(LastShown {
@@ -174,14 +175,14 @@ impl UsagePage {
             hosts: Vec::new(),
             only: None,
             _hosts: Vec::new(),
-            _device: cx.observe(&device, |_, _, cx| cx.notify()),
+            _device: cx.observe(&device, |_, _, cx| cx.changed()),
             motion: Default::default(),
             period: last.period,
             step: Step::Day,
             boundaries: Vec::new(),
             view: last.view,
             group: Group::Models,
-            scroll: ScrollHandle::new(),
+            scroll: Scroller::new(),
             histories: HashMap::new(),
             limits_read: HashSet::new(),
         }
@@ -189,9 +190,9 @@ impl UsagePage {
 
     pub(crate) fn set_hosts(
         &mut self,
-        mut hosts: Vec<Entity<WorkspaceStore>>,
-        current: &Entity<WorkspaceStore>,
-        cx: &mut Context<Self>,
+        mut hosts: Vec<Model<WorkspaceStore>>,
+        current: &Model<WorkspaceStore>,
+        cx: &mut ModelCx<Self>,
     ) {
         hosts.sort_by_key(|store| store != current);
         if self.hosts == hosts {
@@ -216,17 +217,17 @@ impl UsagePage {
         if self.chosen(cx).is_none() {
             self.only = None;
         }
-        cx.notify();
+        cx.changed();
     }
 
-    fn chosen(&self, cx: &App) -> Option<&Entity<WorkspaceStore>> {
+    fn chosen(&self, cx: &ClientUi) -> Option<&Model<WorkspaceStore>> {
         let only = self.only.as_ref()?;
         self.hosts
             .iter()
             .find(|store| store.read(cx).host_key() == *only)
     }
 
-    fn shown(&self, cx: &App) -> Vec<Entity<WorkspaceStore>> {
+    fn shown(&self, cx: &ClientUi) -> Vec<Model<WorkspaceStore>> {
         let hosts = match self.chosen(cx) {
             Some(only) => std::slice::from_ref(only),
             None => self.hosts.as_slice(),
@@ -241,7 +242,7 @@ impl UsagePage {
             .collect()
     }
 
-    fn unreachable(&self, cx: &mut App) -> Vec<String> {
+    fn unreachable(&self, cx: &mut ClientUi) -> Vec<String> {
         if self.only.is_some() {
             return Vec::new();
         }
@@ -261,22 +262,22 @@ impl UsagePage {
             .collect()
     }
 
-    pub(crate) fn show(&mut self, request: UsageRequest, cx: &mut Context<Self>) {
+    pub(crate) fn show(&mut self, request: UsageRequest, cx: &mut ModelCx<Self>) {
         self.choose_host(Some(request.host), cx);
         if request.limits {
             self.view = View::Limits;
         }
-        cx.notify();
+        cx.changed();
     }
 
-    fn choose_view(&mut self, view: View, cx: &mut Context<Self>) {
+    fn choose_view(&mut self, view: View, cx: &mut ModelCx<Self>) {
         self.view = view;
         self.scroll.set_offset(Default::default());
         self.remember(cx);
-        cx.notify();
+        cx.changed();
     }
 
-    fn choose_period(&mut self, period: Period, cx: &mut Context<Self>) {
+    fn choose_period(&mut self, period: Period, cx: &mut ModelCx<Self>) {
         if self.period == period {
             return;
         }
@@ -285,10 +286,10 @@ impl UsagePage {
         self.divide(cx);
         self.scroll.set_offset(Default::default());
         self.remember(cx);
-        cx.notify();
+        cx.changed();
     }
 
-    fn remember(&self, cx: &mut Context<Self>) {
+    fn remember(&self, cx: &mut ModelCx<Self>) {
         let last = LastShown {
             view: self.view,
             period: self.period,
@@ -299,7 +300,7 @@ impl UsagePage {
         }
     }
 
-    fn choose_host(&mut self, host: Option<HostKey>, cx: &mut Context<Self>) {
+    fn choose_host(&mut self, host: Option<HostKey>, cx: &mut ModelCx<Self>) {
         if self.only == host {
             return;
         }
@@ -309,10 +310,10 @@ impl UsagePage {
             self.divide(cx);
         }
         self.scroll.set_offset(Default::default());
-        cx.notify();
+        cx.changed();
     }
 
-    fn divide(&mut self, cx: &App) {
+    fn divide(&mut self, cx: &ClientUi) {
         let boundaries = self
             .period
             .boundaries(self.step, crate::time::now_local(cx));
@@ -326,7 +327,7 @@ impl UsagePage {
         }
     }
 
-    fn sync(&mut self, refresh: bool, cx: &mut Context<Self>) {
+    fn sync(&mut self, refresh: bool, cx: &mut ModelCx<Self>) {
         for store in &self.hosts {
             let host = store.read(cx);
             if !host.has_full_scope() || crate::sidebar::host_down(host) {
@@ -358,10 +359,10 @@ impl UsagePage {
 
     fn sync_history(
         &mut self,
-        store: &Entity<WorkspaceStore>,
+        store: &Model<WorkspaceStore>,
         ended: bool,
         refresh: bool,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let host = store.read(cx);
         let key = host.host_key();
@@ -393,7 +394,7 @@ impl UsagePage {
         &mut self,
         host: &HostKey,
         report: Result<Box<UsageReport>, String>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let reaches_back = self.period == Period::All
             && report
@@ -406,10 +407,10 @@ impl UsagePage {
             history.report = Some(report);
             history.query = None;
         }
-        cx.notify();
+        cx.changed();
     }
 
-    fn loading(&self, cx: &App) -> bool {
+    fn loading(&self, cx: &ClientUi) -> bool {
         self.shown(cx).iter().any(|store| {
             self.histories
                 .get(&store.read(cx).host_key())
@@ -417,7 +418,7 @@ impl UsagePage {
         })
     }
 
-    fn host_choice(&self, cx: &mut Context<Self>) -> Option<crate::widgets::Popover> {
+    fn host_choice(&self, cx: &mut ModelCx<Self>) -> Option<crate::widgets::Popover> {
         let compact = self.window_state.read(cx).compact;
         let hosts = self
             .hosts
@@ -454,26 +455,26 @@ impl UsagePage {
             .find(|option| option.selected)
             .map(|option| option.label.clone())
             .unwrap_or_default();
-        let name = div().clip_min().child(fade_text(label));
+        let name = block().clip_min().child(fade_text(label));
         let chevron = muted_icon(IconName::ChevronDown, cx);
         let trigger = Button::new_dbg("usage-host").aria_label(t!("choose_host"));
         let trigger = if compact {
             trigger.text().xsmall().touch(true).child(kids!(
-                h_flex()
-                    .gap_1()
+                hstack()
+                    .gap(4.0)
                     .text_caption(cx)
-                    .max_w(px(COMPACT_HOST_WIDTH)),
+                    .max_width(COMPACT_HOST_WIDTH),
                 name,
                 chevron
             ))
         } else {
             trigger.ghost_outline_compact().child(kids!(
-                h_flex().gap_1().max_w(px(WIDE_HOST_WIDTH)),
+                hstack().gap(4.0).max_width(WIDE_HOST_WIDTH),
                 name,
                 chevron
             ))
         };
-        let page = cx.entity().downgrade();
+        let page = cx.owner().downgrade();
         Some(settings_rows::select_menu(
             trigger,
             "usage-host-popover",
@@ -489,7 +490,7 @@ impl UsagePage {
         ))
     }
 
-    pub(crate) fn nav_actions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(crate) fn nav_actions(&self, cx: &mut ModelCx<Self>) -> Vec<Widget> {
         let limits = self.view == View::Limits;
         let shown = self.shown(cx);
         let loading = if limits {
@@ -511,7 +512,7 @@ impl UsagePage {
         )
         .loading(loading)
         .disabled(limits && !writable)
-        .on_click(cx.listener(|this, _, _, cx| {
+        .on_activate(cx.handler(|this, _, _, cx| {
             if this.view == View::Limits {
                 for store in this.shown(cx) {
                     if store.read(cx).can_manage_host() {
@@ -521,16 +522,16 @@ impl UsagePage {
             } else {
                 this.sync(true, cx);
             }
-            cx.notify();
+            cx.changed();
         }));
         self.host_choice(cx)
-            .map(IntoElement::into_any_element)
+            .map(IntoWidget::widget)
             .into_iter()
-            .chain([refresh.into_any_element()])
+            .chain([refresh.widget()])
             .collect()
     }
 
-    fn view_choice(&self, choices: Choices, cx: &mut Context<Self>) -> AnyElement {
+    fn view_choice(&self, choices: Choices, cx: &mut ModelCx<Self>) -> Widget {
         switch(
             "usage-view",
             self.view,
@@ -545,7 +546,7 @@ impl UsagePage {
         )
     }
 
-    fn period_choice(&self, choices: Choices, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn period_choice(&self, choices: Choices, cx: &mut ModelCx<Self>) -> Option<Widget> {
         (self.view != View::Limits).then(|| {
             switch(
                 "usage-period",
@@ -565,22 +566,22 @@ impl UsagePage {
         })
     }
 
-    fn compact_controls(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn compact_controls(&self, cx: &mut ModelCx<Self>) -> crate::scene::Block {
         kids!(
-            v_flex().w_full().gap_2(),
+            vstack().fill_width().gap(8.0),
             self.view_choice(Choices::TouchSegments, cx),
             ..self.period_choice(Choices::TouchSegments, cx)
         )
     }
 
-    fn controls(&self, narrow: bool, cx: &mut Context<Self>) -> gpui::Div {
+    fn controls(&self, narrow: bool, cx: &mut ModelCx<Self>) -> crate::scene::Block {
         let choices = if narrow {
             Choices::Menu
         } else {
             Choices::Segments
         };
         kids!(
-            h_flex().w_full().gap_2().items_center(),
+            hstack().fill_width().gap(8.0).items_center(),
             crate::material::bar_title(t!("title"), cx),
             ..self.host_choice(cx),
             self.view_choice(choices, cx),
@@ -590,9 +591,9 @@ impl UsagePage {
                 .icon(Icon::empty().path("icons/rotate-ccw.svg"))
                 .tooltip(t!("refresh"))
                 .loading(self.loading(cx))
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_activate(cx.handler(|this, _, _, cx| {
                     this.sync(true, cx);
-                    cx.notify();
+                    cx.changed();
                 }))
         )
     }
@@ -614,9 +615,9 @@ fn switch<T: Copy + Eq + 'static, const N: usize>(
     current: T,
     choices: [(T, String); N],
     form: Choices,
-    select: fn(&mut UsagePage, T, &mut Context<UsagePage>),
-    cx: &mut Context<UsagePage>,
-) -> AnyElement {
+    select: fn(&mut UsagePage, T, &mut ModelCx<UsagePage>),
+    cx: &mut ModelCx<UsagePage>,
+) -> Widget {
     if form == Choices::Menu {
         let label = choices
             .iter()
@@ -624,7 +625,7 @@ fn switch<T: Copy + Eq + 'static, const N: usize>(
             .unwrap()
             .1
             .clone();
-        let page = cx.entity().downgrade();
+        let page = cx.owner().downgrade();
         let trigger = Button::new(id)
             .ghost_outline_compact()
             .label(label.clone())
@@ -652,7 +653,7 @@ fn switch<T: Copy + Eq + 'static, const N: usize>(
             },
             cx,
         )
-        .into_any_element();
+        .widget();
     }
     TabBar::new(id)
         .segmented()
@@ -660,36 +661,36 @@ fn switch<T: Copy + Eq + 'static, const N: usize>(
         .items(choices.into_iter().enumerate().map(|(i, (value, label))| {
             TabItem::new((id, i), label)
                 .selected(value == current)
-                .on_click(cx.listener(move |this, _, _, cx| select(this, value, cx)))
+                .on_activate(cx.handler(move |this, _, _, cx| select(this, value, cx)))
         }))
-        .into_any_element()
+        .widget()
 }
 
-impl Render for UsagePage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for UsagePage {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         crate::time::redraw_each_minute("usage-clock", window, cx);
         self.sync(false, cx);
         let compact = self.window_state.read(cx).compact;
-        let narrow = compact || window.viewport_size().width < px(760.);
+        let narrow = compact || window.viewport_size().width < 760.;
         let header = if compact {
             self.compact_controls(cx)
-                .px(px(crate::material::COMPACT_PAGE_INSET))
-                .py_2()
-                .into_any_element()
+                .pad_x(crate::material::COMPACT_PAGE_INSET)
+                .pad_y(8.0)
+                .widget()
         } else {
             settings_rows::content_header(
                 "usage-header",
-                div().grow_min().child(self.controls(narrow, cx)),
+                block().grow_min().child(self.controls(narrow, cx)),
                 "usage-close",
                 t!("close"),
                 &self.window_state,
                 cx,
             )
-            .into_any_element()
+            .widget()
         };
         let body = if self.shown(cx).is_empty() {
             let host = self.chosen(cx).or(self.hosts.first());
-            v_flex().children(host.map(|store| {
+            vstack().children(host.map(|store| {
                 let host = store.read(cx);
                 if host.scope().is_full() {
                     crate::remote::connection_label(host, cx)
@@ -705,35 +706,34 @@ impl Render for UsagePage {
         let body = body.when(self.view == View::Limits, |body| {
             body.child(
                 self.display_settings(cx)
-                    .pt(crate::material::section_gap(cx)),
+                    .pad_top(crate::material::section_gap(cx)),
             )
         });
         let scroll = crate::scroll::page_viewport(
             "usage-scroll-bounce",
             &self.scroll,
-            div()
+            block()
                 .id("usage-scroll")
                 .grow_min_h()
                 .overflow_y_scroll()
-                .lock_scroll_axis()
                 .track_scroll(&self.scroll)
                 .child(
-                    body.w_full()
-                        .px(if compact {
-                            px(crate::material::COMPACT_PAGE_INSET)
+                    body.fill_width()
+                        .pad_x(if compact {
+                            crate::material::COMPACT_PAGE_INSET
                         } else {
                             cx.theme().tokens.spacing.xl
                         })
-                        .py_4()
+                        .pad_y(16.0)
                         .text_body(compact, cx),
                 ),
         );
         kids!(
-            v_flex()
-                .w_full()
-                .when(!compact, |page| page.h_full())
+            vstack()
+                .fill_width()
+                .when(!compact, |page| page.fill_height())
                 .grow_min_h()
-                .bg(crate::material::content_surface(cx)),
+                .background(crate::material::content_surface(cx)),
             header,
             scroll
         )

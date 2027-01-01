@@ -1,17 +1,13 @@
-use gpui::{TestAppContext, VisualTestContext};
+use crate::test_frames::{Driver, TestPage};
 use tcode_protocol::{DeviceAccess, HostingState, Inbound};
 
 use super::*;
 use crate::remote::tests::{PageHost, group_of, home};
 use crate::test_frames::{assert_shown, click, draw_settled};
 
-fn mount<'a>(
-    host: &PageHost,
-    state: HostingState,
-    cx: &'a mut TestAppContext,
-) -> &'a mut VisualTestContext {
+fn mount<'a>(host: &PageHost, state: HostingState, cx: &'a mut TestPage) -> &'a mut Driver {
     host.mount(
-        |store, cx| cx.new(|_| ConnectionSection::new(store, super::super::spaces::for_store)),
+        |store, cx| cx.model(|_| ConnectionSection::new(store, super::super::spaces::for_store)),
         state,
         cx,
     )
@@ -37,8 +33,9 @@ fn phone() -> HostedDevice {
     }
 }
 
-#[gpui::test]
-fn closing_the_machine_puts_its_values_away_and_opening_brings_them_back(cx: &mut TestAppContext) {
+#[test]
+fn closing_the_machine_puts_its_values_away_and_opening_brings_them_back() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let host = PageHost::own_page(cx);
     let open = MachineRoles {
@@ -57,14 +54,15 @@ fn closing_the_machine_puts_its_values_away_and_opening_brings_them_back(cx: &mu
 
     host.say(with_roles(closed), cx);
     for child in ["access-operate", "access-updates", "access-projects"] {
-        assert!(cx.debug_bounds(child).is_none(), "`{child}`");
+        assert!(cx.bounds(child).is_none(), "`{child}`");
     }
     click(cx, "access-open");
     assert_eq!(host.asked(), [HostingAction::SetAccess(open)]);
 }
 
-#[gpui::test]
-fn whether_people_may_update_is_asked_only_where_they_may_operate(cx: &mut TestAppContext) {
+#[test]
+fn whether_people_may_update_is_asked_only_where_they_may_operate() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let host = PageHost::own_page(cx);
     let cx = mount(
@@ -76,11 +74,12 @@ fn whether_people_may_update_is_asked_only_where_they_may_operate(cx: &mut TestA
         cx,
     );
     assert_shown(cx, &["access-view", "access-projects"]);
-    assert!(cx.debug_bounds("access-updates").is_none());
+    assert!(cx.bounds("access-updates").is_none());
 }
 
-#[gpui::test]
-fn a_closed_machine_opens_only_after_asking_and_then_invites(cx: &mut TestAppContext) {
+#[test]
+fn a_closed_machine_opens_only_after_asking_and_then_invites() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let host = PageHost::own_page(cx);
     let closed = MachineRoles {
@@ -92,7 +91,7 @@ fn a_closed_machine_opens_only_after_asking_and_then_invites(cx: &mut TestAppCon
     draw_settled(cx);
     assert_eq!(host.asked(), [], "nothing opens before the answer");
 
-    cx.simulate_keystrokes("enter");
+    cx.keys("enter");
     draw_settled(cx);
     let opened = MachineRoles {
         invisible: false,
@@ -101,8 +100,9 @@ fn a_closed_machine_opens_only_after_asking_and_then_invites(cx: &mut TestAppCon
     assert_eq!(host.asked(), [HostingAction::SetAccess(opened)]);
 }
 
-#[gpui::test]
-fn another_machines_page_shows_what_it_takes_and_changes_nothing(cx: &mut TestAppContext) {
+#[test]
+fn another_machines_page_shows_what_it_takes_and_changes_nothing() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let host = PageHost::of_another_machine(cx);
     let cx = mount(
@@ -126,12 +126,13 @@ fn another_machines_page_shows_what_it_takes_and_changes_nothing(cx: &mut TestAp
         "direct-promote-link",
         "direct-remove-link",
     ] {
-        assert!(cx.debug_bounds(control).is_none(), "`{control}`");
+        assert!(cx.bounds(control).is_none(), "`{control}`");
     }
 }
 
-#[gpui::test]
-fn a_device_of_a_group_is_not_listed_as_connected_to_this_machine_only(cx: &mut TestAppContext) {
+#[test]
+fn a_device_of_a_group_is_not_listed_as_connected_to_this_machine_only() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let host = PageHost::own_page(cx);
     let tablet = HostedDevice {
@@ -157,15 +158,16 @@ fn a_device_of_a_group_is_not_listed_as_connected_to_this_machine_only(cx: &mut 
         cx,
     );
     assert_shown(cx, &["device-phone"]);
-    assert!(cx.debug_bounds("device-tablet").is_none());
+    assert!(cx.bounds("device-tablet").is_none());
 }
 
 #[cfg(feature = "remote-hosting")]
-#[gpui::test]
-fn a_machine_name_saved_on_one_page_shows_on_another(cx: &mut TestAppContext) {
-    use gpui::BorrowAppContext as _;
+#[test]
+fn a_machine_name_saved_on_one_page_shows_on_another() {
+    let cx = &mut crate::test_frames::TestPage::new();
+
     let _locale = crate::settings::TestLocaleGuard::acquire();
-    cx.executor().allow_parking();
+    cx;
     let dir = crate::test_client::ScratchDir::new("connection-name");
     let (controller, _mux, link, _rx, _tx) =
         crate::test_client::remote_controller(dir.as_path(), Some("Studio"));
@@ -174,8 +176,8 @@ fn a_machine_name_saved_on_one_page_shows_on_another(cx: &mut TestAppContext) {
     let pages: Vec<_> = (0..2)
         .map(|_| {
             let link = link.clone();
-            let window = cx.open_window(gpui::size(px(900.), px(900.)), move |_, cx| {
-                let store = cx.new(|cx| {
+            let window = cx.open_window(fuju::Size::new(900., 900.), move |_, cx| {
+                let store = cx.model(|cx| {
                     WorkspaceStore::new_attached(
                         link,
                         crate::store::WorkspaceAttachment::Local,
@@ -186,11 +188,11 @@ fn a_machine_name_saved_on_one_page_shows_on_another(cx: &mut TestAppContext) {
                 });
                 ConnectionSection::new(store, super::super::spaces::for_store)
             });
-            cx.run_until_parked();
+            cx.flush();
             window
         })
         .collect();
-    let input = |page: usize, cx: &mut TestAppContext| {
+    let input = |page: usize, cx: &mut TestPage| {
         pages[page]
             .update(cx, |section, _, _| {
                 section.name.as_ref().expect("the name row").input.clone()
@@ -206,7 +208,7 @@ fn a_machine_name_saved_on_one_page_shows_on_another(cx: &mut TestAppContext) {
             });
         })
         .unwrap();
-    cx.run_until_parked();
+    cx.flush();
     assert_eq!(second.read_with(cx, |input, _| input.value()), "Workshop");
     cx.update(|cx| {
         cx.update_global::<super::super::RemoteController, _>(|controller, _| {

@@ -4,9 +4,9 @@ impl HarnessDialog {
     pub(super) fn render_endpoint(
         &mut self,
         description: &HarnessDescription,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let Some(endpoint) = description.endpoint.clone() else {
             return crate::empty();
         };
@@ -50,9 +50,9 @@ impl HarnessDialog {
     pub(super) fn render_identity(
         &mut self,
         profile_id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let shown_as = self
             .store
             .read(cx)
@@ -73,25 +73,25 @@ impl HarnessDialog {
     pub(super) fn render_accent(
         &self,
         profile_id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let current = self
             .store
             .read(cx)
             .provider_profile_settings(profile_id)
             .accent_color;
-        let mut swatches = h_flex().gap_2().items_center().flex_wrap();
+        let mut swatches = hstack().gap(8.0).items_center().flex_wrap();
         for (index, preset) in ACCENT_PRESETS.iter().enumerate() {
             let hex = (*preset).to_string();
             let selected = current
                 .as_deref()
                 .is_some_and(|current| current.eq_ignore_ascii_case(preset));
             let value = u32::from_str_radix(preset.trim_start_matches('#'), 16).unwrap_or(0);
-            let label: SharedString = tr_s!("providers.accent_select", color = hex.clone()).into();
+            let label: SmolStr = tr_s!("providers.accent_select", color = hex.clone()).into();
             let profile = profile_id.to_owned();
             let border = crate::motion::step(
-                ElementId::from(("accent-ring", index)),
+                ViewKey::from(("accent-ring", index)),
                 if selected {
                     cx.theme().foreground
                 } else {
@@ -102,26 +102,26 @@ impl HarnessDialog {
             );
             swatches = swatches.child(
                 crate::material::accessible_clickable(
-                    div(),
+                    block(),
                     ("accent", index),
-                    gpui::Role::RadioButton,
+                    fuju::Role::RadioButton,
                     label.clone(),
                     cx,
                 )
                 .aria_toggled(if selected {
-                    gpui::Toggled::True
+                    fuju::Toggle::On
                 } else {
-                    gpui::Toggled::False
+                    fuju::Toggle::Off
                 })
                 .aria_selected(selected)
-                .size(px(22.))
-                .rounded_full()
-                .cursor_pointer()
-                .bg(rgb(value))
-                .border_2()
+                .size(22.)
+                .pill()
+                .pointer()
+                .background(fuju::Color::hex(value))
+                .border(2.)
                 .border_color(border)
                 .with_text_tooltip(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_activate(cx.handler(move |this, _, _, cx| {
                     let color = (!selected).then(|| hex.clone());
                     this.update_profile(
                         profile.clone(),
@@ -131,15 +131,15 @@ impl HarnessDialog {
                 })),
             );
         }
-        swatches.into_any_element()
+        swatches.widget()
     }
 
     pub(super) fn render_models(
         &mut self,
         account: Option<&str>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Option<Widget> {
         let store = self.store.read(cx);
         let (owner, models) = match &self.harness {
             HarnessId::Native(_) => {
@@ -165,7 +165,7 @@ impl HarnessDialog {
             .map(|_| self.host_value(Field::Model, cx));
         let total = models.len();
         let folded = !self.models_open && total > MODELS_SHOWN + 1;
-        let mut rows: Vec<AnyElement> = models
+        let mut rows: Vec<Widget> = models
             .iter()
             .enumerate()
             .take(if folded { MODELS_SHOWN } else { total })
@@ -178,17 +178,17 @@ impl HarnessDialog {
             rows.push(
                 Button::new("harness-models-more")
                     .ghost_sm()
-                    .w_full()
+                    .fill_width()
                     .label(tr!(
                         "providers.harness.more_models",
                         count = total - MODELS_SHOWN
                     ))
                     .icon(IconName::ChevronDown)
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_activate(cx.handler(|this, _, _, cx| {
                         this.models_open = true;
-                        cx.notify();
+                        cx.changed();
                     }))
-                    .into_any_element(),
+                    .widget(),
             );
         }
         if matches!(self.harness, HarnessId::Native(_))
@@ -198,7 +198,7 @@ impl HarnessDialog {
             rows.push(
                 kids!(
                     crate::material::group_row(cx),
-                    div()
+                    block()
                         .grow_min()
                         .dbg("harness-field-CustomModel")
                         .child(Input::new(&input).placeholder(tr!("providers.harness.model_id"))),
@@ -206,11 +206,11 @@ impl HarnessDialog {
                         .outline_xs()
                         .icon(IconName::Plus)
                         .label(tr!("providers.models.add"))
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.add_custom_model(window, cx))
+                        .on_activate(
+                            cx.handler(|this, _, window, cx| this.add_custom_model(window, cx))
                         )
                 )
-                .into_any_element(),
+                .widget(),
             );
         }
         let caption = if account.is_none() && self.lists_accounts(cx) {
@@ -218,11 +218,10 @@ impl HarnessDialog {
         } else {
             tr_s!("providers.models.title")
         };
-        let group =
-            v_flex()
-                .w_full()
-                .dbg("harness-models")
-                .child(self.group(Some(caption), rows, cx));
+        let group = vstack()
+            .fill_width()
+            .dbg("harness-models")
+            .child(self.group(Some(caption), rows, cx));
         Some(
             group
                 .children(crate::motion::fold_opt(
@@ -231,15 +230,15 @@ impl HarnessDialog {
                     window,
                     cx,
                     |error, _, cx| {
-                        div()
-                            .pt_1()
-                            .pl(px(crate::material::CARD_INSET))
+                        block()
+                            .pad_top(4.0)
+                            .pad_left(crate::material::CARD_INSET)
                             .text_secondary(false, cx)
-                            .text_color(cx.theme().danger_foreground)
+                            .ink(cx.theme().danger_foreground)
                             .child(error.clone())
                     },
                 ))
-                .into_any_element(),
+                .widget(),
         )
     }
 
@@ -249,8 +248,8 @@ impl HarnessDialog {
         index: usize,
         model: &ResolvedModel,
         removable: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let muted = cx.theme().muted_foreground;
         let capabilities = model
             .capabilities
@@ -277,19 +276,19 @@ impl HarnessDialog {
         kids!(
             crate::material::group_row(cx),
             kids!(
-                h_flex()
+                hstack()
                     .grow_min()
-                    .gap_1p5()
+                    .gap(6.0)
                     .items_center()
                     .text_body(false, cx),
-                div()
+                block()
                     .clip_min()
-                    .when(model.hidden, |name| name.text_color(muted))
+                    .when(model.hidden, |name| name.ink(muted))
                     .child(fade_text(model.name.clone())),
-                if !capabilities.is_empty() => div()
+                if !capabilities.is_empty() => block()
                     .id(("model-info", index))
-                    .flex_none()
-                    .child(Icon::new(IconName::Info).text_color(muted))
+                    .fixed()
+                    .child(Icon::new(IconName::Info).ink(muted))
                     .with_text_tooltip(capabilities),
                 if model.custom => crate::material::chip(tr_s!("providers.models.custom"), cx)
             ),
@@ -297,7 +296,7 @@ impl HarnessDialog {
                 .ghost_xs()
                 .icon(IconName::Delete)
                 .tooltip(tr!("providers.models.remove"))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_activate(cx.handler(move |this, _, _, cx| {
                     let mut custom = this
                         .store
                         .read(cx)
@@ -323,7 +322,7 @@ impl HarnessDialog {
                 } else {
                     tr!("providers.models.favorite")
                 })
-                .on_click(move |_, _, cx| {
+                .on_activate(move |_, _, cx| {
                     store.update(cx, |store, cx| {
                         store.toggle_favorite_model(
                             kind,
@@ -334,20 +333,20 @@ impl HarnessDialog {
                         )
                     });
                 }),
-            if can_hide => div().flex_none().dbg(format!("model-shown-{index}")).child(
+            if can_hide => block().fixed().dbg(format!("model-shown-{index}")).child(
                 Switch::new(("model-shown", index))
                     .checked(!model.hidden)
                     .aria_label(format!("{} · {}", model.name, t!("show_in_picker")))
                     .tooltip(t!("show_in_picker"))
-                    .on_click(cx.listener(move |this, shown: &bool, _, cx| {
+                    .on_activate(cx.handler(move |this, shown: &bool, _, cx| {
                         this.set_model_shown(&hide_owner, &hide_id, *shown, cx);
                     }))
             )
         )
-        .into_any_element()
+        .widget()
     }
 
-    fn set_model_shown(&self, owner: &str, model: &str, shown: bool, cx: &mut App) {
+    fn set_model_shown(&self, owner: &str, model: &str, shown: bool, cx: &mut ClientUi) {
         let model = model.to_owned();
         self.store.update(cx, |store, _| match &self.harness {
             HarnessId::Native(_) => store.update_profile_settings(

@@ -1,8 +1,8 @@
 use super::*;
 
 impl HarnessDialog {
-    pub(super) fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let value = |this: &Self, field: Field, cx: &App| {
+    pub(super) fn add(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
+        let value = |this: &Self, field: Field, cx: &ClientUi| {
             this.fields
                 .get(&field)
                 .map(|(input, _)| input.read(cx).value().trim().to_string())
@@ -20,7 +20,7 @@ impl HarnessDialog {
                 );
                 if base_url.is_empty() || key.is_empty() {
                     self.add_error = Some(tr_s!("providers.harness.endpoint_required"));
-                    cx.notify();
+                    cx.changed();
                     return;
                 }
                 self.store.update(cx, |store, _| {
@@ -45,7 +45,7 @@ impl HarnessDialog {
                 });
                 self.adding = true;
                 self.add_error = None;
-                cx.notify();
+                cx.changed();
                 cx.spawn_in_then(window, create, move |this, response, window, cx| {
                     this.adding = false;
                     match response {
@@ -75,7 +75,7 @@ impl HarnessDialog {
                             });
                         }
                     }
-                    cx.notify();
+                    cx.changed();
                 });
             }
             _ => {}
@@ -85,8 +85,8 @@ impl HarnessDialog {
     pub(super) fn manage_plugins(
         &self,
         profile_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if !self.embedded {
             window.close_dialog(cx);
@@ -97,13 +97,13 @@ impl HarnessDialog {
     pub(super) fn confirm_delete(
         &self,
         profile_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let store = self.store.clone();
         let endpoint = self.is_endpoint_profile(cx);
         let (title, body) = delete_confirmation(store.read(cx), &profile_id, self.kind(), endpoint);
-        let dialog = cx.entity().downgrade();
+        let dialog = cx.owner().downgrade();
         window.confirm_dialog(
             cx,
             crate::overlay::ConfirmSpec::new(
@@ -130,12 +130,12 @@ impl HarnessDialog {
     pub(super) fn confirm_remove_agent(
         &self,
         id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let store = self.store.clone();
         let name = harness_name(store.read(cx), &self.harness);
-        let dialog = cx.entity().downgrade();
+        let dialog = cx.owner().downgrade();
         let embedded = self.embedded;
         window.confirm_dialog(
             cx,
@@ -147,7 +147,7 @@ impl HarnessDialog {
                     store.update(cx, |store, _| store.remove_acp_agent(id.clone()));
                     if embedded {
                         window.close_dialog(cx);
-                        _ = dialog.update(cx, |_, cx| cx.emit(gpui::DismissEvent));
+                        _ = dialog.update(cx, |_, cx| cx.emit(crate::scene::Dismiss));
                     } else {
                         window.close_all_dialogs(cx);
                     }
@@ -161,8 +161,8 @@ impl HarnessDialog {
     pub(super) fn confirm_sign_out(
         &self,
         profile_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let store = self.store.clone();
         let name = store.read(cx).provider_profile_display_name(&profile_id);

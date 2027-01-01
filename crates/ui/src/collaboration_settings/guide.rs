@@ -1,21 +1,21 @@
 use super::*;
 
 pub(super) struct GuideEditor {
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     model: ModelRef,
     pub(super) lead: Option<ModelRef>,
-    text: Entity<TextareaState>,
+    text: Model<TextareaState>,
     written: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl GuideEditor {
     pub(super) fn new(
-        store: Entity<WorkspaceStore>,
+        store: Model<WorkspaceStore>,
         model: ModelRef,
         lead: Option<ModelRef>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         let stored = store
             .read(cx)
@@ -23,7 +23,7 @@ impl GuideEditor {
             .model_guide(&model)
             .map(|guide| guide.text.clone())
             .unwrap_or_default();
-        let text = cx.new(|cx| {
+        let text = cx.model(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(4, 16)
                 .default_value(stored)
@@ -41,7 +41,7 @@ impl GuideEditor {
                 |this: &mut Self, _, change: &StoreChange, window, cx| {
                     if change.topic == TopicKind::Settings {
                         this.follow(window, cx);
-                        cx.notify();
+                        cx.changed();
                     }
                 },
             ),
@@ -56,7 +56,7 @@ impl GuideEditor {
         }
     }
 
-    fn stored(&self, cx: &App) -> Option<ModelGuide> {
+    fn stored(&self, cx: &ClientUi) -> Option<ModelGuide> {
         self.store
             .read(cx)
             .settings_ref()
@@ -64,7 +64,7 @@ impl GuideEditor {
             .cloned()
     }
 
-    fn commit(&mut self, value: String, cx: &mut Context<Self>) {
+    fn commit(&mut self, value: String, cx: &mut ModelCx<Self>) {
         let stored = self.stored(cx);
         let held = stored
             .as_ref()
@@ -85,10 +85,12 @@ impl GuideEditor {
         });
     }
 
-    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn follow(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let held = self.stored(cx).map(|guide| guide.text).unwrap_or_default();
         let input = self.text.read(cx);
-        if input.value() == held || gpui::Focusable::focus_handle(input, cx).is_focused(window) {
+        if input.value() == held
+            || crate::scene::Focusable::focus_handle(input, cx).is_focused(window)
+        {
             return;
         }
         self.written = Some(held.clone());
@@ -97,10 +99,10 @@ impl GuideEditor {
     }
 }
 
-impl Render for GuideEditor {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for GuideEditor {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let compact = crate::window_seam::window_is_compact(window, cx);
-        let key = cx.entity_id().as_u64() as usize;
+        let key = cx.owner_id().as_u64() as usize;
         let guide = self.stored(cx);
         let has = guide
             .as_ref()
@@ -114,7 +116,7 @@ impl Render for GuideEditor {
                 Button::new(("collaboration-guide-thread", key))
                     .ghost_xs()
                     .label(t!("guide.open_thread"))
-                    .on_click(move |_, window, cx| {
+                    .on_activate(move |_, window, cx| {
                         crate::shell::open_thread(&store, thread_id.clone(), window, cx);
                     })
             });
@@ -127,18 +129,18 @@ impl Render for GuideEditor {
                 .icon(Icon::empty().path("icons/sparkles.svg"))
                 .label(t_if!(has, "guide.research_again", "guide.research"))
                 .tooltip(t!("guide.on_lead", model = on))
-                .on_click(move |_, window, cx| {
+                .on_activate(move |_, window, cx| {
                     research(&store, model.clone(), lead.clone(), window, cx);
                 })
         });
         kids!(
-            v_flex().w_full().gap_sm(cx),
+            vstack().fill_width().gap_sm(cx),
             Textarea::new(&self.text).placeholder(t!("guide.placeholder")),
             kids!(
-                h_flex()
-                    .w_full()
+                hstack()
+                    .fill_width()
                     .flex_wrap()
-                    .gap_2()
+                    .gap(8.0)
                     .items_center()
                     .text_secondary(compact, cx)
                     .fg(cx),

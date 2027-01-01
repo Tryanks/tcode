@@ -4,7 +4,7 @@ use agent::{Goal, GoalStatus};
 
 use super::RailView;
 
-fn goal<'a>(rail: &RailView, cx: &'a App) -> Option<&'a Goal> {
+fn goal<'a>(rail: &RailView, cx: &'a ClientUi) -> Option<&'a Goal> {
     rail.workspace_store
         .read(cx)
         .session_status_for(rail.session_id.as_deref(), cx)?
@@ -12,11 +12,11 @@ fn goal<'a>(rail: &RailView, cx: &'a App) -> Option<&'a Goal> {
         .as_ref()
 }
 
-pub(super) fn present(rail: &RailView, cx: &App) -> bool {
+pub(super) fn present(rail: &RailView, cx: &ClientUi) -> bool {
     goal(rail, cx).is_some()
 }
 
-pub(super) fn summary(rail: &RailView, cx: &App) -> Option<SharedString> {
+pub(super) fn summary(rail: &RailView, cx: &ClientUi) -> Option<SmolStr> {
     let goal = goal(rail, cx)?;
     let status = crate::composer::goal_status_label(goal.status);
     let usage = crate::composer::goal_usage_line(goal);
@@ -32,9 +32,9 @@ pub(super) fn summary(rail: &RailView, cx: &App) -> Option<SharedString> {
 
 pub(super) fn body(
     rail: &RailView,
-    window: &mut Window,
-    cx: &mut Context<RailView>,
-) -> Option<AnyElement> {
+    window: &mut Surface,
+    cx: &mut ModelCx<RailView>,
+) -> Option<Widget> {
     let goal = rail
         .motion
         .keep_last("rail-goal", goal(rail, cx).cloned())?;
@@ -51,9 +51,9 @@ pub(super) fn body(
         .map(|shown| {
             let reason = shown.value.clone();
             shown.fold(
-                div()
-                    .w_full()
-                    .pt_1()
+                block()
+                    .fill_width()
+                    .pad_top(4.0)
                     .text_secondary(false, cx)
                     .child(tr!("composer.goal_last_check", reason = reason.as_str())),
             )
@@ -64,13 +64,13 @@ pub(super) fn body(
         window,
         cx,
         |objective, _, cx| {
-            div()
-                .w_full()
+            block()
+                .fill_width()
                 .text_body(false, cx)
                 .fg(cx)
                 .child(objective.clone())
-                .into_any_element()
+                .widget()
         },
     );
-    Some(kids!(v_flex().full_min().px_1(), objective, ..verdict).into_any_element())
+    Some(kids!(vstack().full_min().pad_x(4.0), objective, ..verdict).widget())
 }

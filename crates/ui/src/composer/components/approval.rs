@@ -1,6 +1,6 @@
 use super::super::*;
 use crate::material::event_card;
-use gpui_base::StyledExt as _;
+use crate::scene::Decorate as _;
 
 crate::tr_scope!("approval.");
 
@@ -12,9 +12,9 @@ impl Composer {
         request: &ApprovalRequest,
         count: usize,
         asker: Option<tcode_protocol::SubagentAsking>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         self.motion.cross_fade(
             self.motion_key("approval-request"),
             (request.clone(), asker),
@@ -31,9 +31,9 @@ impl Composer {
         request: &ApprovalRequest,
         count: usize,
         asker: Option<&tcode_protocol::SubagentAsking>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let answerable = approval_answerable(request, self.workspace_store.read(cx));
         let summary = match &request.kind {
             ApprovalKind::ExecCommand { .. } => {
@@ -75,23 +75,23 @@ impl Composer {
         };
         let muted = cx.theme().muted_foreground;
 
-        let detail_area = |content: AnyElement| {
-            div()
+        let detail_area = |content: Widget| {
+            block()
                 .id("approval-detail-scroll")
-                .w_full()
-                .max_h(px(DETAIL_MAX_HEIGHT))
+                .fill_width()
+                .max_height(DETAIL_MAX_HEIGHT)
                 .overflow_y_scroll_area()
                 .child(content)
-                .into_any_element()
+                .widget()
         };
-        let detail: AnyElement = match &request.kind {
+        let detail: Widget = match &request.kind {
             ApprovalKind::ExecCommand {
                 command,
                 cwd,
                 description,
             } => detail_area(
-                v_flex()
-                    .gap_1()
+                vstack()
+                    .gap(4.0)
                     .child(crate::typography::code(command.clone(), cx))
                     .when_some(description.clone(), |this, description| {
                         this.child(crate::typography::secondary(description, self.compact, cx))
@@ -103,23 +103,23 @@ impl Composer {
                             cx,
                         ))
                     })
-                    .into_any_element(),
+                    .widget(),
             ),
             ApprovalKind::FileChange { changes, .. } => {
                 let changes = Rc::new(changes.clone());
                 let last = changes.len().saturating_sub(1);
-                div()
+                block()
                     .dbg("approval-detail")
-                    .w_full()
+                    .fill_width()
                     .child(
                         crate::scroll::VirtualList::measured(
                             "approval-detail-scroll",
                             changes.len(),
                             move |index, _, cx| {
                                 let change = &changes[index];
-                                div()
+                                block()
                                     .dbg(format!("approval-change-{index}"))
-                                    .when(index < last, |row| row.pb_0p5())
+                                    .when(index < last, |row| row.pad_bottom(2.0))
                                     .text_code(cx)
                                     .child(format!(
                                         "{} {}",
@@ -128,17 +128,17 @@ impl Composer {
                                     ))
                             },
                         )
-                        .w_full()
-                        .max_h(px(DETAIL_MAX_HEIGHT)),
+                        .fill_width()
+                        .max_height(DETAIL_MAX_HEIGHT),
                     )
-                    .into_any_element()
+                    .widget()
             }
             ApprovalKind::FileRead { detail } => {
-                detail_area(crate::typography::code(detail.clone(), cx).into_any_element())
+                detail_area(crate::typography::code(detail.clone(), cx).widget())
             }
-            ApprovalKind::Plan { markdown, .. } => detail_area(
-                crate::typography::body(markdown.clone(), self.compact, cx).into_any_element(),
-            ),
+            ApprovalKind::Plan { markdown, .. } => {
+                detail_area(crate::typography::body(markdown.clone(), self.compact, cx).widget())
+            }
             ApprovalKind::ToolUse {
                 name,
                 input,
@@ -146,13 +146,13 @@ impl Composer {
             } => {
                 let input = input.to_string();
                 detail_area(
-                    kids!(v_flex()
-                        .gap_1(), if !detail.is_empty() && *detail != *name && *detail != input => crate::typography::body(
+                    kids!(vstack()
+                        .gap(4.0), if !detail.is_empty() && *detail != *name && *detail != input => crate::typography::body(
                                     detail.clone(),
                                     self.compact,
                                     cx,
                                 ), crate::typography::code(format!("{name} {input}"), cx))
-                        .into_any_element(),
+                        .widget(),
                 )
             }
         };
@@ -184,19 +184,19 @@ impl Composer {
                     window,
                     cx,
                     |connected, _, _| {
-                        div()
+                        block()
                             .child(tr!(if *connected {
                                 "chat.sending"
                             } else {
                                 "chat.waiting_connection"
                             }))
-                            .into_any_element()
+                            .widget()
                     },
                 );
                 shown.fold(
-                    div()
-                        .px(px(crate::material::CARD_INSET))
-                        .pb(gap)
+                    block()
+                        .pad_x(crate::material::CARD_INSET)
+                        .pad_bottom(gap)
                         .text_secondary(self.compact, cx)
                         .child(line),
                 )
@@ -211,11 +211,11 @@ impl Composer {
             )
             .map(|shown| {
                 shown.fold(
-                    div()
-                        .px(px(crate::material::CARD_INSET))
-                        .pb(gap)
+                    block()
+                        .pad_x(crate::material::CARD_INSET)
+                        .pad_bottom(gap)
                         .text_body(self.compact, cx)
-                        .text_color(muted)
+                        .ink(muted)
                         .child(tr!("mobile.offline_action")),
                 )
             });
@@ -224,14 +224,14 @@ impl Composer {
             expanded,
         )
         .motion(&self.motion)
-        .w_full()
+        .fill_width()
         .content(
             event_card::section(cx)
-                .gap_1()
+                .gap(4.0)
                 .child(detail)
                 .when_some(request.reason.clone(), |this, reason| {
                     this.child(
-                        div()
+                        block()
                             .dbg("approval-reason")
                             .text_body(self.compact, cx)
                             .child(reason),
@@ -257,12 +257,12 @@ impl Composer {
                     cx,
                 )
                 .when(self.compact, |header| {
-                    header.min_h(px(crate::material::TOUCH_TARGET))
+                    header.min_height(crate::material::TOUCH_TARGET)
                 })
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _, _, cx| {
+                .pointer()
+                .on_activate(cx.handler(|this, _, _, cx| {
                     this.approval_expanded = !this.approval_expanded;
-                    cx.notify();
+                    cx.changed();
                 })), event_card::icon_tile(icon, cx), event_card::header_text(summary, None, cx), event_card::status(
                     None,
                     if self.compact {
@@ -273,15 +273,15 @@ impl Composer {
                     .into_owned(),
                     cx.theme().primary,
                     cx,
-                ), if count > 1 => div()
-                            .flex_none()
+                ), if count > 1 => block()
+                            .fixed()
                             .text_secondary(self.compact, cx)
                             .child(format!("1/{count}")), crate::widgets::Chevron::new(
                         self.motion_id(format_args!("approval-chevron-{}", request.id)),
                         expanded,
                     )
                     .owned(&self.motion)
-                    .text_color(muted)),
+                    .ink(muted)),
             )
             .when_some(asker, |card, asker| {
                 card.child(self.render_asker(asker, cx))
@@ -289,7 +289,7 @@ impl Composer {
                         .text_secondary(self.compact, cx)
                         .child(not_answerable(&self.workspace_store, cx)))
             .when(answerable, |card| {
-                let respond = cx.entity().downgrade();
+                let respond = cx.owner().downgrade();
                 card.child(
                     event_card::footer(cx)
                         .items_start()
@@ -307,45 +307,45 @@ impl Composer {
                         )),
                 )
             })
-            .into_any_element()
+            .widget()
     }
 
     pub(in super::super) fn render_asker(
         &self,
         asker: &tcode_protocol::SubagentAsking,
-        cx: &App,
-    ) -> impl gpui::IntoElement {
+        cx: &ClientUi,
+    ) -> impl crate::scene::IntoWidget {
         let (name, description) = crate::workflow_run::asker_named(asker);
         let description = description.split_whitespace().collect::<Vec<_>>().join(" ");
-        kids!(h_flex()
+        kids!(hstack()
             .dbg("request-asker")
-            .w_full()
-            .px(px(crate::material::CARD_INSET))
-            .pb(cx.theme().tokens.spacing.sm)
-            .min_w_0()
-            .gap_1p5()
+            .fill_width()
+            .pad_x(crate::material::CARD_INSET)
+            .pad_bottom(cx.theme().tokens.spacing.sm)
+            .min_width(0.0)
+            .gap(6.0)
             .flex_wrap()
             .items_center()
-            .text_secondary(self.compact, cx), kids!(h_flex()
-                    .flex_none()
-                    .gap_1()
-                    .px_1p5()
+            .text_secondary(self.compact, cx), kids!(hstack()
+                    .fixed()
+                    .gap(4.0)
+                    .pad_x(6.0)
                     .items_center()
-                    .rounded(crate::material::radius_chip(cx))
-                    .bg(cx.theme().muted)
-                    .text_caption(cx), Icon::new(IconName::Bot).xsmall(), tr!("composer.subagent")), div()
-                    .min_w_0()
-                    .flex_shrink_1()
+                    .round(crate::material::radius_chip(cx))
+                    .background(cx.theme().muted)
+                    .text_caption(cx), Icon::new(IconName::Bot).xsmall(), tr!("composer.subagent")), block()
+                    .min_width(0.0)
+                    .flex_shrink(1.)
                     .font_medium()
                     .fg(cx)
-                    .child(name.to_owned()), if !description.is_empty() => div().min_w_0().child(format!("· {description}")))
+                    .child(name.to_owned()), if !description.is_empty() => block().min_width(0.0).child(format!("· {description}")))
     }
 
     pub(in super::super) fn respond(
         &mut self,
         request_id: String,
         decision: ApprovalDecision,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         self.workspace_store.update(cx, |store, _cx| {
             store.respond_approval_for(
@@ -365,7 +365,7 @@ pub(crate) fn approval_answerable(request: &ApprovalRequest, store: &WorkspaceSt
             }))
 }
 
-pub(crate) fn not_answerable(store: &Entity<WorkspaceStore>, cx: &App) -> gpui::SharedString {
+pub(crate) fn not_answerable(store: &Model<WorkspaceStore>, cx: &ClientUi) -> smol_str::SmolStr {
     let store = store.read(cx);
     if store.view_only() {
         tr!("machines.access.composer", machine = store.host_title())
@@ -376,7 +376,7 @@ pub(crate) fn not_answerable(store: &Entity<WorkspaceStore>, cx: &App) -> gpui::
     .into()
 }
 
-pub(crate) type Decide = Rc<dyn Fn(String, ApprovalDecision, &mut Window, &mut App)>;
+pub(crate) type Decide = Rc<dyn Fn(String, ApprovalDecision, &mut Surface, &mut ClientUi)>;
 
 pub(crate) fn approval_decisions(
     id: &str,
@@ -385,8 +385,8 @@ pub(crate) fn approval_decisions(
     compact: bool,
     motion: &crate::motion::owned::Owned,
     decide: Decide,
-) -> gpui::Div {
-    let mut options = h_flex().grow_min().gap_2().items_center().flex_wrap();
+) -> crate::scene::Block {
+    let mut options = hstack().grow_min().gap(8.0).items_center().flex_wrap();
     for option in &request.options {
         let request_id = request.id.clone();
         let option_id = option.id.clone();
@@ -404,7 +404,7 @@ pub(crate) fn approval_decisions(
             .label(option.label.clone())
             .when(rejects, |button| button.danger().outline())
             .dbg(id)
-            .on_click(move |_, window, cx| {
+            .on_activate(move |_, window, cx| {
                 decide(
                     request_id.clone(),
                     ApprovalDecision::Option(option_id.clone()),
@@ -417,7 +417,7 @@ pub(crate) fn approval_decisions(
     let request_id = request.id.clone();
     let cancel = ss!("{id}-cancel");
     kids!(
-        h_flex().w_full().gap_2().items_start(),
+        hstack().fill_width().gap(8.0).items_start(),
         options,
         Button::new(cancel.clone())
             .motion(motion)
@@ -427,7 +427,7 @@ pub(crate) fn approval_decisions(
             .disabled(!enabled)
             .label(t!("cancel_turn"))
             .dbg(cancel)
-            .on_click(move |_, window, cx| {
+            .on_activate(move |_, window, cx| {
                 decide(request_id.clone(), ApprovalDecision::Cancel, window, cx);
             })
     )
@@ -436,13 +436,13 @@ pub(crate) fn approval_decisions(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{TestAppContext, VisualTestContext, size};
+    use crate::test_frames::{Driver, TestPage};
 
     fn composer_with_patch(
-        cx: &mut TestAppContext,
+        cx: &mut TestPage,
         compact: bool,
         paths: impl Iterator<Item = String>,
-    ) -> &mut VisualTestContext {
+    ) -> &mut Driver {
         let changes = paths
             .map(|path| agent::FileChange {
                 path,
@@ -460,12 +460,12 @@ mod tests {
     }
 
     fn composer_with_request(
-        cx: &mut TestAppContext,
+        cx: &mut TestPage,
         compact: bool,
         kind: ApprovalKind,
         reason: Option<String>,
         options: Vec<agent::ApprovalOption>,
-    ) -> &mut VisualTestContext {
+    ) -> &mut Driver {
         let request = ApprovalRequest {
             id: "patch".into(),
             parent_item_id: None,
@@ -495,13 +495,13 @@ mod tests {
             },
         );
         cx.on_quit(move || drop(provider));
-        let (_composer, cx) = cx.add_window_view(|window, cx| {
+        let (_composer, cx) = cx.mount(|window, cx| {
             Composer::new_with_layout(store.clone(), Some(session_id), compact, window, cx)
         });
-        cx.simulate_resize(if compact {
-            size(px(393.), px(852.))
+        cx.resize(if compact {
+            fuju::Size::new(393., 852.)
         } else {
-            size(px(1280.), px(800.))
+            fuju::Size::new(1280., 800.)
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.update(|window, cx| {
@@ -511,17 +511,19 @@ mod tests {
         cx
     }
 
-    #[gpui::test]
-    fn a_desktop_request_opens_with_what_it_asks_to_do(cx: &mut TestAppContext) {
+    #[test]
+    fn a_desktop_request_opens_with_what_it_asks_to_do() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let cx = composer_with_patch(cx, false, std::iter::once("src/main.rs".to_owned()));
         assert!(
-            cx.debug_bounds("approval-change-0").is_some(),
+            cx.bounds("approval-change-0").is_some(),
             "the request's detail is shown before anyone clicks its header"
         );
     }
 
-    #[gpui::test]
-    fn a_request_says_why_the_harness_asks(cx: &mut TestAppContext) {
+    #[test]
+    fn a_request_says_why_the_harness_asks() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let cx = composer_with_request(
             cx,
             false,
@@ -533,6 +535,6 @@ mod tests {
             Some("Dangerous rm operation detected.".into()),
             Vec::new(),
         );
-        assert!(cx.debug_bounds("approval-reason").is_some());
+        assert!(cx.bounds("approval-reason").is_some());
     }
 }

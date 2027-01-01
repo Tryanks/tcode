@@ -1,9 +1,9 @@
 use super::super::*;
 use super::images::confirm_large_transfer;
 use crate::attachments::{TransferLink, TransferVerdict, transfer_verdict};
+use crate::session::WeakModel;
 use crate::thread_export::format_size;
 use crate::widgets::menu::ContextMenuExt as _;
-use gpui::WeakEntity;
 use std::io::{Read as _, Seek as _};
 use std::path::Path;
 use std::sync::Arc;
@@ -104,7 +104,7 @@ impl PendingFile {
         }
     }
 
-    pub(in super::super) fn key(&self) -> gpui::SharedString {
+    pub(in super::super) fn key(&self) -> smol_str::SmolStr {
         format!("file-{}", self.id).into()
     }
 }
@@ -117,12 +117,12 @@ pub(super) fn file_name_of(path: &Path) -> String {
 }
 
 async fn upload(
-    attached: WeakEntity<Attached>,
-    store: Entity<WorkspaceStore>,
+    attached: WeakModel<Attached>,
+    store: Model<WorkspaceStore>,
     (session_id, id, name): (String, u64, String),
     source: FileSource,
     size: u64,
-    cx: &mut gpui::AsyncApp,
+    cx: &mut crate::session::AsyncUi,
 ) -> std::io::Result<()> {
     let path = store
         .update(cx, |store, cx| {
@@ -134,18 +134,14 @@ async fn upload(
             attached.set_file_path(id, path.clone());
         })
         .ok();
-    let executor = cx.background_executor().clone();
-    let mut reader = executor
-        .spawn(async move { ChunkReader::open(&source) })
-        .await?;
+    let mut reader = smol::unblock(move || ChunkReader::open(&source)).await?;
     let mut sent = 0;
     loop {
-        let (returned, chunk) = executor
-            .spawn(async move {
-                let chunk = reader.next_chunk();
-                (reader, chunk)
-            })
-            .await;
+        let (returned, chunk) = smol::unblock(move || {
+            let chunk = reader.next_chunk();
+            (reader, chunk)
+        })
+        .await;
         reader = returned;
         let chunk = chunk?;
         if chunk.is_empty() {
@@ -168,22 +164,20 @@ impl Attached {
     pub(in super::super) fn add_file_paths(
         &mut self,
         paths: Vec<PathBuf>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         cx.spawn_in(window, async move |this, cx| {
-            let probed = cx
-                .background_executor()
-                .spawn(async move {
-                    paths
-                        .into_iter()
-                        .map(|path| {
-                            let metadata = std::fs::metadata(&path);
-                            (path, metadata)
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .await;
+            let probed = crate::session::background(async move {
+                paths
+                    .into_iter()
+                    .map(|path| {
+                        let metadata = std::fs::metadata(&path);
+                        (path, metadata)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await;
             let _ = this.update_in(cx, |attached, window, cx| {
                 for (path, metadata) in probed {
                     let name = file_name_of(&path);
@@ -205,8 +199,8 @@ impl Attached {
         path: PathBuf,
         name: String,
         metadata: std::fs::Metadata,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let local = self.link(cx) == TransferLink::Local;
         if local {
@@ -223,7 +217,7 @@ impl Attached {
                     Some(path),
                     FileState::Existing,
                 );
-                cx.notify();
+                cx.changed();
             }
         } else if metadata.is_dir() {
             window.notify_error(tr!("attach.directory_remote", name = name), cx);
@@ -237,8 +231,8 @@ impl Attached {
         name: String,
         source: FileSource,
         size: u64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if size > MAX_UPLOAD_BYTES {
             window.notify_error(
@@ -304,7 +298,7 @@ impl Attached {
         name: String,
         source: FileSource,
         size: u64,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> u64 {
         let id = self.push_file(
             name,
@@ -314,11 +308,11 @@ impl Attached {
             FileState::Uploading { sent: 0, size },
         );
         self.run_upload(id, source, size, cx);
-        cx.notify();
+        cx.changed();
         id
     }
 
-    pub(super) fn attach_recording(&mut self, wav: Vec<u8>, cx: &mut Context<Self>) -> u64 {
+    pub(super) fn attach_recording(&mut self, wav: Vec<u8>, cx: &mut ModelCx<Self>) -> u64 {
         let name = format!(
             "voice-{}.wav",
             crate::time::now_local(cx).format("%Y%m%d-%H%M%S")
@@ -338,7 +332,7 @@ impl Attached {
         }
     }
 
-    fn run_upload(&mut self, id: u64, source: FileSource, size: u64, cx: &mut Context<Self>) {
+    fn run_upload(&mut self, id: u64, source: FileSource, size: u64, cx: &mut ModelCx<Self>) {
         let Some(store) = self.store.upgrade() else {
             return;
         };
@@ -377,24 +371,24 @@ impl Attached {
         }
     }
 
-    fn set_upload_sent(&mut self, id: u64, sent: u64, cx: &mut Context<Self>) {
+    fn set_upload_sent(&mut self, id: u64, sent: u64, cx: &mut ModelCx<Self>) {
         if let Some(file) = self.files.iter_mut().find(|file| file.id == id)
             && let FileState::Uploading { sent: progress, .. } = &mut file.state
         {
             *progress = sent;
-            cx.notify();
+            cx.changed();
         }
     }
 
-    fn finish_upload(&mut self, id: u64, state: FileState, cx: &mut Context<Self>) {
+    fn finish_upload(&mut self, id: u64, state: FileState, cx: &mut ModelCx<Self>) {
         if let Some(file) = self.files.iter_mut().find(|file| file.id == id) {
             file.transfer = None;
             file.state = state;
-            cx.notify();
+            cx.changed();
         }
     }
 
-    fn retry_upload(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn retry_upload(&mut self, index: usize, cx: &mut ModelCx<Self>) {
         let Some(file) = self.files.get_mut(index) else {
             return;
         };
@@ -409,10 +403,10 @@ impl Attached {
             self.discard_host_copy(path, cx);
         }
         self.run_upload(id, source, size, cx);
-        cx.notify();
+        cx.changed();
     }
 
-    fn discard_host_copy(&self, path: PathBuf, cx: &mut Context<Self>) {
+    fn discard_host_copy(&self, path: PathBuf, cx: &mut ModelCx<Self>) {
         let session_id = self.session_id.clone().unwrap_or_default();
         if let Some(store) = self.store.upgrade() {
             store
@@ -421,13 +415,13 @@ impl Attached {
         }
     }
 
-    pub(in super::super) fn remove_file(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(in super::super) fn remove_file(&mut self, index: usize, cx: &mut ModelCx<Self>) {
         if index < self.files.len() {
             let file = self.files.remove(index);
             if let Some(path) = file.into_upload_path() {
                 self.discard_host_copy(path, cx);
             }
-            cx.notify();
+            cx.changed();
         }
     }
 
@@ -455,8 +449,8 @@ impl Attached {
     fn add_picked_file(
         &mut self,
         file: tcode_client::host::PickedFile,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let mime = if is_image_attachment(&file.mime) {
             file.mime
@@ -480,8 +474,8 @@ impl Attached {
     fn add_picked_entries(
         &mut self,
         entries: Vec<PickedEntry>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         for entry in entries {
             match entry {
@@ -523,8 +517,8 @@ impl Composer {
     pub(crate) fn add_dropped_entries(
         &mut self,
         entries: Vec<PickedEntry>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if !self.interactive(cx) {
             return;
@@ -538,8 +532,8 @@ impl Composer {
     pub(super) fn pick_attachments(
         &mut self,
         picker: Picker,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let attached = self.attached.clone();
         let host = cx.global::<crate::remote::ClientAttachment>().host();
@@ -571,7 +565,7 @@ impl Composer {
     }
 
     #[cfg(feature = "native-dialogs")]
-    pub(in super::super) fn pick_paths(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in super::super) fn pick_paths(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: false,
@@ -600,15 +594,15 @@ impl Composer {
 
     pub(in super::super) fn render_file_chip(
         &self,
-        key: &gpui::SharedString,
+        key: &smol_str::SmolStr,
         index: usize,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let Some(file) = self.attached.read(cx).files.get(index) else {
             return crate::empty();
         };
         let id = |part: &'static str| {
-            gpui::ElementId::NamedChild(std::sync::Arc::new(part.into()), key.clone())
+            crate::scene::ViewKey::Child(std::sync::Arc::new(part.into()), key.clone())
         };
         let path = file
             .path
@@ -652,8 +646,8 @@ impl Composer {
             .chip()
             .dbg(format!("attached-file-{index}"))
             .aria_label(file.name.clone())
-            .max_w(px(420.))
-            .overflow_hidden()
+            .max_width(420.)
+            .clip()
             .tooltip(tooltip)
             .icon(if file.directory {
                 IconName::Folder
@@ -662,30 +656,28 @@ impl Composer {
             })
             .loading(matches!(file.state, FileState::Uploading { .. }))
             .child(
-                div()
-                    .flex_none()
-                    .max_w(px(220.))
-                    .overflow_hidden()
+                block()
+                    .fixed()
+                    .max_width(220.)
+                    .clip()
                     .text_meta_mono(self.compact, cx)
                     .child(fade_text(file.name.clone())),
             );
         if let Some(folder) = folder {
             chip = chip.child(
-                div()
+                block()
                     .clip_min()
                     .text_meta_mono(self.compact, cx)
-                    .text_color(muted)
+                    .ink(muted)
                     .child(fade_text(folder)),
             );
         }
         if let Some(status) = status {
             chip = chip.child(
-                div()
-                    .flex_none()
+                block()
+                    .fixed()
                     .text_meta_mono(self.compact, cx)
-                    .when(failed, |status| {
-                        status.text_color(cx.theme().danger_foreground)
-                    })
+                    .when(failed, |status| status.ink(cx.theme().danger_foreground))
                     .child(fade_text(status)),
             );
         }
@@ -696,7 +688,7 @@ impl Composer {
                     .dbg(format!("attached-file-retry-{index}"))
                     .icon(IconName::Redo)
                     .aria_label(tr!("attach.retry"))
-                    .on_click({
+                    .on_activate({
                         let attached = self.attached.clone();
                         move |_, _, cx| {
                             cx.stop_propagation();
@@ -712,7 +704,7 @@ impl Composer {
                 .dbg(format!("attached-file-remove-{index}"))
                 .icon(IconName::Close)
                 .aria_label(remove.clone())
-                .on_click({
+                .on_activate({
                     let attached = self.attached.clone();
                     move |_, _, cx| {
                         cx.stop_propagation();
@@ -721,7 +713,7 @@ impl Composer {
                 }),
         )
         .when_some(open, |chip, open| {
-            chip.on_click(move |_, window, cx| {
+            chip.on_activate(move |_, window, cx| {
                 crate::host_file::open_attachment(image_host, &open, window, cx);
             })
         })
@@ -732,6 +724,6 @@ impl Composer {
             .menu(remove.clone(), ComposerMenu::FileRemove(index))
         })
         .touch(crate::window_seam::is_mobile(cx))
-        .into_any_element()
+        .widget()
     }
 }

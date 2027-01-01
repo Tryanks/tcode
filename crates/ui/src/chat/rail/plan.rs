@@ -5,24 +5,24 @@ use tcode_protocol::SessionPlan;
 
 use super::RailView;
 
-fn plan<'a>(rail: &RailView, cx: &'a App) -> Option<&'a SessionPlan> {
+fn plan<'a>(rail: &RailView, cx: &'a ClientUi) -> Option<&'a SessionPlan> {
     rail.workspace_store
         .read(cx)
         .session_plan_for(rail.session_id.as_deref(), cx)
         .filter(|plan| crate::plan_panel::shown(plan))
 }
 
-fn steps<'a>(rail: &RailView, cx: &'a App) -> Option<&'a [PlanStep]> {
+fn steps<'a>(rail: &RailView, cx: &'a ClientUi) -> Option<&'a [PlanStep]> {
     plan(rail, cx)
         .map(|plan| plan.steps.as_slice())
         .filter(|steps| !steps.is_empty())
 }
 
-pub(super) fn present(rail: &RailView, cx: &App) -> bool {
+pub(super) fn present(rail: &RailView, cx: &ClientUi) -> bool {
     plan(rail, cx).is_some()
 }
 
-pub(super) fn summary(rail: &RailView, cx: &App) -> Option<SharedString> {
+pub(super) fn summary(rail: &RailView, cx: &ClientUi) -> Option<SmolStr> {
     let steps = steps(rail, cx)?;
     let done = steps
         .iter()
@@ -43,9 +43,9 @@ pub(super) fn summary(rail: &RailView, cx: &App) -> Option<SharedString> {
 
 pub(super) fn body(
     rail: &RailView,
-    window: &mut Window,
-    cx: &mut Context<RailView>,
-) -> Option<AnyElement> {
+    window: &mut Surface,
+    cx: &mut ModelCx<RailView>,
+) -> Option<Widget> {
     let (explanation, steps) = rail
         .motion
         .keep_last(
@@ -57,7 +57,7 @@ pub(super) fn body(
         return None;
     }
     Some(
-        kids!(v_flex()
+        kids!(vstack()
         .full_min(), ..crate::plan_panel::render_explanation(
             "rail-plan-explanation",
             explanation,
@@ -72,6 +72,6 @@ pub(super) fn body(
                 window,
                 cx,
             ))
-        .into_any_element(),
+        .widget(),
     )
 }

@@ -35,7 +35,7 @@ impl ToolView for Other<'_> {
         }
     }
 
-    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
+    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Widget {
         let output = output_section(call, Bound::OUTPUT, ctx);
         let images = thumbnails(call, ctx);
         super::body(output.into_iter().chain(images))

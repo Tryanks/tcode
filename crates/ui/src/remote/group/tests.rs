@@ -1,4 +1,4 @@
-use gpui::{TestAppContext, VisualTestContext};
+use crate::test_frames::{Driver, TestPage};
 use tcode_protocol::{
     GroupDeviceAccess, GroupDeviceInfo, GroupInvitation, Hidden, HostingAction, Inbound,
 };
@@ -7,13 +7,9 @@ use super::*;
 use crate::remote::tests::{PageHost, group_of, home};
 use crate::test_frames::{assert_shown, click, draw_settled};
 
-fn mount<'a>(
-    host: &PageHost,
-    state: HostingState,
-    cx: &'a mut TestAppContext,
-) -> &'a mut VisualTestContext {
+fn mount<'a>(host: &PageHost, state: HostingState, cx: &'a mut TestPage) -> &'a mut Driver {
     host.mount(
-        |store, cx| cx.new(|cx| GroupSection::new(store, super::super::spaces::for_store, cx)),
+        |store, cx| cx.model(|cx| GroupSection::new(store, super::super::spaces::for_store, cx)),
         state,
         cx,
     )
@@ -40,20 +36,21 @@ fn in_group(group: &str, action: GroupAction) -> HostingAction {
     }
 }
 
-fn choose_menu(menu: &'static str, item: usize, cx: &mut VisualTestContext) {
+fn choose_menu(menu: &'static str, item: usize, cx: &mut Driver) {
     click(cx, menu);
     draw_settled(cx);
     for _ in 0..item {
-        cx.simulate_keystrokes("down");
+        cx.keys("down");
     }
-    cx.simulate_keystrokes("enter");
+    cx.keys("enter");
     draw_settled(cx);
 }
 
 const REMOVE: usize = 3;
 
-#[gpui::test]
-fn removing_a_machine_removes_the_devices_checked_with_it(cx: &mut TestAppContext) {
+#[test]
+fn removing_a_machine_removes_the_devices_checked_with_it() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let host = PageHost::of_another_machine(cx);
     let cx = mount(
@@ -87,8 +84,9 @@ fn removing_a_machine_removes_the_devices_checked_with_it(cx: &mut TestAppContex
     );
 }
 
-#[gpui::test]
-fn removing_a_machine_does_not_offer_the_acting_machines_own_window(cx: &mut TestAppContext) {
+#[test]
+fn removing_a_machine_does_not_offer_the_acting_machines_own_window() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let host = PageHost::of_another_machine(cx);
     let cx = mount(
@@ -105,7 +103,7 @@ fn removing_a_machine_does_not_offer_the_acting_machines_own_window(cx: &mut Tes
     );
 
     choose_menu("group-machine-menu-studio", REMOVE, cx);
-    assert!(cx.debug_bounds("group-remove-device-home-window").is_none());
+    assert!(cx.bounds("group-remove-device-home-window").is_none());
     assert_shown(
         cx,
         &[
@@ -115,10 +113,9 @@ fn removing_a_machine_does_not_offer_the_acting_machines_own_window(cx: &mut Tes
     );
 }
 
-#[gpui::test]
-fn the_group_page_of_a_machine_this_device_lost_says_why_rather_than_hosting_off(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn the_group_page_of_a_machine_this_device_lost_says_why_rather_than_hosting_off() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let PageHost(host) = PageHost::of_another_machine(cx);
     host.link
@@ -127,7 +124,7 @@ fn the_group_page_of_a_machine_this_device_lost_says_why_rather_than_hosting_off
             reason: Some(tcode_client::ConnectionFailure::AccessClosed),
         });
     host.poll();
-    cx.run_until_parked();
+    cx.flush();
     cx.update(|cx| {
         assert!(super::super::spaces::for_store(&host.store, cx).is_none());
         assert_eq!(
@@ -137,8 +134,9 @@ fn the_group_page_of_a_machine_this_device_lost_says_why_rather_than_hosting_off
     });
 }
 
-#[gpui::test]
-fn another_machines_group_page_does_not_call_that_machine_this_one(cx: &mut TestAppContext) {
+#[test]
+fn another_machines_group_page_does_not_call_that_machine_this_one() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let host = PageHost::of_another_machine(cx);
     let cx = mount(
@@ -154,12 +152,13 @@ fn another_machines_group_page_does_not_call_that_machine_this_one(cx: &mut Test
         "group-create",
         "group-join",
     ] {
-        assert!(cx.debug_bounds(absent).is_none(), "`{absent}` is its own");
+        assert!(cx.bounds(absent).is_none(), "`{absent}` is its own");
     }
 }
 
-#[gpui::test]
-fn a_choice_is_made_for_the_selected_group_and_keeps_its_own_values(cx: &mut TestAppContext) {
+#[test]
+fn a_choice_is_made_for_the_selected_group_and_keeps_its_own_values() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let host = PageHost::own_page(cx);
     let custom = MachineRoles {
@@ -206,8 +205,9 @@ fn a_choice_is_made_for_the_selected_group_and_keeps_its_own_values(cx: &mut Tes
     );
 }
 
-#[gpui::test]
-fn a_first_custom_choice_starts_from_an_opened_default(cx: &mut TestAppContext) {
+#[test]
+fn a_first_custom_choice_starts_from_an_opened_default() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let host = PageHost::own_page(cx);
     let default = MachineRoles {
@@ -242,8 +242,9 @@ fn a_first_custom_choice_starts_from_an_opened_default(cx: &mut TestAppContext) 
     assert_shown(cx, &["group-custom-block"]);
 }
 
-#[gpui::test]
-fn a_direct_link_is_no_group(cx: &mut TestAppContext) {
+#[test]
+fn a_direct_link_is_no_group() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let host = PageHost::own_page(cx);
     let cx = mount(
@@ -255,11 +256,12 @@ fn a_direct_link_is_no_group(cx: &mut TestAppContext) {
         cx,
     );
     assert_shown(cx, &["group-create", "group-join"]);
-    assert!(cx.debug_bounds("group-detail").is_none());
+    assert!(cx.bounds("group-detail").is_none());
 }
 
-#[gpui::test]
-fn an_invitation_another_member_issued_is_not_revoked_on_this_machine(cx: &mut TestAppContext) {
+#[test]
+fn an_invitation_another_member_issued_is_not_revoked_on_this_machine() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let host = PageHost::own_page(cx);
     let state = |by: &str| {
@@ -285,10 +287,9 @@ fn an_invitation_another_member_issued_is_not_revoked_on_this_machine(cx: &mut T
     );
 }
 
-#[gpui::test]
-fn a_machine_closed_to_a_group_with_no_open_member_issues_the_invitation_itself(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn a_machine_closed_to_a_group_with_no_open_member_issues_the_invitation_itself() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let host = PageHost::own_page(cx);
     let closed = in_groups(vec![GroupInfo {
@@ -303,8 +304,9 @@ fn a_machine_closed_to_a_group_with_no_open_member_issues_the_invitation_itself(
     assert_eq!(host.asked(), [in_group("desk", GroupAction::NewInvitation)]);
 }
 
-#[gpui::test]
-fn a_machine_that_knows_one_group_is_asked_in_its_own_words(cx: &mut TestAppContext) {
+#[test]
+fn a_machine_that_knows_one_group_is_asked_in_its_own_words() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let host = PageHost::of_another_machine(cx);
     let mut group = group_of("desk", &["home", "studio"]);
@@ -322,16 +324,17 @@ fn a_machine_that_knows_one_group_is_asked_in_its_own_words(cx: &mut TestAppCont
     );
     assert_shown(cx, &["group-machine-studio"]);
     for unknown in ["group-rename", "group-invitation-create"] {
-        assert!(cx.debug_bounds(unknown).is_none(), "`{unknown}`");
+        assert!(cx.bounds(unknown).is_none(), "`{unknown}`");
     }
     click(cx, "group-device-remove-phone");
-    cx.simulate_keystrokes("enter");
+    cx.keys("enter");
     draw_settled(cx);
     assert_eq!(host.asked(), [HostingAction::RevokeDevice("phone".into())]);
 }
 
-#[gpui::test]
-fn update_all_in_a_group_asks_only_the_machines_that_can_act_on_it(cx: &mut TestAppContext) {
+#[test]
+fn update_all_in_a_group_asks_only_the_machines_that_can_act_on_it() {
+    let cx = &mut crate::test_frames::TestPage::new();
     use tcode_protocol::{
         BuildVersion, ClientPayload, ProvidersStatus, Query, ServerEvent, TcodeUpdateStatus, Topic,
         UpdateMode, UpdateWay,

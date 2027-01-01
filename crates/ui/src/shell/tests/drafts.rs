@@ -1,11 +1,6 @@
 use super::*;
 
-fn new_thread_from_projects(
-    cx: &mut TestAppContext,
-    mobile: bool,
-    compact: bool,
-    project_count: usize,
-) {
+fn new_thread_from_projects(cx: &mut TestPage, mobile: bool, compact: bool, project_count: usize) {
     let (shell, host, cx) = mount(cx);
     cx.update(|_, cx| {
         if mobile {
@@ -13,7 +8,7 @@ fn new_thread_from_projects(
         }
         cx.set_reduce_motion(true);
     });
-    cx.simulate_resize(size(px(if compact { 393. } else { 1024. }), px(852.)));
+    cx.resize(size((if compact { 393. } else { 1024. }), 852.));
     settle(cx);
     let projects: Vec<_> = (0..project_count)
         .map(|i| {
@@ -135,8 +130,9 @@ fn new_thread_from_projects(
     }
 }
 
-#[gpui::test]
-fn project_choice_reuses_drafts_and_focuses_only_on_desktop(cx: &mut TestAppContext) {
+#[test]
+fn project_choice_reuses_drafts_and_focuses_only_on_desktop() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _g = locale();
     for (mobile, compact, projects) in [
         (false, false, 2),
@@ -148,8 +144,9 @@ fn project_choice_reuses_drafts_and_focuses_only_on_desktop(cx: &mut TestAppCont
     }
 }
 
-#[gpui::test]
-fn a_fallback_draft_leaves_a_phone_on_its_threads(cx: &mut TestAppContext) {
+#[test]
+fn a_fallback_draft_leaves_a_phone_on_its_threads() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _g = locale();
     let (shell, host, cx) = mount(cx);
     as_mobile(cx);
@@ -172,8 +169,9 @@ fn a_fallback_draft_leaves_a_phone_on_its_threads(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui::test]
-fn an_empty_column_opens_the_remembered_projects_draft(cx: &mut TestAppContext) {
+#[test]
+fn an_empty_column_opens_the_remembered_projects_draft() {
+    let cx = &mut crate::test_frames::TestPage::new();
     let _g = locale();
     let p = |id: &str| crate::store::tests::project_at(id, std::path::Path::new(PANES_CWD));
     for (projects, asked) in [
@@ -208,8 +206,9 @@ fn an_empty_column_opens_the_remembered_projects_draft(cx: &mut TestAppContext) 
     }
 }
 
-#[gpui::test]
-fn deleting_the_shown_drafts_project_opens_another_projects_draft(cx: &mut TestAppContext) {
+#[test]
+fn deleting_the_shown_drafts_project_opens_another_projects_draft() {
+    let cx = &mut crate::test_frames::TestPage::new();
     use crate::store::tests::{project_at, thread};
     let _g = locale();
     let (mut local, cx) = mount_local_host("remove-shown-draft-project", cx, None, |root, disk| {
@@ -222,7 +221,7 @@ fn deleting_the_shown_drafts_project_opens_another_projects_draft(cx: &mut TestA
     let (shell, store, root) = (local.shell.clone(), local.store.clone(), local.root.clone());
     let shows_draft_of = |p: &'static str| {
         let store = store.clone();
-        move |cx: &TestAppContext| {
+        move |cx: &TestPage| {
             store.read_with(cx, |s, cx| {
                 s.sole_status(cx)
                     .is_some_and(|st| st.draft && st.project_id.as_deref() == Some(p))
@@ -242,8 +241,9 @@ fn deleting_the_shown_drafts_project_opens_another_projects_draft(cx: &mut TestA
     local.shutdown(cx);
 }
 
-#[gpui::test]
-fn batch_archive_without_a_visible_parent_reopens_the_standing_draft(cx: &mut TestAppContext) {
+#[test]
+fn batch_archive_without_a_visible_parent_reopens_the_standing_draft() {
+    let cx = &mut crate::test_frames::TestPage::new();
     use crate::store::tests::{archived, project_at, thread};
     let _locale_guard = locale();
     let (mut local, cx) = mount_local_host("archive-to-draft", cx, None, |root, disk| {

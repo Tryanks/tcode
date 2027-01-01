@@ -1,7 +1,7 @@
-use gpui::{
-    AnyElement, App, Div, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
-    SharedString, Stateful, Styled, div,
-};
+use crate::scene::{Block, Container, Decorate, Interactive, IntoWidget, Widget, block};
+use crate::session::ClientUi;
+use fuju::Color;
+use smol_str::SmolStr;
 
 use crate::{
     icon::{Icon, IconName},
@@ -9,102 +9,102 @@ use crate::{
     typography::TextRole as _,
 };
 
-pub(crate) trait DbgExt: InteractiveElement + Sized {
+pub(crate) trait DbgExt: Interactive + Sized {
     fn dbg(self, selector: impl Into<String>) -> Self {
         let selector = selector.into();
-        self.debug_selector(move || selector.clone())
+        self.test_id(move || selector.clone())
     }
 
-    fn id_dbg(self, id: impl Into<SharedString>) -> Stateful<Self> {
+    fn id_dbg(self, id: impl Into<SmolStr>) -> Self {
         let id = id.into();
-        self.id(id.clone()).dbg(id.as_ref())
+        self.id(id.clone()).dbg(id.as_str())
     }
 }
 
-impl<T: InteractiveElement> DbgExt for T {}
+impl<T: Interactive> DbgExt for T {}
 
-pub(crate) trait StyledUiExt: Styled + Sized {
+pub(crate) trait StyledUiExt: Decorate + Sized {
     fn grow_min(self) -> Self {
-        self.flex_1().min_w_0()
+        self.grow().min_width(0.0)
     }
 
     fn grow_clip(self) -> Self {
-        self.flex_1().min_w_0().overflow_hidden()
+        self.grow().min_width(0.0).clip()
     }
 
     fn full_min(self) -> Self {
-        self.w_full().min_w_0()
+        self.fill_width().min_width(0.0)
     }
 
     fn clip_min(self) -> Self {
-        self.min_w_0().overflow_hidden()
+        self.min_width(0.0).clip()
     }
 
     fn grow_min_h(self) -> Self {
-        self.flex_1().min_h_0()
+        self.grow().min_height(0.0)
     }
 
     fn full_min_h(self) -> Self {
-        self.size_full().min_h_0()
+        self.fill().min_height(0.0)
     }
 
     fn fill_abs(self) -> Self {
-        self.absolute().inset_0()
+        self.absolute().inset(0.0)
     }
 
     fn center(self) -> Self {
-        self.flex().items_center().justify_center()
+        self.horizontal().items_center().justify_center()
     }
 
-    fn border_box(self, radius: Pixels, color: Hsla) -> Self {
-        self.rounded(radius).border_1().border_color(color)
+    fn border_box(self, radius: f32, color: Color) -> Self {
+        self.round(radius).border(1.).border_color(color)
     }
 
-    fn gap_xxs(self, cx: &App) -> Self {
+    fn gap_xxs(self, cx: &ClientUi) -> Self {
         self.gap(cx.theme().tokens.spacing.xxs)
     }
 
-    fn gap_xs(self, cx: &App) -> Self {
+    fn gap_xs(self, cx: &ClientUi) -> Self {
         self.gap(cx.theme().tokens.spacing.xs)
     }
 
-    fn gap_sm(self, cx: &App) -> Self {
+    fn gap_sm(self, cx: &ClientUi) -> Self {
         self.gap(cx.theme().tokens.spacing.sm)
     }
 
-    fn gap_md(self, cx: &App) -> Self {
+    fn gap_md(self, cx: &ClientUi) -> Self {
         self.gap(cx.theme().tokens.spacing.md)
     }
 
-    fn gap_lg(self, cx: &App) -> Self {
+    fn gap_lg(self, cx: &ClientUi) -> Self {
         self.gap(cx.theme().tokens.spacing.lg)
     }
 
-    fn fg(self, cx: &App) -> Self {
-        self.text_color(cx.theme().foreground)
+    fn fg(self, cx: &ClientUi) -> Self {
+        self.ink(cx.theme().foreground)
     }
 
-    fn muted_fg(self, cx: &App) -> Self {
-        self.text_color(cx.theme().muted_foreground)
+    fn muted_fg(self, cx: &ClientUi) -> Self {
+        self.ink(cx.theme().muted_foreground)
     }
 
-    fn mono(self, cx: &App) -> Self {
+    fn mono(self, cx: &ClientUi) -> Self {
         self.font_family(cx.theme().mono_font_family.clone())
     }
 
-    fn text_xs_tok(self, cx: &App) -> Self {
+    fn text_xs_tok(self, cx: &ClientUi) -> Self {
         self.text_token(&cx.theme().tokens.typography.xs)
     }
 }
 
-impl<T: Styled> StyledUiExt for T {}
+impl<T: Decorate> StyledUiExt for T {}
 
-pub(crate) trait ParentUiExt: ParentElement + Sized {
-    fn child_if<E: IntoElement>(self, cond: bool, f: impl FnOnce() -> E) -> Self {
+pub(crate) trait ParentUiExt: Container + Sized {
+    fn child_if<E: IntoWidget>(self, cond: bool, f: impl FnOnce() -> E) -> Self {
         if cond { self.child(f()) } else { self }
     }
 
-    fn child_opt<T, E: IntoElement>(self, opt: Option<T>, f: impl FnOnce(T) -> E) -> Self {
+    fn child_opt<T, E: IntoWidget>(self, opt: Option<T>, f: impl FnOnce(T) -> E) -> Self {
         if let Some(value) = opt {
             self.child(f(value))
         } else {
@@ -113,34 +113,34 @@ pub(crate) trait ParentUiExt: ParentElement + Sized {
     }
 
     fn spacer(self) -> Self {
-        self.child(div().flex_1())
+        self.child(block().grow())
     }
 }
 
-impl<T: ParentElement> ParentUiExt for T {}
+impl<T: Container> ParentUiExt for T {}
 
-pub(crate) fn empty() -> AnyElement {
-    div().into_any_element()
+pub(crate) fn empty() -> Widget {
+    block().widget()
 }
 
-pub(crate) fn fade_body(text: impl Into<SharedString>, compact: bool, cx: &App) -> Div {
+pub(crate) fn fade_body(text: impl Into<SmolStr>, compact: bool, cx: &ClientUi) -> Block {
     crate::typography::body(crate::widgets::fade_text(text), compact, cx).clip_min()
 }
 
-pub(crate) fn fade_secondary(text: impl Into<SharedString>, compact: bool, cx: &App) -> Div {
+pub(crate) fn fade_secondary(text: impl Into<SmolStr>, compact: bool, cx: &ClientUi) -> Block {
     crate::typography::secondary(crate::widgets::fade_text(text), compact, cx).clip_min()
 }
 
-pub(crate) fn fade_caption(text: impl Into<SharedString>, cx: &App) -> Div {
+pub(crate) fn fade_caption(text: impl Into<SmolStr>, cx: &ClientUi) -> Block {
     crate::typography::caption(crate::widgets::fade_text(text), cx).clip_min()
 }
 
-pub(crate) fn fade_mono(text: impl Into<SharedString>, compact: bool, cx: &App) -> Div {
+pub(crate) fn fade_mono(text: impl Into<SmolStr>, compact: bool, cx: &ClientUi) -> Block {
     crate::typography::meta_mono(crate::widgets::fade_text(text), compact, cx).clip_min()
 }
 
-pub(crate) fn muted_icon(icon: IconName, cx: &App) -> Icon {
-    Icon::new(icon).text_color(cx.theme().muted_foreground)
+pub(crate) fn muted_icon(icon: IconName, cx: &ClientUi) -> Icon {
+    Icon::new(icon).ink(cx.theme().muted_foreground)
 }
 
 macro_rules! kids {
@@ -165,7 +165,7 @@ pub(crate) use kids;
 macro_rules! on_actions {
     ($el:expr, $cx:expr => $($handler:path),+ $(,)?) => {{
         let __el = $el;
-        $( let __el = __el.on_action($cx.listener($handler)); )+
+        $( let __el = __el.on_action($cx.handler($handler)); )+
         __el
     }};
 }
@@ -223,7 +223,13 @@ pub(crate) mod ui_prelude {
     };
     pub(crate) use crate::icon::{Icon, IconName};
     pub(crate) use crate::overlay::OverlayExt as _;
+    pub(crate) use crate::scene::Build as _;
+    pub(crate) use crate::scene::{
+        Block, Component, Container, Decorate, Interactive, IntoWidget, ViewKey, Widget, block,
+    };
+    pub(crate) use crate::scene::{hstack, vstack};
     pub(crate) use crate::scroll::ScrollableElement as _;
+    pub(crate) use crate::session::{ClientUi, Model, ModelCx, Surface};
     pub(crate) use crate::sizing::Sizable as _;
     pub(crate) use crate::theme::ActiveTheme as _;
     pub(crate) use crate::typography::TextRole as _;
@@ -231,11 +237,5 @@ pub(crate) mod ui_prelude {
     pub(crate) use crate::widgets::button::{Button, ButtonVariants as _};
     pub(crate) use crate::widgets::{fade_box, fade_flex, fade_text};
     pub(crate) use crate::{ContextSpawnExt as _, WindowSpawnExt as _, ss, tr, tr_s};
-    pub(crate) use gpui::prelude::FluentBuilder as _;
-    pub(crate) use gpui::{
-        AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement,
-        IntoElement, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement,
-        Styled, Window, div, px,
-    };
-    pub(crate) use gpui_base::{h_flex, v_flex};
+    pub(crate) use smol_str::SmolStr;
 }

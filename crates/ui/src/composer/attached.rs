@@ -3,15 +3,15 @@ use super::components::{
     images::{ImageUpload, PendingImage},
 };
 use crate::attachments::TransferLink;
+use crate::session::WeakModel;
 use crate::store::WorkspaceStore;
 use crate::ui_prelude::*;
-use gpui::WeakEntity;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use tcode_core::attachments::{is_image_attachment, mime_from_path};
 
 pub(crate) struct Attached {
-    pub(super) store: WeakEntity<WorkspaceStore>,
+    pub(super) store: WeakModel<WorkspaceStore>,
     pub(super) session_id: Option<String>,
     pub(super) images: Vec<PendingImage>,
     pub(super) files: Vec<PendingFile>,
@@ -23,7 +23,7 @@ pub(crate) struct Attached {
 }
 
 impl Attached {
-    pub(crate) fn new(store: WeakEntity<WorkspaceStore>, session_id: Option<String>) -> Self {
+    pub(crate) fn new(store: WeakModel<WorkspaceStore>, session_id: Option<String>) -> Self {
         Self {
             store,
             session_id,
@@ -45,7 +45,7 @@ impl Attached {
         self.image_loads > 0 || self.files_unsettled()
     }
 
-    pub(super) fn dir(&self, cx: &App) -> Option<PathBuf> {
+    pub(super) fn dir(&self, cx: &ClientUi) -> Option<PathBuf> {
         let store = self.store.upgrade()?;
         let status = store
             .read(cx)
@@ -53,7 +53,7 @@ impl Attached {
         Some(status.attachments_dir.clone())
     }
 
-    pub(super) fn link(&self, cx: &App) -> TransferLink {
+    pub(super) fn link(&self, cx: &ClientUi) -> TransferLink {
         self.store.upgrade().map_or(TransferLink::Unknown, |store| {
             store.read(cx).attachment_link()
         })
@@ -75,8 +75,8 @@ impl Attached {
         (whole, paths)
     }
 
-    pub(super) fn take_file_paths(&mut self, cx: &mut Context<Self>) -> Vec<String> {
-        cx.notify();
+    pub(super) fn take_file_paths(&mut self, cx: &mut ModelCx<Self>) -> Vec<String> {
+        cx.changed();
         self.files
             .drain(..)
             .filter_map(|file| file.path)
@@ -84,16 +84,16 @@ impl Attached {
             .collect()
     }
 
-    pub(super) fn clear(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn clear(&mut self, cx: &mut ModelCx<Self>) {
         self.images.clear();
         self.files.clear();
-        cx.notify();
+        cx.changed();
     }
 
     pub(super) fn restore(
         &mut self,
         paths: impl IntoIterator<Item = String>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         for path in paths {
             let path = PathBuf::from(path);
@@ -103,7 +103,7 @@ impl Attached {
                 self.restore_file(path);
             }
         }
-        cx.notify();
+        cx.changed();
     }
 
     fn restore_image(&mut self, path: PathBuf) {

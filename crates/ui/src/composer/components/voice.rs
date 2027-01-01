@@ -3,17 +3,17 @@ use super::files::UploadStatus;
 use crate::device::DevicePreferences;
 use crate::motion::STEP;
 use crate::overlay::{DialogButtons, Notification};
+use crate::widgets::input::Replacement;
 use crate::widgets::radio::{RadioList, RadioOption};
 use client::{DictationEvent as SpeechEvent, Readiness, SpeechState, SpeechStatus};
-use gpui_base::input::InputEditsEvent;
 use tcode_client::speech::{Revision, SpeechModel};
 
 mod client;
 mod strip;
 
 pub(in super::super) struct Voice {
-    state: Entity<SpeechState>,
-    strip: Entity<strip::TakeStrip>,
+    state: Model<SpeechState>,
+    strip: Model<strip::TakeStrip>,
     insertion: Option<Insertion>,
     pub(in super::super) pending_submit: Option<bool>,
     sending: Option<Sending>,
@@ -36,20 +36,20 @@ impl Voice {
     pub(in super::super) fn new(
         link: tcode_client::HostLink,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Composer>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Composer>,
         subscriptions: &mut Vec<Subscription>,
     ) -> Self {
-        let state = cx.new(|_| SpeechState::new(link));
-        let strip = cx.new(|cx| strip::TakeStrip::new(state.clone(), compact, cx));
+        let state = cx.model(|_| SpeechState::new(link));
+        let strip = cx.model(|cx| strip::TakeStrip::new(state.clone(), compact, cx));
         subscriptions.push(
             cx.subscribe_in(&state, window, |this, _, event, window, cx| {
                 this.on_dictation_event(event, window, cx);
             }),
         );
-        subscriptions.push(cx.observe(&state, |_, _, cx| cx.notify()));
+        subscriptions.push(cx.observe(&state, |_, _, cx| cx.changed()));
         subscriptions.push(cx.observe_window_activation(window, |this, window, cx| {
-            if window.is_window_active() {
+            if window.is_active() {
                 this.voice
                     .state
                     .update(cx, |state, cx| state.refresh_permission(cx));
@@ -68,14 +68,14 @@ impl Voice {
         }
     }
 
-    pub(in super::super) fn set_compact(&self, compact: bool, cx: &mut App) {
+    pub(in super::super) fn set_compact(&self, compact: bool, cx: &mut ClientUi) {
         self.strip
             .update(cx, |strip, cx| strip.set_compact(compact, cx));
     }
 }
 
 impl Composer {
-    pub(in super::super) fn render_mic_button(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(in super::super) fn render_mic_button(&mut self, cx: &mut ModelCx<Self>) -> Widget {
         self.voice
             .state
             .update(cx, |state, cx| state.follow_setup(cx));
@@ -94,7 +94,7 @@ impl Composer {
             Readiness::Unusable(reason) if !status.is_active() => Some(reason),
             _ => None,
         };
-        let tooltip: SharedString = if let Some(reason) = unusable {
+        let tooltip: SmolStr = if let Some(reason) = unusable {
             tr!(reason)
         } else if take.is_some() {
             tr!(if status == SpeechStatus::Recording {
@@ -131,10 +131,10 @@ impl Composer {
                 window,
                 cx,
             );
-            let halo = gpui_base::motion::spring(
+            let halo = crate::motion::spring(
                 "voice-mic-halo",
                 if recording { 0.08 + level * 0.42 } else { 0. },
-                gpui_base::motion::Spring::new(STEP).with_epsilon(0.25),
+                crate::motion::Spring::new(STEP).with_epsilon(0.25),
                 window,
                 cx,
             );
@@ -145,42 +145,42 @@ impl Composer {
                 cx,
                 move |preparing, _, cx| {
                     if *preparing {
-                        return Spinner::new().color(color).into_any_element();
+                        return Spinner::new().color(color).widget();
                     }
                     kids!(
-                        div().relative(),
-                        div()
+                        block(),
+                        block()
                             .absolute()
                             .inset(-cx.theme().tokens.spacing.xxs)
-                            .rounded_full()
-                            .bg(cx.theme().danger.opacity(halo.max(0.))),
-                        Icon::empty().path("icons/mic.svg").text_color(color)
+                            .pill()
+                            .background(cx.theme().danger.opacity(halo.max(0.))),
+                        Icon::empty().path("icons/mic.svg").ink(color)
                     )
-                    .into_any_element()
+                    .widget()
                 },
             )
         });
         let mic = Button::new("voice-mic")
             .ghost()
-            .with_size(px(BAR_ICON_SIZE))
+            .with_size(BAR_ICON_SIZE)
             .square()
             .dbg("voice-mic")
             .disabled(unusable.is_some() || self.recording_on_its_way(cx))
             .aria_tooltip(tooltip)
             .child(mark)
-            .on_click(cx.listener(|this, _, window, cx| this.press_mic(window, cx)));
-        div().flex_none().child(mic).into_any_element()
+            .on_activate(cx.handler(|this, _, window, cx| this.press_mic(window, cx)));
+        block().fixed().child(mic).widget()
     }
 
-    pub(in super::super) fn recording_take(&self, cx: &App) -> bool {
+    pub(in super::super) fn recording_take(&self, cx: &ClientUi) -> bool {
         self.voice.state.read(cx).active_take().is_some()
     }
 
-    pub(in super::super) fn render_take_row(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(in super::super) fn render_take_row(&self, cx: &mut ModelCx<Self>) -> Widget {
         let discard = Button::new("voice-discard")
             .motion(&self.button_motion())
             .ghost()
-            .with_size(px(BAR_ICON_SIZE))
+            .with_size(BAR_ICON_SIZE)
             .square()
             .touch(self.compact)
             .focusable(false)
@@ -188,20 +188,20 @@ impl Composer {
             .icon(IconName::Close)
             .muted_fg(cx)
             .aria_tooltip(tr!("composer.voice_record_discard"))
-            .on_click(cx.listener(|this, _, _, cx| this.abort_dictation(cx)));
+            .on_activate(cx.handler(|this, _, _, cx| this.abort_dictation(cx)));
         kids!(
-            h_flex()
-                .w_full()
-                .h(field_resting_height(self.compact))
+            hstack()
+                .fill_width()
+                .height(field_resting_height(self.compact))
                 .items_center()
                 .gap_sm(cx),
             discard,
-            div().grow_min().child(self.voice.strip.clone())
+            block().grow_min().child(self.voice.strip.clone())
         )
-        .into_any_element()
+        .widget()
     }
 
-    fn model_hears(&self, cx: &App) -> bool {
+    fn model_hears(&self, cx: &ClientUi) -> bool {
         let state = self.composer_state(cx);
         let answering = state
             .pending_user_input
@@ -215,7 +215,7 @@ impl Composer {
                 .is_some_and(|model| model.hears)
     }
 
-    fn press_mic(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn press_mic(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let state = self.voice.state.read(cx);
         if state.status().is_active() {
             self.voice
@@ -236,7 +236,7 @@ impl Composer {
         self.dictate(window, cx);
     }
 
-    fn dictate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn dictate(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         match self.voice.state.read(cx).readiness() {
             Readiness::Absent { model, size } => self.offer_speech_model(model, size, window, cx),
             Readiness::Downloading => crate::shell::open_settings_section("voice", cx),
@@ -245,7 +245,7 @@ impl Composer {
         }
     }
 
-    fn record_message(&mut self, cx: &mut Context<Self>) {
+    fn record_message(&mut self, cx: &mut ModelCx<Self>) {
         use crate::attachments::TransferLink;
         use tcode_core::attachments::MAX_BYTES;
         let max_bytes = match self.workspace_store.read(cx).attachment_link() {
@@ -263,14 +263,14 @@ impl Composer {
             .update(cx, |state, cx| state.record(max_bytes, cx));
     }
 
-    fn ask_how_to_use_the_mic(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn ask_how_to_use_the_mic(&self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let model = self
             .composer_state(cx)
             .active_model_spec
             .as_ref()
             .map(|model| model.display_name.clone())
             .unwrap_or_default();
-        let composer = cx.entity();
+        let composer = cx.owner();
         let compact = self.compact;
         let send = Rc::new(Cell::new(false));
         window.open_alert_dialog(cx, move |alert, _, cx| {
@@ -305,8 +305,8 @@ impl Composer {
             alert
                 .title(tr!("composer.voice_use_title", model = model.clone()))
                 .description(kids!(
-                    v_flex().gap_3(),
-                    div().child(tr!("composer.voice_use_body")),
+                    vstack().gap(12.0),
+                    block().child(tr!("composer.voice_use_body")),
                     crate::material::group(cx).child(options)
                 ))
                 .button_props(
@@ -330,8 +330,8 @@ impl Composer {
         &self,
         model: std::sync::Arc<dyn SpeechModel>,
         size: u64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let size = crate::thread_export::format_size(size);
         let description = if cfg!(target_family = "wasm") {
@@ -359,14 +359,14 @@ impl Composer {
         );
     }
 
-    pub(in super::super) fn dictating(&self, cx: &App) -> bool {
+    pub(in super::super) fn dictating(&self, cx: &ClientUi) -> bool {
         matches!(
             self.voice.state.read(cx).status(),
             SpeechStatus::Connecting | SpeechStatus::Recording
         )
     }
 
-    pub(in super::super) fn stop_dictation(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(in super::super) fn stop_dictation(&mut self, cx: &mut ModelCx<Self>) -> bool {
         let status = self.voice.state.read(cx).status();
         if self.recording_take(cx) {
             self.abort_dictation(cx);
@@ -381,7 +381,7 @@ impl Composer {
     pub(in super::super) fn submit_after_dictation(
         &mut self,
         steer: bool,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> bool {
         if self.recording_on_its_way(cx) {
             return true;
@@ -394,14 +394,14 @@ impl Composer {
         true
     }
 
-    pub(in super::super) fn abort_dictation(&mut self, cx: &mut Context<Self>) {
+    pub(in super::super) fn abort_dictation(&mut self, cx: &mut ModelCx<Self>) {
         self.voice.insertion = None;
         self.voice.pending_submit = None;
         self.voice.sending = None;
         self.voice.state.update(cx, |state, cx| state.cancel(cx));
     }
 
-    pub(in super::super) fn recording_on_its_way(&self, cx: &App) -> bool {
+    pub(in super::super) fn recording_on_its_way(&self, cx: &ClientUi) -> bool {
         self.voice.sending.as_ref().is_some_and(|sending| {
             self.attached.read(cx).upload_status(sending.file) != UploadStatus::Removed
         })
@@ -415,8 +415,8 @@ impl Composer {
         &mut self,
         wav: Vec<u8>,
         stopped_by_user: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let steer = self.voice.pending_submit.take().unwrap_or(false);
         let file = self
@@ -438,7 +438,7 @@ impl Composer {
         }
     }
 
-    fn recording_settled(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn recording_settled(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let attached = self.attached.read(cx);
         let Some((sending, status)) = self
             .voice
@@ -460,22 +460,21 @@ impl Composer {
     fn on_dictation_event(
         &mut self,
         event: &SpeechEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         match event {
             SpeechEvent::Started => {
                 if self.recording_take(cx) {
                     self.input.update(cx, |input, cx| {
-                        crate::widgets::input::commit_marked_text(input, window, cx);
+                        input.commit(cx);
                     });
                     self.focus(window, cx);
                 } else if self.voice.state.read(cx).status().is_active() {
                     self.focus(window, cx);
-                    let edits =
-                        cx.subscribe(&self.input, |this, _, event: &InputEditsEvent, cx| {
-                            this.on_draft_edited(event, cx);
-                        });
+                    let edits = cx.subscribe(&self.input, |this, _, event: &Replacement, cx| {
+                        this.on_draft_edited(event, cx);
+                    });
                     self.voice.insertion = Some(Insertion {
                         start: self.input.read(cx).cursor(),
                         hypothesis: String::new(),
@@ -511,7 +510,7 @@ impl Composer {
                                 Button::new("open-dictation-settings")
                                     .outline()
                                     .label(tr!("composer.voice_open_dictation_settings"))
-                                    .on_click(|_, _, cx| {
+                                    .on_activate(|_, _, cx| {
                                         cx.open_url(
                                             "x-apple.systempreferences:com.apple.preference.keyboard?Dictation",
                                         );
@@ -527,10 +526,15 @@ impl Composer {
                 self.voice.pending_submit = None;
             }
         }
-        cx.notify();
+        cx.changed();
     }
 
-    fn write_revision(&mut self, revision: &Revision, window: &mut Window, cx: &mut Context<Self>) {
+    fn write_revision(
+        &mut self,
+        revision: &Revision,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) {
         let Some(insertion) = self.voice.insertion.as_mut() else {
             return;
         };
@@ -550,18 +554,14 @@ impl Composer {
         });
     }
 
-    fn on_draft_edited(&mut self, event: &InputEditsEvent, cx: &mut Context<Self>) {
+    fn on_draft_edited(&mut self, event: &Replacement, cx: &mut ModelCx<Self>) {
         let Some(insertion) = self.voice.insertion.as_mut() else {
             return;
         };
-        let written = match (event.edits(), insertion.writes.front()) {
-            ([(edit, _)], Some((range, end))) => {
-                edit.start_byte == range.start
-                    && edit.old_end_byte == range.end
-                    && edit.new_end_byte == *end
-            }
-            _ => false,
-        };
+        let written = insertion
+            .writes
+            .front()
+            .is_some_and(|(range, end)| event.range == *range && event.end == *end);
         if written {
             insertion.writes.pop_front();
         } else {

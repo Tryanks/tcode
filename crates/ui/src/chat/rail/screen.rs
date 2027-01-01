@@ -4,7 +4,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{ObjectFit, Role, StyledImage as _, img};
+use crate::scene::ImageFit;
+use fuju::Role;
+
 use tcode_core::session::TimelineEntry;
 
 use super::RailView;
@@ -101,7 +103,7 @@ impl Screenshots {
     }
 }
 
-pub(super) fn present(rail: &RailView, _cx: &App) -> bool {
+pub(super) fn present(rail: &RailView, _cx: &ClientUi) -> bool {
     !rail.screen.shots.is_empty()
 }
 
@@ -120,9 +122,9 @@ pub(super) fn scale(rail: &RailView) -> super::stack::Scale {
 
 pub(super) fn body(
     rail: &RailView,
-    window: &mut Window,
-    cx: &mut Context<RailView>,
-) -> Option<AnyElement> {
+    window: &mut Surface,
+    cx: &mut ModelCx<RailView>,
+) -> Option<Widget> {
     let screen = &rail.screen;
     let position = screen.position()?;
     let total = screen.shots.len();
@@ -172,13 +174,13 @@ pub(super) fn body(
                 window,
                 cx,
             );
-            img(source)
-                .w(px(width))
-                .h(px(height))
-                .object_fit(ObjectFit::Contain)
+            crate::scene::picture(source)
+                .width(width)
+                .height(height)
+                .object_fit(ImageFit::Contain)
                 .opacity(arrived)
                 .with_fallback(crate::image_viewer::unpreviewed(true, false, cx))
-                .into_any_element()
+                .widget()
         },
     );
     let store = rail.workspace_store.clone();
@@ -190,18 +192,18 @@ pub(super) fn body(
         |shot, _, cx| {
             let ago = shot.ago(store.read(cx).host_now_secs(cx));
             kids!(
-                h_flex().w_full().gap_sm(cx).text_secondary(false, cx),
-                div()
+                hstack().fill_width().gap_sm(cx).text_secondary(false, cx),
+                block()
                     .grow_clip()
                     .fg(cx)
                     .children(shot.label().map(crate::widgets::fade_text)),
-                ..ago.map(|ago| div().flex_none().text_color(muted).child(fade_text(ago)))
+                ..ago.map(|ago| block().fixed().ink(muted).child(fade_text(ago)))
             )
-            .into_any_element()
+            .widget()
         },
     );
 
-    let name: SharedString = current
+    let name: SmolStr = current
         .label()
         .unwrap_or_else(|| tr_s!("chat.rail_screen"))
         .into();
@@ -216,19 +218,18 @@ pub(super) fn body(
     let menu_name = name.clone();
     let open = {
         let name = name.clone();
-        move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+        move |_: &crate::scene::Activation, window: &mut Surface, cx: &mut ClientUi| {
             crate::image_viewer::open(original.clone(), name.clone(), window, cx);
         }
     };
     let picture = crate::material::accessible_clickable(
-        div()
-            .relative()
-            .w(px(width))
-            .h(px(height))
-            .cursor_pointer()
-            .rounded(crate::material::radius_card(cx))
-            .overflow_hidden()
-            .bg(cx.theme().muted)
+        block()
+            .width(width)
+            .height(height)
+            .pointer()
+            .round(crate::material::radius_card(cx))
+            .clip()
+            .background(cx.theme().muted)
             .child(picture),
         "rail-screen-picture",
         Role::Button,
@@ -236,7 +237,7 @@ pub(super) fn body(
         cx,
     )
     .dbg("rail-screen-picture")
-    .on_click(open)
+    .on_activate(open)
     .context_menu(move |menu, _, cx| {
         menu.when_some(savable.clone(), |menu, image| {
             menu.image_items(image, menu_name.to_string(), cx)
@@ -260,30 +261,30 @@ pub(super) fn body(
                 window,
                 cx,
                 |&(position, total), _, cx| {
-                    div()
+                    block()
                         .text_secondary(false, cx)
-                        .text_color(muted)
+                        .ink(muted)
                         .child(fade_text(tr!(
                             "chat.screen_position",
                             index = position + 1,
                             total = total
                         )))
-                        .into_any_element()
+                        .widget()
                 },
             );
             fold.fold_across_gap(
                 cx.theme().tokens.spacing.sm,
                 kids!(
-                    h_flex().flex_none().gap_1().items_center(),
+                    hstack().fixed().gap(4.0).items_center(),
                     Button::new("rail-screen-earlier")
                         .motion(&rail.motion)
                         .ghost_xs()
                         .icon(IconName::ChevronLeft)
                         .disabled(position == 0)
                         .tooltip(tr!("chat.screen_earlier"))
-                        .on_click(cx.listener(|rail, _, _, cx| {
+                        .on_activate(cx.handler(|rail, _, _, cx| {
                             rail.screen.step(-1);
-                            cx.notify();
+                            cx.changed();
                         })),
                     count,
                     Button::new("rail-screen-later")
@@ -292,9 +293,9 @@ pub(super) fn body(
                         .icon(IconName::ChevronRight)
                         .disabled(position + 1 >= total)
                         .tooltip(tr!("chat.screen_later"))
-                        .on_click(cx.listener(|rail, _, _, cx| {
+                        .on_activate(cx.handler(|rail, _, _, cx| {
                             rail.screen.step(1);
-                            cx.notify();
+                            cx.changed();
                         }))
                 ),
             )
@@ -302,14 +303,14 @@ pub(super) fn body(
 
     Some(
         kids!(
-            v_flex().w_full().gap_sm(cx),
-            h_flex().w_full().justify_center().child(picture),
+            vstack().fill_width().gap_sm(cx),
+            hstack().fill_width().justify_center().child(picture),
             kids!(
-                h_flex().w(px(full)).gap_sm(cx).items_center(),
-                div().grow_clip().child(caption),
+                hstack().width(full).gap_sm(cx).items_center(),
+                block().grow_clip().child(caption),
                 ..stepper
             )
         )
-        .into_any_element(),
+        .widget(),
     )
 }

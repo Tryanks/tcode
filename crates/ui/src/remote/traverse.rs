@@ -1,5 +1,5 @@
+use crate::session::Task;
 use crate::ui_prelude::*;
-use gpui::Task;
 use tcode_core::settings::{TraverseInstance, TraverseSetting, TraverseSource};
 use tcode_protocol::{
     TraverseLookupState, TraverseManifestState, TraverseRelayStatus, TraverseSourceStatus,
@@ -16,7 +16,7 @@ use crate::widgets::switch::Switch;
 
 crate::tr_scope!("remote.traverse.");
 
-pub(super) fn summary(cx: &App) -> String {
+pub(super) fn summary(cx: &ClientUi) -> String {
     let setting = &cx.global::<RemoteController>().local_settings().traverse;
     let sources: Vec<String> = setting
         .enabled()
@@ -36,34 +36,34 @@ pub(super) fn summary(cx: &App) -> String {
 
 struct TraverseRow {
     enabled: bool,
-    url: Option<(Entity<InputState>, gpui::Subscription)>,
+    url: Option<(Model<InputState>, crate::session::Subscription)>,
     expanded: bool,
 }
 
 pub struct TraversePanel {
     rows: Vec<TraverseRow>,
     saved: TraverseSetting,
-    add_input: Entity<InputState>,
+    add_input: Model<InputState>,
     status_events: Option<Task<()>>,
     motion: crate::motion::owned::Owned,
-    _subscriptions: [gpui::Subscription; 2],
+    _subscriptions: [crate::session::Subscription; 2],
 }
 
 impl TraversePanel {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Surface, cx: &mut ModelCx<Self>) -> Self {
         let saved = cx
             .global::<RemoteController>()
             .local_settings()
             .traverse
             .clone();
         let rows = rows_for(&saved, window, cx);
-        let add_input = cx.new(|cx| InputState::new(window, cx));
+        let add_input = cx.model(|cx| InputState::new(window, cx));
         let subscription = cx.subscribe_in(
             &add_input,
             window,
             |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { .. } => this.add(window, cx),
-                InputEvent::Change => cx.notify(),
+                InputEvent::Change => cx.changed(),
                 InputEvent::Blur | InputEvent::Focus => {}
             },
         );
@@ -76,7 +76,7 @@ impl TraversePanel {
             if saved != this.saved {
                 this.rows = rows_for(&saved, window, cx);
                 this.saved = saved;
-                cx.notify();
+                cx.changed();
             }
         });
         Self {
@@ -89,7 +89,7 @@ impl TraversePanel {
         }
     }
 
-    fn follow_status(&mut self, hosting: bool, cx: &mut Context<Self>) {
+    fn follow_status(&mut self, hosting: bool, cx: &mut ModelCx<Self>) {
         match (hosting, self.status_events.is_some()) {
             (true, false) => {
                 let Some(events) = cx.global::<RemoteController>().traverse_events() else {
@@ -97,13 +97,13 @@ impl TraversePanel {
                 };
                 self.status_events = Some(cx.spawn(async move |this, cx| {
                     while events.recv().await.is_ok() {
-                        if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        if this.update(cx, |_, cx| cx.changed()).is_err() {
                             return;
                         }
                     }
                     let _ = this.update(cx, |this, cx| {
                         this.status_events = None;
-                        cx.notify();
+                        cx.changed();
                     });
                 }));
             }
@@ -112,7 +112,7 @@ impl TraversePanel {
         }
     }
 
-    fn typed_urls(&self, cx: &App) -> Vec<Option<Result<url::Url, SharedString>>> {
+    fn typed_urls(&self, cx: &ClientUi) -> Vec<Option<Result<url::Url, SmolStr>>> {
         let mut seen = Vec::new();
         self.rows
             .iter()
@@ -133,7 +133,7 @@ impl TraversePanel {
             .collect()
     }
 
-    fn typed(&self, cx: &App) -> Option<TraverseSetting> {
+    fn typed(&self, cx: &ClientUi) -> Option<TraverseSetting> {
         let sources = self
             .rows
             .iter()
@@ -153,7 +153,7 @@ impl TraversePanel {
         Some(TraverseSetting::new(sources))
     }
 
-    fn typed_addition(&self, cx: &App) -> Option<Result<url::Url, SharedString>> {
+    fn typed_addition(&self, cx: &ClientUi) -> Option<Result<url::Url, SmolStr>> {
         let value = self.add_input.read(cx).value();
         if value.trim().is_empty() {
             return None;
@@ -173,7 +173,7 @@ impl TraversePanel {
         })
     }
 
-    fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let controller = cx.global::<RemoteController>();
         let name = controller.local_settings().remote_host_name.clone();
         match self.typed(cx) {
@@ -185,15 +185,15 @@ impl TraversePanel {
             }
             _ => {}
         }
-        cx.notify();
+        cx.changed();
     }
 
     fn set_enabled(
         &mut self,
         index: usize,
         enabled: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if let Some(row) = self.rows.get_mut(index) {
             row.enabled = enabled;
@@ -201,14 +201,14 @@ impl TraversePanel {
         self.apply(window, cx);
     }
 
-    fn remove(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn remove(&mut self, index: usize, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if self.rows.get(index).is_some_and(|row| row.url.is_some()) {
             self.rows.remove(index);
         }
         self.apply(window, cx);
     }
 
-    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn add(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(Ok(url)) = self.typed_addition(cx) else {
             return;
         };
@@ -223,19 +223,19 @@ impl TraversePanel {
         self.apply(window, cx);
     }
 
-    fn toggle_detail(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn toggle_detail(&mut self, index: usize, cx: &mut ModelCx<Self>) {
         if let Some(row) = self.rows.get_mut(index) {
             row.expanded = !row.expanded;
         }
-        cx.notify();
+        cx.changed();
     }
 
     fn render_rows(
         &mut self,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Vec<Widget> {
         let motion = self.motion.clone();
         let urls = self.typed_urls(cx);
         let controller = cx.global::<RemoteController>();
@@ -249,8 +249,8 @@ impl TraversePanel {
             .map(|(index, (source, url))| {
                 let input = source.url.as_ref().map(|(input, _)| input.clone());
                 let key = match &input {
-                    None => SharedString::from("official"),
-                    Some(input) => format!("custom-{}", input.entity_id()).into(),
+                    None => SmolStr::from("official"),
+                    Some(input) => format!("custom-{}", input.id()).into(),
                 };
                 (key, (index, source.enabled, source.expanded, input, url))
             })
@@ -276,18 +276,21 @@ impl TraversePanel {
                             shown.fade(status_chip(index, key, status, expanded, window, cx))
                         });
                 let detail = status.filter(|_| enabled).map(|status| {
-                    div().w_full().pb(cx.theme().tokens.spacing.sm).child(
-                        crate::widgets::Collapsible::new(
-                            ("remote-traverse-detail", index),
-                            expanded,
+                    block()
+                        .fill_width()
+                        .pad_bottom(cx.theme().tokens.spacing.sm)
+                        .child(
+                            crate::widgets::Collapsible::new(
+                                ("remote-traverse-detail", index),
+                                expanded,
+                            )
+                            .motion(&self.motion)
+                            .fill_width()
+                            .content(status_detail(key, status, window, cx)),
                         )
-                        .motion(&self.motion)
-                        .w_full()
-                        .content(status_detail(key, status, window, cx)),
-                    )
                 });
                 let switch_id = ss!("remote-traverse-{index}");
-                let set_enabled = cx.listener(move |this, checked: &bool, window, cx| {
+                let set_enabled = cx.handler(move |this, checked: &bool, window, cx| {
                     this.set_enabled(index, *checked, window, cx);
                 });
                 let element = match (input, url) {
@@ -300,19 +303,19 @@ impl TraversePanel {
                             .ghost_xs()
                             .icon(IconName::Close)
                             .aria_label(t!("remove"))
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                            .on_activate(cx.handler(move |this, _, window, cx| {
                                 this.remove(index, window, cx);
                             }));
                         let labels = field_labels(t!("custom").into(), description, compact, cx);
                         let id = ss!("remote-traverse-field-{key}");
                         let rest = kids!(
-                            h_flex().gap_3().items_center(),
+                            hstack().gap(12.0).items_center(),
                             remove,
                             ..chip,
                             Switch::new(switch_id)
                                 .small()
                                 .checked(enabled)
-                                .on_click(set_enabled)
+                                .on_activate(set_enabled)
                         );
                         let input = input.clone();
                         reflowing_field_row(
@@ -336,13 +339,13 @@ impl TraversePanel {
                     }
                     _ => ToggleRow::new(switch_id, t!("official"), enabled, compact, set_enabled)
                         .flat()
-                        .accessory(chip.map(IntoElement::into_any_element))
-                        .into_any_element(),
+                        .accessory(chip.map(IntoWidget::widget))
+                        .widget(),
                 };
-                kids!(v_flex().w_full(), element, ..detail).into_any_element()
+                kids!(vstack().fill_width(), element, ..detail).widget()
             },
         )
-        .render(v_flex().w_full());
+        .render(vstack().fill_width());
         let mut rows = vec![sources];
         let addition = self.typed_addition(cx);
         let add_description = match &addition {
@@ -353,7 +356,7 @@ impl TraversePanel {
             .icon(IconName::Plus)
             .label(t!("add"))
             .disabled(!matches!(addition, Some(Ok(_))))
-            .on_click(cx.listener(|this, _, window, cx| {
+            .on_activate(cx.handler(|this, _, window, cx| {
                 this.add(window, cx);
             }));
         let labels = field_labels(t!("add_title").into(), add_description, compact, cx);
@@ -366,7 +369,7 @@ impl TraversePanel {
                     &self.motion,
                     "remote-traverse-add-row",
                     Input::new(&self.add_input).placeholder(t!("url_placeholder")),
-                    h_flex().items_center().child(add),
+                    hstack().items_center().child(add),
                     cx,
                 )
             },
@@ -383,36 +386,35 @@ fn url_controls(
     row: &crate::settings_rows::FlipRow,
     motion: &crate::motion::owned::Owned,
     id: &str,
-    field: impl IntoElement,
-    rest: gpui::Div,
-    cx: &App,
-) -> AnyElement {
+    field: impl IntoWidget,
+    rest: crate::scene::Block,
+    cx: &ClientUi,
+) -> Widget {
     let gap = cx.theme().tokens.spacing.md;
-    let rest_width =
-        motion.keep::<std::rc::Rc<std::cell::Cell<gpui::Pixels>>>(format!("{id}-rest"));
+    let rest_width = motion.keep::<std::rc::Rc<std::cell::Cell<f32>>>(format!("{id}-rest"));
     let field = row
         .field_among(field, rest_width.get() + gap, cx)
-        .min_w_0()
+        .min_width(0.0)
         .flex_shrink(1.);
-    let rest = gpui_base::ElementExt::on_prepaint(rest, move |bounds, _, _| {
-        rest_width.set(bounds.size.width)
+    let rest = crate::scene::Interactive::on_layout(rest, move |bounds, _, _| {
+        rest_width.set(bounds.width)
     });
     kids!(
-        h_flex()
-            .min_w_0()
+        hstack()
+            .min_width(0.0)
             .gap(gap)
             .items_center()
-            .when(row.compact(), |controls| controls.w_full()),
+            .when(row.compact(), |controls| controls.fill_width()),
         field,
         rest
     )
-    .into_any_element()
+    .widget()
 }
 
 fn rows_for(
     traverse: &TraverseSetting,
-    window: &mut Window,
-    cx: &mut Context<TraversePanel>,
+    window: &mut Surface,
+    cx: &mut ModelCx<TraversePanel>,
 ) -> Vec<TraverseRow> {
     traverse
         .sources
@@ -430,23 +432,23 @@ fn rows_for(
 
 fn url_input(
     url: &str,
-    window: &mut Window,
-    cx: &mut Context<TraversePanel>,
-) -> (Entity<InputState>, gpui::Subscription) {
-    let input = cx.new(|cx| InputState::new(window, cx).default_value(url.to_owned()));
+    window: &mut Surface,
+    cx: &mut ModelCx<TraversePanel>,
+) -> (Model<InputState>, crate::session::Subscription) {
+    let input = cx.model(|cx| InputState::new(window, cx).default_value(url.to_owned()));
     let subscription = cx.subscribe_in(
         &input,
         window,
         |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::Blur | InputEvent::PressEnter { .. } => this.apply(window, cx),
-            InputEvent::Change => cx.notify(),
+            InputEvent::Change => cx.changed(),
             InputEvent::Focus => {}
         },
     );
     (input, subscription)
 }
 
-fn manifest_word(state: TraverseManifestState) -> SharedString {
+fn manifest_word(state: TraverseManifestState) -> SmolStr {
     match state {
         TraverseManifestState::Live => t!("status.live"),
         TraverseManifestState::Cached => t!("status.cached"),
@@ -457,7 +459,7 @@ fn manifest_word(state: TraverseManifestState) -> SharedString {
     .into()
 }
 
-fn chip_style(state: Option<TraverseManifestState>) -> (SharedString, Option<StatusTone>) {
+fn chip_style(state: Option<TraverseManifestState>) -> (SmolStr, Option<StatusTone>) {
     let (label, tone) = match state {
         Some(TraverseManifestState::Live) => (t!("chip.live"), Some(StatusTone::Success)),
         Some(TraverseManifestState::Cached) => (t!("chip.cached"), Some(StatusTone::Warning)),
@@ -470,12 +472,12 @@ fn chip_style(state: Option<TraverseManifestState>) -> (SharedString, Option<Sta
 
 fn status_chip(
     index: usize,
-    key: &SharedString,
+    key: &SmolStr,
     status: Option<&TraverseSourceStatus>,
     expanded: bool,
-    window: &mut Window,
-    cx: &mut Context<TraversePanel>,
-) -> AnyElement {
+    window: &mut Surface,
+    cx: &mut ModelCx<TraversePanel>,
+) -> Widget {
     let (label, tone) = chip_style(status.map(|status| status.manifest.state));
     let chip = crate::motion::cross_fade(
         ss!("remote-traverse-state-{key}"),
@@ -490,8 +492,8 @@ fn status_chip(
                     crate::material::semantic_chip(label.clone(), muted.opacity(0.15), muted, cx)
                 }
             }
-            .flex_none()
-            .into_any_element()
+            .fixed()
+            .widget()
         },
     );
     let disclosure = status.is_some();
@@ -509,8 +511,8 @@ fn status_chip(
     )
     .map(|shown| {
         shown.fold_across_gap(
-            px(4.),
-            Icon::new(IconName::ChevronDown).rotate(gpui::radians(std::f32::consts::PI * turned)),
+            4.,
+            Icon::new(IconName::ChevronDown).rotate(std::f32::consts::PI * turned),
         )
     });
     let id = ss!("remote-traverse-status-{index}");
@@ -518,33 +520,33 @@ fn status_chip(
     let selector = move || format!("remote-traverse-status-{index}");
     if disclosure {
         kids!(
-            crate::material::accessible_clickable(h_flex(), id, gpui::Role::Button, label, cx)
+            crate::material::accessible_clickable(hstack(), id, fuju::Role::Button, label, cx)
                 .aria_expanded(expanded)
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .pointer()
+                .on_activate(cx.handler(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.toggle_detail(index, cx);
                 }))
-                .debug_selector(selector)
-                .flex_none()
+                .test_id(selector)
+                .fixed()
                 .items_center()
-                .text_color(muted),
+                .ink(muted),
             chip,
             ..chevron
         )
-        .into_any_element()
+        .widget()
     } else {
         kids!(
-            h_flex()
+            hstack()
                 .id(id)
-                .debug_selector(selector)
-                .flex_none()
+                .test_id(selector)
+                .fixed()
                 .items_center()
-                .text_color(muted),
+                .ink(muted),
             chip,
             ..chevron
         )
-        .into_any_element()
+        .widget()
     }
 }
 
@@ -557,41 +559,46 @@ fn relay_name(relay: &TraverseRelayStatus) -> String {
 }
 
 fn status_detail(
-    source: &SharedString,
+    source: &SmolStr,
     status: &TraverseSourceStatus,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let muted = cx.theme().muted_foreground;
     let danger = cx.theme().danger_foreground;
     let id = move |part: &str, key: &str| ss!("remote-traverse-{source}-{part}-{key}");
-    let heading = |text: SharedString, cx: &App| {
-        div()
-            .pt(cx.theme().tokens.spacing.xs)
+    let heading = |text: SmolStr, cx: &ClientUi| {
+        block()
+            .pad_top(cx.theme().tokens.spacing.xs)
             .text_caption(cx)
             .child(fade_text(text))
     };
-    let line = |name: String, value: AnyElement| {
+    let line = |name: String, value: Widget| {
         kids!(
-            h_flex().w_full().gap_3().items_center().justify_between(),
+            hstack()
+                .fill_width()
+                .gap(12.0)
+                .items_center()
+                .justify_between(),
             fade_box(name),
             value
         )
     };
     let gap = cx.theme().tokens.spacing.sm;
-    let error = |id: SharedString, text: Option<&str>, window: &mut Window, cx: &mut App| {
+    let error = |id: SmolStr, text: Option<&str>, window: &mut Surface, cx: &mut ClientUi| {
         crate::motion::shown(id, text.map(str::to_owned), window, cx).map(|shown| {
             shown.fold(
-                div()
-                    .w_full()
-                    .pt(gap)
-                    .text_color(danger)
+                block()
+                    .fill_width()
+                    .pad_top(gap)
+                    .ink(danger)
                     .child(shown.value.clone()),
             )
         })
     };
-    let with_error =
-        |line: gpui::Div, error: Option<AnyElement>| kids!(v_flex().w_full(), line, ..error);
+    let with_error = |line: crate::scene::Block, error: Option<Widget>| {
+        kids!(vstack().fill_width(), line, ..error)
+    };
     let manifest = &status.manifest;
     let mut manifest_value = vec![manifest_word(manifest.state).to_string()];
     if let Some(fetched) = manifest.fetched_unix {
@@ -607,23 +614,23 @@ fn status_detail(
         cx,
     );
     let column = crate::material::card(cx)
-        .w_full()
-        .gap_0()
+        .fill_width()
+        .gap(0.0)
         .text_xs_tok(cx)
         .child(with_error(
             line(
                 ts!("status.manifest"),
-                div()
-                    .flex_none()
-                    .text_color(muted)
+                block()
+                    .fixed()
+                    .ink(muted)
                     .child(fade_text(manifest_value.join(" · ")))
-                    .into_any_element(),
+                    .widget(),
             ),
             manifest_error,
         ));
-    let titled = |key: &str, title: Option<SharedString>, window: &mut Window, cx: &mut App| {
+    let titled = |key: &str, title: Option<SmolStr>, window: &mut Surface, cx: &mut ClientUi| {
         crate::motion::shown(id(key, "heading"), title, window, cx)
-            .map(|shown| shown.fold(div().pt(gap).child(heading(shown.value.clone(), cx))))
+            .map(|shown| shown.fold(block().pad_top(gap).child(heading(shown.value.clone(), cx))))
     };
     let relays_title = titled(
         "relays",
@@ -634,7 +641,7 @@ fn status_detail(
     let relays = status
         .relays
         .iter()
-        .map(|relay| (SharedString::from(relay.url.clone()), relay.clone()));
+        .map(|relay| (SmolStr::from(relay.url.clone()), relay.clone()));
     let relays = crate::motion::keyed(
         id("relays", "rows"),
         relays,
@@ -655,24 +662,22 @@ fn status_detail(
                 },
             );
             let relay_error = error(id("relay", &relay.url), relay.error.as_deref(), window, cx);
-            div()
-                .w_full()
-                .pt(gap)
+            block()
+                .fill_width()
+                .pad_top(gap)
                 .child(with_error(
                     line(
                         relay_name(relay),
                         kids!(
-                            h_flex().flex_none().gap_2().items_center(),
+                            hstack().fixed().gap(8.0).items_center(),
                             ..home,
-                            div()
-                                .text_color(muted)
-                                .child(fade_text(latency.into_owned()))
+                            block().ink(muted).child(fade_text(latency.into_owned()))
                         )
-                        .into_any_element(),
+                        .widget(),
                     ),
                     relay_error,
                 ))
-                .into_any_element()
+                .widget()
         },
     );
     let lookups_title = titled(
@@ -684,7 +689,7 @@ fn status_detail(
     let lookups = status
         .lookups
         .iter()
-        .map(|lookup| (SharedString::from(lookup.url.clone()), lookup.clone()));
+        .map(|lookup| (SmolStr::from(lookup.url.clone()), lookup.clone()));
     let lookups = crate::motion::keyed(
         id("lookups", "rows"),
         lookups,
@@ -702,15 +707,15 @@ fn status_detail(
             };
             let value = crate::motion::cross_fade(
                 id("lookup", &lookup.url),
-                (SharedString::from(value.into_owned()), color),
+                (SmolStr::from(value.into_owned()), color),
                 window,
                 cx,
                 |(value, color), _, _| {
-                    div()
-                        .flex_none()
-                        .text_color(*color)
+                    block()
+                        .fixed()
+                        .ink(*color)
                         .child(fade_text(value.clone()))
-                        .into_any_element()
+                        .widget()
                 },
             );
             let lookup_error = error(
@@ -719,46 +724,47 @@ fn status_detail(
                 window,
                 cx,
             );
-            div()
-                .w_full()
-                .pt(gap)
+            block()
+                .fill_width()
+                .pad_top(gap)
                 .child(with_error(line(name, value), lookup_error))
-                .into_any_element()
+                .widget()
         },
     );
     let column = kids!(
         column,
         ..relays_title,
-        relays.render(v_flex().w_full()),
+        relays.render(vstack().fill_width()),
         ..lookups_title,
-        lookups.render(v_flex().w_full())
+        lookups.render(vstack().fill_width())
     );
-    column.into_any_element()
+    column.widget()
 }
 
-impl Render for TraversePanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for TraversePanel {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let compact = crate::window_seam::window_is_compact(window, cx);
         let rows = self.render_rows(compact, window, cx);
-        v_flex().full_min().children(rows)
+        vstack().full_min().children(rows)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::TestAppContext;
+    use crate::test_frames::TestPage;
 
-    #[gpui::test]
-    fn traverse_edits_apply_themselves(cx: &mut TestAppContext) {
+    #[test]
+    fn traverse_edits_apply_themselves() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
         let root = crate::store::tests::scratch_root("traverse-edits");
         let (controller, _mux, _link, _rx, _tx) =
             crate::test_client::remote_controller(&root, None);
         cx.update(crate::test_client::init);
         cx.update(|cx| cx.set_global(controller));
-        let (panel, cx) = cx.add_window_view(TraversePanel::new);
-        let saved = |cx: &mut gpui::VisualTestContext| {
+        let (panel, cx) = cx.mount(TraversePanel::new);
+        let saved = |cx: &mut crate::test_frames::Driver| {
             cx.read(|cx| {
                 serde_json::to_value(&cx.global::<RemoteController>().local_settings().traverse)
                     .unwrap()

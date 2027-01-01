@@ -2,9 +2,10 @@ use crate::ui_prelude::*;
 use std::path::Path;
 
 use crate::material::{Bar, TOUCH_TARGET, bar_height};
+use crate::scene::{Activation, Block};
 use crate::widgets::spinner::Spinner;
 use agent::TurnStatus;
-use gpui::{ClickEvent, Div, Role};
+use fuju::Role;
 use tcode_core::session::{TimelineEntry, TurnMeta};
 
 use super::super::timeline::rows::RowPart;
@@ -27,16 +28,16 @@ pub(crate) struct WorkLogData {
     pub(crate) outcome: TurnStatus,
     pub(crate) expanded: bool,
     pub(crate) running: bool,
-    pub(crate) rows: Vec<AnyElement>,
+    pub(crate) rows: Vec<Widget>,
     pub(crate) hover: crate::motion::ListHover,
     pub(crate) motion: crate::motion::owned::Owned,
 }
 
 pub(crate) fn work_log(
     data: WorkLogData,
-    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> impl gpui::IntoElement {
+    on_toggle: impl Fn(&Activation, &mut Surface, &mut ClientUi) + 'static,
+    cx: &ClientUi,
+) -> impl crate::scene::IntoWidget {
     let WorkLogData {
         index,
         compact,
@@ -56,8 +57,8 @@ pub(crate) fn work_log(
     let fill = hover.layer(key.clone(), cx.theme().accent, radius);
     let header = kids!(
         crate::material::accessible_clickable(
-            h_flex(),
-            SharedString::from(key.clone()),
+            hstack(),
+            SmolStr::from(key.clone()),
             Role::Button,
             capsule_label.clone(),
             cx,
@@ -65,22 +66,25 @@ pub(crate) fn work_log(
         .dbg(key)
         .aria_expanded(expanded)
         .self_start()
-        .h(px(bar_height(Bar::Section, false)))
-        .when(compact, |row| row.h_auto().min_h(px(TOUCH_TARGET)))
-        .when(compact, |row| row.max_w_full().flex_wrap())
-        .px_1p5()
-        .gap_1p5()
+        .height(bar_height(Bar::Section, false))
+        .when(compact, |row| row
+            .height(crate::scene::Length::Auto)
+            .min_height(TOUCH_TARGET))
+        .when(compact, |row| row
+            .max_width(crate::scene::fraction(1.))
+            .flex_wrap())
+        .pad_x(6.0)
+        .gap(6.0)
         .items_center()
-        .relative()
-        .rounded(radius)
+        .round(radius)
         .text_body(false, cx)
-        .text_color(muted)
-        .cursor_pointer()
-        .on_click(on_toggle),
+        .ink(muted)
+        .pointer()
+        .on_activate(on_toggle),
         fill,
         crate::widgets::Chevron::new(ss!("worklog-chevron-{index}-{segment_id}"), expanded)
             .owned(&motion)
-            .text_color(muted),
+            .ink(muted),
         capsule_label.clone(),
         settled_state(
             &motion,
@@ -94,26 +98,26 @@ pub(crate) fn work_log(
         )
     );
 
-    kids!(v_flex()
-        .w_full()
-        .gap_1(), header, if expanded && !rows.is_empty() => work_log_body(rows))
+    kids!(vstack()
+        .fill_width()
+        .gap(4.0), header, if expanded && !rows.is_empty() => work_log_body(rows))
 }
 
-pub(crate) fn work_log_body(rows: Vec<AnyElement>) -> Div {
-    v_flex().w_full().gap_1().pl(px(22.)).children(rows)
+pub(crate) fn work_log_body(rows: Vec<Widget>) -> Block {
+    vstack().fill_width().gap(4.0).pad_left(22.).children(rows)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn settled_state(
     motion: &crate::motion::owned::Owned,
-    id: SharedString,
-    running_selector: SharedString,
+    id: SmolStr,
+    running_selector: SmolStr,
     running: bool,
     outcome: TurnStatus,
     label: String,
     duration: Option<String>,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     let primary = cx.theme().primary;
     let motion = motion.clone();
     crate::motion::Sampled::new(move |window, cx| {
@@ -121,11 +125,11 @@ fn settled_state(
         motion.cross_fade_part(id, running, window, cx, move |running, window, cx| {
             if *running {
                 let selector = running_selector.clone();
-                return div()
-                    .flex_none()
+                return block()
+                    .fixed()
                     .dbg(selector)
                     .child(Spinner::new().color(primary))
-                    .into_any_element();
+                    .widget();
             }
             let failure = match outcome {
                 TurnStatus::Completed => None,
@@ -136,25 +140,24 @@ fn settled_state(
             let typography = &theme.tokens.typography;
             let duration = duration.clone().map(|duration| {
                 let drop = crate::typography::baseline_below_centre(
-                    SharedString::from(label.clone()),
+                    SmolStr::from(label.clone()),
                     theme.font_family.clone(),
                     typography.sm.size,
                     window,
                 ) - crate::typography::baseline_below_centre(
-                    SharedString::from(duration.clone()),
+                    SmolStr::from(duration.clone()),
                     typography.mono.clone(),
                     typography.xs.size,
                     window,
                 );
-                div()
-                    .flex_none()
+                block()
+                    .fixed()
                     .text_meta_mono(false, cx)
-                    .relative()
                     .top(drop)
                     .child(duration)
             });
-            h_flex()
-                .gap_1p5()
+            hstack()
+                .gap(6.0)
                 .items_center()
                 .when_some(failure, |row, failure| {
                     row.child(crate::material::status_chip(
@@ -164,8 +167,8 @@ fn settled_state(
                     ))
                 })
                 .children(duration)
-                .into_any_element()
+                .widget()
         })
     })
-    .into_any_element()
+    .widget()
 }

@@ -1,7 +1,6 @@
-use crate::scroll::AutoscrollTarget as _;
 use std::collections::BTreeMap;
 
-use gpui::Subscription;
+use crate::session::Subscription;
 use tcode_protocol::{
     ProtocolError, PullRequestAction, PullRequestActionResult, PullRequestLabelCandidates,
     PullRequestRead, PullRequestReadResponse, PullRequestReviewState, PullRequestReviewer,
@@ -36,7 +35,7 @@ struct Row {
 
 pub(super) struct Picker {
     kind: PickerKind,
-    filter: Entity<InputState>,
+    filter: Model<InputState>,
     _filter: Subscription,
     rows: Option<Vec<Row>>,
     complete: bool,
@@ -45,14 +44,14 @@ pub(super) struct Picker {
     applying: bool,
 }
 
-fn label_color(hex: Option<&str>, cx: &App) -> gpui::Hsla {
+fn label_color(hex: Option<&str>, cx: &ClientUi) -> fuju::Color {
     hex.and_then(|hex| u32::from_str_radix(hex.trim_start_matches('#'), 16).ok())
-        .map(|value| gpui::rgb(value).into())
+        .map(|value| fuju::Color::hex(value).into())
         .unwrap_or(cx.theme().muted_foreground)
 }
 
-fn dot(color: gpui::Hsla) -> impl IntoElement {
-    div().flex_none().size(px(10.)).rounded_full().bg(color)
+fn dot(color: fuju::Color) -> impl IntoWidget {
+    block().fixed().size(10.).pill().background(color)
 }
 
 #[derive(Clone)]
@@ -64,36 +63,29 @@ enum MetaChip {
     Empty(String),
     Reviewer {
         name: String,
-        avatar: Option<(String, Option<gpui::ImageSource>)>,
+        avatar: Option<(String, Option<crate::scene::PictureSource>)>,
         icon: IconName,
-        color: gpui::Hsla,
+        color: fuju::Color,
         tooltip: String,
     },
     Label {
         name: String,
-        color: gpui::Hsla,
+        color: fuju::Color,
         description: Option<String>,
     },
     Edit,
 }
 
 impl MetaChip {
-    fn render(&self, muted: gpui::Hsla, cx: &App) -> AnyElement {
+    fn render(&self, muted: fuju::Color, cx: &ClientUi) -> Widget {
         match self {
             Self::Caption { icon, title } => kids!(
-                h_flex()
-                    .min_w(px(72.))
-                    .gap_1()
-                    .items_center()
-                    .text_color(muted),
+                hstack().min_width(72.).gap(4.0).items_center().ink(muted),
                 Icon::new(icon.clone()),
                 fade_text(title.clone())
             )
-            .into_any_element(),
-            Self::Empty(text) => div()
-                .text_color(muted)
-                .child(fade_text(text.clone()))
-                .into_any_element(),
+            .widget(),
+            Self::Empty(text) => block().ink(muted).child(fade_text(text.clone())).widget(),
             Self::Reviewer {
                 name,
                 avatar,
@@ -105,9 +97,9 @@ impl MetaChip {
                     (ss!("pr-reviewer-verdict-{name}"), icon.clone(), *color);
                 let tooltip = tooltip.clone();
                 kids!(
-                    h_flex()
+                    hstack()
                         .id(ss!("pr-reviewer-{name}"))
-                        .gap_1()
+                        .gap(4.0)
                         .items_center()
                         .when_some(avatar.clone(), |chip, (login, source)| {
                             chip.child(super::conversation::avatar_image(&login, source, 16., cx))
@@ -118,22 +110,22 @@ impl MetaChip {
                     })
                 )
                 .with_text_tooltip(tooltip)
-                .into_any_element()
+                .widget()
             }
             Self::Label {
                 name,
                 color,
                 description,
             } => kids!(
-                h_flex()
+                hstack()
                     .id(ss!("pr-label-{name}"))
-                    .px(cx.theme().tokens.spacing.sm)
-                    .gap_1()
+                    .pad_x(cx.theme().tokens.spacing.sm)
+                    .gap(4.0)
                     .items_center()
-                    .rounded(material::radius_chip(cx))
-                    .border_1()
+                    .round(material::radius_chip(cx))
+                    .border(1.)
                     .border_color(cx.theme().border)
-                    .bg(cx.theme().secondary)
+                    .background(cx.theme().secondary)
                     .text_xs_tok(cx),
                 dot(*color),
                 fade_text(name.clone())
@@ -141,7 +133,7 @@ impl MetaChip {
             .when_some(description.clone(), |chip, description| {
                 chip.with_text_tooltip(description)
             })
-            .into_any_element(),
+            .widget(),
             Self::Edit => crate::empty(),
         }
     }
@@ -156,8 +148,8 @@ impl PullRequestView {
         self.writes_mut()?.picker.as_mut()
     }
 
-    fn open_picker(&mut self, kind: PickerKind, window: &mut Window, cx: &mut Context<Self>) {
-        let filter = cx.new(|cx| {
+    fn open_picker(&mut self, kind: PickerKind, window: &mut Surface, cx: &mut ModelCx<Self>) {
+        let filter = cx.model(|cx| {
             InputState::new(window, cx).placeholder(tr!(match kind {
                 PickerKind::Labels => "pull_requests.meta.labels_search",
                 PickerKind::Reviewers => "pull_requests.meta.reviewers_search",
@@ -165,7 +157,7 @@ impl PullRequestView {
         });
         let subscription = cx.subscribe(&filter, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
-                cx.notify();
+                cx.changed();
             }
         });
         filter.update(cx, |filter, cx| filter.focus(window, cx));
@@ -214,10 +206,10 @@ impl PullRequestView {
                 Err(error) => picker.error = Some(error),
             }
         });
-        cx.notify();
+        cx.changed();
     }
 
-    fn close_picker(&mut self, cx: &mut Context<Self>) {
+    fn close_picker(&mut self, cx: &mut ModelCx<Self>) {
         self.edit_writes(cx, |writes| {
             if writes.picker.as_ref().is_none_or(|picker| !picker.applying) {
                 writes.picker = None;
@@ -226,7 +218,7 @@ impl PullRequestView {
         });
     }
 
-    fn toggle_staged(&mut self, key: String, applied: bool, cx: &mut Context<Self>) {
+    fn toggle_staged(&mut self, key: String, applied: bool, cx: &mut ModelCx<Self>) {
         if let Some(picker) = self.picker_mut() {
             match picker.staged.get(&key).copied() {
                 Some(_) => {
@@ -237,10 +229,10 @@ impl PullRequestView {
                 }
             }
         }
-        cx.notify();
+        cx.changed();
     }
 
-    fn apply_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply_picker(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(current) = self.current.clone() else {
             return;
         };
@@ -282,7 +274,7 @@ impl PullRequestView {
             PickerKind::Reviewers => Write::Reviewers,
         };
         let task = self.command_write(action, cx);
-        cx.notify();
+        cx.changed();
         cx.spawn_in_then(window, task, move |this, result, window, cx| {
             this.written(&current, write, &result, window, cx);
             if let Some(page) = this.pages.get_mut(&current) {
@@ -294,11 +286,11 @@ impl PullRequestView {
                     page.writes.sheet = None;
                 }
             }
-            cx.notify();
+            cx.changed();
         });
     }
 
-    pub(super) fn meta_block(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn meta_block(&self, cx: &mut ModelCx<Self>) -> Option<Widget> {
         let conversation = self.page()?.conversation.data.as_ref()?;
         let permissions = conversation.permissions.clone();
         let read_only = self.read_only(cx);
@@ -316,7 +308,7 @@ impl PullRequestView {
         }
         let muted = cx.theme().muted_foreground;
         let compact = self.compact(cx);
-        let reviewers: Vec<(SharedString, MetaChip)> = conversation
+        let reviewers: Vec<(SmolStr, MetaChip)> = conversation
             .reviewers
             .iter()
             .map(|state| {
@@ -354,7 +346,7 @@ impl PullRequestView {
                 )
             })
             .collect();
-        let labels: Vec<(SharedString, MetaChip)> = conversation
+        let labels: Vec<(SmolStr, MetaChip)> = conversation
             .labels
             .iter()
             .map(|label| {
@@ -372,10 +364,10 @@ impl PullRequestView {
                    icon: IconName,
                    title: &'static str,
                    empty: &'static str,
-                   chips: Vec<(SharedString, MetaChip)>,
-                   edit: Option<AnyElement>| {
+                   chips: Vec<(SmolStr, MetaChip)>,
+                   edit: Option<Widget>| {
             let mut parts = vec![(
-                SharedString::from("caption"),
+                SmolStr::from("caption"),
                 MetaChip::Caption {
                     icon,
                     title: tr_s!(title),
@@ -396,13 +388,13 @@ impl PullRequestView {
                             MetaChip::Edit => edit.take(),
                             part => Some(part.render(muted, cx)),
                         };
-                        div().pl_2().children(part).into_any_element()
+                        block().pad_left(8.0).children(part).widget()
                     });
                 parts.render(
-                    h_flex()
+                    hstack()
                         .dbg(selector)
-                        .ml(gpui::rems(-0.5))
-                        .gap_y_2()
+                        .margin_left(crate::scene::em(-0.5))
+                        .gap_y(8.0)
                         .items_center()
                         .flex_wrap()
                         .fg(cx),
@@ -412,10 +404,10 @@ impl PullRequestView {
         let reviewers_edit = can_review.then(|| self.picker_popover(PickerKind::Reviewers, cx));
         let labels_edit = can_label.then(|| self.picker_popover(PickerKind::Labels, cx));
         Some(
-            kids!(v_flex()
-            .py_2()
-            .gap_1()
-            .border_b_1()
+            kids!(vstack()
+            .pad_y(8.0)
+            .gap(4.0)
+            .border_bottom(1.)
             .border_color(cx.theme().border)
             .text_secondary(compact, cx), row(
                 "pr-meta-reviewers",
@@ -432,12 +424,12 @@ impl PullRequestView {
                     labels,
                     labels_edit,
                 ))
-            .into_any_element(),
+            .widget(),
         )
     }
 
-    fn picker_popover(&self, kind: PickerKind, cx: &mut Context<Self>) -> AnyElement {
-        let view = cx.entity();
+    fn picker_popover(&self, kind: PickerKind, cx: &mut ModelCx<Self>) -> Widget {
+        let view = cx.owner();
         let sheet = match kind {
             PickerKind::Labels => Sheet::Labels,
             PickerKind::Reviewers => Sheet::Reviewers,
@@ -457,9 +449,14 @@ impl PullRequestView {
                     view.update(cx, |view, cx| view.close_picker(cx));
                 }
             }))
-            .trigger(Button::new(id).ghost_xs().label(t!("meta.edit")).on_click(
-                cx.listener(move |this, _, window, cx| this.open_picker(kind, window, cx)),
-            ));
+            .trigger(
+                Button::new(id)
+                    .ghost_xs()
+                    .label(t!("meta.edit"))
+                    .on_activate(
+                        cx.handler(move |this, _, window, cx| this.open_picker(kind, window, cx)),
+                    ),
+            );
         let popover = if self.compact(cx) {
             popover.bottom_sheet(title)
         } else {
@@ -467,10 +464,10 @@ impl PullRequestView {
         };
         popover
             .content(move |_, window, cx| Self::picker_body(&view, window, cx))
-            .into_any_element()
+            .widget()
     }
 
-    fn picker_body(view: &Entity<Self>, window: &mut Window, cx: &mut App) -> AnyElement {
+    fn picker_body(view: &Model<Self>, window: &mut Surface, cx: &mut ClientUi) -> Widget {
         let loading = view
             .read(cx)
             .picker()
@@ -490,22 +487,22 @@ impl PullRequestView {
         };
         let kind = picker.kind;
         let filter = picker.filter.read(cx).value().to_lowercase();
-        let row_height = px(material::selectable_row_height(compact));
+        let row_height = material::selectable_row_height(compact);
         let answered = match (&picker.rows, &picker.error) {
             (_, Some(_)) => 1,
             (None, None) => 0,
             (Some(rows), None) if rows.is_empty() => 2,
             (Some(_), None) => 3,
         };
-        let body: AnyElement = match (&picker.rows, &picker.error) {
-            (_, Some(error)) => div()
-                .px_2()
-                .py_2()
+        let body: Widget = match (&picker.rows, &picker.error) {
+            (_, Some(error)) => block()
+                .pad_x(8.0)
+                .pad_y(8.0)
                 .text_secondary(compact, cx)
-                .text_color(cx.theme().warning_foreground)
+                .ink(cx.theme().warning_foreground)
                 .child(t!("meta.read_failed", reason = reason(error)))
-                .into_any_element(),
-            (None, None) => loading_line(row_height, compact, cx).into_any_element(),
+                .widget(),
+            (None, None) => loading_line(row_height, compact, cx).widget(),
             (Some(rows), None) if rows.is_empty() => material::empty_row(
                 tr!(match kind {
                     PickerKind::Labels => "pull_requests.meta.labels_empty",
@@ -513,7 +510,7 @@ impl PullRequestView {
                 }),
                 cx,
             )
-            .into_any_element(),
+            .widget(),
             (Some(rows), None) => {
                 let shown: Vec<_> = rows
                     .iter()
@@ -535,18 +532,18 @@ impl PullRequestView {
                         }),
                         cx,
                     )
-                    .into_any_element()
+                    .widget()
                 } else {
-                    v_flex()
+                    vstack()
                         .id("pr-picker-rows")
-                        .max_h(px(280.))
+                        .max_height(280.)
                         .overflow_y_scroll()
                         .children(shown.into_iter().enumerate().map(|(index, row)| {
                             let checked =
                                 picker.staged.get(&row.id).copied().unwrap_or(row.applied);
                             let lead = match kind {
                                 PickerKind::Labels => {
-                                    dot(label_color(row.color.as_deref(), cx)).into_any_element()
+                                    dot(label_color(row.color.as_deref(), cx)).widget()
                                 }
                                 PickerKind::Reviewers => {
                                     this.avatar(&row.key, row.avatar.as_deref(), 20., cx)
@@ -559,65 +556,64 @@ impl PullRequestView {
                                     .aria_label(row.key.clone())
                                     .checked(checked)
                                     .disabled(picker.applying)
-                                    .h(row_height)
-                                    .px_2()
-                                    .gap_2()
+                                    .height(row_height)
+                                    .pad_x(8.0)
+                                    .gap(8.0)
                                     .items_center(),
                                 lead,
                                 crate::typography::body(fade_text(row.key.clone()), compact, cx,),
                                 ..row.secondary.clone().map(|secondary| {
-                                    div()
+                                    block()
                                         .grow_clip()
                                         .text_secondary(compact, cx)
                                         .child(fade_text(secondary))
                                 })
                             )
-                            .on_click(update_cb!(toggle_view => |view, cx| {
+                            .on_activate(update_cb!(toggle_view => |view, cx| {
                                 view.toggle_staged(id.clone(), applied, cx)
                             }))
-                            .into_any_element()
+                            .widget()
                         }))
-                        .autoscroll_target()
-                        .into_any_element()
+                        .widget()
                 }
             }
         };
         let changes = picker.staged.len();
         let applying = picker.applying;
-        kids!(v_flex()
-            .when(!compact, |body| body.w(px(320.)))
-            .when(compact, |body| body.w_full())
-            .p_1()
-            .gap_1()
-            .font_family(cx.theme().font_family.clone()), div().p_1().child(Input::new(&picker.filter)), crate::motion::SizeGlide::new(
+        kids!(vstack()
+            .when(!compact, |body| body.width(320.))
+            .when(compact, |body| body.fill_width())
+            .pad(4.0)
+            .gap(4.0)
+            .font_family(cx.theme().font_family.clone()), block().pad(4.0).child(Input::new(&picker.filter)), crate::motion::SizeGlide::new(
                     &glide,
-                    kids!(div()
-                        .relative(), div()
+                    kids!(block()
+                        , block()
                                 .opacity(if loading { 1. } else { 1. - spinning })
                                 .child(body), if !loading && spinning > 0. => loading_line(row_height, compact, cx)
                                     .absolute()
-                                    .top_0()
-                                    .left_0()
-                                    .right_0()
+                                    .top(0.0)
+                                    .left(0.0)
+                                    .right(0.0)
                                     .opacity(spinning)),
                 )
-                .on_change(answered), if !picker.complete => div().px_2().text_secondary(compact, cx).child(tr!(
+                .on_change(answered), if !picker.complete => block().pad_x(8.0).text_secondary(compact, cx).child(tr!(
                     match kind {
                         PickerKind::Labels => "pull_requests.meta.labels_truncated",
                         PickerKind::Reviewers => "pull_requests.meta.reviewers_truncated",
                     },
                     host_name = host_name.clone()
-                )), kids!(h_flex()
+                )), kids!(hstack()
                     .justify_end()
-                    .gap_2()
-                    .px_2()
-                    .py_2()
-                    .border_t_1()
+                    .gap(8.0)
+                    .pad_x(8.0)
+                    .pad_y(8.0)
+                    .border_top(1.)
                     .border_color(cx.theme().border), Button::new("pr-picker-cancel")
                             .ghost_xs()
                             .disabled(applying)
                             .label(t!("meta.cancel"))
-                            .on_click(update_cb!(view => |view, cx| view.close_picker(cx))), Button::new("pr-picker-apply")
+                            .on_activate(update_cb!(view => |view, cx| view.close_picker(cx))), Button::new("pr-picker-apply")
                             .primary_xs()
                             .loading(applying)
                             .disabled(changes == 0)
@@ -628,8 +624,8 @@ impl PullRequestView {
                                     ts!("meta.apply_count", count = changes)
                                 }
                             })
-                            .on_click(update_win_cb!(view => |view, window, cx| view.apply_picker(window, cx)))))
-            .into_any_element()
+                            .on_activate(update_win_cb!(view => |view, window, cx| view.apply_picker(window, cx)))))
+            .widget()
     }
 }
 
@@ -667,12 +663,12 @@ fn reviewer_rows(reviewers: PullRequestReviewerCandidates) -> Vec<Row> {
         .collect()
 }
 
-fn loading_line(height: gpui::Pixels, compact: bool, cx: &App) -> gpui::Div {
+fn loading_line(height: f32, compact: bool, cx: &ClientUi) -> crate::scene::Block {
     kids!(
-        h_flex()
-            .px_2()
-            .h(height)
-            .gap_2()
+        hstack()
+            .pad_x(8.0)
+            .height(height)
+            .gap(8.0)
             .items_center()
             .text_secondary(compact, cx),
         Spinner::new(),

@@ -1,4 +1,4 @@
-use gpui::App;
+use crate::session::ClientUi;
 use tcode_core::session::EntryContent;
 
 use crate::motion::list_rows::{Arrival, Attach};
@@ -15,14 +15,14 @@ impl TimelineView {
         &mut self,
         arrived: Vec<(usize, Arrival)>,
         old_last_turn: Option<usize>,
-        cx: &App,
+        cx: &ClientUi,
     ) {
         if arrived.is_empty() {
             return;
         }
-        let following = self.list_state.is_following_tail();
-        let top = self.list_state.logical_scroll_top().item_ix;
-        let at = cx.background_executor().now();
+        let following = self.list_state.following();
+        let top = self.list_state.top().index;
+        let at = cx.clock().now();
         let (rows, shown) = (&self.rows, &self.shown_deliveries);
         let stamps = self
             .workspace_store
@@ -63,7 +63,7 @@ impl TimelineView {
 }
 
 impl TimelineView {
-    pub(super) fn rows_leaving(&self, old: &[TimelineRow], cx: &App) -> Leaving {
+    pub(super) fn rows_leaving(&self, old: &[TimelineRow], cx: &ClientUi) -> Leaving {
         let keys = |rows: &[TimelineRow]| rows.iter().map(|row| row.identity).collect::<Vec<_>>();
         let left = crate::motion::list_rows::changes(&keys(old), &keys(&self.rows)).left;
         if left.is_empty() {
@@ -101,8 +101,8 @@ impl TimelineView {
         Leaving(rows)
     }
 
-    pub(super) fn fold_away(&mut self, leaving: Leaving, cx: &App) {
-        let at = cx.background_executor().now();
+    pub(super) fn fold_away(&mut self, leaving: Leaving, cx: &ClientUi) {
+        let at = cx.clock().now();
         for (key, row, attach) in leaving.0 {
             self.rows_motion.leave(key, row, attach, at);
         }

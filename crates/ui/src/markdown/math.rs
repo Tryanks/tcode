@@ -7,11 +7,11 @@ use super::{
     selection::RunOrigin,
     state::{MarkdownState, PendingContextTarget},
 };
+use crate::scene::PointerButton;
 use crate::{recent_cache::RecentCache, widgets::copy::action_button, widgets::copy::copy_button};
-use gpui::MouseButton;
 use latex_rust::{MathBox, MathFont, MathStyle, layout, parse};
 
-type Formula = Result<Arc<MathBox>, SharedString>;
+type Formula = Result<Arc<MathBox>, SmolStr>;
 
 type FormulaCache = RecentCache<(String, bool), Formula>;
 
@@ -43,7 +43,7 @@ fn formula(source: &str, display: bool) -> Formula {
                         let node = parse(source).map_err(|error| error.to_string())?;
                         layout(&node, font, style)
                             .map(Arc::new)
-                            .map_err(|error| SharedString::from(error.to_string()))
+                            .map_err(|error| SmolStr::from(error.to_string()))
                     })) {
                         Ok(result) => result,
                         Err(_) => {
@@ -57,9 +57,9 @@ fn formula(source: &str, display: bool) -> Formula {
 }
 
 fn on_right_click(
-    view: &Entity<MarkdownState>,
+    view: &Model<MarkdownState>,
     target: PendingContextTarget,
-) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
+) -> impl Fn(&crate::scene::Pointer, &mut Surface, &mut ClientUi) + 'static {
     let view = view.clone();
     update_cb!(view => |state, cx| {
         state.set_pending_context(Some(target.clone()), cx)
@@ -69,12 +69,12 @@ fn on_right_click(
 pub(super) fn block(
     source: &str,
     selection: &FormulaSelection,
-    code: AnyElement,
+    code: Widget,
     path: &str,
-    view: &Entity<MarkdownState>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    view: &Model<MarkdownState>,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let (tree, error) = match formula(source, true) {
         Ok(tree) => (Some(tree), None),
         Err(error) => (None, Some(error)),
@@ -99,7 +99,7 @@ pub(super) fn block(
         let button = action_button(format!("math-toggle-{path}"), icon, label.into_owned(), cx)
             .touch(compact)
             .motion(&buttons)
-            .on_click(move |_, _, cx| {
+            .on_activate(move |_, _, cx| {
                 cx.stop_propagation();
                 view.update(cx, |state, cx| {
                     state.set_math_source(&path, !show_source, cx)
@@ -131,17 +131,16 @@ pub(super) fn block(
         .reflow(format!("{path}/actions"), u64::from(compact))
         .at_end();
     let actions = kids!(
-        h_flex()
+        hstack()
             .id(ss!("math-actions-{path}"))
             .on_hover(hover.on_hover(hover_key.clone()))
-            .when(!beside, |actions| actions.absolute().top_1().right_1())
-            .when(beside, |actions| actions.flex_none().mt_1())
+            .when(!beside, |actions| actions.absolute().top(4.0).right(4.0))
+            .when(beside, |actions| actions.fixed().margin_top(4.0))
             .items_center()
-            .block_mouse_except_scroll()
-            .rounded(crate::material::radius_card(cx))
-            .bg(cx.theme().tokens.colors.muted)
+            .round(crate::material::radius_card(cx))
+            .background(cx.theme().muted)
             .when_some(error, |actions, error| {
-                actions.pl_2().child(crate::typography::secondary(
+                actions.pad_left(8.0).child(crate::typography::secondary(
                     tr!("markdown.math_error", error = error),
                     false,
                     cx,
@@ -155,11 +154,11 @@ pub(super) fn block(
     });
 
     let shown = match &tree {
-        Some(tree) if !show_source => div()
-            .p_3()
+        Some(tree) if !show_source => crate::scene::block()
+            .pad(12.0)
             .grow_min()
             .child(
-                div()
+                crate::scene::block()
                     .child(math_layout::render(
                         tree,
                         selection,
@@ -169,22 +168,22 @@ pub(super) fn block(
                     ))
                     .overflow_x_scroll_area(),
             )
-            .into_any_element(),
-        _ => div().grow_min().child(code).into_any_element(),
+            .widget(),
+        _ => crate::scene::block().grow_min().child(code).widget(),
     };
     let body = kids!(
-        h_flex().relative().w_full().items_start(),
+        hstack().fill_width().items_start(),
         shown,
         reflow.part("actions", actions)
     );
     let body = crate::motion::SizeGlide::new(&view.read(cx).glide(path), reflow.render(body))
         .on_change(show_source as u64);
-    let block = div()
+    let block = crate::scene::block()
         .id(hover_key.clone())
         .on_hover(hover.on_hover(hover_key))
-        .w_full()
-        .on_mouse_down(
-            MouseButton::Right,
+        .fill_width()
+        .on_press(
+            PointerButton::Secondary,
             on_right_click(
                 view,
                 PendingContextTarget::Math {
@@ -196,17 +195,15 @@ pub(super) fn block(
         )
         .child(body);
     let path = path.to_string();
-    block
-        .dbg(format!("markdown-math-{path}"))
-        .into_any_element()
+    block.dbg(format!("markdown-math-{path}")).widget()
 }
 
 pub(super) fn actions_pinned(
-    view: &Entity<MarkdownState>,
+    view: &Model<MarkdownState>,
     path: &str,
     compact: bool,
-    window: &mut Window,
-    cx: &App,
+    window: &mut Surface,
+    cx: &ClientUi,
 ) -> f32 {
     view.read(cx).motion().transition(
         format!("{path}/actions/compact"),
@@ -221,17 +218,17 @@ pub(super) fn inline(
     raw_state: &Arc<std::sync::Mutex<InlineState>>,
     path: &str,
     origin: RunOrigin,
-    view: &Entity<MarkdownState>,
-    _: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    view: &Model<MarkdownState>,
+    _: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let show_source = view.read(cx).math_sources.contains(path);
     math.selection.set_active(false);
     let tree = formula(&math.source, false).ok();
     let body = if !show_source && let Some(tree) = &tree {
         math_layout::render(tree, &math.selection, Some(origin), view, cx)
     } else {
-        div()
+        crate::scene::block()
             .mono(cx)
             .child(
                 Inline::new(
@@ -244,11 +241,11 @@ pub(super) fn inline(
                 )
                 .origin(Some(origin)),
             )
-            .into_any_element()
+            .widget()
     };
-    h_flex()
-        .on_mouse_down(
-            MouseButton::Right,
+    hstack()
+        .on_press(
+            PointerButton::Secondary,
             on_right_click(
                 view,
                 PendingContextTarget::Math {
@@ -259,5 +256,5 @@ pub(super) fn inline(
             ),
         )
         .child(body)
-        .into_any_element()
+        .widget()
 }

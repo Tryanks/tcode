@@ -1,7 +1,7 @@
 use super::*;
 
 impl WorkspaceStore {
-    pub(super) fn receive(&mut self, envelope: EventEnvelope, cx: &mut Context<Self>) {
+    pub(super) fn receive(&mut self, envelope: EventEnvelope, cx: &mut ModelCx<Self>) {
         let event = match envelope.event {
             ServerEvent::Runtime(event) => return cx.emit(event),
             ServerEvent::Unreadable(error) => {
@@ -33,7 +33,7 @@ impl WorkspaceStore {
             topic: TopicKind::from(&envelope.topic),
         };
         match self.apply_domain_event(EventEnvelope { event, ..envelope }, cx) {
-            Reach::Store => cx.notify(),
+            Reach::Store => cx.changed(),
             Reach::Thread(session_id, parts) => {
                 if let Some(thread) = self.threads.get(&session_id) {
                     for part in parts {
@@ -54,7 +54,7 @@ impl WorkspaceStore {
     pub(super) fn apply_domain_event(
         &mut self,
         envelope: EventEnvelope,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> Reach {
         if !self.host.subscription_reply_is_current(&envelope) {
             return Reach::Store;
@@ -507,7 +507,7 @@ impl WorkspaceStore {
                     if let Some(thread) = self.threads.get_mut(session_id) {
                         let status = status.as_ref().clone();
                         let drawer = (status.terminal_open, status.terminal_height);
-                        thread.set_status(status, cx.background_executor().now());
+                        thread.set_status(status, cx.clock().now());
                         if thread.open {
                             thread.resettle();
                             let destination = thread.destination.clone();

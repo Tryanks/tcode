@@ -8,7 +8,7 @@ use super::RailView;
 use crate::chat::components::changed_files::{ClickHandler, changed_file_rows};
 use crate::chat::model::ChangeTotals;
 
-fn latest(rail: &RailView, cx: &App) -> Option<usize> {
+fn latest(rail: &RailView, cx: &ClientUi) -> Option<usize> {
     rail.workspace_store
         .read(cx)
         .with_entries_for(
@@ -27,7 +27,7 @@ fn latest(rail: &RailView, cx: &App) -> Option<usize> {
         .flatten()
 }
 
-pub(super) fn present(rail: &RailView, cx: &App) -> bool {
+pub(super) fn present(rail: &RailView, cx: &ClientUi) -> bool {
     latest(rail, cx).is_some()
 }
 
@@ -43,7 +43,7 @@ pub(super) fn forget(rail: &RailView) {
     rail.motion.forget(TOTALS);
 }
 
-pub(super) fn summary(rail: &RailView, cx: &App) -> Option<SharedString> {
+pub(super) fn summary(rail: &RailView, cx: &ClientUi) -> Option<SmolStr> {
     let turn = latest(rail, cx)?;
     let totals = rail.motion.keep::<Totals>(TOTALS);
     let store = rail.workspace_store.read(cx);
@@ -97,9 +97,9 @@ pub(super) fn summary(rail: &RailView, cx: &App) -> Option<SharedString> {
 
 pub(super) fn body(
     rail: &RailView,
-    window: &mut Window,
-    cx: &mut Context<RailView>,
-) -> Option<AnyElement> {
+    window: &mut Surface,
+    cx: &mut ModelCx<RailView>,
+) -> Option<Widget> {
     let turn = rail
         .motion
         .keep_last("rail-changes-turn", latest(rail, cx))?;
@@ -137,17 +137,17 @@ pub(super) fn body(
                     (changes, cwd)
                 };
                 let more_key = "rail:changes-more";
-                let toggle_more: ClickHandler = Box::new(cx.listener(move |this, _, _, cx| {
+                let toggle_more: ClickHandler = Box::new(cx.handler(move |this, _, _, cx| {
                     if !this.expanded.remove(more_key) {
                         this.expanded.insert(more_key.to_owned());
                     }
-                    cx.notify();
+                    cx.changed();
                 }));
                 let open_files = changes
                     .iter()
                     .map(|change| {
                         let path = change.path.clone();
-                        Box::new(cx.listener(move |this, _, _, cx| {
+                        Box::new(cx.handler(move |this, _, _, cx| {
                             this.timeline.update(cx, |timeline, cx| {
                                 timeline.open_diff(turn, Some(path.clone()), cx)
                             });

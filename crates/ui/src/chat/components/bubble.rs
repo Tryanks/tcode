@@ -3,8 +3,10 @@ use crate::ui_prelude::*;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::scene::{Activation, ImageFit};
 use crate::widgets::menu::{ContextMenuExt as _, PopupMenu};
-use gpui::{ClickEvent, ObjectFit, Role, ScrollHandle, StyledImage as _, img};
+use fuju::Role;
+
 use std::{cell::Cell, rc::Rc};
 
 use tcode_core::session::SteeringStatus;
@@ -14,12 +16,12 @@ use super::assistant;
 use crate::markdown::{MarkdownState, MarkdownView, MenuExtension};
 use crate::widgets::copy::{action_button, copy_button};
 
-pub(crate) type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
-pub(crate) type SharedClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+pub(crate) type ClickHandler = Box<dyn Fn(&Activation, &mut Surface, &mut ClientUi) + 'static>;
+pub(crate) type SharedClickHandler = Rc<dyn Fn(&Activation, &mut Surface, &mut ClientUi) + 'static>;
 
 const CLAMP_LINES: f32 = 10.;
 const FADE_LINES: f32 = 2.;
-const HINT: Pixels = px(20.);
+const HINT: f32 = 20.;
 pub(crate) type UserMessageArgs<'a> = (
     usize,
     &'a str,
@@ -43,10 +45,10 @@ pub(crate) struct BubbleData<'a> {
     pub(crate) compact: bool,
     pub(crate) copied: bool,
     pub(crate) expanded: bool,
-    pub(crate) markdown: Option<Entity<MarkdownState>>,
-    pub(crate) rewind: Option<(RewindMenu, AnyElement)>,
-    pub(crate) rewind_failure: Option<AnyElement>,
-    pub(crate) tags: Option<AnyElement>,
+    pub(crate) markdown: Option<Model<MarkdownState>>,
+    pub(crate) rewind: Option<(RewindMenu, Widget)>,
+    pub(crate) rewind_failure: Option<Widget>,
+    pub(crate) tags: Option<Widget>,
     pub(crate) hover: crate::motion::ListHover,
     pub(crate) motion: crate::motion::owned::Owned,
 }
@@ -61,25 +63,27 @@ pub(crate) struct RewindMenu {
 }
 
 fn bubble_menu_items(copy_text: Arc<str>, rewind: Option<RewindMenu>) -> MenuExtension {
-    Rc::new(move |menu: PopupMenu, window: &mut Window, cx: &mut App| {
-        let menu = if copy_text.trim().is_empty() {
-            menu
-        } else {
-            assistant::message_items(copy_text.clone(), "message.md")(menu, window, cx)
-        };
-        match &rewind {
-            Some(rewind) => menu.separator().menu_with_enable(
-                tr_s!("rewind.action_menu"),
-                OpenRewind {
-                    key: rewind.key.clone(),
-                    turn: rewind.turn,
-                    steer: rewind.steer.clone(),
-                },
-                rewind.blocked.is_none() && !rewind.in_progress,
-            ),
-            None => menu,
-        }
-    })
+    Rc::new(
+        move |menu: PopupMenu, window: &mut Surface, cx: &mut ClientUi| {
+            let menu = if copy_text.trim().is_empty() {
+                menu
+            } else {
+                assistant::message_items(copy_text.clone(), "message.md")(menu, window, cx)
+            };
+            match &rewind {
+                Some(rewind) => menu.separator().menu_with_enable(
+                    tr_s!("rewind.action_menu"),
+                    OpenRewind {
+                        key: rewind.key.clone(),
+                        turn: rewind.turn,
+                        steer: rewind.steer.clone(),
+                    },
+                    rewind.blocked.is_none() && !rewind.in_progress,
+                ),
+                None => menu,
+            }
+        },
+    )
 }
 
 pub(crate) fn is_image_path(path: &str) -> bool {
@@ -95,13 +99,13 @@ pub(crate) fn attachment_strip(
     image_host: crate::store::ImageHost,
     end: bool,
     motion: &crate::motion::owned::Owned,
-    cx: &App,
-) -> (Option<gpui::Div>, Option<gpui::Div>) {
+    cx: &ClientUi,
+) -> (Option<crate::scene::Block>, Option<crate::scene::Block>) {
     let (image_paths, file_paths): (Vec<&String>, Vec<&String>) =
         attachments.iter().partition(|path| is_image_path(path));
     let files = (!file_paths.is_empty()).then(|| {
-        h_flex()
-            .gap_2()
+        hstack()
+            .gap(8.0)
             .when(end, |strip| strip.justify_end())
             .flex_wrap()
             .children(
@@ -112,8 +116,8 @@ pub(crate) fn attachment_strip(
             )
     });
     let thumbnails = (!image_paths.is_empty()).then(|| {
-        h_flex()
-            .gap_2()
+        hstack()
+            .gap(8.0)
             .when(end, |strip| strip.justify_end())
             .flex_wrap()
             .children(
@@ -125,17 +129,17 @@ pub(crate) fn attachment_strip(
                         let menu_path = path.clone();
                         let path = PathBuf::from(path);
                         crate::material::accessible_clickable(
-                            div(),
+                            block(),
                             ss!("user-image-{entry_id}-{image_index}"),
                             Role::Button,
                             tr_s!("markdown.open_image"),
                             cx,
                         )
-                        .size(px(120.))
-                        .rounded(crate::material::radius_card(cx))
-                        .overflow_hidden()
-                        .bg(cx.theme().muted)
-                        .cursor_pointer()
+                        .size(120.)
+                        .round(crate::material::radius_card(cx))
+                        .clip()
+                        .background(cx.theme().muted)
+                        .pointer()
                         .child(crate::motion::Sampled::new({
                             let source = crate::store::image_preview(image_host, path, 120., true);
                             let id = ss!("user-image-{entry_id}-{image_index}");
@@ -149,19 +153,19 @@ pub(crate) fn attachment_strip(
                                     window,
                                     cx,
                                 );
-                                img(source)
+                                crate::scene::picture(source)
                                     .id("attachment-image")
-                                    .size(px(120.))
-                                    .rounded(crate::material::radius_card(cx))
-                                    .object_fit(ObjectFit::Cover)
+                                    .size(120.)
+                                    .round(crate::material::radius_card(cx))
+                                    .object_fit(ImageFit::Cover)
                                     .opacity(arrived)
                                     .with_fallback(crate::image_viewer::unpreviewed(
                                         true, false, cx,
                                     ))
-                                    .into_any_element()
+                                    .widget()
                             }
                         }))
-                        .on_click(on_click)
+                        .on_activate(on_click)
                         .context_menu(move |menu, _, cx| {
                             menu.image_items(
                                 crate::image_save::SavableImage::file(image_host, &menu_path),
@@ -185,8 +189,8 @@ fn file_chip(
     index: usize,
     path: &str,
     image_host: crate::store::ImageHost,
-    cx: &App,
-) -> impl gpui::IntoElement {
+    cx: &ClientUi,
+) -> impl crate::scene::IntoWidget {
     use crate::sizing::Sizable as _;
     use crate::widgets::button::ButtonVariants as _;
     use crate::widgets::menu::ContextMenuExt as _;
@@ -207,8 +211,8 @@ fn file_chip(
         .chip()
         .dbg(format!("user-file-{index}"))
         .aria_label(name.clone())
-        .max_w(px(420.))
-        .overflow_hidden()
+        .max_width(420.)
+        .clip()
         .tooltip(menu_path.clone())
         .icon(
             if tcode_core::attachments::mime_from_path(path).starts_with("audio/") {
@@ -218,23 +222,23 @@ fn file_chip(
             },
         )
         .child(
-            div()
-                .flex_none()
-                .max_w(px(220.))
-                .overflow_hidden()
+            block()
+                .fixed()
+                .max_width(220.)
+                .clip()
                 .text_meta_mono(false, cx)
                 .child(fade_text(name)),
         );
     if let Some(folder) = folder {
         chip = chip.child(
-            div()
+            block()
                 .clip_min()
                 .text_meta_mono(false, cx)
                 .muted_fg(cx)
                 .child(fade_text(folder)),
         );
     }
-    chip.on_click(move |_, window, cx| {
+    chip.on_activate(move |_, window, cx| {
         crate::host_file::open_attachment(image_host, &open, window, cx);
     })
     .context_menu(move |menu, _, _| menu.path_items(&menu_path, None))
@@ -248,46 +252,59 @@ pub(crate) struct BubbleHandlers {
 }
 
 #[derive(Clone, Default)]
-struct Natural(Rc<Cell<Pixels>>);
+struct Natural(Rc<Cell<f32>>);
 
 fn clamped(
-    id: SharedString,
-    content: AnyElement,
+    id: SmolStr,
+    content: Widget,
     natural: Natural,
-    limit: Pixels,
-    reach: Pixels,
+    limit: f32,
+    reach: f32,
     open: f32,
-) -> AnyElement {
-    let clip = ScrollHandle::new();
-    let held = (open < 1.).then(|| limit + (natural.0.get() - limit).max(px(0.)) * open);
-    let fade = crate::markdown::FadeOut {
-        clip: clip.clone(),
-        reach,
-        inset: HINT * (1. - open),
-        strength: 1. - open,
-    };
-    let body = div()
+    color: fuju::Color,
+) -> Widget {
+    let was_long = natural.0.get() > limit;
+    let held = (open < 1.).then(|| limit + (natural.0.get() - limit).max(0.) * open);
+    block()
         .id(id)
-        .track_scroll(&clip)
-        .when_some(held, |body, held| body.max_h(held))
-        .overflow_hidden()
-        .child(content)
-        .into_any_element();
-    crate::motion::wrap_prepaint(None, body, move |_, _, body, window, cx| {
-        let body = body.as_mut().expect("child");
-        crate::markdown::fading(Some(fade.clone()), || body.prepaint(window, cx));
-        let measured = clip.bounds().size.height + clip.max_offset().y;
-        if (natural.0.replace(measured) > limit) != (measured > limit) {
-            window.refresh();
-        }
-    })
+        .when_some(held, |body, height| body.max_height(height))
+        .clip()
+        .child(block().fixed().child(content))
+        .on_children_layout(move |children, window, _| {
+            let Some(first) = children.first() else {
+                return;
+            };
+            if (natural.0.replace(first.height) > limit) != (first.height > limit) {
+                window.refresh();
+            }
+        })
+        .when(was_long && open < 1., |body| {
+            let alpha = 1. - open;
+            let fade = block()
+                .absolute()
+                .bottom(0.)
+                .fill_width()
+                .pointer_events(fuju::PointerEvents::None)
+                .child(block().height(reach).gradient(
+                    180.,
+                    color.opacity(0.),
+                    color.opacity(alpha),
+                ))
+                .child(
+                    block()
+                        .height(HINT * alpha)
+                        .background(color.opacity(alpha)),
+                );
+            body.child(fade)
+        })
+        .widget()
 }
 
 pub(crate) fn rewind_button(
     menu: &RewindMenu,
     compact: bool,
     motion: &crate::motion::owned::Owned,
-    cx: &App,
+    cx: &ClientUi,
 ) -> crate::widgets::Button {
     let key = menu.key.clone();
     action_button(
@@ -304,53 +321,44 @@ pub(crate) fn rewind_button(
     .dbg(format!("rewind-{key}"))
 }
 
-pub(crate) fn rewind_in_progress(key: &str, cx: &App) -> AnyElement {
+pub(crate) fn rewind_in_progress(key: &str, cx: &ClientUi) -> Widget {
     let muted = cx.theme().muted_foreground;
     let selector = format!("rewind-in-progress-{key}");
     kids!(
-        h_flex()
-            .gap_1()
-            .px_1()
+        hstack()
+            .gap(4.0)
+            .pad_x(4.0)
             .items_center()
             .dbg(selector)
             .text_xs_tok(cx)
-            .text_color(muted),
+            .ink(muted),
         crate::widgets::Spinner::new().xsmall().color(muted),
         fade_text(tr!("rewind.in_progress"))
     )
-    .into_any_element()
+    .widget()
 }
 
-pub(crate) fn bubble_width_of(
-    text: &str,
-    written: &str,
-    font_size: Pixels,
-    window: &Window,
-) -> Pixels {
-    let text_style = window.text_style();
+pub(crate) fn bubble_width_of(text: &str, written: &str, font_size: f32, window: &Surface) -> f32 {
+    let font = fuju::Font {
+        size: font_size,
+        ..Default::default()
+    };
     let written = tcode_core::quote::fold(written, &mut Default::default());
     let mut chips = written.lines().map(|line| {
         tcode_core::mention::mentions(line).len() + tcode_core::quote::quotes(line).len()
     });
-    text.lines().fold(px(0.), |width, line| {
-        let run = text_style.to_run(line.len());
-        let beside = px(crate::mention_chip::BESIDE_THE_LABEL * chips.next().unwrap_or(0) as f32);
-        width.max(
-            window
-                .text_system()
-                .layout_line(line, font_size, &[run], None)
-                .width
-                + beside,
-        )
+    text.lines().fold(0., |width, line| {
+        let beside = crate::mention_chip::BESIDE_THE_LABEL * chips.next().unwrap_or(0) as f32;
+        width.max(window.fonts.measure(line, &font).width + beside)
     })
 }
 
 pub(crate) fn user_bubble(
     data: BubbleData<'_>,
     handlers: BubbleHandlers,
-    window: &mut Window,
-    cx: &App,
-) -> AnyElement {
+    window: &mut Surface,
+    cx: &ClientUi,
+) -> Widget {
     let BubbleData {
         image_host,
         entry_id,
@@ -405,39 +413,38 @@ pub(crate) fn user_bubble(
         .touch_in_row(compact)
         .motion(&motion)
         .dbg(format!("collapse-user-{entry_id}"))
-        .on_click(move |event, window, cx| toggle(event, window, cx))
+        .on_activate(move |event, window, cx| toggle(event, window, cx))
     });
     let expand = (long && !expanded).then(|| {
         crate::material::accessible_clickable(
-            div(),
+            block(),
             ss!("expand-user-{entry_id}"),
             Role::Button,
             tr_s!("chat.message_expand"),
             cx,
         )
         .absolute()
-        .left_0()
-        .right_0()
-        .bottom_0()
-        .h(reach + HINT + padding_y)
-        .rounded_b(crate::material::radius_user_bubble())
-        .cursor_pointer()
-        .flex()
-        .flex_col()
+        .left(0.0)
+        .right(0.0)
+        .bottom(0.0)
+        .height(reach + HINT + padding_y)
+        .round_bottom(crate::material::radius_user_bubble())
+        .pointer()
+        .vertical()
         .justify_end()
         .child(kids!(
-            h_flex()
-                .h(HINT + padding_y)
-                .px(padding_x)
-                .gap_1()
+            hstack()
+                .height(HINT + padding_y)
+                .pad_x(padding_x)
+                .gap(4.0)
                 .items_center()
                 .text_xs_tok(cx)
                 .muted_fg(cx),
             tr!("chat.message_expand"),
-            Icon::new(IconName::ChevronDown).size_3()
+            Icon::new(IconName::ChevronDown).size(12.0)
         ))
         .dbg(format!("expand-user-{entry_id}"))
-        .on_click(move |event, window, cx| toggle_expanded(event, window, cx))
+        .on_activate(move |event, window, cx| toggle_expanded(event, window, cx))
     });
 
     let hover_key = ss!("user-{entry_id}");
@@ -460,28 +467,28 @@ pub(crate) fn user_bubble(
     });
     let rewind_id = ss!("rewind-fold-{entry_id}");
     let actions = crate::motion::Sampled::new(clone_move!(motion => move |window, cx| {
-        let gap = px(2.);
+        let gap = 2.;
         let rewind = motion.shown(rewind_id, offered, window, cx).map(|shown| {
             let button = match rewind.take() {
                 Some(button) if !shown.leaving() => button,
-                _ => rewind_button(&shown.value, compact, &motion, cx).into_any_element(),
+                _ => rewind_button(&shown.value, compact, &motion, cx).widget(),
             };
             shown.fold_across_gap(gap, button)
         });
         kids!(
-            h_flex().gap(gap).items_center().justify_end(),
+            hstack().gap(gap).items_center().justify_end(),
             ..collapse,
             ..copy,
             ..rewind
         )
-        .into_any_element()
+        .widget()
     }));
 
     let (thumbnails, files) =
         attachment_strip(entry_id, attachments, images, image_host, true, &motion, cx);
 
     let content = markdown.map_or_else(
-        || div().child(visible.to_string()).into_any_element(),
+        || block().child(visible.to_string()).widget(),
         |markdown| {
             MarkdownView::new(&markdown)
                 .selectable(true)
@@ -489,13 +496,13 @@ pub(crate) fn user_bubble(
                 .image_host(image_host)
                 .base_dir(cwd)
                 .menu_extension(menu_items.clone())
-                .into_any_element()
+                .widget()
         },
     );
     let (open_key, clamp_id) = (ss!("user-open-{entry_id}"), ss!("user-clamp-{entry_id}"));
     let content = crate::motion::Sampled::new(clone_move!(motion => move |window, cx| {
         let open = motion.transition(open_key, if expanded { 1f32 } else { 0. }, window, cx);
-        clamped(clamp_id, content, natural, limit, reach, open)
+        clamped(clamp_id, content, natural, limit, reach, open,crate::material::user_bubble_fill(cx))
     }));
     let highlight = motion.transition(
         ss!("user-located-{entry_id}"),
@@ -504,14 +511,14 @@ pub(crate) fn user_bubble(
         cx,
     );
     let bubble_selector = format!("user-bubble-{entry_id}");
-    kids!(v_flex()
+    kids!(vstack()
     .id(hover_key.clone())
     .when(reveals, |column| column.on_hover(hover.on_hover(hover_key)))
     .dbg(bubble_selector)
-    .when(visible.trim().is_empty() && highlight > 0., |row| row.rounded(crate::material::radius_user_bubble()).bg(cx.theme().primary.opacity(0.12 * highlight)))
-    .w_full()
+    .when(visible.trim().is_empty() && highlight > 0., |row| row.round(crate::material::radius_user_bubble()).background(cx.theme().primary.opacity(0.12 * highlight)))
+    .fill_width()
     .items_end()
-    .gap(px(2.))
+    .gap(2.)
     .when_some(steering, |column, steering| {
         let selector = format!("steering-{entry_id}");
         let chip = |label| {
@@ -527,16 +534,16 @@ pub(crate) fn user_bubble(
             SteeringStatus::Accepted => tr!("chat.steered"),
         };
         column.child(
-            div()
-                .relative()
+            block()
+
                 .dbg(selector)
                 .child(chip(label).when_some(taken, |chip, taken| chip.opacity(taken)))
                 .when_some(taken.filter(|taken| *taken < 1.), |frame, taken| {
                     frame.child(
-                        div()
+                        block()
                             .absolute()
-                            .top_0()
-                            .right_0()
+                            .top(0.0)
+                            .right(0.0)
                             .opacity(1. - taken)
                             .child(chip(tr!("chat.steering"))),
                     )
@@ -548,18 +555,18 @@ pub(crate) fn user_bubble(
                 (Some(SteeringStatus::Accepted), Some(taken)) if taken < 1. => Some(1. - taken),
                 _ => None,
             };
-            div()
-                .relative()
-                .w((text_width + padding_x * 2.).ceil() + px(3.))
-                .flex_none()
-                .max_w_3_4()
-                .px(padding_x)
-                .py(padding_y)
-                .rounded(crate::material::radius_user_bubble())
-                .bg(crate::theme::mix(crate::material::user_bubble_fill(cx), cx.theme().primary.opacity(0.18), highlight))
+            block()
+
+                .width((text_width + padding_x * 2.).ceil() + 3.)
+                .fixed()
+                .max_width(crate::scene::fraction(0.75))
+                .pad_x(padding_x)
+                .pad_y(padding_y)
+                .round(crate::material::radius_user_bubble())
+                .background(crate::theme::mix(crate::material::user_bubble_fill(cx), cx.theme().primary.opacity(0.18), highlight))
                 .when_some(pending, |bubble, pending| {
                     bubble
-                        .border_1()
+                        .border(1.)
                         .border_dashed()
                         .border_color(cx.theme().border.opacity(pending))
                 })
@@ -567,14 +574,14 @@ pub(crate) fn user_bubble(
                 .text_token(&prose)
                 .child(content)
                 .children(expand)
-        }, ..tags, kids!(h_flex()
-            .max_w_full()
-            .min_w_0()
-            .gap_1()
+        }, ..tags, kids!(hstack()
+            .max_width(crate::scene::fraction(1.))
+            .min_width(0.0)
+            .gap(4.0)
             .items_center()
             .justify_end(), ..rewind_failure, assistant::reserve_action_row(
                 actions, reveal, pinned, compact,
             )))
     .context_menu(move |menu, window, cx| menu_items(menu, window, cx))
-    .into_any_element()
+    .widget()
 }

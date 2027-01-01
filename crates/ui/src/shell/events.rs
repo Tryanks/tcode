@@ -5,15 +5,15 @@ struct PullRequestWatchNotice;
 impl AppShell {
     pub(super) fn present_app_event(
         &mut self,
-        store: &Entity<WorkspaceStore>,
+        store: &Model<WorkspaceStore>,
         event: &RuntimeEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let toast = match event {
             RuntimeEvent::Effect(RuntimeEffect::ApplyLocale { .. }) => return,
             RuntimeEvent::Effect(RuntimeEffect::CopyToClipboard { text }) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                cx.copy_text(text.clone());
                 return;
             }
             RuntimeEvent::Error(RuntimeError::WorkingDirectoryMissing {
@@ -140,17 +140,17 @@ impl AppShell {
         );
     }
 
-    fn shows_about(&self, store: &Entity<WorkspaceStore>, cx: &App) -> bool {
+    fn shows_about(&self, store: &Model<WorkspaceStore>, cx: &ClientUi) -> bool {
         self.settings_link(cx)
             .is_some_and(|link| link.store == *store && link.settings_page.read(cx).shows_about(cx))
     }
 
     fn present_tcode_update(
         &mut self,
-        store: &Entity<WorkspaceStore>,
+        store: &Model<WorkspaceStore>,
         event: &RuntimeEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let toast_id = self.take_toast_id();
         let title = self.said_by(store, present_runtime_event(event).message, cx);
@@ -173,7 +173,12 @@ impl AppShell {
         );
     }
 
-    pub(super) fn said_by(&self, store: &Entity<WorkspaceStore>, text: String, cx: &App) -> String {
+    pub(super) fn said_by(
+        &self,
+        store: &Model<WorkspaceStore>,
+        text: String,
+        cx: &ClientUi,
+    ) -> String {
         if self.links.len() > 1 {
             tr_s!(
                 "toast.on_host",
@@ -187,9 +192,9 @@ impl AppShell {
 
     pub(super) fn present_cut_off(
         &mut self,
-        store: &Entity<WorkspaceStore>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        store: &Model<WorkspaceStore>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let host = store.read(cx).host_key();
         let Some(mut prompt) = self
@@ -211,14 +216,14 @@ impl AppShell {
 
     pub(super) fn present_pull_request_watch(
         &mut self,
-        store: &Entity<WorkspaceStore>,
+        store: &Model<WorkspaceStore>,
         session_id: &str,
         number: u64,
         notice: &tcode_core::pull_request_watch::WatchNotice,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
-        if window.is_window_active()
+        if window.is_active()
             && self
                 .pane_showing(&store.read(cx).thread_key(session_id), cx)
                 .is_some()
@@ -250,7 +255,7 @@ impl AppShell {
                         .small()
                         .outline()
                         .label(tr!("pull_requests.open_thread"))
-                        .on_click(move |_, window, cx| {
+                        .on_activate(move |_, window, cx| {
                             window.remove_notification1::<PullRequestWatchNotice>(slot.clone(), cx);
                             store.update(cx, |store, cx| store.show_thread(id.clone(), cx));
                         })
@@ -272,8 +277,8 @@ impl AppShell {
         kind: ToastKind,
         content: (String, Option<String>, Option<f32>),
         action: Option<ToastAction>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let (title, detail, progress) = content;
         let autohide = action.is_none()
@@ -291,10 +296,10 @@ impl AppShell {
     pub(super) fn on_open_source_control(
         &mut self,
         _: &crate::pull_requests::OpenSourceControl,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
-        window.dispatch_action(Box::new(gpui_base::actions::Cancel), cx);
+        window.dispatch_action(Box::new(crate::shortcut::Cancel), cx);
         self.window_state.update(cx, |state, cx| {
             state.pending_settings_section = Some("source_control".into());
             state.open_settings(cx);
@@ -304,8 +309,8 @@ impl AppShell {
     pub(super) fn on_open_thread_anchor(
         &mut self,
         anchor: &crate::markdown::OpenThreadAnchor,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(store) = self.local_store() else {
             return;
@@ -350,8 +355,8 @@ impl AppShell {
     pub(super) fn on_thread_undo(
         &mut self,
         _: &crate::sidebar::ThreadUndo,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.undo_lifecycle(window, cx));
@@ -360,8 +365,8 @@ impl AppShell {
     pub(super) fn on_toggle_palette(
         &mut self,
         _: &TogglePalette,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
+        _window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.window_state
             .update(cx, |state, cx| state.toggle_palette(cx));
@@ -369,9 +374,9 @@ impl AppShell {
 }
 
 fn show_anchor(
-    store: &Entity<WorkspaceStore>,
+    store: &Model<WorkspaceStore>,
     anchor: crate::markdown::OpenThreadAnchor,
-    cx: &mut App,
+    cx: &mut ClientUi,
 ) {
     store.update(cx, |store, cx| match anchor.position {
         Some(position) => store.show_thread_at_position(anchor.thread_id, position, cx),

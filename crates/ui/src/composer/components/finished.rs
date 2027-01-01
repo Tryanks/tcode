@@ -5,9 +5,9 @@ crate::tr_scope!("control.finished.");
 impl Composer {
     pub(in super::super) fn render_finished(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Option<Widget> {
         let work = self
             .session_id
             .as_deref()
@@ -21,11 +21,11 @@ impl Composer {
         let enabled = self.interactive(cx);
         let (kept, settled) = (id.clone(), id);
         let row = kids!(
-            h_flex().w_full().gap_1().items_center(),
+            hstack().fill_width().gap(4.0).items_center(),
             Icon::new(IconName::CircleCheck)
                 .xsmall()
-                .text_color(cx.theme().muted_foreground),
-            div()
+                .ink(cx.theme().muted_foreground),
+            block()
                 .grow_min()
                 .text_secondary(compact, cx)
                 .child(if suggested {
@@ -40,7 +40,7 @@ impl Composer {
                 .touch(compact)
                 .label(if suggested { t!("dismiss") } else { t!("keep") })
                 .disabled(!enabled)
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_activate(cx.handler(move |this, _, _, cx| {
                     let id = kept.clone();
                     this.workspace_store
                         .update(cx, |store, _| store.dismiss_settle_suggestion(id));
@@ -53,14 +53,18 @@ impl Composer {
                     .touch(compact)
                     .label(t!("settle"))
                     .disabled(!enabled)
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_activate(cx.handler(move |this, _, _, cx| {
                         let id = settled.clone();
                         this.workspace_store
                             .update(cx, |store, _| store.settle_session(id));
                     }))
             })
         );
-        let panel = v_flex().w_full().px_2().dbg("finished-panel").child(row);
+        let panel = vstack()
+            .fill_width()
+            .pad_x(8.0)
+            .dbg("finished-panel")
+            .child(row);
         Some(super::super::column_fold(&shown, panel))
     }
 }

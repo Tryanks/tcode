@@ -12,20 +12,20 @@ crate::tr_scope!("sidebar.");
 const NATIVE_DIRECTORY_PICKER: bool = cfg!(feature = "native-dialogs");
 
 pub(super) struct ChangeProjectRootDialog {
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     project_id: String,
     current_root: PathBuf,
-    path_input: Entity<InputState>,
+    path_input: Model<InputState>,
     move_files: bool,
     busy: bool,
     error: Option<String>,
 }
 
 pub(super) fn open(
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     project_id: String,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     let Some((project_name, _)) = store.read(cx).project_summary(&project_id) else {
         return;
@@ -34,7 +34,7 @@ pub(super) fn open(
         return;
     };
     let dialog =
-        cx.new(|cx| ChangeProjectRootDialog::new(store, project_id, current_root, window, cx));
+        cx.model(|cx| ChangeProjectRootDialog::new(store, project_id, current_root, window, cx));
     window.open_entity_dialog(cx, dialog, move |builder, dialog, _, _| {
         builder
             .wide()
@@ -51,11 +51,11 @@ pub(super) fn open(
 }
 
 pub(super) fn open_missing_directory(
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     project_id: String,
     cwd: PathBuf,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     let Some((project_name, _)) = store.read(cx).project_summary(&project_id) else {
         return;
@@ -85,7 +85,7 @@ pub(super) fn open_missing_directory(
                     Button::new("missing-directory-remove")
                         .danger()
                         .label(t!("remove_project"))
-                        .on_click(move |_, window, cx| {
+                        .on_activate(move |_, window, cx| {
                             window.close_dialog(cx);
                             crate::sidebar::confirm_remove_project(
                                 remove_store.clone(),
@@ -99,29 +99,29 @@ pub(super) fn open_missing_directory(
                     Button::new("missing-directory-change")
                         .primary()
                         .label(t!("change_project_root"))
-                        .on_click(move |_, window, cx| {
+                        .on_activate(move |_, window, cx| {
                             window.close_dialog(cx);
                             open(change_store.clone(), change_id.clone(), window, cx);
                         }),
                 )
-                .into_any_element(),
+                .widget(),
             )
     });
 }
 
 impl ChangeProjectRootDialog {
     fn new(
-        store: Entity<WorkspaceStore>,
+        store: Model<WorkspaceStore>,
         project_id: String,
         current_root: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         let placeholder = match store.read(cx).remote_host_name() {
             Some(host) => ts!("host_path_placeholder", host = host),
             None => ts!("path_placeholder"),
         };
-        let path_input = cx.new(|cx| {
+        let path_input = cx.model(|cx| {
             let mut input = InputState::new(window, cx).placeholder(placeholder);
             input.set_value(current_root.to_string_lossy().into_owned(), window, cx);
             input
@@ -137,12 +137,12 @@ impl ChangeProjectRootDialog {
         }
     }
 
-    fn can_browse(&self, cx: &App) -> bool {
+    fn can_browse(&self, cx: &ClientUi) -> bool {
         NATIVE_DIRECTORY_PICKER && !self.store.read(cx).is_remote()
     }
 
     #[cfg(feature = "native-dialogs")]
-    fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn browse(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: false,
             directories: true,
@@ -157,7 +157,7 @@ impl ChangeProjectRootDialog {
                     dialog.path_input.update(cx, |input, cx| {
                         input.set_value(path.to_string_lossy().into_owned(), window, cx)
                     });
-                    cx.notify();
+                    cx.changed();
                 });
             }
         })
@@ -165,21 +165,21 @@ impl ChangeProjectRootDialog {
     }
 
     #[cfg(not(feature = "native-dialogs"))]
-    fn browse(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
+    fn browse(&mut self, _window: &mut Surface, _cx: &mut ModelCx<Self>) {}
 
-    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn submit(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if self.busy {
             return;
         }
         let typed = self.path_input.read(cx).value().trim().to_owned();
         if typed.is_empty() {
             self.error = Some(ts!("path_required"));
-            cx.notify();
+            cx.changed();
             return;
         }
         self.error = None;
         self.busy = true;
-        cx.notify();
+        cx.changed();
         let project_id = self.project_id.clone();
         let move_files = self.move_files;
         let change = self.store.update(cx, |store, cx| {
@@ -195,49 +195,49 @@ impl ChangeProjectRootDialog {
         });
     }
 
-    fn fail(&mut self, reason: String, cx: &mut Context<Self>) {
+    fn fail(&mut self, reason: String, cx: &mut ModelCx<Self>) {
         self.error = Some(ts!("path_rejected", reason = reason));
-        cx.notify();
+        cx.changed();
     }
 }
 
-impl Render for ChangeProjectRootDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for ChangeProjectRootDialog {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let can_browse = self.can_browse(cx);
         let path_hint = self
             .store
             .read(cx)
             .remote_host_name()
             .map(|host| ts!("host_path_hint", host = host));
-        kids!(v_flex()
-            .gap_4(), crate::typography::secondary(
+        kids!(vstack()
+            .gap(16.0), crate::typography::secondary(
                 t!("change_project_root_description"),
                 false,
                 cx,
-            ), kids!(v_flex()
-                    .gap_1(), crate::typography::secondary(
+            ), kids!(vstack()
+                    .gap(4.0), crate::typography::secondary(
                         t!("change_project_root_current",
                             path = self.current_root.to_string_lossy().into_owned()
                         ),
                         false,
                         cx,
-                    ), kids!(h_flex()
-                            .w_full()
-                            .gap_2(), Input::new(&self.path_input).flex_1(), if can_browse => Button::new("browse-project-root")
+                    ), kids!(hstack()
+                            .fill_width()
+                            .gap(8.0), Input::new(&self.path_input).grow(), if can_browse => Button::new("browse-project-root")
                                         .label(t!("browse"))
-                                        .on_click(cx.listener(|dialog, _, window, cx| {
+                                        .on_activate(cx.handler(|dialog, _, window, cx| {
                                             dialog.browse(window, cx);
                                         }))))
                     .when_some(path_hint, |column, hint| {
                         column.child(crate::typography::secondary(hint, false, cx))
-                    }), kids!(v_flex()
-                    .gap_1(), Checkbox::new("move-project-files")
+                    }), kids!(vstack()
+                    .gap(4.0), Checkbox::new("move-project-files")
                             .checked(self.move_files)
                             .disabled(self.busy)
                             .label(t!("change_project_root_move"))
-                            .on_click(cx.listener(|dialog, checked: &bool, _window, cx| {
+                            .on_activate(cx.handler(|dialog, checked: &bool, _window, cx| {
                                 dialog.move_files = *checked;
-                                cx.notify();
+                                cx.changed();
                             })), crate::typography::secondary(
                         t!("change_project_root_move_help"),
                         false,
@@ -263,13 +263,13 @@ impl Render for ChangeProjectRootDialog {
     }
 }
 
-fn render_footer(dialog: &Entity<ChangeProjectRootDialog>) -> impl IntoElement {
+fn render_footer(dialog: &Model<ChangeProjectRootDialog>) -> impl IntoWidget {
     DialogActions::cancel_primary(
         "change-project-root-cancel",
         t!("cancel"),
         Button::new("change-project-root-apply")
             .primary()
             .label(t!("change_project_root_action"))
-            .on_click(update_win_cb!(dialog => |dialog, window, cx| dialog.submit(window, cx))),
+            .on_activate(update_win_cb!(dialog => |dialog, window, cx| dialog.submit(window, cx))),
     )
 }

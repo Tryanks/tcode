@@ -18,8 +18,8 @@ impl TimelineView {
         key: String,
         turn: usize,
         steer: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(session_id) = self.session_id.clone() else {
             return;
@@ -64,13 +64,13 @@ impl TimelineView {
                             this.rewind_panel.as_mut().filter(|panel| panel.key == key)
                         {
                             panel.previews.insert(mode, state);
-                            cx.notify();
+                            cx.changed();
                         }
                     });
                 }));
             }
         }
-        let this = cx.entity().downgrade();
+        let this = cx.owner().downgrade();
         let compact = self.window_state.read(cx).compact;
         let shown = key.clone();
         window.open_dialog(cx, move |dialog, _, cx| {
@@ -88,16 +88,16 @@ impl TimelineView {
             files_expanded: false,
             _previews: tasks,
         });
-        cx.notify();
+        cx.changed();
     }
 
-    pub(in crate::chat) fn close_rewind(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::chat) fn close_rewind(&mut self, cx: &mut ModelCx<Self>) {
         if self.rewind_panel.take().is_some() {
-            cx.notify();
+            cx.changed();
         }
     }
 
-    pub(in crate::chat) fn rewind_panel_for(&self, key: &str, cx: &App) -> Option<Panel> {
+    pub(in crate::chat) fn rewind_panel_for(&self, key: &str, cx: &ClientUi) -> Option<Panel> {
         let state = self
             .rewind_panel
             .as_ref()
@@ -111,21 +111,21 @@ impl TimelineView {
         Some(panel_from(state, target))
     }
 
-    fn select_rewind_mode(&mut self, mode: RewindMode, cx: &mut Context<Self>) {
+    fn select_rewind_mode(&mut self, mode: RewindMode, cx: &mut ModelCx<Self>) {
         if let Some(panel) = self.rewind_panel.as_mut() {
             panel.selected = Some(mode);
-            cx.notify();
+            cx.changed();
         }
     }
 
-    fn toggle_rewind_files(&mut self, cx: &mut Context<Self>) {
+    fn toggle_rewind_files(&mut self, cx: &mut ModelCx<Self>) {
         if let Some(panel) = self.rewind_panel.as_mut() {
             panel.files_expanded = !panel.files_expanded;
-            cx.notify();
+            cx.changed();
         }
     }
 
-    fn confirm_rewind(&mut self, cx: &mut Context<Self>) {
+    fn confirm_rewind(&mut self, cx: &mut ModelCx<Self>) {
         let Some(state) = self.rewind_panel.take() else {
             return;
         };
@@ -138,7 +138,7 @@ impl TimelineView {
             state.steer.as_deref(),
             cx,
         ) else {
-            cx.notify();
+            cx.changed();
             return;
         };
         let checkpoint_id = Some(target.checkpoint_id.clone());
@@ -146,10 +146,10 @@ impl TimelineView {
         self.workspace_store.update(cx, |store, _| {
             store.rewind_turn_for(session_id, state.turn, state.steer, checkpoint_id, mode)
         });
-        cx.notify();
+        cx.changed();
     }
 
-    pub(in crate::chat) fn undo_rewind(&mut self, checkpoint_id: String, cx: &mut Context<Self>) {
+    pub(in crate::chat) fn undo_rewind(&mut self, checkpoint_id: String, cx: &mut ModelCx<Self>) {
         let Some(session_id) = self.session_id.clone() else {
             return;
         };
@@ -159,7 +159,7 @@ impl TimelineView {
     }
 }
 
-fn panel_actions(this: WeakEntity<TimelineView>) -> PanelActions {
+fn panel_actions(this: WeakModel<TimelineView>) -> PanelActions {
     PanelActions {
         select: Rc::new({
             let this = this.clone();

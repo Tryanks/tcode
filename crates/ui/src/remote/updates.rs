@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{AsyncApp, Global, Task};
+use crate::session::{AsyncUi, Task};
 use tcode_client::host::HostFuture;
 use tcode_protocol::{BuildVersion, UpdateProgress, UpdateReply, UpdateRequest};
 
@@ -13,7 +13,7 @@ const UPDATE_POLL: Duration = Duration::from_secs(3);
 const UNANSWERED_POLLS_WHILE_RESTARTING: u32 = 40;
 
 pub(super) type Ask =
-    Rc<dyn Fn(UpdateRequest, &mut AsyncApp) -> HostFuture<'static, Result<UpdateReply, String>>>;
+    Rc<dyn Fn(UpdateRequest, &mut AsyncUi) -> HostFuture<'static, Result<UpdateReply, String>>>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Offer {
@@ -75,15 +75,14 @@ pub(super) struct MachineUpdates {
     machines: HashMap<String, MachineUpdate>,
 }
 
-struct Shared(Entity<MachineUpdates>);
-impl Global for Shared {}
+struct Shared(Model<MachineUpdates>);
 
 impl MachineUpdates {
-    pub(super) fn shared(cx: &mut App) -> Entity<Self> {
+    pub(super) fn shared(cx: &mut ClientUi) -> Model<Self> {
         if let Some(shared) = cx.try_global::<Shared>() {
             return shared.0.clone();
         }
-        let updates = cx.new(|_| Self::default());
+        let updates = cx.model(|_| Self::default());
         cx.set_global(Shared(updates.clone()));
         updates
     }
@@ -105,7 +104,7 @@ impl MachineUpdates {
         })
     }
 
-    pub(super) fn line(&self, machine: &str) -> Option<SharedString> {
+    pub(super) fn line(&self, machine: &str) -> Option<SmolStr> {
         self.machines
             .get(machine)
             .map(|update| line(&update.version, &update.shown))
@@ -117,7 +116,7 @@ impl MachineUpdates {
         version: String,
         now: bool,
         ask: Ask,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let request = UpdateRequest {
             version: version.clone(),
@@ -158,12 +157,12 @@ impl MachineUpdates {
                     if let Some(update) = updates.machines.get_mut(&id) {
                         update.shown = shown;
                     }
-                    cx.notify();
+                    cx.changed();
                 });
                 if kept.is_err() || !again {
                     return;
                 }
-                cx.background_executor().timer(UPDATE_POLL).await;
+                cx.clock().sleep(UPDATE_POLL).await;
             }
         });
         self.machines.insert(
@@ -174,7 +173,7 @@ impl MachineUpdates {
                 _poll: poll,
             },
         );
-        cx.notify();
+        cx.changed();
     }
 }
 
@@ -194,7 +193,7 @@ fn pending(reply: &UpdateReply) -> bool {
         })
 }
 
-pub(super) fn reason_line(reason: &str) -> SharedString {
+pub(super) fn reason_line(reason: &str) -> SmolStr {
     match reason {
         UpdateReply::OFF => t!("refused.off"),
         UpdateReply::NOT_ALLOWED => t!("refused.not_allowed"),
@@ -210,7 +209,7 @@ pub(super) fn reason_line(reason: &str) -> SharedString {
     .into()
 }
 
-fn line(version: &str, shown: &Shown) -> SharedString {
+fn line(version: &str, shown: &Shown) -> SmolStr {
     let reply = match shown {
         Shown::Asking => return t!("asking").into_owned().into(),
         Shown::Restarting => return t!("installing", version = version).into_owned().into(),

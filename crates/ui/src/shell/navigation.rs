@@ -1,7 +1,7 @@
 use super::*;
 
 impl AppShell {
-    pub(super) fn compact(&self, cx: &App) -> bool {
+    pub(super) fn compact(&self, cx: &ClientUi) -> bool {
         self.window_state.read(cx).compact
     }
 
@@ -11,7 +11,7 @@ impl AppShell {
         }
     }
 
-    pub(super) fn sync_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn sync_layout(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let compact = crate::window_seam::window_is_compact(window, cx);
         let flipped = self.compact(cx) != compact
             && self
@@ -19,7 +19,7 @@ impl AppShell {
                 .update(cx, |state, cx| state.set_compact(compact, cx));
         if flipped {
             self.layout_flipped = true;
-            self.move_edge_back(TouchPhase::Cancelled, window, cx);
+            self.move_edge_back(Touch::Cancel, window, cx);
             self.page_back = None;
             if !compact {
                 self.drop_leads(0, cx);
@@ -33,79 +33,77 @@ impl AppShell {
                     .update(cx, |state, cx| state.go(Destination::Thread, cx));
             }
             self.sync_nav(NavMotion::Immediate, cx);
-            cx.notify();
+            cx.changed();
         }
     }
 
-    pub(super) fn layout_part(&self, key: &'static str, element: impl IntoElement) -> AnyElement {
+    pub(super) fn layout_part(&self, key: &'static str, element: impl IntoWidget) -> Widget {
         match &self.layout_reflow {
             Some(reflow) => reflow.part(key, element),
-            None => element.into_any_element(),
+            None => element.widget(),
         }
     }
 
-    pub(super) fn destination(&self, cx: &App) -> Destination {
+    pub(super) fn destination(&self, cx: &ClientUi) -> Destination {
         self.window_state.read(cx).destination()
     }
 
-    pub(super) fn sync_nav(&mut self, motion: NavMotion, cx: &mut Context<Self>) {
+    pub(super) fn sync_nav(&mut self, motion: NavMotion, cx: &mut ModelCx<Self>) {
         let history = self.window_state.read(cx).history().to_vec();
-        if self.mounted != history {
-            self.page_back = None;
-            self.pages_changing.set(motion == NavMotion::Animated);
-        }
-        if self.mounted != history
-            && let Some(swipe) = &mut self.back_swipe
-        {
-            swipe.finished = true;
-            if let Some(sheet) = &swipe.sheet {
-                sheet.update(cx, |sheet, cx| {
-                    sheet.dragging = false;
-                    sheet.progress = 0.;
-                    App::notify(cx, sheet.parent);
-                });
-            }
-        }
         let common = self
-            .mounted
+            .pages
             .iter()
             .zip(&history)
-            .take_while(|(mounted, target)| mounted == target)
+            .take_while(|((mounted, _), target)| mounted == *target)
             .count();
-        let shell = cx.entity().downgrade();
-        let mut pushed = Vec::new();
-        self.nav.update(cx, |nav, cx| {
-            while nav.depth() > common {
-                if nav.pop(motion, cx).is_none() {
-                    break;
+        if common != history.len() || common != self.pages.len() {
+            self.page_back = None;
+            if let Some(swipe) = &mut self.back_swipe {
+                swipe.finished = true;
+                if let Some(sheet) = &swipe.sheet {
+                    sheet.update(cx, |sheet, cx| {
+                        sheet.dragging = false;
+                        sheet.progress = 0.;
+                        cx.invalidate(sheet.parent);
+                    });
                 }
             }
-            for destination in &history[common.min(history.len())..] {
-                let page = AnyView::from(cx.new(|_| DestinationView {
-                    shell: shell.clone(),
-                    destination: *destination,
-                }));
-                nav.push(page, motion, cx);
-                pushed.push(*destination);
+            let compact = self.compact(cx);
+            self.changing = if motion == NavMotion::Animated && compact && !cx.reduce_motion() {
+                self.pages.last().map(|(_, previous)| PageChange {
+                    previous: previous.clone(),
+                    pop: common == history.len(),
+                    since: cx.clock().now(),
+                })
+            } else {
+                None
+            };
+            self.pages.truncate(common);
+            for &destination in &history[common..] {
+                let shell = cx.weak();
+                self.pages.push((
+                    destination,
+                    cx.model(|_| DestinationView { shell, destination }),
+                ));
             }
-        });
-        if motion == NavMotion::Animated
-            && self.window_state.read(cx).compact
-            && pushed.contains(&Destination::Thread)
-            && let Some(column) = &self.column
-        {
-            column
-                .chat(cx)
-                .update(cx, |chat, cx| chat.restart_scene(cx));
+            if motion == NavMotion::Animated
+                && compact
+                && history[common..].contains(&Destination::Thread)
+                && let Some(column) = &self.column
+            {
+                column
+                    .chat(cx)
+                    .update(cx, |chat, cx| chat.restart_scene(cx));
+            }
+        } else if motion == NavMotion::Immediate {
+            self.changing = None;
         }
-        self.mounted.truncate(common);
-        self.mounted.extend(pushed);
         for link in &self.links {
             self.mark_on_screen(&link.store, cx);
         }
     }
 
-    pub(super) fn mark_on_screen(&self, store: &Entity<WorkspaceStore>, cx: &mut App) {
+    pub(super) fn mark_on_screen(&self, store: &Model<WorkspaceStore>, cx: &mut ClientUi) {
         let state = self.window_state.read(cx);
         let on_screen = if state.compact {
             state.destination() == Destination::Thread
@@ -117,26 +115,24 @@ impl AppShell {
         });
     }
 
-    pub(super) fn blur_navigation(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn blur_navigation(&self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if crate::window_seam::is_mobile(cx) {
             window.blur(cx);
         }
     }
 
-    pub(super) fn go(&mut self, destination: Destination, cx: &mut Context<Self>) {
+    pub(super) fn go(&mut self, destination: Destination, cx: &mut ModelCx<Self>) {
         self.window_state
             .update(cx, |state, cx| state.go(destination, cx));
     }
 
-    pub fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub fn back(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> bool {
         if crate::window_seam::keyboard_covers_window(window) {
             window.blur(cx);
             return true;
         }
-        if crate::overlay::dialog_open(window, cx)
-            || gpui_base::GlobalState::is_in_deferred_context(cx)
-        {
-            window.dispatch_action(Box::new(gpui_base::actions::Cancel), cx);
+        if crate::overlay::dialog_open(window, cx) || cx.has_open_popup() {
+            window.dispatch_action(Box::new(crate::shortcut::Cancel), cx);
             return true;
         }
         if self.window_state.read(cx).palette_open {

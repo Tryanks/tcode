@@ -1,7 +1,7 @@
 use crate::ui_prelude::*;
 use std::sync::{Arc, Weak};
 
-use gpui::{Subscription, Task};
+use crate::session::{Subscription, Task};
 use tcode_client::original::OriginalTransfer;
 use tcode_core::session::TimelineEntry;
 use tcode_protocol::ProtocolError;
@@ -13,7 +13,7 @@ use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 const MAX_HTML_BYTES: usize = agent::McpRegistration::VISUALIZE_MAX_HTML_BYTES;
 
 pub(crate) struct Visual {
-    pub(crate) state: Entity<HtmlState>,
+    pub(crate) state: Model<HtmlState>,
     pub(crate) html: Arc<str>,
     synced_from: Weak<TimelineEntry>,
     pub(crate) file: Option<FileRead>,
@@ -65,10 +65,10 @@ pub(crate) async fn read_page(mut transfer: OriginalTransfer) -> Result<String, 
 }
 
 impl Visual {
-    pub(crate) fn new<T: 'static>(html: &str, owner: &mut Context<T>) -> Self {
+    pub(crate) fn new<T: 'static>(html: &str, owner: &mut ModelCx<T>) -> Self {
         let html: Arc<str> = Arc::from(html);
-        let state = owner.new(|_| HtmlState::new(html.clone()));
-        let redraw = owner.observe(&state, |_, _, cx| cx.notify());
+        let state = owner.model(|_| HtmlState::new(html.clone()));
+        let redraw = owner.observe(&state, |_, _, cx| cx.changed());
         Self {
             state,
             html,
@@ -78,7 +78,7 @@ impl Visual {
         }
     }
 
-    pub(crate) fn set_html(&mut self, html: &str, cx: &mut App) {
+    pub(crate) fn set_html(&mut self, html: &str, cx: &mut ClientUi) {
         if *self.html != *html {
             self.html = Arc::from(html);
             self.state.update(cx, |state, cx| state.set_html(html, cx));
@@ -98,7 +98,7 @@ pub(crate) enum Shown {
     Building,
     Unreadable(String),
     Page {
-        state: Entity<HtmlState>,
+        state: Model<HtmlState>,
         html: Arc<str>,
         title: String,
     },
@@ -108,23 +108,23 @@ pub(crate) fn visualization(
     id: &str,
     shown: Shown,
     viewport_width: Option<f32>,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     let note = |text: String| {
-        div()
+        block()
             .full_min()
             .text_secondary(false, cx)
             .whitespace_normal()
             .child(text)
-            .into_any_element()
+            .widget()
     };
     match shown {
         Shown::Building => kids!(
-            h_flex().full_min().gap_2().items_center(),
+            hstack().full_min().gap(8.0).items_center(),
             Spinner::new().small(),
             note(tr_s!("chat.visualize_building"))
         )
-        .into_any_element(),
+        .widget(),
         Shown::Unreadable(why) => note(why),
         Shown::Page { state, html, title } => {
             let name = title.replace(['/', '\\'], "-");
@@ -134,8 +134,8 @@ pub(crate) fn visualization(
                 view = view.viewport_width(width);
             }
             let selector = format!("visualize-page-{id}");
-            div()
-                .id(SharedString::from(selector.clone()))
+            block()
+                .id(SmolStr::from(selector.clone()))
                 .dbg(selector)
                 .full_min()
                 .child(view)
@@ -149,7 +149,7 @@ pub(crate) fn visualization(
                         )
                 })
                 .touch(crate::window_seam::is_mobile(cx))
-                .into_any_element()
+                .widget()
         }
     }
 }

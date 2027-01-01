@@ -7,14 +7,16 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::motion::Instant;
-use gpui::{
-    Action, Anchor, AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, DismissEvent,
-    ElementId, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Render,
-    RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled,
-    Subscription, Task, Window, deferred, div, point, prelude::FluentBuilder, px,
+use crate::scene::Action;
+
+use crate::scene::{
+    Build, Component, Container, Control, Decorate, Dismiss, Focusable, Interactive, IntoWidget,
+    Pointer, PointerButton, Scroller, Shortcut, ViewKey, Widget, block,
 };
-use gpui_base::actions::{Cancel, Confirm, SelectDown, SelectLeft, SelectRight, SelectUp};
+use crate::session::{ClientUi, Emits, Focus, Model, ModelCx, Subscription, Surface, Task};
+use crate::shortcut::{Cancel, Confirm, SelectDown, SelectLeft, SelectRight, SelectUp};
+use fuju::{Point, Rect, Role};
+use smol_str::SmolStr;
 
 use crate::image_save::SavableImage;
 use crate::overlay::OverlayExt as _;
@@ -28,9 +30,9 @@ use crate::{
 const CONTEXT: &str = "TcodePopupMenu";
 const SUBMENU_OPEN_DELAY: Duration = Duration::from_millis(150);
 const SUBMENU_AIM_GRACE: Duration = Duration::from_millis(300);
-const SUBMENU_GAP: Pixels = px(4.);
-const SUBMENU_RISE: Pixels = px(5.);
-const SUBMENU_LABEL_MAX: Pixels = px(220.);
+const SUBMENU_GAP: f32 = 4.;
+const SUBMENU_RISE: f32 = 5.;
+const SUBMENU_LABEL_MAX: f32 = 220.;
 
 crate::actions!(tcode_menu =>
     pub struct CopyText(pub String);
@@ -45,15 +47,13 @@ crate::actions!(tcode_menu =>
     pub struct SaveText { pub name: String, pub text: String }
 );
 
-#[derive(Action, Clone, PartialEq)]
-#[action(namespace = tcode_menu, no_json)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct SaveImage {
     image: SavableImage,
     title: String,
 }
 
-#[derive(Action, Clone, PartialEq)]
-#[action(namespace = tcode_menu, no_json)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct CopyImage(SavableImage);
 
 macro_rules! menu_items {
@@ -90,7 +90,7 @@ macro_rules! menu_items {
 }
 pub(crate) use menu_items;
 
-pub fn open_in_zed(path: &Path, window: &mut Window, cx: &mut App) {
+pub fn open_in_zed(path: &Path, window: &mut Surface, cx: &mut ClientUi) {
     let error = match crate::remote::open_in_editor(path, cx) {
         Some(Ok(())) => return,
         Some(Err(error)) => error,
@@ -99,18 +99,18 @@ pub fn open_in_zed(path: &Path, window: &mut Window, cx: &mut App) {
     window.notify_error(crate::tr!("editor.zed.open_failed", error = error), cx);
 }
 
-pub fn init(cx: &mut App) {
+pub fn init(cx: &mut ClientUi) {
     cx.bind_keys([
-        KeyBinding::new("escape", Cancel, Some(CONTEXT)),
-        KeyBinding::new("enter", Confirm { secondary: false }, Some(CONTEXT)),
-        KeyBinding::new("up", SelectUp, Some(CONTEXT)),
-        KeyBinding::new("down", SelectDown, Some(CONTEXT)),
-        KeyBinding::new("right", SelectRight, Some(CONTEXT)),
-        KeyBinding::new("left", SelectLeft, Some(CONTEXT)),
+        Shortcut::new("escape", Cancel, Some(CONTEXT)),
+        Shortcut::new("enter", Confirm { secondary: false }, Some(CONTEXT)),
+        Shortcut::new("up", SelectUp, Some(CONTEXT)),
+        Shortcut::new("down", SelectDown, Some(CONTEXT)),
+        Shortcut::new("right", SelectRight, Some(CONTEXT)),
+        Shortcut::new("left", SelectLeft, Some(CONTEXT)),
     ]);
 }
 
-fn current_host(cx: &App) -> crate::store::ImageHost {
+fn current_host(cx: &ClientUi) -> crate::store::ImageHost {
     crate::shell::current_store(cx).map_or(crate::store::ImageHost::NONE, |store| {
         store.read(cx).image_host()
     })
@@ -118,9 +118,9 @@ fn current_host(cx: &App) -> crate::store::ImageHost {
 
 enum MenuItem {
     Separator,
-    Label(SharedString),
+    Label(SmolStr),
     Item {
-        label: Option<SharedString>,
+        label: Option<SmolStr>,
         icon: Option<IconName>,
         render: Option<ItemRenderer>,
         action: Box<dyn Action>,
@@ -129,8 +129,8 @@ enum MenuItem {
         muted: bool,
     },
     Submenu {
-        label: SharedString,
-        detail: Option<SharedString>,
+        label: SmolStr,
+        detail: Option<SmolStr>,
         lead: Option<ItemRenderer>,
         items: Vec<MenuItem>,
     },
@@ -147,8 +147,8 @@ impl MenuItem {
 }
 
 pub struct ListingItem {
-    pub label: SharedString,
-    pub detail: Option<SharedString>,
+    pub label: SmolStr,
+    pub detail: Option<SmolStr>,
     pub checked: bool,
     pub muted: bool,
 }
@@ -156,28 +156,26 @@ pub struct ListingItem {
 #[derive(Default)]
 struct Level {
     selected: Option<usize>,
-    scroll: ScrollHandle,
-    reveal: Option<(Point<Pixels>, Point<Pixels>, Instant)>,
-    bounds: Rc<Cell<Bounds<Pixels>>>,
+    scroll: Scroller,
+    reveal: Option<(Point, Point, Instant)>,
+    bounds: Rc<Cell<Rect>>,
 }
 
 impl Level {
-    fn row_bounds(&self, index: usize) -> Option<Bounds<Pixels>> {
-        let row = self.scroll.bounds_for_item(index)?;
-        Some(Bounds::new(row.origin + self.scroll.offset(), row.size))
+    fn row_bounds(&self, index: usize) -> Option<Rect> {
+        self.scroll.bounds_for_item(index)
     }
 
-    fn advance_reveal(&mut self, window: &mut Window, cx: &App) {
+    fn advance_reveal(&mut self, window: &mut Surface, cx: &ClientUi) {
         let Some((from, to, since)) = self.reveal else {
             return;
         };
-        let elapsed = cx
-            .background_executor()
-            .now()
-            .saturating_duration_since(since);
+        let elapsed = cx.clock().now().saturating_duration_since(since);
         let progress = crate::motion::Curve::new(STEP).progress(elapsed);
-        self.scroll
-            .set_offset(point(from.x, from.y + (to.y - from.y) * progress));
+        self.scroll.set_offset(fuju::Point::new(
+            from.x,
+            from.y + (to.y - from.y) * progress,
+        ));
         if progress < 1. {
             window.request_animation_frame();
         } else {
@@ -186,19 +184,19 @@ impl Level {
     }
 }
 
-fn heads_into(from: Point<Pixels>, to: Point<Pixels>, submenu: Bounds<Pixels>) -> bool {
-    let near = if from.x <= submenu.left() {
-        submenu.left()
+fn heads_into(from: Point, to: Point, submenu: Rect) -> bool {
+    let near = if from.x <= submenu.x {
+        submenu.x
     } else {
         submenu.right()
     };
     let run = near - from.x;
-    if run == px(0.) {
+    if run == 0. {
         return false;
     }
     let along = (to.x - from.x) / run;
-    let edge = |corner: Pixels| from.y + (corner - from.y) * along;
-    along > 0. && along <= 1. && to.y >= edge(submenu.top()) && to.y <= edge(submenu.bottom())
+    let edge = |corner: f32| from.y + (corner - from.y) * along;
+    along > 0. && along <= 1. && to.y >= edge(submenu.y) && to.y <= edge(submenu.bottom())
 }
 
 fn settle_items(items: &mut Vec<MenuItem>, place: &impl Fn(&mut MenuItem) -> bool) {
@@ -228,20 +226,19 @@ fn settle_items(items: &mut Vec<MenuItem>, place: &impl Fn(&mut MenuItem) -> boo
 // upstream: #1340
 pub struct PopupMenu {
     touch: bool,
-    listing: Option<Pixels>,
-    focus: FocusHandle,
+    listing: Option<f32>,
+    focus: Focus,
     items: Vec<MenuItem>,
     levels: Vec<Level>,
     level: usize,
-    pointer: Point<Pixels>,
+    pointer: Point,
     turning: Option<(usize, usize, Task<()>)>,
     dismissed: bool,
     after_choose: Option<AfterChoose>,
 }
-impl FluentBuilder for PopupMenu {}
 
 impl PopupMenu {
-    fn new(cx: &mut Context<Self>) -> Self {
+    fn new(cx: &mut ModelCx<Self>) -> Self {
         Self {
             touch: false,
             listing: None,
@@ -256,26 +253,26 @@ impl PopupMenu {
         }
     }
     fn build(
-        window: &mut Window,
-        cx: &mut App,
-        builder: impl Fn(Self, &mut Window, &mut Context<Self>) -> Self,
-    ) -> Entity<Self> {
-        cx.new(|cx| {
+        window: &mut Surface,
+        cx: &mut ClientUi,
+        builder: impl Fn(Self, &mut Surface, &mut ModelCx<Self>) -> Self,
+    ) -> Model<Self> {
+        cx.model(|cx| {
             let menu = Self::new(cx);
             let mut menu = builder(menu, window, cx);
             menu.place_path_items(cx);
             menu
         })
     }
-    pub fn menu(self, label: impl Into<SharedString>, action: impl Action) -> Self {
+    pub fn menu(self, label: impl Into<SmolStr>, action: impl Action) -> Self {
         self.menu_boxed(label, Box::new(action))
     }
-    pub fn menu_boxed(self, label: impl Into<SharedString>, action: Box<dyn Action>) -> Self {
+    pub fn menu_boxed(self, label: impl Into<SmolStr>, action: Box<dyn Action>) -> Self {
         self.menu_with_enable_boxed(label, action, true)
     }
     pub fn menu_with_enable(
         self,
-        label: impl Into<SharedString>,
+        label: impl Into<SmolStr>,
         action: impl Action,
         enable: bool,
     ) -> Self {
@@ -283,7 +280,7 @@ impl PopupMenu {
     }
     pub fn menu_with_enable_boxed(
         mut self,
-        label: impl Into<SharedString>,
+        label: impl Into<SmolStr>,
         action: Box<dyn Action>,
         enable: bool,
     ) -> Self {
@@ -300,7 +297,7 @@ impl PopupMenu {
     }
     pub fn menu_with_icon(
         self,
-        label: impl Into<SharedString>,
+        label: impl Into<SmolStr>,
         icon: IconName,
         action: impl Action,
     ) -> Self {
@@ -308,7 +305,7 @@ impl PopupMenu {
     }
     pub fn menu_with_icon_and_enable(
         self,
-        label: impl Into<SharedString>,
+        label: impl Into<SmolStr>,
         icon: IconName,
         action: impl Action,
         enable: bool,
@@ -321,7 +318,7 @@ impl PopupMenu {
     }
     pub fn menu_with_check(
         mut self,
-        label: impl Into<SharedString>,
+        label: impl Into<SmolStr>,
         checked: bool,
         action: impl Action,
     ) -> Self {
@@ -336,7 +333,7 @@ impl PopupMenu {
         });
         self
     }
-    pub fn listing(mut self, min_width: Pixels) -> Self {
+    pub fn listing(mut self, min_width: f32) -> Self {
         self.listing = Some(min_width);
         self
     }
@@ -347,13 +344,13 @@ impl PopupMenu {
             icon: None,
             render: detail.map(|detail| -> ItemRenderer {
                 Rc::new(move |_, cx| {
-                    div()
-                        .flex_none()
-                        .ml_auto()
-                        .pl(px(10.))
+                    block()
+                        .fixed()
+                        .margin_left(crate::scene::Length::Auto)
+                        .pad_left(10.)
                         .text_secondary(false, cx)
                         .child(detail.clone())
-                        .into_any_element()
+                        .widget()
                 })
             }),
             action: Box::new(action),
@@ -365,15 +362,13 @@ impl PopupMenu {
     }
     pub fn menu_element<F, E>(mut self, action: impl Action, builder: F) -> Self
     where
-        F: Fn(&mut Window, &mut App) -> E + 'static,
-        E: IntoElement,
+        F: Fn(&mut Surface, &mut ClientUi) -> E + 'static,
+        E: IntoWidget,
     {
         self.items.push(MenuItem::Item {
             label: None,
             icon: None,
-            render: Some(Rc::new(move |window, cx| {
-                builder(window, cx).into_any_element()
-            })),
+            render: Some(Rc::new(move |window, cx| builder(window, cx).widget())),
             action: Box::new(action),
             disabled: false,
             checked: false,
@@ -381,29 +376,29 @@ impl PopupMenu {
         });
         self
     }
-    pub fn submenu(self, label: impl Into<SharedString>, build: impl FnOnce(Self) -> Self) -> Self {
+    pub fn submenu(self, label: impl Into<SmolStr>, build: impl FnOnce(Self) -> Self) -> Self {
         self.push_submenu(label.into(), None, None, build)
     }
     pub fn submenu_with_detail(
         self,
-        label: impl Into<SharedString>,
-        detail: Option<SharedString>,
+        label: impl Into<SmolStr>,
+        detail: Option<SmolStr>,
         build: impl FnOnce(Self) -> Self,
     ) -> Self {
         self.push_submenu(label.into(), detail, None, build)
     }
     pub fn submenu_about(
         self,
-        name: impl Into<SharedString>,
-        lead: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+        name: impl Into<SmolStr>,
+        lead: impl Fn(&mut Surface, &mut ClientUi) -> Widget + 'static,
         build: impl FnOnce(Self) -> Self,
     ) -> Self {
         self.push_submenu(name.into(), None, Some(Rc::new(lead)), build)
     }
     fn push_submenu(
         mut self,
-        label: SharedString,
-        detail: Option<SharedString>,
+        label: SmolStr,
+        detail: Option<SmolStr>,
         lead: Option<ItemRenderer>,
         build: impl FnOnce(Self) -> Self,
     ) -> Self {
@@ -433,11 +428,11 @@ impl PopupMenu {
         disable(&mut self.items, &keep);
         self
     }
-    pub fn after_choose(mut self, then: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+    pub fn after_choose(mut self, then: impl Fn(&mut Surface, &mut ClientUi) + 'static) -> Self {
         self.after_choose = Some(Rc::new(then));
         self
     }
-    pub fn label(mut self, text: impl Into<SharedString>) -> Self {
+    pub fn label(mut self, text: impl Into<SmolStr>) -> Self {
         self.items.push(MenuItem::Label(text.into()));
         self
     }
@@ -447,7 +442,7 @@ impl PopupMenu {
         }
         self
     }
-    fn place_path_items(&mut self, cx: &App) {
+    fn place_path_items(&mut self, cx: &ClientUi) {
         let entry = crate::remote::ZedEntry::current(cx);
         let store = crate::shell::current_store(cx);
         let store = store.as_ref().map(|store| store.read(cx));
@@ -489,7 +484,7 @@ impl PopupMenu {
         self,
         image: SavableImage,
         title: impl Into<String>,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Self {
         let title = title.into();
         self.when(crate::image_save::copies(cx), |menu| {
@@ -504,10 +499,10 @@ impl PopupMenu {
     }
     pub(crate) fn save_text(
         self,
-        label: impl Into<SharedString>,
+        label: impl Into<SmolStr>,
         name: impl Into<String>,
         text: impl Into<String>,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Self {
         self.when(crate::save_file::supported(cx), |menu| {
             menu.menu(
@@ -527,9 +522,9 @@ impl PopupMenu {
         .folder_items(path, base_dir)
     }
     pub fn folder_items(self, path: &str, base_dir: Option<&Path>) -> Self {
-        let relative = base_dir
+        let fraction = base_dir
             .map(|base_dir| crate::workspace_walk::relativize_to_workspace(path, base_dir))
-            .filter(|relative| relative != path);
+            .filter(|fraction| fraction != path);
         menu_items!(
             self,
             item(crate::tr_s!("chat.open"), OpenPath(path.to_string())),
@@ -547,10 +542,10 @@ impl PopupMenu {
             sep,
             item(crate::tr_s!("chat.copy_path"), CopyText(path.to_string())),
         )
-        .when_some(relative, |menu, relative| {
+        .when_some(fraction, |menu, fraction| {
             menu.menu(
                 crate::tr_s!("markdown.path_copy_relative"),
-                CopyText(relative),
+                CopyText(fraction),
             )
         })
     }
@@ -561,7 +556,7 @@ impl PopupMenu {
             item_en(crate::tr_s!("edit_menu.copy"), CopyText(selected), has_selection),
             if select_all => item(
                 crate::tr_s!("edit_menu.select_all"),
-                gpui_base::input::SelectAll,
+                crate::widgets::input::SelectAll,
             ),
         )
     }
@@ -596,19 +591,19 @@ impl PopupMenu {
             .filter_map(|(index, item)| item.chooseable().then_some(index))
             .collect()
     }
-    pub(crate) fn covers(&self, position: Point<Pixels>) -> bool {
+    pub(crate) fn covers(&self, position: Point) -> bool {
         self.levels[1..]
             .iter()
-            .any(|level| level.bounds.get().contains(&position))
+            .any(|level| level.bounds.get().contains(position))
     }
-    pub(crate) fn dismiss(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn dismiss(&mut self, cx: &mut ModelCx<Self>) {
         if !std::mem::replace(&mut self.dismissed, true) {
             self.turning = None;
-            cx.emit(DismissEvent);
-            cx.notify();
+            cx.emit(Dismiss);
+            cx.changed();
         }
     }
-    fn choose(&mut self, level: usize, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn choose(&mut self, level: usize, index: usize, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if self.dismissed || level >= self.levels.len() {
             return;
         }
@@ -633,7 +628,7 @@ impl PopupMenu {
             window.defer(cx, move |window, cx| then(window, cx));
         }
     }
-    fn open(&mut self, level: usize, index: usize, cx: &mut Context<Self>) {
+    fn open(&mut self, level: usize, index: usize, cx: &mut ModelCx<Self>) {
         self.turning = None;
         if self.is_open(level, index) {
             return;
@@ -642,17 +637,17 @@ impl PopupMenu {
         self.levels[level].selected = Some(index);
         self.levels.push(Level::default());
         self.level = level;
-        cx.notify();
+        cx.changed();
     }
-    fn close_below(&mut self, level: usize, cx: &mut Context<Self>) {
+    fn close_below(&mut self, level: usize, cx: &mut ModelCx<Self>) {
         self.turning = None;
         self.level = level;
         if self.levels.len() > level + 1 {
             self.levels.truncate(level + 1);
-            cx.notify();
+            cx.changed();
         }
     }
-    fn enter(&mut self, cx: &mut Context<Self>) -> bool {
+    fn enter(&mut self, cx: &mut ModelCx<Self>) -> bool {
         let Some(index) = self.levels[self.level]
             .selected
             .filter(|index| self.is_submenu(self.level, *index))
@@ -666,7 +661,7 @@ impl PopupMenu {
         }
         true
     }
-    fn leave(&mut self, cx: &mut Context<Self>) -> bool {
+    fn leave(&mut self, cx: &mut ModelCx<Self>) -> bool {
         if self.levels.len() == 1 {
             return false;
         }
@@ -676,9 +671,9 @@ impl PopupMenu {
     fn point_at(
         &mut self,
         level: usize,
-        position: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        position: Point,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let from = std::mem::replace(&mut self.pointer, position);
         if self.dismissed || from == position || level >= self.levels.len() {
@@ -691,7 +686,7 @@ impl PopupMenu {
         let row = (0..self.items_at(level).len()).find(|index| {
             self.levels[level]
                 .row_bounds(*index)
-                .is_some_and(|row| row.contains(&position))
+                .is_some_and(|row| row.contains(position))
         });
         let Some(row) = row.filter(|row| {
             !matches!(
@@ -719,7 +714,7 @@ impl PopupMenu {
             self.turn_to(level, row, window, cx);
         }
     }
-    fn turn_to(&mut self, level: usize, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn turn_to(&mut self, level: usize, row: usize, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if self.levels.len() > level + 1 {
             self.close_below(level, cx);
             self.levels[level].selected = None;
@@ -733,31 +728,31 @@ impl PopupMenu {
             self.turning = Some((level, row, task));
         }
     }
-    fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
+    fn cancel(&mut self, _: &Cancel, _: &mut Surface, cx: &mut ModelCx<Self>) {
         if !self.leave(cx) {
             self.dismiss(cx);
         }
     }
-    fn confirm(&mut self, _: &Confirm, window: &mut Window, cx: &mut Context<Self>) {
+    fn confirm(&mut self, _: &Confirm, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if !self.enter(cx)
             && let Some(index) = self.levels[self.level].selected
         {
             self.choose(self.level, index, window, cx);
         }
     }
-    fn right(&mut self, _: &SelectRight, _: &mut Window, cx: &mut Context<Self>) {
+    fn right(&mut self, _: &SelectRight, _: &mut Surface, cx: &mut ModelCx<Self>) {
         self.enter(cx);
     }
-    fn left(&mut self, _: &SelectLeft, _: &mut Window, cx: &mut Context<Self>) {
+    fn left(&mut self, _: &SelectLeft, _: &mut Surface, cx: &mut ModelCx<Self>) {
         self.leave(cx);
     }
-    fn up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
+    fn up(&mut self, _: &SelectUp, _: &mut Surface, cx: &mut ModelCx<Self>) {
         self.step(cx, |at, count| at.unwrap_or(0) + count - 1);
     }
-    fn down(&mut self, _: &SelectDown, _: &mut Window, cx: &mut Context<Self>) {
+    fn down(&mut self, _: &SelectDown, _: &mut Surface, cx: &mut ModelCx<Self>) {
         self.step(cx, |at, _| at.map_or(0, |at| at + 1));
     }
-    fn step(&mut self, cx: &mut Context<Self>, to: impl Fn(Option<usize>, usize) -> usize) {
+    fn step(&mut self, cx: &mut ModelCx<Self>, to: impl Fn(Option<usize>, usize) -> usize) {
         let rows = self.chooseable();
         if !rows.is_empty() {
             let at = self.levels[self.level]
@@ -766,7 +761,7 @@ impl PopupMenu {
             self.select(rows[to(at, rows.len()) % rows.len()], cx);
         }
     }
-    fn select(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn select(&mut self, index: usize, cx: &mut ModelCx<Self>) {
         self.close_below(self.level, cx);
         let level = &mut self.levels[self.level];
         level.selected = Some(index);
@@ -774,54 +769,52 @@ impl PopupMenu {
         match level.row_bounds(index) {
             Some(row) if !cx.reduce_motion() => {
                 let from = level.scroll.offset();
-                let shift = if row.top() < viewport.top() {
-                    viewport.top() - row.top()
+                let shift = if row.y < viewport.y {
+                    viewport.y - row.y
                 } else if row.bottom() > viewport.bottom() {
                     viewport.bottom() - row.bottom()
                 } else {
-                    px(0.)
+                    0.
                 };
-                if shift != px(0.) {
-                    let to = point(from.x, from.y + shift);
-                    level.reveal = Some((from, to, cx.background_executor().now()));
+                if shift != 0. {
+                    let to = fuju::Point::new(from.x, from.y - shift);
+                    level.reveal = Some((from, to, cx.clock().now()));
                 }
             }
             _ => level.scroll.scroll_to_item(index),
         }
-        cx.notify();
+        cx.changed();
     }
 }
 
-impl EventEmitter<DismissEvent> for PopupMenu {}
+impl Emits<Dismiss> for PopupMenu {}
 impl Focusable for PopupMenu {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
+    fn focus_handle(&self, _: &ClientUi) -> Focus {
         self.focus.clone()
     }
 }
 
-impl Render for PopupMenu {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for PopupMenu {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         for level in &mut self.levels {
             level.advance_reveal(window, cx);
         }
         if self.is_empty() {
-            return crate::material::raised(div()).id("tcode-popup-menu");
+            return block().id("tcode-popup-menu");
         }
         let root = crate::on_actions!(
             menu_surface(cx)
                 .when_some(self.listing, |menu, width| {
-                    menu.min_w(width)
-                        .max_w((window.viewport_size().width - px(16.)).min(px(420.)))
+                    menu.min_width(width)
+                        .max_width((window.viewport_size().width - 16.).min(420.))
                 })
                 .id("tcode-popup-menu")
-                .debug_selector(|| "tcode-popup-menu".into())
-                .key_context(CONTEXT)
-                .track_focus(&self.focus),
+                .test_id(|| "tcode-popup-menu".into())
+                .shortcuts(CONTEXT)
+                .focus_target(&self.focus),
             cx => Self::cancel, Self::confirm, Self::up, Self::down, Self::left, Self::right
         )
-        .on_action(|action: &CopyText, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(action.0.clone()))
-        })
+        .on_action(|action: &CopyText, _, cx| cx.copy_text(action.0.clone()))
         .on_action(|action: &CopyImage, window, cx| {
             crate::image_save::copy(action.0.clone(), window, cx)
         })
@@ -846,8 +839,7 @@ impl Render for PopupMenu {
                 cx,
             )
         })
-        .on_action(|action: &RevealPath, _, cx| crate::host_file::reveal(Path::new(&action.0), cx))
-        .occlude();
+        .on_action(|action: &RevealPath, _, cx| crate::host_file::reveal(Path::new(&action.0), cx));
         if self.touch {
             root.child(self.touch_rows(window, cx))
         } else {
@@ -857,14 +849,13 @@ impl Render for PopupMenu {
     }
 }
 
-fn menu_surface(cx: &App) -> crate::material::Raised<gpui::Div> {
-    crate::material::overlay_contour(div(), cx)
-        .rounded(crate::material::radius_overlay(cx))
+fn menu_surface(cx: &ClientUi) -> crate::scene::Block {
+    crate::material::overlay_contour(block(), cx)
+        .round(crate::material::radius_overlay(cx))
         .font_family(cx.theme().font_family.clone())
-        .flex()
-        .flex_col()
-        .min_w(px(160.))
-        .max_w(px(420.))
+        .vertical()
+        .min_width(160.)
+        .max_width(420.)
 }
 
 impl PopupMenu {
@@ -883,7 +874,7 @@ impl PopupMenu {
             })
     }
 
-    fn touch_rows(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn touch_rows(&self, window: &mut Surface, cx: &mut ModelCx<Self>) -> Widget {
         let level = self.levels.len() - 1;
         let path = self.open_path();
         let entered = crate::motion::appear(("menu-page", path.clone()), true, window, cx);
@@ -893,13 +884,12 @@ impl PopupMenu {
                 _ => None,
             }
         });
-        let page = div()
-            .flex()
-            .flex_col()
+        let page = block()
+            .vertical()
             .when(level > 0, |page| page.opacity(entered.progress))
             .when_some(heading, |page, heading| {
                 page.child(
-                    div().p_1().pb_0().child(
+                    block().pad(4.0).pad_bottom(0.0).child(
                         crate::material::menu_item_frame(
                             true,
                             crate::material::ItemFill::Hover,
@@ -907,27 +897,31 @@ impl PopupMenu {
                         )
                         .text_body(true, cx)
                         .id("menu-back")
-                        .debug_selector(|| "menu-back".into())
+                        .test_id(|| "menu-back".into())
                         .role(Role::MenuItem)
                         .aria_label(crate::tr_s!("menu.back_from", menu = heading.clone()))
-                        .on_click(cx.listener(|this, _, _, cx| {
+                        .on_activate(cx.handler(|this, _, _, cx| {
                             this.leave(cx);
                             this.levels[this.level].selected = None;
                         }))
                         .child(lead_slot(Some(
-                            Icon::new(IconName::ChevronLeft)
-                                .muted_fg(cx)
-                                .into_any_element(),
+                            Icon::new(IconName::ChevronLeft).muted_fg(cx).widget(),
                         )))
                         .child(submenu_name(heading)),
                     ),
                 )
-                .child(div().h(px(1.)).mx_2().mt_1().bg(cx.theme().border))
+                .child(
+                    block()
+                        .height(1.)
+                        .margin_x(8.0)
+                        .margin_top(4.0)
+                        .background(cx.theme().border),
+                )
             })
             .child(self.rows(level, self.items_at(level), &path, window, cx));
         crate::motion::glide_keyed("menu-glide", crate::dsl::hash_key(&path), page, window, cx)
             .axes(crate::motion::GlideAxes::Both)
-            .into_any_element()
+            .widget()
     }
 
     fn flyouts(
@@ -935,9 +929,9 @@ impl PopupMenu {
         level: usize,
         items: &[MenuItem],
         path: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Vec<Widget> {
         let mut flyouts = Vec::new();
         for (index, item) in items.iter().enumerate() {
             let MenuItem::Submenu { label, items, .. } = item else {
@@ -959,7 +953,7 @@ impl PopupMenu {
             let bounds = open.then(|| self.levels[below].bounds.clone());
             let surface = menu_surface(cx)
                 .id(ss(&path, "surface"))
-                .debug_selector({
+                .test_id({
                     let path = path.clone();
                     move || format!("{path}-submenu")
                 })
@@ -967,25 +961,30 @@ impl PopupMenu {
                 .aria_label(label.clone())
                 .child(self.rows(below, items, &path, window, cx));
             flyouts.push(
-                deferred(
-                    gpui_base::Positioner::side(Bounds::new(
-                        row.origin - point(px(0.), SUBMENU_RISE),
-                        row.size,
-                    ))
-                    .placement(gpui_base::Placement::Right)
-                    .align(gpui_base::Align::Start)
-                    .offset(SUBMENU_GAP)
-                    .margin(px(8.))
-                    .occlude()
-                    .on_position(move |resolved| {
+                block()
+                    .id(ss(&path, "flyout"))
+                    .popup(fuju::PopupOptions {
+                        margin: 8.,
+                        gap: SUBMENU_GAP,
+                        ..crate::overlay::floating(
+                            if open {
+                                fuju::PopupMode::NonModal
+                            } else {
+                                fuju::PopupMode::Passive
+                            },
+                            fuju::Placement::Relative {
+                                side: fuju::Side::Right,
+                                bounds: Some(row.offset(Point::new(0., -SUBMENU_RISE))),
+                            },
+                        )
+                    })
+                    .on_layout(move |rect, _, _| {
                         if let Some(bounds) = &bounds {
-                            bounds.set(resolved.bounds);
+                            bounds.set(rect)
                         }
                     })
-                    .child(shown.fade(surface)),
-                )
-                .with_priority(gpui_base::POPUP_PRIORITY + below)
-                .into_any_element(),
+                    .child(shown.fade(surface))
+                    .widget(),
             );
             if open {
                 flyouts.extend(self.flyouts(below, items, &path, window, cx));
@@ -999,38 +998,38 @@ impl PopupMenu {
         level: usize,
         items: &[MenuItem],
         path: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let insets = crate::window_seam::content_insets(window);
-        let max_height =
-            (window.viewport_size().height - insets.top - insets.bottom - px(18.)).max(px(0.));
+        let max_height = (window.viewport_size().height - insets.top - insets.bottom - 18.).max(0.);
         let state = self.levels.get(level);
         let selected = state.and_then(|level| level.selected);
         let scroll = state.map(|level| level.scroll.clone()).unwrap_or_default();
-        let mut rows = div()
+        let mut rows = block()
             .id(ss(path, "items"))
-            .flex()
-            .flex_col()
-            .max_h(max_height)
-            .p_1();
+            .vertical()
+            .max_height(max_height)
+            .pad(4.0);
         if !self.touch {
-            rows = rows.on_mouse_move(cx.listener(
-                move |this, event: &MouseMoveEvent, window, cx| {
-                    this.point_at(level, event.position, window, cx)
-                },
-            ));
+            rows = rows.on_move_pointer(cx.handler(move |this, event: &Pointer, window, cx| {
+                this.point_at(level, event.position, window, cx)
+            }));
         }
         for (index, item) in items.iter().enumerate() {
             rows = match item {
-                MenuItem::Separator => {
-                    rows.child(div().h(px(1.)).mx_1().my_1().bg(cx.theme().border))
-                }
+                MenuItem::Separator => rows.child(
+                    block()
+                        .height(1.)
+                        .margin_x(4.0)
+                        .margin_y(4.0)
+                        .background(cx.theme().border),
+                ),
                 MenuItem::Label(label) if self.listing.is_some() => rows.child(
-                    div()
-                        .px(cx.theme().tokens.spacing.sm)
-                        .pt(px(6.))
-                        .pb(px(2.))
+                    block()
+                        .pad_x(cx.theme().tokens.spacing.sm)
+                        .pad_top(6.)
+                        .pad_bottom(2.)
                         .text_secondary(false, cx)
                         .child(super::fade_text(label.clone())),
                 ),
@@ -1043,9 +1042,7 @@ impl PopupMenu {
                 }
             };
         }
-        rows.overflow_y_scroll_area()
-            .track_scroll(&scroll)
-            .into_any_element()
+        rows.overflow_y_scroll_area().track_scroll(&scroll).widget()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1056,9 +1053,9 @@ impl PopupMenu {
         item: &MenuItem,
         selected: bool,
         path: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let disabled = !item.chooseable();
         let path = format!("{path}-{index}");
         let row = crate::material::menu_item_frame(
@@ -1071,18 +1068,18 @@ impl PopupMenu {
             cx,
         )
         .text_body(self.touch, cx)
-        .when(self.listing.is_some(), |row| row.gap(px(6.)))
+        .when(self.listing.is_some(), |row| row.gap(6.))
         .when(self.listing.is_some() && !self.touch, |row| {
-            row.h(px(26.)).py_0()
+            row.height(26.).pad_y(0.0)
         })
         .id(ss(&path, "row"))
-        .debug_selector(move || path.clone())
+        .test_id(move || path.clone())
         .role(Role::MenuItem)
-        .when(selected && disabled, |el| el.bg(cx.theme().muted))
+        .when(selected && disabled, |el| el.background(cx.theme().muted))
         .when(disabled, |el| el.muted_fg(cx))
         .when(!disabled, |el| {
-            el.on_click(
-                cx.listener(move |this, _, window, cx| this.choose(level, index, window, cx)),
+            el.on_activate(
+                cx.handler(move |this, _, window, cx| this.choose(level, index, window, cx)),
             )
         });
         match item {
@@ -1097,7 +1094,7 @@ impl PopupMenu {
             } => {
                 let content = render.as_ref().map(|render| render(window, cx));
                 let key = (!self.touch)
-                    .then(|| super::Kbd::binding_for_action(action.as_ref(), None, window))
+                    .then(|| super::Kbd::binding_for_action(action.as_ref(), None, cx))
                     .flatten();
                 let lead = match (*checked, icon.clone()) {
                     (true, _) => Some(IconName::Check),
@@ -1105,13 +1102,10 @@ impl PopupMenu {
                 };
                 let slot = if self.listing.is_some() {
                     self.listing_checks().then(|| {
-                        lead_slot(lead.map(|icon| Icon::new(icon).size(px(12.)).into_any_element()))
-                            .w_3()
+                        lead_slot(lead.map(|icon| Icon::new(icon).size(12.).widget())).width(12.0)
                     })
                 } else {
-                    Some(lead_slot(
-                        lead.map(|icon| Icon::new(icon).into_any_element()),
-                    ))
+                    Some(lead_slot(lead.map(|icon| Icon::new(icon).widget())))
                 };
                 row.when_some(label.clone(), |el, label| el.aria_label(label))
                     .when(*muted, |el| el.muted_fg(cx))
@@ -1120,15 +1114,15 @@ impl PopupMenu {
                     .when_some(content, |el, content| el.child(content))
                     .when_some(key, |el, key| {
                         el.child(
-                            div()
-                                .flex_none()
-                                .ml_auto()
-                                .pl(cx.theme().tokens.spacing.md)
+                            block()
+                                .fixed()
+                                .margin_left(crate::scene::Length::Auto)
+                                .pad_left(cx.theme().tokens.spacing.md)
                                 .muted_fg(cx)
                                 .child(key.appearance(false)),
                         )
                     })
-                    .into_any_element()
+                    .widget()
             }
             MenuItem::Submenu {
                 label,
@@ -1140,71 +1134,70 @@ impl PopupMenu {
                 row.aria_label(label.clone())
                     .aria_expanded(self.is_open(level, index))
                     .child(lead_slot(lead))
-                    .when_some(detail.clone(), |el, detail| el.aria_description(detail))
+                    .when_some(detail.clone(), |el, detail| el.aria_tooltip(detail))
                     .child(submenu_name(label.clone()))
                     .child(
-                        div()
-                            .flex_none()
-                            .flex()
+                        block()
+                            .fixed()
+                            .horizontal()
                             .items_center()
-                            .gap_1()
-                            .ml_auto()
-                            .pl(cx.theme().tokens.spacing.md)
+                            .gap(4.0)
+                            .margin_left(crate::scene::Length::Auto)
+                            .pad_left(cx.theme().tokens.spacing.md)
                             .muted_fg(cx)
                             .children(detail.clone())
                             .child(Icon::new(IconName::ChevronRight).muted_fg(cx)),
                     )
-                    .into_any_element()
+                    .widget()
             }
-            MenuItem::Separator | MenuItem::Label(_) => row.into_any_element(),
+            MenuItem::Separator | MenuItem::Label(_) => row.widget(),
         }
     }
 }
 
-fn ss(path: &str, part: &str) -> SharedString {
+fn ss(path: &str, part: &str) -> SmolStr {
     format!("{path}-{part}").into()
 }
 
-fn submenu_name(name: SharedString) -> gpui::Div {
-    div()
-        .min_w_0()
-        .max_w(SUBMENU_LABEL_MAX)
+fn submenu_name(name: SmolStr) -> crate::scene::Block {
+    block()
+        .min_width(0.0)
+        .max_width(SUBMENU_LABEL_MAX)
         .child(super::fade_text(name))
 }
 
-fn lead_slot(lead: Option<AnyElement>) -> gpui::Div {
-    div()
-        .flex_none()
-        .w_4()
-        .flex()
+fn lead_slot(lead: Option<Widget>) -> crate::scene::Block {
+    block()
+        .fixed()
+        .width(16.0)
+        .horizontal()
         .justify_center()
         .children(lead)
 }
 
-type MenuBuilder = Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
-type ItemRenderer = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+type MenuBuilder = Rc<dyn Fn(PopupMenu, &mut Surface, &mut ModelCx<PopupMenu>) -> PopupMenu>;
+type ItemRenderer = Rc<dyn Fn(&mut Surface, &mut ClientUi) -> Widget>;
 type TriggerMark<T> = Box<dyn FnOnce(T, bool) -> T>;
-type AfterChoose = Rc<dyn Fn(&mut Window, &mut App)>;
+type AfterChoose = Rc<dyn Fn(&mut Surface, &mut ClientUi)>;
 
 #[derive(Default)]
 struct MenuState {
-    menu: Option<Entity<PopupMenu>>,
+    menu: Option<Model<PopupMenu>>,
 }
 
 fn menu_popover<T>(
-    id: ElementId,
+    id: ViewKey,
     trigger: impl FnOnce(bool) -> T + 'static,
-    button: MouseButton,
+    button: PointerButton,
     builder: MenuBuilder,
     touch: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> impl IntoElement
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> impl IntoWidget
 where
-    T: gpui::StatefulInteractiveElement + IntoElement + 'static,
+    T: Interactive + IntoWidget + 'static,
 {
-    let menu_state =
-        window.use_keyed_state((id.clone(), "menu-state"), cx, |_, _| MenuState::default());
+    let menu_state = window.local((id.clone(), "menu-state"), cx, |_, _| MenuState::default());
     super::Popover::new(id)
         .appearance(false)
         .mouse_button(button)
@@ -1232,11 +1225,11 @@ where
         .trigger_with(move |open, toggle, _, _| {
             trigger(open)
                 .when_some(toggle, |trigger, toggle| {
-                    trigger.on_a11y_action(gpui::accesskit::Action::Click, move |_, window, cx| {
+                    trigger.on_activate(move |_, window, cx| {
                         toggle(window, cx);
                     })
                 })
-                .into_any_element()
+                .widget()
         })
         .content(move |popover, window, cx| {
             if let Some(menu) = menu_state.read(cx).menu.clone() {
@@ -1252,9 +1245,9 @@ where
             }
             menu_state.update(cx, |state, _| state.menu = Some(menu.clone()));
             menu.focus_handle(cx).focus(window, cx);
-            let popover = cx.entity().downgrade();
+            let popover = cx.owner().downgrade();
             window
-                .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
+                .subscribe(&menu, cx, move |_, _: &Dismiss, window, cx| {
                     let _ = popover.update(cx, |state, cx| state.dismiss(window, cx));
                 })
                 .detach();
@@ -1262,22 +1255,20 @@ where
         })
 }
 
-pub trait ContextMenuExt:
-    InteractiveElement + ParentElement + Styled + IntoElement + 'static
-{
+pub trait ContextMenuExt: Interactive + Container + Decorate + IntoWidget + 'static {
     #[track_caller]
     fn context_menu(
         mut self,
-        builder: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+        builder: impl Fn(PopupMenu, &mut Surface, &mut ModelCx<PopupMenu>) -> PopupMenu + 'static,
     ) -> ContextMenu<Self>
     where
         Self: Sized,
     {
         let id = self
-            .interactivity()
-            .element_id
+            .input()
+            .id
             .clone()
-            .unwrap_or_else(|| ElementId::CodeLocation(*std::panic::Location::caller()));
+            .unwrap_or_else(|| ViewKey::from(std::panic::Location::caller().to_string()));
         ContextMenu {
             id,
             trigger: self,
@@ -1287,18 +1278,17 @@ pub trait ContextMenuExt:
         }
     }
 }
-impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> ContextMenuExt for T {}
+impl<T: Interactive + Container + Decorate + IntoWidget + 'static> ContextMenuExt for T {}
 
-#[derive(IntoElement)]
-pub struct ContextMenu<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> {
-    id: ElementId,
+pub struct ContextMenu<T: Interactive + Container + Decorate + IntoWidget + 'static> {
+    id: ViewKey,
     trigger: T,
     builder: MenuBuilder,
     touch: bool,
-    reveal: Option<(crate::motion::ListHover, SharedString)>,
+    reveal: Option<(crate::motion::ListHover, SmolStr)>,
 }
 
-impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> ContextMenu<T> {
+impl<T: Interactive + Container + Decorate + IntoWidget + 'static> ContextMenu<T> {
     pub fn touch(mut self, touch: bool) -> Self {
         self.touch = touch;
         self
@@ -1307,7 +1297,7 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Con
     pub(crate) fn reveals(
         mut self,
         hover: &crate::motion::ListHover,
-        item: impl Into<SharedString>,
+        item: impl Into<SmolStr>,
     ) -> Self {
         self.reveal = Some((hover.clone(), item.into()));
         self
@@ -1316,26 +1306,22 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Con
 
 #[derive(Default)]
 struct ContextMenuState {
-    menu: Option<Entity<PopupMenu>>,
+    menu: Option<Model<PopupMenu>>,
     closing: bool,
     reveal: Option<crate::motion::HoverHold>,
-    position: Point<Pixels>,
+    position: Point,
     _subscription: Option<Subscription>,
-    _deferred: Option<gpui_base::DeferredPopover>,
 }
 
-impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> RenderOnce
-    for ContextMenu<T>
-{
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let dismissal = crate::overlay::OutsideDismissal::new(self.id.clone(), window, cx);
-        let state = window.use_keyed_state((self.id.clone(), "context-menu"), cx, |_, _| {
+impl<T: Interactive + Container + Decorate + IntoWidget + 'static> Control for ContextMenu<T> {
+    fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
+        let state = window.local((self.id.clone(), "context-menu"), cx, |_, _| {
             ContextMenuState::default()
         });
         let builder = self.builder;
         let touch = self.touch;
         let reveal = self.reveal;
-        let build = Rc::new(move |window: &mut Window, cx: &mut App| {
+        let build = Rc::new(move |window: &mut Surface, cx: &mut ClientUi| {
             let builder = builder.clone();
             PopupMenu::build(window, cx, |mut menu, window, cx| {
                 menu.touch = touch;
@@ -1343,20 +1329,20 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
             })
         });
         let present = Rc::new(
-            move |menu: Entity<PopupMenu>,
-                  position: Point<Pixels>,
-                  state: Entity<ContextMenuState>,
-                  window: &mut Window,
-                  cx: &mut App| {
+            move |menu: Model<PopupMenu>,
+                  position: Point,
+                  state: Model<ContextMenuState>,
+                  window: &mut Surface,
+                  cx: &mut ClientUi| {
                 let previous_focus = window.focused(cx);
                 let menu_focus = menu.focus_handle(cx);
-                let deferred = gpui_base::GlobalState::register_deferred_popover(cx);
+
                 let subscription = window.subscribe(&menu, cx, {
                     let state = state.downgrade();
-                    move |_, _: &DismissEvent, window, cx| {
-                        let _ = state.update(cx, |state, _| {
+                    move |_, _: &Dismiss, window, cx| {
+                        let _ = state.update(cx, |state, cx| {
                             state.closing = true;
-                            state._deferred = None;
+                            cx.changed();
                         });
                         if menu_focus.contains_focused(window, cx)
                             && let Some(previous) = &previous_focus
@@ -1367,20 +1353,20 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
                     }
                 });
                 menu.focus_handle(cx).focus(window, cx);
-                state.update(cx, |state, _| {
+                state.update(cx, |state, cx| {
                     state.menu = Some(menu);
+                    cx.changed();
                     state.closing = false;
                     state.position = position;
                     state._subscription = Some(subscription);
-                    state._deferred = Some(deferred);
                 });
                 window.refresh();
             },
         );
-        let mut trigger = self.trigger.on_mouse_down(MouseButton::Right, {
+        let mut trigger = self.trigger.on_press(PointerButton::Secondary, {
             let state = state.clone();
             let (build, present) = (build.clone(), present.clone());
-            move |event: &MouseDownEvent, window, cx| {
+            move |event: &Pointer, window, cx| {
                 cx.stop_propagation();
                 let (build, present) = (build.clone(), present.clone());
                 let (position, state) = (event.position, state.clone());
@@ -1394,36 +1380,20 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
         });
         if touch {
             let state = state.clone();
-            trigger = trigger.child(
-                gpui::canvas(
-                    |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
-                    move |_, hitbox, window, _| {
-                        window.on_mouse_event(
-                            move |event: &gpui::LongPressEvent, phase, window, cx| {
-                                if phase != gpui::DispatchPhase::Bubble
-                                    || event.phase != gpui::TouchPhase::Started
-                                    || !hitbox.is_hovered(window)
-                                {
-                                    return;
-                                }
-                                let menu = build(window, cx);
-                                if menu.read(cx).is_empty() {
-                                    return;
-                                }
-                                window.capture_long_press(&state);
-                                window.prevent_default();
-                                cx.stop_propagation();
-                                crate::haptics::long_press();
-                                present(menu, event.position, state.clone(), window, cx);
-                            },
-                        );
-                    },
-                )
-                .absolute()
-                .inset_0(),
-            );
+            trigger = trigger.on_input(false, move |event, info, window, cx| {
+                if !matches!(event, fuju::Event::LongPress { .. }) {
+                    return;
+                }
+                let menu = build(window, cx);
+                if menu.read(cx).is_empty() {
+                    return;
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+                crate::haptics::long_press();
+                present(menu, info.position, state.clone(), window, cx);
+            });
         }
-        trigger = trigger.child(dismissal.release_listener());
         let (menu, closing, position) = {
             let state = state.read(cx);
             (state.menu.clone(), state.closing, state.position)
@@ -1452,65 +1422,55 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
             && presence.should_render()
         {
             let progress = presence.progress;
-            let surface = div()
+            let surface = block()
                 .opacity(progress)
                 .top(crate::motion::lift(progress))
-                .child(crate::motion::faded::faded(progress, menu.clone()));
+                .child(menu.clone());
             let surface = if closing {
-                surface.child(div().absolute().inset_0().occlude())
+                surface.child(block().absolute().inset(0.0))
             } else {
-                let pressed_menu = menu.clone();
-                let pressed_out = gpui::canvas(
-                    |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
-                    move |_, hitbox, window, _| {
-                        window.on_mouse_event(
-                            move |event: &gpui::LongPressEvent, phase, window, cx| {
-                                if phase.capture()
-                                    && event.phase == gpui::TouchPhase::Started
-                                    && !hitbox.is_hovered(window)
-                                    && !pressed_menu.read(cx).covers(event.position)
-                                {
-                                    window.prevent_default();
-                                    cx.stop_propagation();
-                                    pressed_menu.update(cx, |menu, cx| menu.dismiss(cx));
-                                }
-                            },
-                        );
-                    },
-                );
-                surface
-                    .child(pressed_out.absolute().inset_0())
-                    .on_mouse_down_out(move |event, window, cx| {
-                        if menu.read(cx).covers(event.position) {
-                            return;
-                        }
-                        dismissal.consume(window, cx);
-                        menu.update(cx, |menu, cx| menu.dismiss(cx));
-                    })
+                surface.on_press_outside(move |event, window, cx| {
+                    if menu.read(cx).covers(event.position) {
+                        return;
+                    }
+                    crate::overlay::dismiss_outside(window, cx);
+                    menu.update(cx, |menu, cx| menu.dismiss(cx));
+                })
             };
             trigger = trigger.child(
-                deferred(
-                    gpui_base::Positioner::corner(Anchor::TopLeft, position)
-                        .margin(px(8.))
-                        .occlude()
-                        .child(surface),
-                )
-                .with_priority(gpui_base::POPUP_PRIORITY),
+                block()
+                    .popup(fuju::PopupOptions {
+                        margin: 8.,
+                        ..crate::overlay::floating(
+                            if closing {
+                                fuju::PopupMode::Passive
+                            } else {
+                                fuju::PopupMode::NonModal
+                            },
+                            fuju::Placement::At(position),
+                        )
+                    })
+                    .child(surface),
             );
         }
         trigger
     }
 }
 
-pub trait DropdownMenu: gpui::StatefulInteractiveElement + IntoElement + 'static {
+pub trait DropdownMenu: Interactive + IntoWidget + 'static {
+    #[track_caller]
     fn dropdown_menu(
         mut self,
-        builder: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+        builder: impl Fn(PopupMenu, &mut Surface, &mut ModelCx<PopupMenu>) -> PopupMenu + 'static,
     ) -> DropdownMenuPopover<Self>
     where
         Self: Sized,
     {
-        let id = self.interactivity().element_id.clone().unwrap_or(0.into());
+        let id = self
+            .input()
+            .id
+            .clone()
+            .unwrap_or_else(|| ViewKey::from(std::panic::Location::caller().to_string()));
         DropdownMenuPopover {
             id,
             trigger: self,
@@ -1520,17 +1480,16 @@ pub trait DropdownMenu: gpui::StatefulInteractiveElement + IntoElement + 'static
         }
     }
 }
-impl<T: gpui::StatefulInteractiveElement + IntoElement + 'static> DropdownMenu for T {}
+impl<T: Interactive + IntoWidget + 'static> DropdownMenu for T {}
 
-#[derive(IntoElement)]
-pub struct DropdownMenuPopover<T: gpui::StatefulInteractiveElement + IntoElement + 'static> {
-    id: ElementId,
+pub struct DropdownMenuPopover<T: Interactive + IntoWidget + 'static> {
+    id: ViewKey,
     trigger: T,
     builder: MenuBuilder,
     touch: bool,
     mark: Option<TriggerMark<T>>,
 }
-impl<T: gpui::StatefulInteractiveElement + IntoElement + 'static> DropdownMenuPopover<T> {
+impl<T: Interactive + IntoWidget + 'static> DropdownMenuPopover<T> {
     pub fn marks_open(mut self, mark: impl FnOnce(T, bool) -> T + 'static) -> Self {
         self.mark = Some(Box::new(mark));
         self
@@ -1540,17 +1499,15 @@ impl<T: gpui::StatefulInteractiveElement + IntoElement + 'static> DropdownMenuPo
         self
     }
 }
-impl<T: gpui::StatefulInteractiveElement + IntoElement + 'static> RenderOnce
-    for DropdownMenuPopover<T>
-{
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl<T: Interactive + IntoWidget + 'static> Control for DropdownMenuPopover<T> {
+    fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
         menu_popover(
             self.id,
             move |open| match self.mark {
                 Some(mark) => mark(self.trigger, open),
                 None => self.trigger,
             },
-            MouseButton::Left,
+            PointerButton::Primary,
             self.builder,
             self.touch,
             window,
@@ -1563,97 +1520,43 @@ impl<T: gpui::StatefulInteractiveElement + IntoElement + 'static> RenderOnce
 mod tests {
     use super::*;
     use crate::test_frames::draw_settled;
-    use gpui::{TestAppContext, VisualTestContext, size};
+    use crate::test_frames::{Driver, TestPage};
 
-    fn touch(cx: &mut VisualTestContext, phase: gpui::TouchPhase, position: Point<Pixels>) {
-        cx.simulate_event(gpui::TouchEvent {
-            id: gpui::TouchId(1),
-            phase,
-            position,
-            predicted_position: None,
-            force: None,
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+    fn touch(cx: &mut Driver, phase: fuju::Touch, position: Point) {
+        cx.contact(1, phase, position);
+        crate::test_frames::draw(cx);
     }
 
-    type Press = Rc<std::cell::RefCell<Option<Box<dyn FnMut(&mut Window, &mut App)>>>>;
-
-    #[derive(IntoElement)]
-    struct AccessibleTrigger {
-        button: gpui::Stateful<gpui::Div>,
-        press: Press,
-    }
-    impl InteractiveElement for AccessibleTrigger {
-        fn interactivity(&mut self) -> &mut gpui::Interactivity {
-            self.button.interactivity()
+    struct AccessibleDropdown;
+    impl Component for AccessibleDropdown {
+        fn view(&mut self, _: &mut Surface, _: &mut ModelCx<Self>) -> impl IntoWidget {
+            block()
+                .id("actions")
+                .role(fuju::Role::Button)
+                .aria_label("Actions for #716")
+                .child("Actions")
+                .dropdown_menu(|menu, _, _| menu.menu("Choose", Cancel))
         }
     }
-    impl gpui::StatefulInteractiveElement for AccessibleTrigger {
-        fn on_a11y_action(
-            self,
-            action: gpui::accesskit::Action,
-            mut listener: impl FnMut(Option<&gpui::accesskit::ActionData>, &mut Window, &mut App)
-            + 'static,
-        ) -> Self {
-            assert_eq!(action, gpui::accesskit::Action::Click);
-            *self.press.borrow_mut() = Some(Box::new(move |window, cx| listener(None, window, cx)));
-            self
-        }
-    }
-    impl gpui_base::Selectable for AccessibleTrigger {
-        fn selected(mut self, selected: bool) -> Self {
-            self.button = self.button.aria_selected(selected);
-            self
-        }
-        fn is_selected(&self) -> bool {
-            false
-        }
-    }
-    impl RenderOnce for AccessibleTrigger {
-        fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-            self.button
-        }
-    }
-    struct AccessibleDropdown(Press);
-    impl Render for AccessibleDropdown {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            AccessibleTrigger {
-                button: div()
-                    .id("actions")
-                    .role(gpui::Role::Button)
-                    .aria_label("Actions for #716")
-                    .child("Actions"),
-                press: self.0.clone(),
-            }
-            .dropdown_menu(|menu, _, _| menu.menu("Choose", Cancel))
-        }
-    }
-
-    #[gpui::test]
-    fn named_desktop_dropdown_press_opens_menu(cx: &mut TestAppContext) {
+    #[test]
+    fn named_desktop_dropdown_press_opens_menu() {
+        let cx = &mut crate::test_frames::TestPage::new();
         cx.update(crate::test_client::init);
-        let press = Press::default();
-        let (_, cx) = cx.add_window_view({
-            let press = press.clone();
-            move |_, _| AccessibleDropdown(press)
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.debug_bounds("tcode-popup-menu").is_none());
-        cx.update(|window, cx| {
-            press.borrow_mut().as_mut().expect("press action")(window, cx);
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.debug_bounds("tcode-popup-menu").is_some());
+        let (_view, cx) = cx.mount(|_, _| AccessibleDropdown);
+        crate::test_frames::draw(cx);
+        assert!(cx.bounds("tcode-popup-menu").is_none());
+        assert!(cx.access("Actions for #716", fuju::AccessAction::Click));
+        crate::test_frames::draw(cx);
+        assert!(cx.bounds("tcode-popup-menu").is_some());
     }
 
     struct MoreMenu;
-    impl Render for MoreMenu {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().pt(px(200.)).child(
+    impl Component for MoreMenu {
+        fn view(&mut self, _: &mut Surface, _: &mut ModelCx<Self>) -> impl IntoWidget {
+            block().fill().pad_top(200.).child(
                 crate::widgets::Button::new("more")
                     .label("More")
-                    .debug_selector(|| "more-trigger".into())
+                    .test_id(|| "more-trigger".into())
                     .dropdown_menu(|menu, _, _| {
                         menu_items!(
                             menu,
@@ -1673,30 +1576,31 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn a_touch_dropdown_delivers_its_action(cx: &mut TestAppContext) {
+    #[test]
+    fn a_touch_dropdown_delivers_its_action() {
+        let cx = &mut crate::test_frames::TestPage::new();
         cx.update(crate::test_client::init);
-        let (_, cx) = cx.add_window_view(|_, _| MoreMenu);
-        cx.simulate_resize(size(px(393.), px(852.)));
+        let (_, cx) = cx.mount(|_, _| MoreMenu);
+        cx.resize(fuju::Size::new(393., 852.));
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        let trigger = cx.debug_bounds("more-trigger").unwrap().center();
-        touch(cx, gpui::TouchPhase::Started, trigger);
-        touch(cx, gpui::TouchPhase::Ended, trigger);
+        let trigger = cx.bounds("more-trigger").unwrap().center();
+        touch(cx, fuju::Touch::Start, trigger);
+        touch(cx, fuju::Touch::End, trigger);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        let row = cx.debug_bounds("menu-item-0").expect("menu opens");
-        touch(cx, gpui::TouchPhase::Started, row.center());
-        touch(cx, gpui::TouchPhase::Ended, row.center());
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("tcode-popup-menu").is_none());
-        touch(cx, gpui::TouchPhase::Started, trigger);
-        touch(cx, gpui::TouchPhase::Ended, trigger);
+        let row = cx.bounds("menu-item-0").expect("menu opens");
+        touch(cx, fuju::Touch::Start, row.center());
+        touch(cx, fuju::Touch::End, row.center());
+        cx.flush();
+        assert!(cx.bounds("tcode-popup-menu").is_none());
+        touch(cx, fuju::Touch::Start, trigger);
+        touch(cx, fuju::Touch::End, trigger);
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        let row = cx.debug_bounds("menu-item-1").expect("menu reopens");
-        touch(cx, gpui::TouchPhase::Started, row.center());
-        touch(cx, gpui::TouchPhase::Ended, row.center());
-        cx.run_until_parked();
-        let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        let row = cx.bounds("menu-item-1").expect("menu reopens");
+        touch(cx, fuju::Touch::Start, row.center());
+        touch(cx, fuju::Touch::End, row.center());
+        cx.flush();
+        let copied = cx.clipboard_text();
         assert_eq!(
             (copied, cx.opened_url()),
             (
@@ -1707,35 +1611,35 @@ mod tests {
     }
 
     struct TwoMenus;
-    impl Render for TwoMenus {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    impl Component for TwoMenus {
+        fn view(&mut self, _: &mut Surface, _: &mut ModelCx<Self>) -> impl IntoWidget {
             let target = |name: &'static str| {
-                div()
+                block()
                     .id(name)
-                    .debug_selector(move || name.into())
-                    .size(px(60.))
+                    .test_id(move || name.into())
+                    .size(60.)
                     .context_menu(|menu, _, _| menu.menu("Choose", Cancel))
                     .touch(true)
             };
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
+            block()
+                .fill()
+                .vertical()
                 .justify_between()
                 .child(target("first"))
                 .child(target("second"))
         }
     }
 
-    #[gpui::test]
-    fn a_long_press_outside_an_open_menu_only_closes_it(cx: &mut TestAppContext) {
+    #[test]
+    fn a_long_press_outside_an_open_menu_only_closes_it() {
+        let cx = &mut crate::test_frames::TestPage::new();
         cx.update(crate::test_client::init);
-        let (_, cx) = cx.add_window_view(|_, _| TwoMenus);
+        let (_, cx) = cx.mount(|_, _| TwoMenus);
         crate::test_frames::resize_phone(cx);
         let mut opened = |target: &'static str| {
             crate::test_frames::long_press(cx, target);
             crate::test_frames::draw_settled(cx);
-            cx.debug_bounds("tcode-popup-menu").map(|menu| menu.origin)
+            cx.bounds("tcode-popup-menu").map(|menu| menu.origin())
         };
         let first = opened("first").expect("the first menu opens");
         assert_eq!(opened("second"), None);
@@ -1745,13 +1649,13 @@ mod tests {
     struct Folded {
         touch: bool,
     }
-    impl Render for Folded {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().child(
-                div()
+    impl Component for Folded {
+        fn view(&mut self, _: &mut Surface, _: &mut ModelCx<Self>) -> impl IntoWidget {
+            block().fill().child(
+                block()
                     .id("row")
-                    .debug_selector(|| "row".into())
-                    .size(px(40.))
+                    .test_id(|| "row".into())
+                    .size(40.)
                     .context_menu(|menu, _, _| {
                         menu.submenu("First", |menu| {
                             menu.menu("First A", CopyText("first-a".into()))
@@ -1770,102 +1674,106 @@ mod tests {
         }
     }
 
-    fn folded(cx: &mut TestAppContext, touch: bool) -> &mut VisualTestContext {
+    fn folded(cx: &mut TestPage, touch: bool) -> &mut Driver {
         cx.update(crate::test_client::init);
-        let (_, cx) = cx.add_window_view(|_, _| Folded { touch });
-        cx.simulate_resize(size(px(800.), px(600.)));
+        let (_, cx) = cx.mount(|_, _| Folded { touch });
+        cx.resize(fuju::Size::new(800., 600.));
         draw_settled(cx);
-        let row = cx.debug_bounds("row").unwrap().center();
-        cx.simulate_mouse_down(row, MouseButton::Right, Default::default());
-        cx.simulate_mouse_up(row, MouseButton::Right, Default::default());
+        let row = cx.bounds("row").unwrap().center();
+        cx.press(row, PointerButton::Secondary, Default::default());
+        cx.release(row, PointerButton::Secondary, Default::default());
         draw_settled(cx);
         cx
     }
 
-    fn glide(cx: &mut VisualTestContext, to: Point<Pixels>) {
-        cx.simulate_mouse_move(to, None, Default::default());
+    fn glide(cx: &mut Driver, to: Point) {
+        cx.move_to(to, Default::default());
         cx.update(|window, cx| window.draw(cx).clear(cx));
     }
 
-    fn rest(cx: &mut VisualTestContext) {
-        cx.executor()
-            .advance_clock(SUBMENU_AIM_GRACE + SUBMENU_OPEN_DELAY);
+    fn rest(cx: &mut Driver) {
+        cx.advance(SUBMENU_AIM_GRACE + SUBMENU_OPEN_DELAY);
         draw_settled(cx);
     }
 
-    fn copied(cx: &mut VisualTestContext) -> Option<String> {
-        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+    fn copied(cx: &mut Driver) -> Option<String> {
+        cx.clipboard_text()
     }
 
-    #[gpui::test]
-    fn a_submenu_survives_the_diagonal_toward_it_and_yields_to_a_resting_pointer(
-        cx: &mut TestAppContext,
-    ) {
+    #[test]
+    fn a_submenu_survives_the_diagonal_toward_it_and_yields_to_a_resting_pointer() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let cx = folded(cx, false);
-        let first = cx.debug_bounds("menu-item-0").unwrap();
-        let second = cx.debug_bounds("menu-item-1").unwrap();
+        let first = cx.bounds("menu-item-0").unwrap();
+        let second = cx.bounds("menu-item-1").unwrap();
         glide(cx, first.center());
         rest(cx);
-        let submenu = cx.debug_bounds("menu-item-0-submenu").expect("hover opens");
-        assert!(submenu.left() >= first.right());
+        let submenu = cx.bounds("menu-item-0-submenu").expect("hover opens");
+        assert!(submenu.x >= first.right());
 
-        glide(cx, point(second.right() - px(20.), second.top() + px(4.)));
-        assert!(cx.debug_bounds("menu-item-0-submenu").is_some());
-        let last = cx.debug_bounds("menu-item-0-3").unwrap().center();
+        glide(
+            cx,
+            fuju::Point::new(second.right() - 20., second.top() + 4.),
+        );
+        assert!(cx.bounds("menu-item-0-submenu").is_some());
+        let last = cx.bounds("menu-item-0-3").unwrap().center();
         glide(cx, last);
         rest(cx);
-        assert!(cx.debug_bounds("menu-item-0-submenu").is_some());
+        assert!(cx.bounds("menu-item-0-submenu").is_some());
 
         glide(cx, second.center());
         rest(cx);
-        assert!(cx.debug_bounds("menu-item-0-submenu").is_none());
-        let choice = cx.debug_bounds("menu-item-1-1").expect("the other opens");
-        cx.simulate_click(choice.center(), Default::default());
+        assert!(cx.bounds("menu-item-0-submenu").is_none());
+        let choice = cx.bounds("menu-item-1-1").expect("the other opens");
+        cx.click_at(choice.center(), Default::default());
         draw_settled(cx);
         assert_eq!(copied(cx).as_deref(), Some("second-b"));
-        assert!(cx.debug_bounds("tcode-popup-menu").is_none());
+        assert!(cx.bounds("tcode-popup-menu").is_none());
     }
 
-    #[gpui::test]
-    fn the_keyboard_walks_into_and_out_of_a_submenu(cx: &mut TestAppContext) {
+    #[test]
+    fn the_keyboard_walks_into_and_out_of_a_submenu() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let cx = folded(cx, false);
-        cx.simulate_keystrokes("down down right");
+        cx.keys("down down right");
         draw_settled(cx);
-        assert!(cx.debug_bounds("menu-item-1-submenu").is_some());
-        cx.simulate_keystrokes("escape");
+        assert!(cx.bounds("menu-item-1-submenu").is_some());
+        cx.keys("escape");
         draw_settled(cx);
-        assert!(cx.debug_bounds("menu-item-1-submenu").is_none());
-        assert!(cx.debug_bounds("tcode-popup-menu").is_some());
-        cx.simulate_keystrokes("up enter down enter");
+        assert!(cx.bounds("menu-item-1-submenu").is_none());
+        assert!(cx.bounds("tcode-popup-menu").is_some());
+        cx.keys("up enter down enter");
         draw_settled(cx);
         assert_eq!(copied(cx).as_deref(), Some("first-b"));
-        assert!(cx.debug_bounds("tcode-popup-menu").is_none());
+        assert!(cx.bounds("tcode-popup-menu").is_none());
     }
 
-    #[gpui::test]
-    fn a_touch_submenu_takes_the_menus_place_and_goes_back(cx: &mut TestAppContext) {
+    #[test]
+    fn a_touch_submenu_takes_the_menus_place_and_goes_back() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let cx = folded(cx, true);
-        let tap = |cx: &mut VisualTestContext, row: &'static str| {
-            let at = cx.debug_bounds(row).expect(row).center();
-            touch(cx, gpui::TouchPhase::Started, at);
-            touch(cx, gpui::TouchPhase::Ended, at);
+        let tap = |cx: &mut Driver, row: &'static str| {
+            let at = cx.bounds(row).expect(row).center();
+            touch(cx, fuju::Touch::Start, at);
+            touch(cx, fuju::Touch::End, at);
             draw_settled(cx);
         };
         tap(cx, "menu-item-1");
-        assert!(cx.debug_bounds("menu-item-0").is_none());
+        assert!(cx.bounds("menu-item-0").is_none());
         tap(cx, "menu-back");
-        assert!(cx.debug_bounds("menu-item-1-0").is_none());
+        assert!(cx.bounds("menu-item-1-0").is_none());
         tap(cx, "menu-item-0");
         tap(cx, "menu-item-0-2");
         assert_eq!(copied(cx).as_deref(), Some("first-c"));
-        assert!(cx.debug_bounds("tcode-popup-menu").is_none());
+        assert!(cx.bounds("tcode-popup-menu").is_none());
     }
 
-    #[gpui::test]
-    fn a_group_of_one_stands_unfolded(cx: &mut TestAppContext) {
+    #[test]
+    fn a_group_of_one_stands_unfolded() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let cx = folded(cx, false);
-        let only = cx.debug_bounds("menu-item-2").unwrap().center();
-        cx.simulate_click(only, Default::default());
+        let only = cx.bounds("menu-item-2").unwrap().center();
+        cx.click_at(only, Default::default());
         assert_eq!(copied(cx).as_deref(), Some("only"));
     }
 }

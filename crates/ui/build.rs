@@ -11,10 +11,10 @@ fn main() {
         .collect::<Vec<_>>();
     icons.sort();
     let mut source = String::from("const COMPONENT_ICONS: &[(&str, &[u8])] = &[\n");
-    let mut names = String::from("#[derive(IntoElement, Clone)]\npub enum IconName {\n");
-    let mut paths = String::from(
-        "impl IconNamed for IconName { fn path(self) -> SharedString { match self {\n",
-    );
+    let mut names =
+        String::from("#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]\npub enum IconName {\n");
+    let mut paths =
+        String::from("impl IconNamed for IconName { fn path(self) -> SmolStr { match self {\n");
     for icon in icons {
         let name = icon.file_name().expect("icon filename").to_string_lossy();
         let variant: String = icon

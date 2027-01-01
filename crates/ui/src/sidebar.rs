@@ -12,17 +12,16 @@ use crate::motion::list_rows::Glide;
 use crate::overlay::ConfirmSpec;
 use crate::overlay::Notification;
 use crate::remote::spaces::{self, ShareTarget, SpacesObserver};
+use crate::scene::Action;
+use crate::scene::Decorate as _;
+use crate::scene::RowList;
+use crate::scene::list;
+use crate::session::Subscription;
 use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::menu::{ContextMenuExt as _, DropdownMenu as _};
 use crate::widgets::scrollbar::Scrollbar;
 use crate::widgets::spinner::Spinner;
-use gpui::Action;
-use gpui::ListAlignment;
-use gpui::ListState;
-use gpui::Role;
-use gpui::Subscription;
-use gpui::list;
-use gpui_base::StyledExt as _;
+use fuju::Role;
 use serde::Deserialize;
 use tcode_core::thread_sort::{
     Standing, ThreadSection, ThreadSections, merge_hosts, partition_threads, shown_timestamp,
@@ -53,9 +52,7 @@ mod scope_rows;
 mod settled;
 mod swipe;
 mod thread_row;
-pub(crate) use arrange::thread_carried;
 use arrange::{DropZone, Landing, ThreadDrag};
-use gpui_base::dock::AnyDrag;
 use settled::{keep_in_view, shelf_section};
 
 const USAGE_BUTTON: &str = "sidebar-usage";
@@ -86,9 +83,9 @@ pub(crate) type PaneMap = Rc<[MapCell]>;
 
 #[derive(Clone, PartialEq)]
 pub(crate) struct MapCell {
-    pub(crate) pane: gpui::EntityId,
+    pub(crate) pane: crate::session::ModelId,
     pub(crate) row: Option<ThreadKey>,
-    pub(crate) rect: gpui::Bounds<f32>,
+    pub(crate) rect: fuju::Rect,
 }
 
 impl MapCell {
@@ -102,8 +99,8 @@ impl MapCell {
                 _ => Ordering::Equal,
             })
         }
-        let across = side(self.rect.origin.x, self.rect.size.width);
-        let down = side(self.rect.origin.y, self.rect.size.height);
+        let across = side(self.rect.x, self.rect.width);
+        let down = side(self.rect.y, self.rect.height);
         match (across, down) {
             (Some(Ordering::Less), Some(Ordering::Less)) => tr!("panes.place_top_left"),
             (Some(Ordering::Greater), Some(Ordering::Less)) => tr!("panes.place_top_right"),
@@ -147,23 +144,23 @@ enum RowLight {
     Current,
 }
 
-const ROW_GAP: gpui::Pixels = px(6.);
+const ROW_GAP: f32 = 6.;
 const SHOWN_FILL: f32 = 0.5;
 const GLYPH_WIDTH: f32 = 14.;
 const GLYPH_HEIGHT: f32 = 12.;
 const FLAT_ROW_HEIGHT: f32 = row::DESKTOP_ROW_HEIGHT + row::DESKTOP_ROW_GAP;
 
-fn status_swap<T: Clone + PartialEq + 'static, E: IntoElement>(
-    id: impl Into<SharedString>,
+fn status_swap<T: Clone + PartialEq + 'static, E: IntoWidget>(
+    id: impl Into<SmolStr>,
     value: Option<T>,
-    window: &mut Window,
-    cx: &mut App,
-    build: impl Fn(&T, &mut Window, &mut App) -> E,
-) -> Option<(crate::motion::Shown<T>, gpui::AnyElement)> {
-    let id: SharedString = id.into();
+    window: &mut Surface,
+    cx: &mut ClientUi,
+    build: impl Fn(&T, &mut Surface, &mut ClientUi) -> E,
+) -> Option<(crate::motion::Shown<T>, crate::scene::Widget)> {
+    let id: SmolStr = id.into();
     let shown = crate::motion::shown(id.clone(), value, window, cx)?;
     let content = crate::motion::cross_fade(
-        (gpui::ElementId::from(id), "swap"),
+        (crate::scene::ViewKey::from(id), "swap"),
         shown.value.clone(),
         window,
         cx,
@@ -172,26 +169,26 @@ fn status_swap<T: Clone + PartialEq + 'static, E: IntoElement>(
     Some((shown, content))
 }
 
-fn faded_status<T: Clone + PartialEq + 'static, E: IntoElement>(
-    id: impl Into<SharedString>,
+fn faded_status<T: Clone + PartialEq + 'static, E: IntoWidget>(
+    id: impl Into<SmolStr>,
     value: Option<T>,
-    window: &mut Window,
-    cx: &mut App,
-    build: impl Fn(&T, &mut Window, &mut App) -> E,
-) -> Option<gpui::AnyElement> {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+    build: impl Fn(&T, &mut Surface, &mut ClientUi) -> E,
+) -> Option<crate::scene::Widget> {
     status_swap(id, value, window, cx, build).map(|(shown, content)| shown.fade(content))
 }
 
-fn folded_status<T: Clone + PartialEq + 'static, E: IntoElement>(
-    id: impl Into<SharedString>,
+fn folded_status<T: Clone + PartialEq + 'static, E: IntoWidget>(
+    id: impl Into<SmolStr>,
     value: Option<T>,
-    item: gpui::Div,
-    window: &mut Window,
-    cx: &mut App,
-    build: impl Fn(&T, &mut Window, &mut App) -> E,
-) -> Option<gpui::AnyElement> {
+    item: crate::scene::Block,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+    build: impl Fn(&T, &mut Surface, &mut ClientUi) -> E,
+) -> Option<crate::scene::Widget> {
     status_swap(id, value, window, cx, build)
-        .map(|(shown, content)| item.child(shown.fold_across(content)).into_any_element())
+        .map(|(shown, content)| item.child(shown.fold_across(content)).widget())
 }
 
 #[derive(Clone, Copy)]
@@ -223,7 +220,7 @@ fn link_up(store: &WorkspaceStore) -> bool {
 fn host_section(
     menu: crate::widgets::menu::PopupMenu,
     sectioned: bool,
-    title: &SharedString,
+    title: &SmolStr,
 ) -> crate::widgets::menu::PopupMenu {
     if sectioned {
         menu.separator().label(title.clone())
@@ -366,14 +363,14 @@ fn apply_fold_range<T>(items: &mut [T], mut weight: impl FnMut(&mut T) -> &mut f
     }
 }
 
-fn sidebar_label(text: impl Into<SharedString>) -> gpui::Div {
+fn sidebar_label(text: impl Into<SmolStr>) -> crate::scene::Block {
     fade_flex(text)
 }
 
-fn collapse_chevron(progress: f32, cx: &App) -> Icon {
+fn collapse_chevron(progress: f32, cx: &ClientUi) -> Icon {
     Icon::new(IconName::ChevronRight)
-        .rotate(gpui::radians(std::f32::consts::FRAC_PI_2 * progress))
-        .flex_none()
+        .rotate(std::f32::consts::FRAC_PI_2 * progress)
+        .fixed()
         .muted_fg(cx)
 }
 
@@ -391,7 +388,7 @@ struct ThreadFlags {
     forks: bool,
     standing: Standing,
     waiting_agent: Option<WaitingAgent>,
-    native_asking: Option<(row::StatusKind, SharedString)>,
+    native_asking: Option<(row::StatusKind, SmolStr)>,
 }
 
 impl ThreadFlags {
@@ -406,7 +403,7 @@ impl ThreadFlags {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct WaitingAgent {
     state: crate::store::SubThreadState,
-    title: SharedString,
+    title: SmolStr,
 }
 
 #[derive(Clone)]
@@ -420,13 +417,13 @@ struct ThreadRowState {
     background: (u32, u32),
     wakes: tcode_protocol::ThreadWakes,
     waiting_agent: Option<WaitingAgent>,
-    native_asking: Option<(row::StatusKind, SharedString)>,
+    native_asking: Option<(row::StatusKind, SmolStr)>,
     failed: bool,
     cut_off: bool,
     auto_settle_enabled: bool,
     is_worktree: bool,
     show_unread: bool,
-    renaming: Option<Entity<InputState>>,
+    renaming: Option<Model<InputState>>,
     menu_can_fork: bool,
     title_generating: bool,
     draft: bool,
@@ -439,7 +436,7 @@ impl ThreadRowState {
     }
 }
 
-fn keeps_going(state: &ThreadRowState, cx: &App) -> Option<String> {
+fn keeps_going(state: &ThreadRowState, cx: &ClientUi) -> Option<String> {
     let (tasks, agents) = state.background;
     let mut parts = Vec::new();
     if tasks > 0 {
@@ -604,10 +601,10 @@ crate::actions!(tcode_project =>
 );
 
 pub(super) fn confirm_remove_project(
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     project_id: String,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     let Some((project_name, count)) = store.read(cx).project_summary(&project_id) else {
         return;
@@ -662,10 +659,10 @@ struct ProjectMenu {
 
 impl ProjectMenu {
     fn of(
-        store: &Entity<WorkspaceStore>,
+        store: &Model<WorkspaceStore>,
         key: ProjectKey,
         share: Option<spaces::ShareTarget>,
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) -> Option<Self> {
         let move_label = if store.read(cx).project_move(&key.project_id).is_some() {
             Some(tr!("machines.move.show_move"))
@@ -700,7 +697,7 @@ impl ProjectMenu {
     fn build(
         self,
         menu: crate::widgets::menu::PopupMenu,
-        cx: &App,
+        cx: &ClientUi,
     ) -> crate::widgets::menu::PopupMenu {
         let id = self.key;
         menu.when(self.full, |menu| {
@@ -726,9 +723,9 @@ impl ProjectMenu {
         })
         .when(self.full, |menu| {
             menu.menu_element(ProjectDelete(id.clone()), |_, cx| {
-                div()
-                    .flex_1()
-                    .text_color(cx.theme().danger_foreground)
+                block()
+                    .grow()
+                    .ink(cx.theme().danger_foreground)
                     .child(fade_text(tr!("sidebar.remove_project")))
             })
         })
@@ -743,7 +740,7 @@ impl ProjectMenu {
     fn fold_into(
         self,
         menu: crate::widgets::menu::PopupMenu,
-        cx: &App,
+        cx: &ClientUi,
     ) -> crate::widgets::menu::PopupMenu {
         let (host, project) = (self.image_host, self.project.clone());
         menu.separator().submenu_about(
@@ -786,7 +783,7 @@ impl HostMenu {
 
 struct RenameState {
     thread: ThreadKey,
-    input: Entity<InputState>,
+    input: Model<InputState>,
     _sub: Subscription,
 }
 
@@ -795,11 +792,11 @@ struct CompactThreadRow {
     meta: SessionMeta,
     state: ThreadRowState,
     working: bool,
-    row_id: SharedString,
-    project_name: Option<SharedString>,
-    host_name: Option<SharedString>,
+    row_id: SmolStr,
+    project_name: Option<SmolStr>,
+    host_name: Option<SmolStr>,
     timestamp: u64,
-    relative_time: SharedString,
+    relative_time: SmolStr,
     separator: bool,
 }
 
@@ -807,17 +804,17 @@ struct CompactThreadRow {
 struct CompactProjectRow {
     project: ProjectKey,
     id: String,
-    row_id: SharedString,
-    name: SharedString,
-    label: SharedString,
-    count: SharedString,
+    row_id: SmolStr,
+    name: SmolStr,
+    label: SmolStr,
+    count: SmolStr,
     collapsed: bool,
 }
 
 #[derive(Clone)]
 struct CompactHostRow {
     host: HostKey,
-    row_id: SharedString,
+    row_id: SmolStr,
     collapsed: bool,
     first: bool,
 }
@@ -828,7 +825,7 @@ enum CompactListRow {
     Project(CompactProjectRow),
     Caption {
         key: String,
-        label: SharedString,
+        label: SmolStr,
     },
     Settled {
         key: String,
@@ -910,7 +907,7 @@ enum GroupedListRow {
         host: usize,
         group: usize,
         expanded: bool,
-        label: SharedString,
+        label: SmolStr,
     },
     Settled {
         host: usize,
@@ -990,7 +987,7 @@ struct CompactListModel {
 
 struct SidebarHost {
     key: HostKey,
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     spaces_observer: SpacesObserver,
     _subscription: Subscription,
 }
@@ -999,9 +996,10 @@ pub struct SessionsSidebar {
     page_origins: crate::motion::expand::Origins,
     hosts: Vec<SidebarHost>,
     scope_view: Option<crate::scope::ScopeView>,
-    strip_scroll: gpui::ScrollHandle,
+    strip_width: f32,
+    strip_scroll: crate::scene::Scroller,
     strip_reveal: Option<scope_rows::StripReveal>,
-    window_state: Entity<WindowState>,
+    window_state: Model<WindowState>,
     expanded_groups: HashSet<ProjectKey>,
     expanded_settled: HashSet<Shelf>,
     settled_limits: HashMap<Shelf, usize>,
@@ -1013,7 +1011,7 @@ pub struct SessionsSidebar {
     arrange_scope: Option<ProjectKey>,
     arrange_settled_expanded: bool,
     arrange_settled_fold: f32,
-    arrange_list_state: ListState,
+    arrange_list_state: RowList,
     arrange_row_keys: Vec<String>,
     arrange_flip: crate::motion::ListFlip,
     last_selected: Option<ThreadKey>,
@@ -1025,19 +1023,19 @@ pub struct SessionsSidebar {
     folds: HashMap<String, f32>,
     folding: bool,
     fold_scope: Option<String>,
-    flat_list_state: ListState,
+    flat_list_state: RowList,
     flat_row_keys: Vec<(&'static str, String)>,
     flat_flip: crate::motion::ListFlip,
     flat_presence: presence::RowPresence<(Rc<FlatFrame>, usize)>,
     flat_drawn: Rc<FlatFrame>,
     flat_scroll: crate::motion::ListScroll,
-    grouped_list_state: ListState,
+    grouped_list_state: RowList,
     grouped_row_keys: Vec<(&'static str, String)>,
     grouped_flip: crate::motion::ListFlip,
     grouped_presence: presence::RowPresence<(Rc<GroupedFrame>, usize)>,
     grouped_drawn: Rc<GroupedFrame>,
     host_lists: Option<ThreadLists>,
-    compact_list_state: ListState,
+    compact_list_state: RowList,
     compact_scroll: crate::motion::ListScroll,
     compact_model: Option<Rc<CompactListModel>>,
     compact_presence: presence::RowPresence<(Rc<CompactListModel>, usize, Option<swipe::Flight>)>,
@@ -1130,9 +1128,9 @@ fn session_flags(sessions: &[SessionMeta], store: &WorkspaceStore) -> HashMap<St
 
 impl SessionsSidebar {
     pub fn new(
-        stores: Vec<Entity<WorkspaceStore>>,
-        window_state: Entity<WindowState>,
-        cx: &mut Context<Self>,
+        stores: Vec<Model<WorkspaceStore>>,
+        window_state: Model<WindowState>,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         let mut last_destination = window_state.read(cx).destination();
         let subscriptions = vec![cx.observe(&window_state, move |this, state, cx| {
@@ -1143,7 +1141,7 @@ impl SessionsSidebar {
                 && destination == Destination::Threads
             {
                 this.compact_reveal_active = true;
-                cx.notify();
+                cx.changed();
             }
             last_destination = destination;
         })];
@@ -1151,6 +1149,7 @@ impl SessionsSidebar {
             page_origins: Default::default(),
             hosts: Vec::new(),
             scope_view: None,
+            strip_width: 0.,
             strip_scroll: Default::default(),
             strip_reveal: None,
             window_state,
@@ -1165,7 +1164,7 @@ impl SessionsSidebar {
             arrange_scope: None,
             arrange_settled_expanded: false,
             arrange_settled_fold: 0.,
-            arrange_list_state: ListState::new(0, ListAlignment::Top, px(120.)),
+            arrange_list_state: RowList::new(0, 120.),
             arrange_row_keys: Vec::new(),
             arrange_flip: Default::default(),
             last_selected: None,
@@ -1177,19 +1176,19 @@ impl SessionsSidebar {
             folds: HashMap::new(),
             folding: false,
             fold_scope: None,
-            flat_list_state: ListState::new(0, ListAlignment::Top, px(120.)),
+            flat_list_state: RowList::new(0, 120.),
             flat_row_keys: Vec::new(),
             flat_flip: Default::default(),
             flat_presence: Default::default(),
             flat_drawn: Rc::default(),
             flat_scroll: Default::default(),
-            grouped_list_state: ListState::new(0, ListAlignment::Top, px(120.)),
+            grouped_list_state: RowList::new(0, 120.),
             grouped_row_keys: Vec::new(),
             grouped_flip: Default::default(),
             grouped_presence: Default::default(),
             grouped_drawn: Rc::default(),
             host_lists: None,
-            compact_list_state: ListState::new(0, ListAlignment::Top, px(120.)),
+            compact_list_state: RowList::new(0, 120.),
             compact_presence: Default::default(),
             compact_flip: Default::default(),
             compact_scroll: Default::default(),
@@ -1202,11 +1201,7 @@ impl SessionsSidebar {
         sidebar
     }
 
-    pub(crate) fn set_hosts(
-        &mut self,
-        stores: Vec<Entity<WorkspaceStore>>,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn set_hosts(&mut self, stores: Vec<Model<WorkspaceStore>>, cx: &mut ModelCx<Self>) {
         let mut kept = std::mem::take(&mut self.hosts);
         self.hosts = stores
             .into_iter()
@@ -1226,7 +1221,7 @@ impl SessionsSidebar {
                                     | TopicKind::ProjectClones
                             ) {
                                 this.compact_model_dirty = true;
-                                cx.notify();
+                                cx.changed();
                             }
                         }),
                         store,
@@ -1282,10 +1277,10 @@ impl SessionsSidebar {
             self.landing = None;
         }
         self.compact_model_dirty = true;
-        cx.notify();
+        cx.changed();
     }
 
-    pub(crate) fn page_origin(&self, route: Route) -> Option<(gpui::Bounds<Pixels>, Pixels)> {
+    pub(crate) fn page_origin(&self, route: Route) -> Option<(fuju::Rect, f32)> {
         self.page_origins.begin_frame();
         self.page_origins.resolve(match route {
             Route::Hosts => HOSTS_BUTTON,
@@ -1295,7 +1290,7 @@ impl SessionsSidebar {
         })
     }
 
-    fn render_machine_control(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_machine_control(&self, cx: &mut ModelCx<Self>) -> crate::scene::Widget {
         let button = crate::material::toolbar_icon_button(
             HOSTS_BUTTON,
             IconName::Monitor,
@@ -1309,10 +1304,10 @@ impl SessionsSidebar {
         });
         self.page_origins
             .mark(HOSTS_BUTTON, crate::material::radius_button(cx), button)
-            .into_any_element()
+            .widget()
     }
 
-    fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_footer(&self, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let usage = crate::material::toolbar_icon_button(
             USAGE_BUTTON,
             IconName::ChartPie,
@@ -1336,8 +1331,8 @@ impl SessionsSidebar {
             crate::settings_page::about::update_dot(cx)
                 .dbg("sidebar-settings-update")
                 .absolute()
-                .top_0()
-                .right_0()
+                .top(0.0)
+                .right(0.0)
         })
         .click(cx, |this, _, _, cx| {
             this.window_state
@@ -1359,12 +1354,12 @@ impl SessionsSidebar {
 }
 
 pub(crate) fn confirm_delete(
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     session_id: String,
     title: String,
-    ok_text: SharedString,
-    window: &mut Window,
-    cx: &mut gpui::App,
+    ok_text: SmolStr,
+    window: &mut Surface,
+    cx: &mut crate::session::ClientUi,
 ) {
     if let Some(count) = store.read(cx).held_deletion_count(&session_id) {
         open_delete_confirmation(store, session_id, title, ok_text, count, window, cx);
@@ -1379,13 +1374,13 @@ pub(crate) fn confirm_delete(
 }
 
 fn open_delete_confirmation(
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     session_id: String,
     title: String,
-    ok_text: SharedString,
+    ok_text: SmolStr,
     count: usize,
-    window: &mut Window,
-    cx: &mut gpui::App,
+    window: &mut Surface,
+    cx: &mut crate::session::ClientUi,
 ) {
     let description = if count > 1 {
         tr!("sidebar.delete_tree_description", count = count)
@@ -1412,10 +1407,10 @@ fn open_delete_confirmation(
 }
 
 pub(crate) fn proceed_delete(
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     session_id: String,
-    window: &mut Window,
-    cx: &mut gpui::App,
+    window: &mut Surface,
+    cx: &mut crate::session::ClientUi,
 ) {
     let orphan = store.read(cx).worktree_orphaned_by_delete(&session_id);
     let Some(worktree) = orphan else {
@@ -1453,18 +1448,18 @@ const COMPACT_THREAD_ROW_HEIGHT: f32 = row::PHONE_ROW_HEIGHT + 1.;
 
 fn thread_list_scrollbar(
     id: &'static str,
-    state: &ListState,
+    state: &RowList,
     estimated_row_height: f32,
-) -> impl IntoElement {
-    kids!(
-        div().fill_abs(),
-        crate::scroll::list_height_hint(state, px(estimated_row_height),),
-        Scrollbar::vertical(state).id(id)
-    )
+) -> impl IntoWidget {
+    state.estimate(estimated_row_height);
+    block()
+        .fill_abs()
+        .pointer_events(fuju::PointerEvents::Children)
+        .child(Scrollbar::vertical(state).id(id))
 }
 
 fn replace_list_rows<K: PartialEq>(
-    state: &ListState,
+    state: &RowList,
     previous_key: impl Fn(usize) -> Option<K>,
     keys: impl ExactSizeIterator<Item = K>,
 ) {
@@ -1472,11 +1467,11 @@ fn replace_list_rows<K: PartialEq>(
 }
 
 fn replace_gliding_rows<K: PartialEq>(
-    state: &ListState,
+    state: &RowList,
     flip: &crate::motion::ListFlip,
     previous_key: impl Fn(usize) -> Option<K>,
     keys: impl ExactSizeIterator<Item = K>,
-    window: &mut Window,
+    window: &mut Surface,
 ) {
     let keys: Vec<K> = keys.collect();
     flip.replace(state, &previous_key, &keys, window);
@@ -1484,36 +1479,36 @@ fn replace_gliding_rows<K: PartialEq>(
 }
 
 fn replace_rows<K: PartialEq>(
-    state: &ListState,
+    state: &RowList,
     previous_key: impl Fn(usize) -> Option<K>,
     keys: Vec<K>,
 ) {
-    let mut anchor = state.logical_scroll_top();
+    let mut anchor = state.top();
     let count = keys.len();
-    let at_top = anchor.item_ix == 0 && anchor.offset_in_item <= px(0.);
+    let at_top = anchor.index == 0 && anchor.offset <= 0.;
     let position = |key: &K| keys.iter().position(|other| other == key);
-    let index = previous_key(anchor.item_ix).and_then(|top| {
+    let index = previous_key(anchor.index).and_then(|top| {
         let index = position(&top)?;
         let neighbour_kept =
             |old: Option<K>, new: Option<&K>| old.is_some_and(|old| new == Some(&old));
-        let before = anchor.item_ix.checked_sub(1).and_then(&previous_key);
-        let after = previous_key(anchor.item_ix + 1);
+        let before = anchor.index.checked_sub(1).and_then(&previous_key);
+        let after = previous_key(anchor.index + 1);
         (neighbour_kept(
             before,
             index.checked_sub(1).and_then(|index| keys.get(index)),
         ) || neighbour_kept(after, keys.get(index + 1)))
         .then_some(index)
     });
-    state.splice(0..state.item_count(), count);
+    state.splice(0..state.len(), count);
     if at_top || count == 0 {
         return;
     }
-    anchor.item_ix = index.unwrap_or(anchor.item_ix).min(count - 1);
-    state.scroll_to(anchor);
+    anchor.index = index.unwrap_or(anchor.index).min(count - 1);
+    state.restore(anchor);
 }
 
-impl Render for SessionsSidebar {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for SessionsSidebar {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let scope = (
             DevicePreferences::sidebar_layout(cx),
             self.project_filter.clone(),
@@ -1543,7 +1538,7 @@ impl Render for SessionsSidebar {
         let layout = DevicePreferences::sidebar_layout(cx);
         let current = usize::from(layout == SidebarLayout::Flat);
         let loading = self.threads_loading(cx);
-        let layout_fade = |id: &'static str, window: &mut Window, cx: &mut App| {
+        let layout_fade = |id: &'static str, window: &mut Surface, cx: &mut ClientUi| {
             if loading {
                 let rest = (0..2).map(|layer| f32::from(u8::from(layer == current)));
                 crate::motion::CrossFade::sampled(id, current, rest.collect())
@@ -1556,30 +1551,30 @@ impl Render for SessionsSidebar {
         if fade.shows(0) {
             let (header, list) = self.render_grouped_layout(thread_lists.clone(), window, cx);
             headers.push((0, header));
-            lists.push((0, v_flex().size_full().child(list).into_any_element()));
+            lists.push((0, vstack().fill().child(list).widget()));
         }
         if fade.shows(1) {
             let (header, list) = self.render_flat_layout(thread_lists, window, cx);
             headers.push((1, header));
-            lists.push((1, v_flex().size_full().child(list).into_any_element()));
+            lists.push((1, vstack().fill().child(list).widget()));
         }
         let header = layout_fade("sidebar-layout-header", window, cx)
             .span()
             .render(headers)
-            .into_any_element();
-        let thread_list = fade.fill().render(lists).grow_min_h().into_any_element();
+            .widget();
+        let thread_list = fade.fill().render(lists).grow_min_h().widget();
 
         let root = crate::window_seam::inset_from_seam(
-            v_flex().size_full().bg(cx.theme().sidebar),
+            vstack().fill().background(cx.theme().sidebar),
             "sidebar-seam",
-            gpui::Edges {
+            crate::window_seam::Sides {
                 right: false,
-                ..gpui::Edges::all(true)
+                ..crate::window_seam::Sides::ALL
             },
             window,
             cx,
         )
-        .text_color(cx.theme().sidebar_foreground);
+        .ink(cx.theme().sidebar_foreground);
         let root = crate::on_actions!(
             Self::attach_row_actions(root, cx),
             cx => Self::on_filter_project,
@@ -1593,24 +1588,24 @@ impl Render for SessionsSidebar {
             self.loading_body(
                 |this, window, cx| {
                     kids!(
-                        v_flex().grow_min_h(),
+                        vstack().grow_min_h(),
                         this.pending_thread_rows(window, cx),
                         this.project_clone_rows(window, cx),
                         thread_list
                     )
-                    .into_any_element()
+                    .widget()
                 },
                 window,
                 cx,
             ),
             self.render_footer(cx),
         )
-        .into_any_element()
+        .widget()
     }
 }
 
 impl SessionsSidebar {
-    pub fn set_scope_view(&mut self, view: crate::scope::ScopeView, cx: &mut Context<Self>) {
+    pub fn set_scope_view(&mut self, view: crate::scope::ScopeView, cx: &mut ModelCx<Self>) {
         if self.scope_view.as_ref() == Some(&view) {
             return;
         }
@@ -1629,14 +1624,17 @@ impl SessionsSidebar {
         if picked(&previous) != picked(&self.scope_view) {
             self.strip_reveal = Some(scope_rows::StripReveal::Pending);
         }
-        cx.notify();
+        cx.changed();
     }
 
     pub fn scope_view(&self) -> Option<&crate::scope::ScopeView> {
         self.scope_view.as_ref()
     }
 
-    pub(super) fn attach_row_actions(el: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn attach_row_actions(
+        el: crate::scene::Block,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         crate::on_actions!(
             el,
             cx =>

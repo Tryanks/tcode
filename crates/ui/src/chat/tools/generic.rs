@@ -27,7 +27,7 @@ impl ToolView for Generic {
             ))
     }
 
-    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
+    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Widget {
         let input = input_section(call, ctx);
         let output = output_section(call, Bound::OUTPUT, ctx);
         let images = thumbnails(call, ctx);
@@ -57,14 +57,14 @@ fn is_empty(value: &Value) -> bool {
     }
 }
 
-fn input_section(call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Option<AnyElement> {
+fn input_section(call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Option<Widget> {
     if is_empty(call.input) {
         return None;
     }
     let label = tr!("tools.input");
     let content = match call.input {
         Value::Object(map) => {
-            let rows: Vec<AnyElement> = map
+            let rows: Vec<Widget> = map
                 .iter()
                 .map(|(key, value)| {
                     let value = value_element(call, key, value, ctx);
@@ -72,12 +72,12 @@ fn input_section(call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Option<AnyElemen
                     key_value_row(selector, key, value, ctx.app())
                 })
                 .collect();
-            v_flex()
+            vstack()
                 .full_min()
-                .gap_1()
+                .gap(4.0)
                 .dbg(format!("tool-input-{}", call.id()))
                 .children(rows)
-                .into_any_element()
+                .widget()
         }
         Value::String(text) => bounded_text(call.entry, "input", text, true, Bound::HEAD, ctx),
         other => {
@@ -85,43 +85,38 @@ fn input_section(call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Option<AnyElemen
             bounded_text(call.entry, "input", &text, true, Bound::HEAD, ctx)
         }
     };
-    Some(section(&label, content, ctx.app()).into_any_element())
+    Some(section(&label, content, ctx.app()).widget())
 }
 
-fn key_value_row(selector: String, key: &str, value: AnyElement, cx: &App) -> AnyElement {
+fn key_value_row(selector: String, key: &str, value: Widget, cx: &ClientUi) -> Widget {
     kids!(
-        h_flex()
-            .w_full()
+        hstack()
+            .fill_width()
             .dbg(selector)
-            .min_w_0()
-            .gap_2()
+            .min_width(0.0)
+            .gap(8.0)
             .items_start(),
-        div()
-            .flex_none()
-            .max_w(px(180.))
-            .overflow_hidden()
+        block()
+            .fixed()
+            .max_width(180.)
+            .clip()
             .text_meta_mono(false, cx)
             .child(fade_text(key.to_owned())),
-        div().grow_min().child(value)
+        block().grow_min().child(value)
     )
-    .into_any_element()
+    .widget()
 }
 
-fn value_element(
-    call: &Call<'_>,
-    key: &str,
-    value: &Value,
-    ctx: &mut ToolCtx<'_, '_>,
-) -> AnyElement {
-    let text = |text: String, mono: bool, cx: &App| {
-        div()
+fn value_element(call: &Call<'_>, key: &str, value: &Value, ctx: &mut ToolCtx<'_, '_>) -> Widget {
+    let text = |text: String, mono: bool, cx: &ClientUi| {
+        block()
             .full_min()
             .text_secondary(false, cx)
-            .text_color(cx.theme().foreground.opacity(0.85))
+            .ink(cx.theme().foreground.opacity(0.85))
             .when(mono, |el| el.mono(cx))
             .whitespace_normal()
             .child(text)
-            .into_any_element()
+            .widget()
     };
     match value {
         Value::String(string) => bounded_text(
@@ -144,19 +139,19 @@ fn value_element(
             .into_owned();
             let on_click = ctx.toggle(call.entry, fold_key.clone());
             let control = super::super::components::changed_files::quiet_control(
-                SharedString::from(fold_key.clone()),
+                SmolStr::from(fold_key.clone()),
                 summary.into(),
                 on_click,
                 ctx.app(),
             )
             .font_family(ctx.app().theme().mono_font_family.clone());
-            let control = h_flex().child(div().dbg(fold_key.clone()).child(control));
+            let control = hstack().child(block().dbg(fold_key.clone()).child(control));
             if !open {
-                return control.into_any_element();
+                return control.widget();
             }
             let pretty = serde_json::to_string_pretty(value).unwrap_or_default();
             kids!(
-                v_flex().full_min().items_start(),
+                vstack().full_min().items_start(),
                 control,
                 bounded_text(
                     call.entry,
@@ -167,7 +162,7 @@ fn value_element(
                     ctx,
                 )
             )
-            .into_any_element()
+            .widget()
         }
     }
 }

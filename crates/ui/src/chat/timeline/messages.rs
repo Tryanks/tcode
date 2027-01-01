@@ -17,7 +17,7 @@ use tcode_core::notice::{CallbackEvent, HostNotice, OrchestrateCallback};
 use tcode_core::session::DeliveryHow;
 
 pub(in crate::chat) struct Named {
-    pub(in crate::chat) title: SharedString,
+    pub(in crate::chat) title: SmolStr,
     pub(in crate::chat) machine: Option<String>,
     pub(in crate::chat) on_open: Option<event_card::Toggle>,
     pub(in crate::chat) glyph: Option<Icon>,
@@ -54,8 +54,8 @@ fn pull_request_states(detail: &str) -> String {
     }))
 }
 
-fn toggle(turn: usize, key: String, cx: &mut Context<TimelineView>) -> event_card::Toggle {
-    Rc::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+fn toggle(turn: usize, key: String, cx: &mut ModelCx<TimelineView>) -> event_card::Toggle {
+    Rc::new(cx.handler(move |this, _: &Activation, _, cx| {
         this.toggle_expanded(turn, &key, cx);
     }))
 }
@@ -63,8 +63,8 @@ fn toggle(turn: usize, key: String, cx: &mut Context<TimelineView>) -> event_car
 impl TimelineView {
     /// What the card under `key` last measured of its clamped body, and the
     /// way it tells the timeline when a drawing finds that changed.
-    fn overflow(&self, turn: usize, key: &str, cx: &mut Context<Self>) -> Overflow {
-        let view = cx.entity().downgrade();
+    fn overflow(&self, turn: usize, key: &str, cx: &mut ModelCx<Self>) -> Overflow {
+        let view = cx.owner().downgrade();
         let noted = key.to_owned();
         Overflow {
             known: self.overflowing.contains(key),
@@ -83,7 +83,7 @@ impl TimelineView {
         id: &str,
         machine: Option<&str>,
         fallback: Option<&str>,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Named {
         if let Some(machine) = machine {
             let machine = crate::machines::machine(machine, cx);
@@ -100,9 +100,11 @@ impl TimelineView {
                 .unwrap_or_else(|| tr_s!("chat.unknown_thread"));
             let on_open = (!machine.invisible).then(|| {
                 let (machine, thread) = (machine.id.clone(), id.to_owned());
-                Rc::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                    crate::machines::open_thread(&machine, &thread, None, window, cx);
-                }) as event_card::Toggle
+                Rc::new(
+                    move |_: &Activation, window: &mut Surface, cx: &mut ClientUi| {
+                        crate::machines::open_thread(&machine, &thread, None, window, cx);
+                    },
+                ) as event_card::Toggle
             });
             return Named {
                 title: title.into(),
@@ -124,9 +126,11 @@ impl TimelineView {
         let on_open = meta.is_some().then(|| {
             let thread = tcode_core::mention::MentionRef::thread(id);
             let conversation = self.workspace_store.clone();
-            Rc::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                crate::address::open_thread(&thread, Some(&conversation), window, cx);
-            }) as event_card::Toggle
+            Rc::new(
+                move |_: &Activation, window: &mut Surface, cx: &mut ClientUi| {
+                    crate::address::open_thread(&thread, Some(&conversation), window, cx);
+                },
+            ) as event_card::Toggle
         });
         Named {
             title: title.into(),
@@ -143,7 +147,7 @@ impl TimelineView {
         key: &str,
         label: String,
         text: &str,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> event_card::Received {
         let key = received_key(key);
         event_card::Received {
@@ -160,8 +164,8 @@ impl TimelineView {
         &self,
         (turn, key, cwd): (usize, &str, &Path),
         note: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Brief {
         Brief {
             body: Body::Markdown {
@@ -180,7 +184,7 @@ impl TimelineView {
     pub(in crate::chat) fn image_openers(
         &self,
         attachments: &[String],
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> Vec<components::bubble::ClickHandler> {
         let image_host = self.workspace_store.read(cx).image_host();
         attachments
@@ -192,7 +196,7 @@ impl TimelineView {
                     .file_name()
                     .map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy())
                     .into_owned();
-                Box::new(cx.listener(move |_, _, window, cx| {
+                Box::new(cx.handler(move |_, _, window, cx| {
                     crate::image_viewer::open(
                         crate::image_viewer::ViewerSource::original(
                             image_host,
@@ -212,8 +216,8 @@ impl TimelineView {
         &self,
         key: &str,
         attachments: &[String],
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+        cx: &mut ModelCx<Self>,
+    ) -> Option<Widget> {
         if attachments.is_empty() {
             return None;
         }
@@ -228,18 +232,18 @@ impl TimelineView {
             &self.motion,
             cx,
         );
-        Some(kids!(v_flex().w_full().gap_2(), ..thumbnails, ..files).into_any_element())
+        Some(kids!(vstack().fill_width().gap(8.0), ..thumbnails, ..files).widget())
     }
 
     pub(in crate::chat) fn keyed_markdown(
         &self,
         key: String,
         text: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<crate::markdown::MarkdownState> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Model<crate::markdown::MarkdownState> {
         let mut created = false;
-        let state = window.use_keyed_state(SharedString::from(key), cx, |_, cx| {
+        let state = window.local(SmolStr::from(key), cx, |_, cx| {
             created = true;
             crate::markdown::MarkdownState::new(text, cx)
         });
@@ -254,8 +258,8 @@ impl TimelineView {
         &self,
         entry: &TimelineEntry,
         steering: Option<SteeringStatus>,
-        cx: &App,
-    ) -> SharedString {
+        cx: &ClientUi,
+    ) -> SmolStr {
         if steering == Some(SteeringStatus::Pending) {
             return tr!("chat.delivery.steering").into_owned().into();
         }
@@ -286,9 +290,9 @@ impl TimelineView {
     pub(super) fn compose_user_entry(
         &self,
         (turn, entry, cwd, pinned): (usize, &TimelineEntry, &Path, bool),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let (text, steering, attachments) = user_content(&entry.content).expect("a user entry");
         if let Some(notice) = user_notice(&entry.content) {
             return self.compose_notice(turn, entry, (text, steering, cwd), &notice, window, cx);
@@ -321,9 +325,9 @@ impl TimelineView {
         entry: &TimelineEntry,
         (text, steering, cwd): (&str, Option<SteeringStatus>, &Path),
         notice: &HostNotice,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let keys = notice_keys(notice, &entry.id);
         let delivery = self.receiver_phrase(entry, steering, cx);
         match notice {
@@ -346,8 +350,8 @@ impl TimelineView {
                         cx,
                     )
                 });
-                let cards: Vec<AnyElement> = cards.collect();
-                v_flex().w_full().gap_2().children(cards).into_any_element()
+                let cards: Vec<Widget> = cards.collect();
+                vstack().fill_width().gap(8.0).children(cards).widget()
             }
             HostNotice::PullRequest { number, notice } => self.compose_pull_request_update(
                 (turn, entry, keys[0].clone(), Some(delivery)),
@@ -399,7 +403,7 @@ impl TimelineView {
             }
             HostNotice::Control(messages) => {
                 let count = messages.len();
-                let rows: Vec<AnyElement> = messages
+                let rows: Vec<Widget> = messages
                     .iter()
                     .enumerate()
                     .map(|(index, message)| {
@@ -420,7 +424,7 @@ impl TimelineView {
                         )
                     })
                     .collect();
-                v_flex().w_full().gap_2().children(rows).into_any_element()
+                vstack().fill_width().gap(8.0).children(rows).widget()
             }
         }
     }
@@ -431,9 +435,9 @@ impl TimelineView {
         entry: &TimelineEntry,
         (text, steering, attachments, cwd): (&str, Option<SteeringStatus>, &[String], &Path),
         source: MessageSource,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let key = format!("message-{}", entry.id);
         let (body, footer) = tcode_core::notice::split_brief(text);
         let (named, tile, kind) = match &source {
@@ -526,10 +530,10 @@ impl TimelineView {
         &self,
         (turn, entry, key): (usize, &TimelineEntry, String),
         callback: &OrchestrateCallback,
-        (delivery, received): (SharedString, Option<event_card::Received>),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        (delivery, received): (SmolStr, Option<event_card::Received>),
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let request = self.callback_request(turn, &key, callback, window, cx);
         let named = self.named_thread(
             &callback.child_id,
@@ -544,8 +548,8 @@ impl TimelineView {
             let host = self.agent_host(cx);
             let origin = origin.clone();
             let child = callback.child_id.clone();
-            Some(
-                Rc::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            Some(Rc::new(
+                move |_: &Activation, window: &mut Surface, cx: &mut ClientUi| {
                     crate::agents_panel::open_agent(
                         &store,
                         child.clone(),
@@ -554,8 +558,8 @@ impl TimelineView {
                         window,
                         cx,
                     )
-                }) as event_card::Toggle,
-            )
+                },
+            ) as event_card::Toggle)
         } else {
             named.on_open
         };
@@ -614,8 +618,8 @@ impl TimelineView {
         });
         if beside {
             self.side_origins
-                .mark(origin, px(event_card::RADIUS), card)
-                .into_any_element()
+                .mark(origin, event_card::RADIUS, card)
+                .widget()
         } else {
             card
         }
@@ -625,11 +629,11 @@ impl TimelineView {
         &self,
         (turn, entry, key): (usize, &TimelineEntry, String),
         message: &str,
-        (delivery, received): (SharedString, Option<event_card::Received>),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let at: Option<SharedString> = entry.ts.map(|at| format_local_time(at).into());
+        (delivery, received): (SmolStr, Option<event_card::Received>),
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
+        let at: Option<SmolStr> = entry.ts.map(|at| format_local_time(at).into());
         let Some(wake) = control_wake(message) else {
             let told = tcode_core::notice::terminal_notice(message);
             let open = told.and_then(|told| self.terminal_link(told.terminal, None, cx));
@@ -680,7 +684,7 @@ impl TimelineView {
         };
         let open = named.on_open.clone().map(|on_open| {
             Box::new(
-                move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+                move |event: &Activation, window: &mut Surface, cx: &mut ClientUi| {
                     on_open(event, window, cx)
                 },
             ) as components::changed_files::ClickHandler
@@ -695,7 +699,7 @@ impl TimelineView {
                     machine: named.machine,
                     on_open: named.on_open.map(|on_open| {
                         Box::new(
-                            move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+                            move |event: &Activation, window: &mut Surface, cx: &mut ClientUi| {
                                 on_open(event, window, cx)
                             },
                         ) as components::changed_files::ClickHandler
@@ -718,10 +722,10 @@ impl TimelineView {
         wake: &ControlWake<'_>,
         event: WatchEvent,
         named: Named,
-        (delivery, received): (SharedString, Option<event_card::Received>),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        (delivery, received): (SmolStr, Option<event_card::Received>),
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let approval = event == WatchEvent::NeedsApproval;
         let waiting = match wake.machine {
             None => {
@@ -737,7 +741,7 @@ impl TimelineView {
         let chip = waiting.then(|| {
             (
                 StatusTone::Warning,
-                SharedString::from(if approval {
+                SmolStr::from(if approval {
                     tr_s!("chat.callback_card.approval")
                 } else {
                     tr_s!("chat.callback_card.question")

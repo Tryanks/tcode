@@ -1,7 +1,7 @@
 use super::events::{self, Event};
 use crate::ui_prelude::*;
 use futures::StreamExt as _;
-use gpui::{canvas, point};
+use gpui::canvas;
 use gpui_android::webview::{Browser, Event as JniEvent, Reply};
 use preview_mcp::page::ConsoleEntry;
 use std::{cell::RefCell, rc::Rc};
@@ -69,7 +69,7 @@ impl RawWebView {
         &self,
         script: &str,
         done: async_channel::Sender<Result<String, String>>,
-        cx: &Context<T>,
+        cx: &ModelCx<T>,
     ) {
         let request = self.browser.request("evaluate", script);
         cx.spawn(async move |_, _| {
@@ -103,7 +103,7 @@ impl WebView {
         raw: RawWebView,
         mut events: futures::channel::mpsc::UnboundedReceiver<JniEvent>,
         page: super::page_agent::Events,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
@@ -133,7 +133,7 @@ impl WebView {
                         if let Some(forwarded) = forwarded {
                             let _ = page.try_send(forwarded);
                         }
-                        cx.notify();
+                        cx.changed();
                     })
                     .is_err()
                 {
@@ -176,20 +176,20 @@ impl Drop for WebView {
         self.hide();
     }
 }
-impl Render for WebView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for WebView {
+    fn view(&mut self, _window: &mut Surface, _cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let raw = self.raw.clone();
         let visible = self.visible;
-        div().size_full().child(
+        block().fill().child(
             canvas(
                 move |bounds, window, _| {
                     let safe = crate::window_seam::content_insets(window);
                     let physical = super::android_geometry::physical_bounds(
-                        gpui::Bounds {
-                            origin: bounds.origin - point(safe.left, safe.top),
+                        fuju::Rect {
+                            origin: bounds.origin - fuju::Point::new(safe.left, safe.top),
                             size: bounds.size,
                         },
-                        point(safe.left, safe.top),
+                        fuju::Point::new(safe.left, safe.top),
                         window.scale_factor(),
                     );
                     raw.browser.command("bounds", "", physical);
@@ -197,7 +197,7 @@ impl Render for WebView {
                 },
                 |_, _, _, _| {},
             )
-            .size_full(),
+            .fill(),
         )
     }
 }

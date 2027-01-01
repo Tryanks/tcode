@@ -1,49 +1,49 @@
+use crate::scene::Interactive as _;
+use crate::scene::Scroller;
 use crate::ui_prelude::*;
 use crate::widgets::spinner::Spinner;
 use agent::{PlanStep, PlanStepStatus};
-use gpui::ScrollHandle;
-use gpui_base::InteractiveElementExt as _;
 
 use crate::material;
 use crate::store::WorkspaceStore;
 
 pub struct PlanPanel {
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     session_id: Option<String>,
-    vscroll: ScrollHandle,
+    vscroll: Scroller,
     last: (Option<String>, Vec<PlanStep>),
 }
 
 impl PlanPanel {
-    pub fn new(store: Entity<WorkspaceStore>, session_id: Option<String>) -> Self {
+    pub fn new(store: Model<WorkspaceStore>, session_id: Option<String>) -> Self {
         Self {
             store,
             session_id,
-            vscroll: ScrollHandle::new(),
+            vscroll: Scroller::new(),
             last: (None, Vec::new()),
         }
     }
 
-    pub(crate) fn set_session(&mut self, session_id: Option<String>, cx: &mut Context<Self>) {
+    pub(crate) fn set_session(&mut self, session_id: Option<String>, cx: &mut ModelCx<Self>) {
         if self.session_id != session_id {
             self.session_id = session_id;
-            cx.notify();
+            cx.changed();
         }
     }
 
-    fn render_empty(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_empty(&self, cx: &mut ModelCx<Self>) -> Widget {
         material::empty_state(
             Icon::new(IconName::ListOrdered),
             tr!("tasks.empty_title"),
             tr!("tasks.empty_desc"),
             cx,
         )
-        .into_any_element()
+        .widget()
     }
 }
 
-impl Render for PlanPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for PlanPanel {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let plan = self
             .store
             .read(cx)
@@ -68,19 +68,19 @@ impl Render for PlanPanel {
                         material::CARD_INSET
                     };
                     let (explanation, steps) = self.last.clone();
-                    let column = kids!(v_flex()
+                    let column = kids!(vstack()
                         .full_min()
-                        .px(px(inset))
-                        .py_3(), ..render_explanation(
+                        .pad_x(inset)
+                        .pad_y(12.0), ..render_explanation(
                             "plan-explanation",
                             explanation,
                             compact,
                             window,
                             cx,
-                        ), if !steps.is_empty() => kids!(v_flex()
-                                    .w_full()
-                                    .gap_1(), div()
-                                            .pt_1()
+                        ), if !steps.is_empty() => kids!(vstack()
+                                    .fill_width()
+                                    .gap(4.0), block()
+                                            .pad_top(4.0)
                                             .text_caption(cx)
                                             .child(fade_text(tr!("tasks.steps"))), material::rail_detail(
                                         render_steps(
@@ -93,23 +93,22 @@ impl Render for PlanPanel {
                                         ),
                                         cx,
                                     )));
-                    v_flex()
-                        .size_full()
+                    vstack()
+                        .fill()
                         .child(crate::scroll::page_viewport(
                             "plan-scroll-bounce",
                             &self.vscroll,
-                            div()
+                            block()
                                 .id("plan-scroll")
                                 .grow_min_h()
                                 .overflow_y_scroll()
-                                .lock_scroll_axis()
                                 .track_scroll(&self.vscroll)
                                 .child(column),
                         ))
-                        .into_any_element()
+                        .widget()
                 },
             );
-        v_flex().size_full().child(body.size_full())
+        vstack().fill().child(body.fill())
     }
 }
 
@@ -129,13 +128,13 @@ pub(crate) fn render_explanation(
     id: &'static str,
     explanation: Option<String>,
     compact: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<AnyElement> {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Option<Widget> {
     crate::motion::fold_opt(id, explanation, window, cx, |text, _, cx| {
-        div()
-            .w_full()
-            .pb(cx.theme().tokens.spacing.sm)
+        block()
+            .fill_width()
+            .pad_bottom(cx.theme().tokens.spacing.sm)
             .text_secondary(compact, cx)
             .muted_fg(cx)
             .child(text.clone())
@@ -153,9 +152,9 @@ pub(crate) fn render_steps(
     steps: &[PlanStep],
     compact: bool,
     layout: StepLayout,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let mut seen = std::collections::HashMap::<&str, usize>::new();
     let keyed = steps.iter().map(|step| {
         let repeat = seen.entry(step.step.as_str()).or_default();
@@ -167,10 +166,10 @@ pub(crate) fn render_steps(
         StepLayout::Marked => render_step(key, step, compact, cx),
         StepLayout::Dense => render_dense_step(key, step, compact, cx),
     })
-    .render(v_flex().full_min().gap_1())
+    .render(vstack().full_min().gap(4.0))
 }
 
-fn render_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &App) -> AnyElement {
+fn render_step(key: &SmolStr, step: &PlanStep, compact: bool, cx: &ClientUi) -> Widget {
     let muted = cx.theme().muted_foreground;
     let foreground = cx.theme().foreground;
     let primary = cx.theme().primary;
@@ -180,13 +179,9 @@ fn render_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &App) -> 
     let marker = crate::motion::Sampled::new(move |window, cx| {
         crate::motion::cross_fade_part(marker_id, status, window, cx, move |status, _, _| {
             match status {
-                PlanStepStatus::Completed => Icon::new(IconName::CircleCheck)
-                    .text_color(muted)
-                    .into_any_element(),
-                PlanStepStatus::InProgress => Spinner::new().color(primary).into_any_element(),
-                PlanStepStatus::Pending => Icon::new(IconName::CircleDot)
-                    .text_color(muted)
-                    .into_any_element(),
+                PlanStepStatus::Completed => Icon::new(IconName::CircleCheck).ink(muted).widget(),
+                PlanStepStatus::InProgress => Spinner::new().color(primary).widget(),
+                PlanStepStatus::Pending => Icon::new(IconName::CircleDot).ink(muted).widget(),
             }
         })
     });
@@ -199,27 +194,27 @@ fn render_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &App) -> 
             window,
             cx,
         );
-        div()
+        block()
             .grow_min()
-            .text_color(color)
+            .ink(color)
             .when(completed, |text| text.line_through())
             .child(label)
-            .into_any_element()
+            .widget()
     });
 
     let key = key.clone();
     kids!(
-        h_flex()
+        hstack()
             .id(ss!("plan-step-{key}"))
             .dbg(format!("plan-step-{key}"))
-            .w_full()
-            .py_1()
-            .gap_2()
+            .fill_width()
+            .pad_y(4.0)
+            .gap(8.0)
             .items_start()
             .text_body(compact, cx),
-        h_flex()
-            .flex_none()
-            .h(if compact {
+        hstack()
+            .fixed()
+            .height(if compact {
                 cx.theme().tokens.typography.md.line_height
             } else {
                 cx.theme().tokens.typography.sm.line_height
@@ -227,10 +222,10 @@ fn render_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &App) -> 
             .child(marker),
         text
     )
-    .into_any_element()
+    .widget()
 }
 
-fn render_dense_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &App) -> AnyElement {
+fn render_dense_step(key: &SmolStr, step: &PlanStep, compact: bool, cx: &ClientUi) -> Widget {
     let theme = cx.theme();
     let (muted, foreground, primary) = (theme.muted_foreground, theme.foreground, theme.primary);
     let status = step.status;
@@ -248,12 +243,12 @@ fn render_dense_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &Ap
             window,
             cx,
         );
-        div()
+        block()
             .grow_min()
-            .text_color(color)
+            .ink(color)
             .when(completed, |text| text.line_through())
             .child(label)
-            .into_any_element()
+            .widget()
     });
     let spinner_id = ss!("plan-step-spinner-{key}");
     let line_height = if compact {
@@ -266,7 +261,7 @@ fn render_dense_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &Ap
         crate::motion::shown(spinner_id, running, window, cx)
             .map(|shown| {
                 shown.fold_across(
-                    h_flex().h(line_height).pl_2().child(
+                    hstack().height(line_height).pad_left(8.0).child(
                         Spinner::new()
                             .color(primary)
                             .with_size(crate::sizing::Size::XSmall),
@@ -278,15 +273,15 @@ fn render_dense_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &Ap
 
     let key = key.clone();
     kids!(
-        h_flex()
+        hstack()
             .id(ss!("plan-step-{key}"))
             .dbg(format!("plan-step-{key}"))
-            .w_full()
-            .py_1()
+            .fill_width()
+            .pad_y(4.0)
             .items_start()
             .text_body(compact, cx),
         text,
         spinner
     )
-    .into_any_element()
+    .widget()
 }

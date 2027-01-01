@@ -6,7 +6,7 @@ use rushdown::ast::{
 };
 
 use super::nodes::{
-    BlockNode, CodeBlock, ColumnumnAlign, ImageNode, InlineNode, LinkMark, Paragraph, Table,
+    BlockNode, CodeBlock, ColumnAlign, ImageNode, InlineNode, LinkMark, Paragraph, Table,
     TableCell, TableRow, TextMark,
 };
 
@@ -294,7 +294,7 @@ fn table_row(
     row_ref: NodeRef,
     source: &str,
     header: bool,
-) -> (TableRow, Vec<ColumnumnAlign>) {
+) -> (TableRow, Vec<ColumnAlign>) {
     let mut row = TableRow::default();
     let mut aligns = Vec::new();
     for cell_ref in arena[row_ref].children(arena) {
@@ -303,10 +303,10 @@ fn table_row(
         };
         if header {
             aligns.push(match cell.alignment() {
-                TableCellAlignment::Center => ColumnumnAlign::Center,
-                TableCellAlignment::Right => ColumnumnAlign::Right,
-                TableCellAlignment::Left | TableCellAlignment::None => ColumnumnAlign::Left,
-                _ => ColumnumnAlign::Left,
+                TableCellAlignment::Center => ColumnAlign::Center,
+                TableCellAlignment::Right => ColumnAlign::Right,
+                TableCellAlignment::Left | TableCellAlignment::None => ColumnAlign::Left,
+                _ => ColumnAlign::Left,
             });
         }
         row.children.push(TableCell {

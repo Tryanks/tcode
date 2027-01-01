@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use gpui::{Subscription, Task};
+use crate::session::{Subscription, Task};
 use tcode_core::pull_request::{PullRequestReviewDraft, PullRequestReviewDraftEdit};
 use tcode_protocol::{
     Command, CommandResponse, ProtocolError, PullRequestAction, PullRequestActionResult,
@@ -36,7 +36,7 @@ pub(super) struct LineAnchor {
 }
 
 pub(super) struct Editor {
-    pub(super) input: Entity<TextareaState>,
+    pub(super) input: Model<TextareaState>,
     initial: String,
     pub(super) submitting: bool,
     pub(super) base: Option<String>,
@@ -62,7 +62,7 @@ pub(super) struct Writes {
     pub(super) reactions: HashMap<(String, PullRequestReactionContent), bool>,
     pub(super) waiting: bool,
     pub(super) sheet: Option<Sheet>,
-    pub(super) title: Option<(Entity<InputState>, Subscription)>,
+    pub(super) title: Option<(Model<InputState>, Subscription)>,
     pub(super) review: super::review::ReviewSheet,
     pub(super) picker: Option<super::meta::Picker>,
 }
@@ -271,7 +271,7 @@ pub(super) fn answer_of(
 }
 
 impl PullRequestView {
-    pub(super) fn read_only(&self, cx: &App) -> bool {
+    pub(super) fn read_only(&self, cx: &ClientUi) -> bool {
         self.store
             .read(cx)
             .session_status_for(self.session().as_deref(), cx)
@@ -286,11 +286,11 @@ impl PullRequestView {
         self.page_mut().map(|page| &mut page.writes)
     }
 
-    pub(super) fn edit_writes(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Writes)) {
+    pub(super) fn edit_writes(&mut self, cx: &mut ModelCx<Self>, edit: impl FnOnce(&mut Writes)) {
         if let Some(writes) = self.writes_mut() {
             edit(writes);
         }
-        cx.notify();
+        cx.changed();
     }
 
     pub(super) fn busy(&self, what: &str) -> bool {
@@ -298,7 +298,7 @@ impl PullRequestView {
             .is_some_and(|writes| writes.waiting || writes.busy.contains(what))
     }
 
-    pub(super) fn draft(&self, cx: &App) -> Option<PullRequestReviewDraft> {
+    pub(super) fn draft(&self, cx: &ClientUi) -> Option<PullRequestReviewDraft> {
         let (session, key) = self.current.as_ref()?;
         let account = &self.page()?.conversation.data.as_ref()?.account;
         tcode_core::pull_request::review_draft(
@@ -313,7 +313,7 @@ impl PullRequestView {
         .cloned()
     }
 
-    pub(super) fn open_sheet(&mut self, sheet: Option<Sheet>, cx: &mut Context<Self>) {
+    pub(super) fn open_sheet(&mut self, sheet: Option<Sheet>, cx: &mut ModelCx<Self>) {
         self.edit_writes(cx, |writes| writes.sheet = sheet);
     }
 
@@ -327,9 +327,9 @@ impl PullRequestView {
         action: PullRequestAction,
         write: Write,
         busy: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        then: impl FnOnce(&mut Self, &PullRequestActionResult, &mut Window, &mut Context<Self>)
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+        then: impl FnOnce(&mut Self, &PullRequestActionResult, &mut Surface, &mut ModelCx<Self>)
         + 'static,
     ) {
         let Some(current) = self.current.clone() else {
@@ -347,17 +347,17 @@ impl PullRequestView {
             if this.current.as_ref() == Some(&current) {
                 then(this, &result, window, cx);
             }
-            cx.notify();
+            cx.changed();
         });
     }
 
     pub(super) fn command_write(
         &mut self,
         action: PullRequestAction,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> Task<PullRequestActionResult> {
         let Some((session, key)) = self.current.clone() else {
-            return Task::ready(PullRequestActionResult::Rejected(
+            return crate::session::completed(PullRequestActionResult::Rejected(
                 PullRequestRejection::Invalid,
             ));
         };
@@ -384,8 +384,8 @@ impl PullRequestView {
         current: &(String, tcode_core::pull_request::PullRequestKey),
         write: Write,
         result: &PullRequestActionResult,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let key = &current.1;
         if let Some(page) = self.pages.get_mut(current)
@@ -408,9 +408,9 @@ impl PullRequestView {
     pub(super) fn edit_draft(
         &mut self,
         edit: PullRequestReviewDraftEdit,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        then: impl FnOnce(&mut Self, Result<(), ProtocolError>, &mut Window, &mut Context<Self>)
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+        then: impl FnOnce(&mut Self, Result<(), ProtocolError>, &mut Surface, &mut ModelCx<Self>)
         + 'static,
     ) {
         let Some((session, key)) = self.current.clone() else {
@@ -441,7 +441,7 @@ impl PullRequestView {
                     );
                 }
                 then(this, result, window, cx);
-                cx.notify();
+                cx.changed();
             });
         })
         .detach();
@@ -450,18 +450,18 @@ impl PullRequestView {
     pub(super) fn open_editor(
         &mut self,
         slot: Slot,
-        placeholder: SharedString,
+        placeholder: SmolStr,
         text: String,
         base: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if let Some(editor) = self.writes().and_then(|writes| writes.editors.get(&slot)) {
             let input = editor.input.clone();
             input.update(cx, |input, cx| input.focus(window, cx));
             return;
         }
-        let input = cx.new(|cx| {
+        let input = cx.model(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(3, 12)
                 .placeholder(placeholder)
@@ -477,7 +477,7 @@ impl PullRequestView {
                 InputEvent::PressEnter {
                     secondary: true, ..
                 } => this.submit_editor(submit_slot.clone(), window, cx),
-                InputEvent::Change => cx.notify(),
+                InputEvent::Change => cx.changed(),
                 _ => {}
             },
         );
@@ -498,7 +498,7 @@ impl PullRequestView {
         });
     }
 
-    pub(super) fn close_editor(&mut self, slot: &Slot, cx: &mut Context<Self>) {
+    pub(super) fn close_editor(&mut self, slot: &Slot, cx: &mut ModelCx<Self>) {
         if let Some(writes) = self.writes_mut() {
             writes.editors.remove(slot);
             if writes.sheet == Some(Sheet::Editor(slot.clone())) {
@@ -511,10 +511,10 @@ impl PullRequestView {
                 list.remeasure();
             }
         }
-        cx.notify();
+        cx.changed();
     }
 
-    fn editor_text(&self, slot: &Slot, cx: &App) -> Option<String> {
+    fn editor_text(&self, slot: &Slot, cx: &ClientUi) -> Option<String> {
         Some(
             self.writes()?
                 .editors
@@ -538,8 +538,8 @@ impl PullRequestView {
     pub(super) fn submit_editor(
         &mut self,
         slot: Slot,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(text) = self.editor_text(&slot, cx) else {
             return;
@@ -553,11 +553,11 @@ impl PullRequestView {
             return;
         }
         self.set_submitting(&slot, true);
-        cx.notify();
+        cx.changed();
         let done = clone_move!(slot => move |this: &mut Self,
               result: &PullRequestActionResult,
-              window: &mut Window,
-              cx: &mut Context<Self>| {
+              window: &mut Surface,
+              cx: &mut ModelCx<Self>| {
             this.set_submitting(&slot, false);
             if *result != PullRequestActionResult::Applied {
                 return;
@@ -667,7 +667,7 @@ impl PullRequestView {
         }
     }
 
-    fn line_comment_added(&mut self, result: Result<(), ProtocolError>, cx: &mut Context<Self>) {
+    fn line_comment_added(&mut self, result: Result<(), ProtocolError>, cx: &mut ModelCx<Self>) {
         self.set_submitting(&Slot::Line, false);
         match result {
             Ok(()) => {
@@ -704,7 +704,7 @@ impl PullRequestView {
                 }
             }
         }
-        cx.notify();
+        cx.changed();
     }
 
     fn diff_list_mut_for_review(&mut self) -> Option<&mut crate::diff::list::DiffList> {
@@ -713,11 +713,11 @@ impl PullRequestView {
 
     pub(super) fn editor_element(
         &self,
-        view: &Entity<Self>,
+        view: &Model<Self>,
         slot: &Slot,
         spec: EditorSpec,
-        cx: &App,
-    ) -> Option<AnyElement> {
+        cx: &ClientUi,
+    ) -> Option<Widget> {
         let this = self;
         let editor = this.writes()?.editors.get(slot)?;
         let text = editor.input.read(cx).value().to_string();
@@ -742,20 +742,20 @@ impl PullRequestView {
         let compact = this.compact(cx);
         Some(
             kids!(
-                v_flex()
-                    .w_full()
-                    .gap_2()
+                vstack()
+                    .fill_width()
+                    .gap(8.0)
                     .text_xs_tok(cx)
                     .font_family(cx.theme().font_family.clone())
-                    .on_action(move |_: &gpui_base::actions::Cancel, _, cx| {
+                    .on_action(move |_: &crate::shortcut::Cancel, _, cx| {
                         if cancellable && !changed {
                             escape_view.update(cx, |view, cx| view.close_editor(&escape_slot, cx));
                         }
                     }),
                 ..spec.context.map(|context| {
-                    div()
+                    block()
                         .text_secondary(compact, cx)
-                        .overflow_hidden()
+                        .clip()
                         .child(fade_text(context))
                 }),
                 Textarea::new(&input)
@@ -773,24 +773,24 @@ impl PullRequestView {
                     compact,
                     cx,
                 ),
-                kids!(h_flex()
+                kids!(hstack()
                 .justify_end()
-                .gap_2(), if spec.cancel => Button::new(ss!("pr-editor-cancel-{slot:?}"))
+                .gap(8.0), if spec.cancel => Button::new(ss!("pr-editor-cancel-{slot:?}"))
                             .ghost_sm()
                             .disabled(submitting)
                             .label(t!("compose.cancel"))
-                            .on_click(update_cb!(view, slot => |view, cx| {
+                            .on_activate(update_cb!(view, slot => |view, cx| {
                                 view.close_editor(&slot, cx)
                             })), Button::new(ss!("pr-editor-submit-{slot:?}"))
                         .primary_sm()
                         .loading(submitting)
                         .disabled(blank || waiting)
                         .label(spec.submit)
-                        .on_click(update_win_cb!(view, slot => |view, window, cx| {
+                        .on_activate(update_win_cb!(view, slot => |view, window, cx| {
                             view.submit_editor(slot.clone(), window, cx)
                         })))
             )
-            .into_any_element(),
+            .widget(),
         )
     }
 
@@ -818,13 +818,13 @@ impl PullRequestView {
     pub(super) fn editor_sheet(
         &self,
         slot: Slot,
-        row_label: SharedString,
-        sheet_title: SharedString,
+        row_label: SmolStr,
+        sheet_title: SmolStr,
         spec: EditorSpec,
-        open_editor: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let view = cx.entity();
+        open_editor: impl Fn(&mut Self, &mut Surface, &mut ModelCx<Self>) + 'static,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
+        let view = cx.owner();
         let sheet = Sheet::Editor(slot.clone());
         let open = self.sheet_open(&sheet);
         let read_only = self.read_only(cx);
@@ -841,15 +841,15 @@ impl PullRequestView {
             .trigger(
                 Button::new(ss!("pr-editor-row-{slot:?}"))
                     .outline()
-                    .w_full()
-                    .with_size(px(material::TOUCH_TARGET))
+                    .fill_width()
+                    .with_size(material::TOUCH_TARGET)
                     .disabled(read_only)
                     .label(if read_only {
                         ts!("compose.read_only")
                     } else {
                         row_label.to_string()
                     })
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_activate(cx.handler(move |this, _, window, cx| {
                         open_editor(this, window, cx);
                         this.open_sheet(Some(Sheet::Editor(open_slot.clone())), cx);
                         let slot = open_slot.clone();
@@ -865,32 +865,32 @@ impl PullRequestView {
                     })),
             )
             .content(move |_, _, cx| {
-                v_flex()
-                    .w_full()
-                    .p_3()
+                vstack()
+                    .fill_width()
+                    .pad(12.0)
                     .children(view.read(cx).editor_element(&view, &slot, spec.clone(), cx))
             })
-            .into_any_element()
+            .widget()
     }
 }
 
 #[derive(Clone)]
 pub(super) struct EditorSpec {
     pub(super) context: Option<String>,
-    pub(super) submit: SharedString,
-    pub(super) aria: SharedString,
+    pub(super) submit: SmolStr,
+    pub(super) aria: SmolStr,
     pub(super) cancel: bool,
 }
 
-fn warning(id: String, text: Option<String>, compact: bool, cx: &App) -> AnyElement {
-    let line = div()
+fn warning(id: String, text: Option<String>, compact: bool, cx: &ClientUi) -> Widget {
+    let line = block()
         .text_secondary(compact, cx)
-        .text_color(cx.theme().warning_foreground);
+        .ink(cx.theme().warning_foreground);
     crate::motion::Sampled::new(move |window, cx| {
-        match crate::motion::shown(SharedString::from(id), text, window, cx) {
+        match crate::motion::shown(SmolStr::from(id), text, window, cx) {
             Some(kept) => kept.fold(line.child(kept.value.clone())),
-            None => div().absolute().into_any_element(),
+            None => block().absolute().widget(),
         }
     })
-    .into_any_element()
+    .widget()
 }

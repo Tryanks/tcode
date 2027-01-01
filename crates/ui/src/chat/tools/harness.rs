@@ -74,7 +74,7 @@ impl ToolView for Harness<'_> {
         }
     }
 
-    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
+    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Widget {
         let output = call.output.unwrap_or_default();
         match self.kind {
             Kind::LoadTools { tools, .. } => {
@@ -85,20 +85,20 @@ impl ToolView for Harness<'_> {
                 let theme = cx.theme();
                 let names = tools.iter().enumerate().map(|(index, tool)| {
                     let selector = format!("tool-loaded-{}-{index}", call.id());
-                    div()
+                    block()
                         .dbg(selector)
                         .font_family(theme.mono_font_family.clone())
-                        .text_color(theme.foreground.opacity(0.85))
+                        .ink(theme.foreground.opacity(0.85))
                         .child(tool.clone())
-                        .into_any_element()
+                        .widget()
                 });
-                let list = h_flex()
-                    .w_full()
-                    .gap_x_3()
+                let list = hstack()
+                    .fill_width()
+                    .gap_x(12.0)
                     .flex_wrap()
                     .text_secondary(false, cx)
                     .children(names);
-                let loaded = section(&tr!("tools.loaded"), list, cx).into_any_element();
+                let loaded = section(&tr!("tools.loaded"), list, cx).widget();
                 let raw = (!output.trim().is_empty())
                     .then(|| super::raw_section(call.entry, output, ctx));
                 super::body(std::iter::once(loaded).chain(raw))
@@ -108,7 +108,7 @@ impl ToolView for Harness<'_> {
                 let text = (!rationale.is_empty()).then(|| {
                     let text =
                         bounded_text(call.entry, "output", rationale, false, Bound::HEAD, ctx);
-                    section(&tr!("tools.rationale"), text, ctx.app()).into_any_element()
+                    section(&tr!("tools.rationale"), text, ctx.app()).widget()
                 });
                 super::body(text)
             }

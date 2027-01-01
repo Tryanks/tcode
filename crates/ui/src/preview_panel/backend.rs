@@ -3,11 +3,13 @@ use crate::ui_prelude::*;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::CursorStyle;
+use fuju::Cursor;
 
 crate::tr_scope!("preview.");
+use crate::scene::{Pointer, PointerButton};
 #[cfg(not(target_os = "android"))]
-use gpui::{Bounds, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Point, canvas};
+use fuju::{Point, Rect};
+use gpui::canvas;
 use tcode_protocol::{PreviewPart, PreviewRequest, PreviewResponse};
 
 use super::events::Evaluation;
@@ -16,32 +18,32 @@ use super::{PreviewPanel, ReplyTx, unavailable_message, visible_preview_key};
 
 const EVALUATE_TIMEOUT: Duration = Duration::from_secs(15);
 
-fn resize_drag_active(cx: &App) -> bool {
+fn resize_drag_active(cx: &ClientUi) -> bool {
     matches!(
         cx.active_drag_cursor_style(),
-        Some(CursorStyle::ResizeColumn | CursorStyle::ResizeRow)
+        Some(Cursor::ResizeColumn | Cursor::ResizeRow)
     )
 }
 
 #[cfg(not(target_os = "android"))]
-const HANDLE_BAND_REACH: Pixels = px(5.);
+const HANDLE_BAND_REACH: f32 = 5.;
 
 #[cfg(not(target_os = "android"))]
-fn page_margin(cx: &App) -> Pixels {
+fn page_margin(cx: &ClientUi) -> f32 {
     cx.theme().tokens.spacing.sm.max(HANDLE_BAND_REACH)
 }
 
 #[cfg(not(target_os = "android"))]
-fn on_page_seam(page: Bounds<Pixels>, position: Point<Pixels>, cx: &App) -> bool {
+fn on_page_seam(page: Rect, position: Point, cx: &ClientUi) -> bool {
     let distance = page.left() - position.x;
     position.y >= page.top()
         && position.y <= page.bottom()
-        && distance > px(0.)
-        && distance <= page_margin(cx) + px(1.) + HANDLE_BAND_REACH
+        && distance > 0.
+        && distance <= page_margin(cx) + 1. + HANDLE_BAND_REACH
 }
 
 pub(super) struct Backend {
-    lifecycle: gpui::Entity<BrowserLifecycle>,
+    lifecycle: crate::session::Model<BrowserLifecycle>,
     _owner: Rc<()>,
     compact_panel_selected: bool,
     seam_pressed: bool,
@@ -49,12 +51,12 @@ pub(super) struct Backend {
 
 impl Backend {
     pub(super) fn new(
-        store: gpui::WeakEntity<crate::store::WorkspaceStore>,
+        store: crate::session::WeakModel<crate::store::WorkspaceStore>,
         proxy: Result<Option<crate::store::PreviewTarget>, String>,
-        cx: &mut Context<PreviewPanel>,
+        cx: &mut ModelCx<PreviewPanel>,
     ) -> Self {
         let owner = Rc::new(());
-        let lifecycle = cx.new(|_| BrowserLifecycle::new(Rc::downgrade(&owner), store, proxy));
+        let lifecycle = cx.model(|_| BrowserLifecycle::new(Rc::downgrade(&owner), store, proxy));
         Self {
             lifecycle,
             _owner: owner,
@@ -76,18 +78,18 @@ impl Backend {
 }
 
 impl PreviewPanel {
-    pub(super) fn refresh_preview_endpoint(&self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_preview_endpoint(&self, cx: &mut ModelCx<Self>) {
         if let Ok(Some((host, _))) = self.store.read(cx).preview_proxy() {
             self.lifecycle().read(cx).refresh_endpoint(&host);
         }
     }
 
-    pub(crate) fn set_compact_panel_selected(&mut self, selected: bool, cx: &mut Context<Self>) {
+    pub(crate) fn set_compact_panel_selected(&mut self, selected: bool, cx: &mut ModelCx<Self>) {
         self.backend.compact_panel_selected = selected;
         self.sync_visibility(cx);
     }
 
-    pub(crate) fn native_fade(&self, cx: &App) -> Option<AnyElement> {
+    pub(crate) fn native_fade(&self, cx: &ClientUi) -> Option<Widget> {
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
             let lifecycle = self.backend.lifecycle.clone();
@@ -96,13 +98,10 @@ impl PreviewPanel {
             }
             Some(
                 crate::motion::native_fade::NativeFade::new(
-                    gpui::ElementId::NamedInteger(
-                        "preview-pages".into(),
-                        lifecycle.entity_id().as_u64(),
-                    ),
+                    crate::scene::ViewKey::Indexed("preview-pages".into(), lifecycle.id().as_u64()),
                     move |cx| lifecycle.read(cx).native_pages(),
                 )
-                .into_any_element(),
+                .widget(),
             )
         }
         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
@@ -113,13 +112,13 @@ impl PreviewPanel {
     }
 
     pub(crate) fn observe_native_fade<T: 'static>(
-        panel: &gpui::Entity<Self>,
-        cx: &mut Context<T>,
-    ) -> Option<gpui::Subscription> {
+        panel: &crate::session::Model<Self>,
+        cx: &mut ModelCx<T>,
+    ) -> Option<crate::session::Subscription> {
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
             let lifecycle = panel.read(cx).backend.lifecycle.clone();
-            Some(cx.observe(&lifecycle, |_, _, cx| cx.notify()))
+            Some(cx.observe(&lifecycle, |_, _, cx| cx.changed()))
         }
         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         {
@@ -129,7 +128,7 @@ impl PreviewPanel {
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    pub(super) fn external_preview_url(&mut self, cx: &mut Context<Self>) -> Option<String> {
+    pub(super) fn external_preview_url(&mut self, cx: &mut ModelCx<Self>) -> Option<String> {
         let key = self.active_key(cx)?;
         let logical = self
             .lifecycle()
@@ -139,22 +138,22 @@ impl PreviewPanel {
         self.lifecycle().read(cx).external_url(&key, &logical)
     }
 
-    pub(super) fn observe_backend(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn observe_backend(&mut self, cx: &mut ModelCx<Self>) {
         let lifecycle = self.lifecycle();
         self._subscriptions
             .push(cx.observe(&lifecycle, |this, _, cx| {
                 this.sync_visibility(cx);
-                cx.notify();
+                cx.changed();
             }));
     }
 
     pub(super) fn reconcile_active_key(
         &mut self,
         current: Option<(String, String)>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> Option<String> {
         let lifecycle = self.lifecycle();
-        let owner = cx.entity_id();
+        let owner = cx.owner_id();
         if self.window_state.read(cx).compact {
             let previous = lifecycle.read(cx).active_identity(owner).cloned();
             if let Some((session, key)) = previous
@@ -175,11 +174,11 @@ impl PreviewPanel {
         reconciliation.key
     }
 
-    pub(crate) fn lifecycle(&self) -> gpui::Entity<BrowserLifecycle> {
+    pub(crate) fn lifecycle(&self) -> crate::session::Model<BrowserLifecycle> {
         self.backend.lifecycle.clone()
     }
 
-    fn preview_tab_showing(&self, cx: &App) -> bool {
+    fn preview_tab_showing(&self, cx: &ClientUi) -> bool {
         let panel = self
             .store
             .read(cx)
@@ -187,22 +186,22 @@ impl PreviewPanel {
         panel.right_panel_open && panel.right_tab == tcode_core::ui::RightTab::Preview
     }
 
-    fn routed_key(&mut self, session_id: &str, cx: &mut Context<Self>) -> String {
+    fn routed_key(&mut self, session_id: &str, cx: &mut ModelCx<Self>) -> String {
         self.store
             .read(cx)
             .preview_key_for(session_id, cx)
             .unwrap_or_else(|| session_id.to_owned())
     }
 
-    pub fn sync_visibility(&mut self, cx: &mut Context<Self>) {
+    pub fn sync_visibility(&mut self, cx: &mut ModelCx<Self>) {
         self.update_visibility(false, cx);
     }
 
-    fn sync_mounted_visibility(&mut self, cx: &mut Context<Self>) {
+    fn sync_mounted_visibility(&mut self, cx: &mut ModelCx<Self>) {
         self.update_visibility(true, cx);
     }
 
-    fn update_visibility(&mut self, allow_show: bool, cx: &mut Context<Self>) {
+    fn update_visibility(&mut self, allow_show: bool, cx: &mut ModelCx<Self>) {
         let dragging = resize_drag_active(cx);
         let yielding = self.backend.seam_pressed || dragging;
         let active = self.active_key(cx);
@@ -220,7 +219,7 @@ impl PreviewPanel {
                         && window_state.destination() == crate::window_state::Destination::Panel)),
         )
         .map(str::to_string);
-        let owner = cx.entity_id();
+        let owner = cx.owner_id();
         self.lifecycle().update(cx, |lifecycle, cx| {
             if dragging {
                 lifecycle.hide_now(None, cx);
@@ -238,38 +237,34 @@ impl PreviewPanel {
     pub(super) fn yield_to_resize_handles(
         &self,
         active: Option<&str>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let panel = cx.entity().downgrade();
+        cx: &mut ModelCx<Self>,
+    ) -> impl IntoWidget {
+        let panel = cx.owner().downgrade();
         let page = active.and_then(|key| self.lifecycle().read(cx).ready_view(key));
         canvas(
             |_, _, _| {},
             move |_, _, window, _| {
-                window.on_mouse_event(
-                    clone_move!(panel => move |event: &MouseDownEvent, phase, _, cx| {
-                        if !phase.capture() || event.button != MouseButton::Left {
-                            return;
-                        }
-                        let Some(page) = page.as_ref() else {
-                            return;
-                        };
-                        let page = page.read(cx);
-                        if page.visible() && on_page_seam(page.bounds(), event.position, cx) {
-                            let _ = panel.update(cx, |panel, cx| {
-                                panel.backend.seam_pressed = true;
-                                panel.sync_visibility(cx);
-                            });
-                        }
-                    }),
-                );
-                window.on_mouse_event(
-                    clone_move!(panel => move |_: &MouseMoveEvent, phase, _, cx| {
-                        if phase.capture() && resize_drag_active(cx) {
-                            let _ = panel.update(cx, |panel, cx| panel.sync_visibility(cx));
-                        }
-                    }),
-                );
-                window.on_mouse_event(clone_move!(panel => move |_: &MouseUpEvent, phase, _, cx| {
+                window.on_mouse_event(clone_move!(panel => move |event: &Pointer, phase, _, cx| {
+                    if !phase.capture() || event.button != PointerButton::Primary {
+                        return;
+                    }
+                    let Some(page) = page.as_ref() else {
+                        return;
+                    };
+                    let page = page.read(cx);
+                    if page.visible() && on_page_seam(page.bounds(), event.position, cx) {
+                        let _ = panel.update(cx, |panel, cx| {
+                            panel.backend.seam_pressed = true;
+                            panel.sync_visibility(cx);
+                        });
+                    }
+                }));
+                window.on_mouse_event(clone_move!(panel => move |_: &Pointer, phase, _, cx| {
+                    if phase.capture() && resize_drag_active(cx) {
+                        let _ = panel.update(cx, |panel, cx| panel.sync_visibility(cx));
+                    }
+                }));
+                window.on_mouse_event(clone_move!(panel => move |_: &Pointer, phase, _, cx| {
                     if !phase.capture() {
                         return;
                     }
@@ -277,21 +272,21 @@ impl PreviewPanel {
                     let _ = panel.update(cx, |panel, cx| {
                         if dragging || panel.backend.seam_pressed {
                             panel.backend.seam_pressed = false;
-                            cx.notify();
+                            cx.changed();
                         }
                     });
                 }));
             },
         )
         .absolute()
-        .size_0()
+        .size(0.0)
     }
 
     fn ensure_webview(
         &mut self,
         key: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Availability {
         let initial_url = self.store.read(cx).preview_url(key);
         self.lifecycle().update(cx, |lifecycle, cx| {
@@ -299,7 +294,7 @@ impl PreviewPanel {
         })
     }
 
-    pub(super) fn drop_webview(&mut self, key: &str, cx: &mut Context<Self>) {
+    pub(super) fn drop_webview(&mut self, key: &str, cx: &mut ModelCx<Self>) {
         self.lifecycle()
             .update(cx, |lifecycle, cx| lifecycle.drop_view(key, cx));
         if self.mirrored.as_deref() == Some(key) {
@@ -307,7 +302,7 @@ impl PreviewPanel {
         }
     }
 
-    pub(super) fn prune_deleted_webviews(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn prune_deleted_webviews(&mut self, cx: &mut ModelCx<Self>) {
         let store = self.store.read(cx);
         if self
             .mirrored
@@ -326,8 +321,8 @@ impl PreviewPanel {
         &mut self,
         key: &str,
         url: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.lifecycle().update(cx, |lifecycle, cx| {
             lifecycle.navigate(key, url, window, cx);
@@ -336,9 +331,9 @@ impl PreviewPanel {
 
     pub(super) fn history_controls(
         &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Vec<Widget> {
         use crate::material::toolbar_icon_button;
         let compact = self.window_state.read(cx).compact;
         let loading = self
@@ -346,34 +341,34 @@ impl PreviewPanel {
             .is_some_and(|(_, key)| self.lifecycle().read(cx).page_loading(&key));
         let reload = if loading {
             toolbar_icon_button("preview-stop", IconName::Close, t!("stop"), compact)
-                .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
+                .on_activate(cx.handler(|this, _, _, cx| this.stop(cx)))
         } else {
             toolbar_icon_button("preview-reload", IconName::Replace, t!("reload"), compact)
-                .on_click(cx.listener(|this, _, _, cx| this.reload(cx)))
+                .on_activate(cx.handler(|this, _, _, cx| this.reload(cx)))
         };
         let spinner = crate::motion::fade_if("preview-loading", loading, window, cx, |_, cx| {
             crate::widgets::Spinner::new().color(cx.theme().muted_foreground)
         });
         vec![
             toolbar_icon_button("preview-back", IconName::ArrowLeft, t!("back"), compact)
-                .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx)))
-                .into_any_element(),
+                .on_activate(cx.handler(|this, _, window, cx| this.go_back(window, cx)))
+                .widget(),
             toolbar_icon_button(
                 "preview-forward",
                 IconName::ArrowRight,
                 t!("forward"),
                 compact,
             )
-            .on_click(cx.listener(|this, _, _, cx| this.go_forward(cx)))
-            .into_any_element(),
-            reload.into_any_element(),
+            .on_activate(cx.handler(|this, _, _, cx| this.go_forward(cx)))
+            .widget(),
+            reload.widget(),
         ]
         .into_iter()
         .chain(spinner)
         .collect()
     }
 
-    fn stop(&mut self, cx: &mut Context<Self>) {
+    fn stop(&mut self, cx: &mut ModelCx<Self>) {
         self.user_acted(cx);
         if let Some(id) = self.active_key(cx) {
             self.lifecycle()
@@ -381,7 +376,7 @@ impl PreviewPanel {
         }
     }
 
-    fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn go_back(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         self.user_acted(cx);
         if let Some(id) = self.active_key(cx)
             && let Availability::Ready(view) = self.ensure_webview(&id, window, cx)
@@ -394,7 +389,7 @@ impl PreviewPanel {
         }
     }
 
-    fn go_forward(&mut self, cx: &mut Context<Self>) {
+    fn go_forward(&mut self, cx: &mut ModelCx<Self>) {
         self.user_acted(cx);
         if let Some(id) = self.active_key(cx)
             && let Some(view) = self.lifecycle().read(cx).ready_view(&id)
@@ -409,7 +404,7 @@ impl PreviewPanel {
         }
     }
 
-    fn reload(&mut self, cx: &mut Context<Self>) {
+    fn reload(&mut self, cx: &mut ModelCx<Self>) {
         self.user_acted(cx);
         if let Some(id) = self.active_key(cx) {
             self.lifecycle().read(cx).reload(&id, cx);
@@ -418,9 +413,9 @@ impl PreviewPanel {
 
     pub(super) fn render_port_row(
         &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Option<Widget> {
         use crate::widgets::button::Button;
         let servers = self
             .dev_servers
@@ -429,18 +424,18 @@ impl PreviewPanel {
         let shown = crate::motion::shown("preview-dev-servers", servers, window, cx)?;
         let compact = self.window_state.read(cx).compact;
         let gap = cx.theme().tokens.spacing.xs;
-        let row = gpui_base::h_flex()
-            .flex_none()
-            .w_full()
-            .px(gap)
-            .pb(gap)
+        let row = crate::scene::hstack()
+            .fixed()
+            .fill_width()
+            .pad_x(gap)
+            .pad_bottom(gap)
             .flex_wrap();
         if shown.value.is_empty() {
             return Some(
                 shown.fold(
                     row.child(
-                        div()
-                            .px(gap)
+                        block()
+                            .pad_x(gap)
                             .text_secondary(compact, cx)
                             .child(t!("no_dev_servers")),
                     ),
@@ -449,7 +444,7 @@ impl PreviewPanel {
         }
         let servers = shown.value.iter().map(|server| {
             (
-                gpui::SharedString::from(server.port.to_string()),
+                smol_str::SmolStr::from(server.port.to_string()),
                 server.clone(),
             )
         });
@@ -461,22 +456,22 @@ impl PreviewPanel {
                     if let Some(dir) = server.cwd.as_deref().filter(|dir| !dir.is_empty()) {
                         label.push_str(&format!(" · {dir}"));
                     }
-                    div()
-                        .flex_none()
-                        .pr(gap)
+                    block()
+                        .fixed()
+                        .pad_right(gap)
                         .child(
                             Button::new(("dev-server", server.port as usize))
                                 .outline_sm()
                                 .compact()
                                 .label(label)
                                 .tooltip(url.clone())
-                                .on_click(cx.listener(move |this, _, window, cx| {
+                                .on_activate(cx.handler(move |this, _, window, cx| {
                                     if let Some(key) = this.active_key(cx) {
                                         this.navigate_here(&key, &url, window, cx);
                                     }
                                 })),
                         )
-                        .into_any_element()
+                        .widget()
                 }
             })
             .render(row);
@@ -486,9 +481,9 @@ impl PreviewPanel {
     pub(super) fn render_body(
         &mut self,
         active: Option<&str>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let placeholder = self.window_state.read(cx).compact
             && active.is_some_and(|key| {
                 self.store.read(cx).preview_url(key).is_none()
@@ -521,7 +516,7 @@ impl PreviewPanel {
             self.url_input
                 .update(cx, |input, cx| input.set_value(url, window, cx));
         }
-        let mut page: Option<AnyElement> = None;
+        let mut page: Option<Widget> = None;
         let state = match active {
             _ if placeholder => 0,
             Some(id) => match self.ensure_webview(id, window, cx) {
@@ -533,41 +528,40 @@ impl PreviewPanel {
                     #[cfg(not(target_os = "android"))]
                     let margin = page_margin(cx);
                     #[cfg(target_os = "android")]
-                    let margin = px(0.);
+                    let margin = 0.;
                     #[cfg(target_os = "windows")]
                     let shown = view.clone();
-                    let frame = div()
-                        .size_full()
-                        .rounded(crate::material::radius_card(cx))
-                        .border_1()
+                    let frame = block()
+                        .fill()
+                        .round(crate::material::radius_card(cx))
+                        .border(1.)
                         .border_color(cx.theme().border)
-                        .overflow_hidden()
+                        .clip()
                         .child(view);
                     let canvas = self.store.read(cx).preview_canvas(id);
                     let size = page_size(canvas, window, cx);
                     #[cfg(target_os = "windows")]
                     shown.read(cx).lead(size.ahead);
                     page = Some(
-                        div()
-                            .p(margin)
-                            .flex()
+                        block()
+                            .pad(margin)
+                            .horizontal()
                             .grow_min_h()
                             .items_center()
                             .justify_center()
-                            .child(size.measure_area(div().fill_abs().into_any_element()))
-                            .relative()
+                            .child(size.measure_area(block().fill_abs().widget()))
                             .child(
-                                div()
-                                    .flex_none()
+                                block()
+                                    .fixed()
                                     .map(|page| match size.size {
-                                        Some(size) => page.w(size.width).h(size.height),
-                                        None => page.size_full(),
+                                        Some(size) => page.width(size.width).height(size.height),
+                                        None => page.fill(),
                                     })
-                                    .max_w_full()
-                                    .max_h_full()
+                                    .max_width(crate::scene::fraction(1.))
+                                    .max_height(crate::scene::fraction(1.))
                                     .child(frame),
                             )
-                            .into_any_element(),
+                            .widget(),
                     );
                     4
                 }
@@ -601,27 +595,24 @@ impl PreviewPanel {
                     None => continue,
                 },
             };
-            layers.push((
-                layer,
-                v_flex().size_full().child(content).into_any_element(),
-            ));
+            layers.push((layer, vstack().fill().child(content).widget()));
         }
         let body = fade
             .fill()
             .render(layers)
             .dbg("preview-body")
             .grow_min_h()
-            .w_full()
-            .into_any_element();
+            .fill_width()
+            .widget();
         self.sync_mounted_visibility(cx);
         let error = active.and_then(|key| self.lifecycle().read(cx).load_error(key, cx));
         if let Some(shown) = crate::motion::shown("preview-load-error", error, window, cx) {
             let error = &shown.value;
-            let banner = div()
-                .px(cx.theme().tokens.spacing.sm)
-                .py(cx.theme().tokens.spacing.xs)
+            let banner = block()
+                .pad_x(cx.theme().tokens.spacing.sm)
+                .pad_y(cx.theme().tokens.spacing.xs)
                 .text_xs_tok(cx)
-                .text_color(cx.theme().danger_foreground)
+                .ink(cx.theme().danger_foreground)
                 .child(t!(
                     "load_error",
                     url = error.url,
@@ -629,25 +620,25 @@ impl PreviewPanel {
                     code = error.code
                 ));
             return kids!(
-                v_flex().size_full(),
-                div().flex_none().child(shown.fold(banner)),
+                vstack().fill(),
+                block().fixed().child(shown.fold(banner)),
                 body
             )
-            .into_any_element();
+            .widget();
         }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         if self.store.read(cx).is_remote() {
             return kids!(
-                v_flex().size_full(),
-                div()
-                    .flex_none()
-                    .px(cx.theme().tokens.spacing.sm)
-                    .py(cx.theme().tokens.spacing.xs)
+                vstack().fill(),
+                block()
+                    .fixed()
+                    .pad_x(cx.theme().tokens.spacing.sm)
+                    .pad_y(cx.theme().tokens.spacing.xs)
                     .text_secondary(false, cx)
                     .child(t!("remote_forwarding")),
                 body
             )
-            .into_any_element();
+            .widget();
         }
         body
     }
@@ -658,8 +649,8 @@ impl PreviewPanel {
         op: PreviewRequest,
         part: PreviewPart,
         reply: ReplyTx,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let key = self.routed_key(&session_id, cx);
         log::info!("preview: handling {} for session {session_id}", op.kind());
@@ -747,7 +738,7 @@ impl PreviewPanel {
                 });
                 self.stage_hidden(&key, window, cx);
                 self.sync_visibility(cx);
-                cx.notify();
+                cx.changed();
                 let _ = reply.try_send(Ok(PreviewResponse::Json(serde_json::json!({}))));
             }
             PreviewRequest::Press {
@@ -805,7 +796,7 @@ impl PreviewPanel {
         key: &str,
         requested: bool,
         reply: ReplyTx,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         if let Some(error) = self
             .lifecycle()
@@ -841,8 +832,8 @@ impl PreviewPanel {
         &mut self,
         key: &str,
         reply: &ReplyTx,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> bool {
         match self.ensure_webview(key, window, cx) {
             Availability::Ready(_) => true,
@@ -870,8 +861,8 @@ impl PreviewPanel {
         method: &'static str,
         args: serde_json::Value,
         reply: ReplyTx,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if !self.ready_or_reply(key, &reply, window, cx) {
             return;
@@ -889,7 +880,7 @@ impl PreviewPanel {
         answered: async_channel::Receiver<Result<serde_json::Value, String>>,
         reply: ReplyTx,
         finish: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>) + 'static,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let lifecycle = self.lifecycle().downgrade();
         let key = key.to_owned();
@@ -925,7 +916,7 @@ impl PreviewPanel {
         .detach();
     }
 
-    fn status(&mut self, key: &str, reply: ReplyTx, window: &mut Window, cx: &mut Context<Self>) {
+    fn status(&mut self, key: &str, reply: ReplyTx, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if !self.ready_or_reply(key, &reply, window, cx) {
             return;
         }
@@ -984,8 +975,8 @@ impl PreviewPanel {
         url_includes: Option<String>,
         timeout_ms: u64,
         reply: ReplyTx,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if !self.ready_or_reply(key, &reply, window, cx) {
             return;
@@ -1003,14 +994,14 @@ impl PreviewPanel {
         self.answer_with(key, answered, reply, |_| {}, cx);
     }
 
-    fn stage_hidden(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn stage_hidden(&mut self, key: &str, window: &mut Surface, cx: &mut ModelCx<Self>) {
         #[cfg(not(target_os = "android"))]
         {
             let canvas = self
                 .store
                 .read(cx)
                 .preview_canvas(key)
-                .map(|(width, height)| gpui::size(px(width as f32), px(height as f32)));
+                .map(|(width, height)| fuju::Size::new((width as f32), (height as f32)));
             let fallback = window.viewport_size();
             self.lifecycle()
                 .read(cx)
@@ -1026,8 +1017,8 @@ impl PreviewPanel {
         reference: Option<String>,
         full_page: bool,
         reply: ReplyTx,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if !self.ready_or_reply(key, &reply, window, cx) {
             return;
@@ -1047,59 +1038,59 @@ impl PreviewPanel {
 }
 
 struct PageSize {
-    size: Option<gpui::Size<Pixels>>,
+    size: Option<fuju::Size>,
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    ahead: gpui::Size<Pixels>,
-    area: Rc<std::cell::Cell<gpui::Size<Pixels>>>,
+    ahead: fuju::Size,
+    area: Rc<std::cell::Cell<fuju::Size>>,
 }
 
 impl PageSize {
-    fn measure_area(&self, element: AnyElement) -> impl IntoElement {
+    fn measure_area(&self, element: Widget) -> impl IntoWidget {
         let area = self.area.clone();
         kids!(
-            div().fill_abs(),
+            block().fill_abs(),
             element,
             gpui::canvas(move |bounds, _, _| area.set(bounds.size), |_, _, _, _| {}).fill_abs()
         )
     }
 }
 
-fn page_size(canvas: Option<(u32, u32)>, window: &mut Window, cx: &mut App) -> PageSize {
+fn page_size(canvas: Option<(u32, u32)>, window: &mut Surface, cx: &mut ClientUi) -> PageSize {
     #[derive(Default)]
     struct Glide {
         canvas: Option<Option<(u32, u32)>>,
-        from: Option<gpui::Size<Pixels>>,
-        drawn: Option<gpui::Size<Pixels>>,
+        from: Option<fuju::Size>,
+        drawn: Option<fuju::Size>,
         started: Option<std::time::Instant>,
     }
     let area = window
-        .use_keyed_state("preview-page-area", cx, |_, _| {
-            Rc::new(std::cell::Cell::new(gpui::Size::default()))
+        .local("preview-page-area", cx, |_, _| {
+            Rc::new(std::cell::Cell::new(fuju::Size::default()))
         })
         .read(cx)
         .clone();
     let glide = window
-        .use_keyed_state("preview-page-glide", cx, |_, _| {
+        .local("preview-page-glide", cx, |_, _| {
             Rc::new(std::cell::RefCell::new(Glide::default()))
         })
         .read(cx)
         .clone();
     let room = area.get();
-    if room.width <= px(0.) || room.height <= px(0.) {
+    if room.width <= 0. || room.height <= 0. {
         return PageSize {
             size: None,
-            ahead: gpui::Size::default(),
+            ahead: fuju::Size::default(),
             area,
         };
     }
     let target = match canvas {
-        Some((width, height)) => gpui::size(
-            px(width as f32).min(room.width),
-            px(height as f32).min(room.height),
+        Some((width, height)) => fuju::Size::new(
+            (width as f32).min(room.width),
+            (height as f32).min(room.height),
         ),
         None => room,
     };
-    let now = cx.background_executor().now();
+    let now = cx.clock().now();
     let mut glide = glide.borrow_mut();
     if glide.canvas.is_some_and(|last| last != canvas) && !cx.reduce_motion() {
         glide.from = glide.drawn;
@@ -1116,7 +1107,7 @@ fn page_size(canvas: Option<(u32, u32)>, window: &mut Window, cx: &mut App) -> P
                 target
             } else {
                 window.request_animation_frame();
-                gpui::size(
+                fuju::Size::new(
                     from.width + (target.width - from.width) * progress,
                     from.height + (target.height - from.height) * progress,
                 )
@@ -1127,9 +1118,9 @@ fn page_size(canvas: Option<(u32, u32)>, window: &mut Window, cx: &mut App) -> P
     glide.drawn = Some(size);
     PageSize {
         size: Some(size),
-        ahead: gpui::size(
-            (target.width - size.width).max(px(0.)),
-            (target.height - size.height).max(px(0.)),
+        ahead: fuju::Size::new(
+            (target.width - size.width).max(0.),
+            (target.height - size.height).max(0.),
         ),
         area,
     }

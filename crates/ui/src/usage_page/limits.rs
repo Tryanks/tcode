@@ -2,10 +2,14 @@ use super::*;
 use crate::time::humanize_ago;
 
 impl UsagePage {
-    pub(super) fn limits(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn limits(
+        &self,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         let hosts = self.shown(cx);
         let several = hosts.len() > 1;
-        let mut page = v_flex().w_full().gap(crate::material::section_gap(cx));
+        let mut page = vstack().fill_width().gap(crate::material::section_gap(cx));
         for store in &hosts {
             page = page.child(self.host_limits(store, several, window, cx));
         }
@@ -13,9 +17,9 @@ impl UsagePage {
         let unreachable = self.unreachable(cx);
         page.when(!unreachable.is_empty(), |page| {
             page.child(
-                v_flex()
-                    .gap_1()
-                    .pl(px(crate::material::CARD_INSET))
+                vstack()
+                    .gap(4.0)
+                    .pad_left(crate::material::CARD_INSET)
                     .text_secondary(compact, cx)
                     .children(unreachable),
             )
@@ -24,11 +28,11 @@ impl UsagePage {
 
     fn host_limits(
         &self,
-        entity: &Entity<WorkspaceStore>,
+        entity: &Model<WorkspaceStore>,
         several: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         let title = if several {
             crate::machines::host_title(entity, cx)
         } else {
@@ -58,13 +62,17 @@ impl UsagePage {
         let checking = rows.iter().any(|(_, _, _, _, checking)| *checking);
         let compact = self.window_state.read(cx).compact;
 
-        let mut header = gpui_base::h_flex().w_full().items_center().gap_2().child(
-            div()
-                .flex_1()
-                .pl(px(crate::material::CARD_INSET))
-                .text_caption(cx)
-                .child(fade_text(title)),
-        );
+        let mut header = crate::scene::hstack()
+            .fill_width()
+            .items_center()
+            .gap(8.0)
+            .child(
+                block()
+                    .grow()
+                    .pad_left(crate::material::CARD_INSET)
+                    .text_caption(cx)
+                    .child(fade_text(title)),
+            );
         let updated = updated_at.map(|updated_at| {
             let ago = humanize_ago(entity.read(cx).host_now_secs(cx).saturating_sub(updated_at));
             tr_s!("usage.updated", when = ago)
@@ -86,18 +94,18 @@ impl UsagePage {
                     .disabled(!writable)
                     .icon(Icon::empty().path("icons/rotate-ccw.svg"))
                     .tooltip(tr!("usage.refresh"))
-                    .on_click({
+                    .on_activate({
                         let store = entity.clone();
                         move |_, _, cx| store.update(cx, |store, _| store.refresh_provider_usage())
                     }),
             )
         });
 
-        let mut section = v_flex().w_full().child(header);
+        let mut section = vstack().fill_width().child(header);
         if let Some(none) =
             crate::motion::shown_if(ss!("usage-no-profiles-{host}"), rows.is_empty(), window, cx)
         {
-            section = section.child(div().w_full().pt_3().child(none.fade(
+            section = section.child(block().fill_width().pad_top(12.0).child(none.fade(
                 crate::material::grouped(
                     vec![self.usage_note_row(
                         if several {
@@ -114,16 +122,16 @@ impl UsagePage {
         }
         let cards = rows
             .into_iter()
-            .map(|row| (SharedString::from(row.0.clone()), row));
+            .map(|row| (SmolStr::from(row.0.clone()), row));
         let cards = crate::motion::keyed(
             ss!("usage-cards-{host}"),
             cards,
             window,
             cx,
             |_, (profile_id, name, kind, usage, checking), window, cx| {
-                div()
-                    .w_full()
-                    .pt_3()
+                block()
+                    .fill_width()
+                    .pad_top(12.0)
                     .child(self.usage_card(
                         entity,
                         profile_id,
@@ -134,25 +142,25 @@ impl UsagePage {
                         window,
                         cx,
                     ))
-                    .into_any_element()
+                    .widget()
             },
         );
-        section.child(cards.render(v_flex().w_full()))
+        section.child(cards.render(vstack().fill_width()))
     }
 
     #[allow(clippy::too_many_arguments)]
     fn usage_card(
         &self,
-        store: &Entity<WorkspaceStore>,
+        store: &Model<WorkspaceStore>,
         profile_id: &str,
         name: &str,
         kind: agent::ProviderKind,
         usage: Option<&tcode_core::usage::ProviderUsage>,
         checking: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let card_id = gpui::ElementId::from(ss!(
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
+        let card_id = crate::scene::ViewKey::from(ss!(
             "usage-card-{}-{profile_id}",
             store.read(cx).host_key().name()
         ));
@@ -176,7 +184,7 @@ impl UsagePage {
             cx,
         );
         let hairline =
-            |cx: &App| crate::material::row_hairline(px(crate::material::CARD_INSET), cx);
+            |cx: &ClientUi| crate::material::row_hairline(crate::material::CARD_INSET, cx);
         let slot = match reported {
             Some(_) => "windows",
             None if checking => "checking",
@@ -191,7 +199,7 @@ impl UsagePage {
                 "windows" => {
                     let error = match error.as_ref() {
                         Some(error) => error.fold(kids!(
-                            div(),
+                            block(),
                             hairline(cx),
                             self.usage_note_row(
                                 tr_s!("usage.unavailable"),
@@ -207,7 +215,7 @@ impl UsagePage {
                         .flat_map(|usage| usage.windows.iter())
                         .map(|window| {
                             (
-                                SharedString::from(crate::usage::window_label(window)),
+                                SmolStr::from(crate::usage::window_label(window)),
                                 window.clone(),
                             )
                         });
@@ -242,16 +250,16 @@ impl UsagePage {
                             )
                         });
                     kids!(
-                        v_flex().w_full(),
+                        vstack().fill_width(),
                         error,
-                        windows.render(v_flex().w_full()),
+                        windows.render(vstack().fill_width()),
                         ..credits,
                         ..resets
                     )
-                    .into_any_element()
+                    .widget()
                 }
                 slot => kids!(
-                    v_flex().w_full(),
+                    vstack().fill_width(),
                     hairline(cx),
                     self.usage_note_row(
                         if slot == "checking" {
@@ -263,30 +271,30 @@ impl UsagePage {
                         cx,
                     )
                 )
-                .into_any_element(),
+                .widget(),
             },
         );
-        div()
+        block()
             .id(card_id)
             .child(crate::material::grouped(vec![header, body], cx))
-            .into_any_element()
+            .widget()
     }
 
     fn usage_card_header(
         &self,
-        store: &Entity<WorkspaceStore>,
+        store: &Model<WorkspaceStore>,
         profile_id: &str,
         name: &str,
         kind: agent::ProviderKind,
         plan: Option<crate::motion::Shown<String>>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let muted = cx.theme().muted_foreground;
         let compact = self.window_state.read(cx).compact;
         kids!(
             crate::material::group_row(cx).text_body(compact, cx),
             crate::provider_card::profile_glyph(store.read(cx), kind, Some(profile_id),),
-            div().flex_1().child(fade_text(name.to_owned()))
+            block().grow().child(fade_text(name.to_owned()))
         )
         .when_some(plan, |row, plan| {
             row.child(plan.fade(crate::material::semantic_chip(
@@ -296,58 +304,58 @@ impl UsagePage {
                 cx,
             )))
         })
-        .into_any_element()
+        .widget()
     }
 
     fn usage_window_row(
         &self,
         window: &tcode_core::usage::UsageWindow,
         now: u64,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let compact = self.window_state.read(cx).compact;
         let label = crate::usage::window_label(window);
         kids!(
             crate::material::group_row_stacked(cx),
             kids!(
-                gpui_base::h_flex()
-                    .w_full()
+                crate::scene::hstack()
+                    .fill_width()
                     .items_start()
                     .justify_between()
-                    .gap_3(),
-                v_flex()
-                    .gap_0p5()
+                    .gap(12.0),
+                vstack()
+                    .gap(2.0)
                     .child(crate::typography::caption(fade_text(label.clone()), cx))
                     .when_some(crate::usage::timing_label(window, now, cx), |col, label| {
                         col.child(crate::typography::secondary(label, compact, cx))
                     }),
-                div()
-                    .flex_none()
+                block()
+                    .fixed()
                     .text_meta_mono(compact, cx)
                     .child(crate::usage::amount_label(window, cx))
             ),
             crate::usage::window_bar(ss!("usage-window-{label}"), window, now, cx)
         )
-        .into_any_element()
+        .widget()
     }
 
     fn usage_credit_row(
         &self,
         credit: &tcode_core::usage::UsageCredit,
         now: u64,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let compact = self.window_state.read(cx).compact;
         kids!(
             crate::material::group_row_stacked(cx),
             kids!(
-                gpui_base::h_flex()
-                    .w_full()
+                crate::scene::hstack()
+                    .fill_width()
                     .items_start()
                     .justify_between()
-                    .gap_3(),
-                v_flex()
-                    .gap_0p5()
+                    .gap(12.0),
+                vstack()
+                    .gap(2.0)
                     .child(crate::typography::caption(
                         fade_text(crate::usage::credit_label(credit)),
                         cx
@@ -355,25 +363,25 @@ impl UsagePage {
                     .when_some(crate::usage::credit_timing(credit, now), |col, label| {
                         col.child(crate::typography::secondary(label, compact, cx))
                     }),
-                div()
-                    .flex_none()
+                block()
+                    .fixed()
                     .text_meta_mono(compact, cx)
                     .child(crate::usage::credit_amount(credit))
             )
         )
-        .into_any_element()
+        .widget()
     }
 
     #[allow(clippy::too_many_arguments)]
     fn usage_resets_row(
         &self,
-        store: &Entity<WorkspaceStore>,
+        store: &Model<WorkspaceStore>,
         profile_id: &str,
         resets: &tcode_core::usage::UsageResets,
         checking: bool,
         now: u64,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let compact = self.window_state.read(cx).compact;
         let writable = store.read(cx).can_manage_host();
         let profile_id = profile_id.to_owned();
@@ -387,7 +395,7 @@ impl UsagePage {
             .label(tr!("usage.resets.use"))
             .loading(checking)
             .disabled(checking)
-            .on_click(cx.listener(move |_, _, window, cx| {
+            .on_activate(cx.handler(move |_, _, window, cx| {
                 let store = redeeming.clone();
                 let profile_id = profile_id.clone();
                 window.confirm_dialog(
@@ -409,13 +417,13 @@ impl UsagePage {
         kids!(
             crate::material::group_row_stacked(cx),
             kids!(
-                gpui_base::h_flex()
-                    .w_full()
+                crate::scene::hstack()
+                    .fill_width()
                     .items_center()
                     .justify_between()
-                    .gap_3(),
-                v_flex()
-                    .gap_0p5()
+                    .gap(12.0),
+                vstack()
+                    .gap(2.0)
                     .child(crate::typography::caption(
                         fade_text(tr_s!("usage.resets.title")),
                         cx
@@ -427,29 +435,29 @@ impl UsagePage {
                         }
                     ),
                 kids!(
-                    gpui_base::h_flex().flex_none().items_center().gap_2(),
-                    div()
+                    crate::scene::hstack().fixed().items_center().gap(8.0),
+                    block()
                         .text_meta_mono(compact, cx)
                         .child(tr_s!("usage.resets.available", count = resets.available)),
                     ..redeem
                 )
             )
         )
-        .into_any_element()
+        .widget()
     }
 
     fn usage_note_row(
         &self,
         label: String,
         detail: Option<String>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let compact = self.window_state.read(cx).compact;
         kids!(
             crate::material::group_row_stacked(cx).text_secondary(compact, cx),
             label,
             ..detail
         )
-        .into_any_element()
+        .widget()
     }
 }

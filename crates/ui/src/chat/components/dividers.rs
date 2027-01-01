@@ -1,24 +1,24 @@
 use crate::ui_prelude::*;
-use gpui::Hsla;
+use fuju::Color;
 
 crate::tr_scope!("rewind.");
-fn divider(id: SharedString, label: String, tint: Hsla, cx: &App) -> AnyElement {
+fn divider(id: SmolStr, label: String, tint: Color, cx: &ClientUi) -> Widget {
     divider_in(id, label, tint, None, None, cx)
 }
 
 fn divider_in(
-    id: SharedString,
+    id: SmolStr,
     label: String,
-    tint: Hsla,
+    tint: Color,
     icon: Option<IconName>,
     motion: Option<&crate::motion::owned::Owned>,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     let label_id = ss!("{id}-label");
     let motion = motion.cloned();
     let label = crate::motion::Sampled::new(move |window, cx| {
-        let build = |label: &String, _: &mut gpui::Window, _: &mut App| {
-            div().child(label.clone()).into_any_element()
+        let build = |label: &String, _: &mut crate::session::Surface, _: &mut ClientUi| {
+            block().child(label.clone()).widget()
         };
         crate::motion::Clock::from(motion.as_ref()).cross_fade(
             label_id,
@@ -30,42 +30,40 @@ fn divider_in(
         )
     });
     let selector = id.to_string();
-    h_flex()
+    hstack()
         .id(id)
         .dbg(selector)
-        .w_full()
+        .fill_width()
         .items_center()
         .justify_center()
         .child(
-            h_flex()
-                .min_w_0()
-                .flex_shrink_1()
+            hstack()
+                .min_width(0.0)
+                .flex_shrink(1.)
                 .items_center()
-                .gap_1p5()
+                .gap(6.0)
                 .text_xs_tok(cx)
-                .text_color(tint)
-                .when_some(icon.clone(), |row, icon| {
-                    row.child(Icon::new(icon).flex_none())
-                })
+                .ink(tint)
+                .when_some(icon.clone(), |row, icon| row.child(Icon::new(icon).fixed()))
                 .child(
-                    div()
-                        .min_w_0()
-                        .when(icon.is_none(), Styled::text_center)
+                    block()
+                        .min_width(0.0)
+                        .when(icon.is_none(), Decorate::text_center)
                         .child(label),
                 ),
         )
-        .into_any_element()
+        .widget()
 }
 
 pub(crate) fn context_compacted_divider(
     id: &str,
     compaction: &agent::Compaction,
     motion: &crate::motion::owned::Owned,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     if compaction.trigger.as_deref() == Some("clear") {
         return kids!(
-            v_flex().w_full().items_center().gap_0p5(),
+            vstack().fill_width().items_center().gap(2.0),
             divider_in(
                 ss!("context-cleared-{id}"),
                 tr_s!("chat.context_cleared"),
@@ -74,14 +72,14 @@ pub(crate) fn context_compacted_divider(
                 Some(motion),
                 cx,
             ),
-            div()
-                .max_w_full()
+            block()
+                .max_width(crate::scene::fraction(1.))
                 .text_xs_tok(cx)
                 .text_center()
                 .muted_fg(cx)
                 .child(tr!("chat.context_cleared_detail"))
         )
-        .into_any_element();
+        .widget();
     }
     let label = if compaction.in_progress {
         tr_s!("chat.context_compacting")
@@ -121,8 +119,8 @@ pub(crate) fn session_moved_divider(
     id: &str,
     from: &std::path::Path,
     to: &std::path::Path,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     divider_in(
         ss!("moved-{id}"),
         tr_s!(
@@ -137,7 +135,7 @@ pub(crate) fn session_moved_divider(
     )
 }
 
-pub(crate) fn thread_moved_divider(id: &str, from: &str, cx: &App) -> AnyElement {
+pub(crate) fn thread_moved_divider(id: &str, from: &str, cx: &ClientUi) -> Widget {
     divider_in(
         ss!("thread-moved-{id}"),
         tr_s!("machines.moved_in.from", machine = from),
@@ -152,8 +150,8 @@ pub(crate) fn worktree_divider(
     id: &str,
     request: &agent::WorktreeRequest,
     answer: &agent::WorktreeAnswer,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     use agent::{WorktreeAnswer, WorktreeRequest};
     let (label, refused) = match (request, answer) {
         (WorktreeRequest::Create { .. }, WorktreeAnswer::Ready { .. }) => {

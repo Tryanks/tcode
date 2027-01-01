@@ -1,5 +1,5 @@
+use crate::session::Subscription;
 use crate::ui_prelude::*;
-use gpui::{ClipboardItem, Subscription};
 #[cfg(preview_backend)]
 use tcode_protocol::PreviewResponse;
 
@@ -60,12 +60,12 @@ fn normalize_url(input: &str) -> String {
 }
 
 pub struct PreviewPanel {
-    store: Entity<WorkspaceStore>,
-    window_state: Entity<WindowState>,
+    store: Model<WorkspaceStore>,
+    window_state: Model<WindowState>,
     session_id: Option<String>,
     covered: bool,
     at_window_corner: bool,
-    url_input: Entity<InputState>,
+    url_input: Model<InputState>,
     mirrored: Option<String>,
     mirrored_url: Option<String>,
     compact_overflow_open: bool,
@@ -80,10 +80,10 @@ pub struct PreviewPanel {
 
 impl PreviewPanel {
     pub fn new(
-        store: Entity<WorkspaceStore>,
-        window_state: Entity<WindowState>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        store: Model<WorkspaceStore>,
+        window_state: Model<WindowState>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         #[cfg(preview_backend)]
         let backend = backend::Backend::new(store.downgrade(), store.read(cx).preview_proxy(), cx);
@@ -106,7 +106,7 @@ impl PreviewPanel {
                     .unwrap_or_else(|| released.session_id.clone());
                 this.idle_releases.remove(&key);
                 this.drop_webview(&key, cx);
-                cx.notify();
+                cx.changed();
             },
         ));
         panel
@@ -115,11 +115,11 @@ impl PreviewPanel {
     pub(crate) fn for_pane(
         &self,
         session_id: Option<String>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Entity<Self> {
+        window: &mut Surface,
+        cx: &mut ClientUi,
+    ) -> Model<Self> {
         let (store, window_state) = (self.store.clone(), self.window_state.clone());
-        cx.new(|cx| {
+        cx.model(|cx| {
             #[cfg(preview_backend)]
             let backend = self.backend.sharing();
             Self::with_backend(
@@ -135,20 +135,20 @@ impl PreviewPanel {
     }
 
     fn with_backend(
-        store: Entity<WorkspaceStore>,
-        window_state: Entity<WindowState>,
+        store: Model<WorkspaceStore>,
+        window_state: Model<WindowState>,
         session_id: Option<String>,
         #[cfg(preview_backend)] backend: backend::Backend,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
-        let url_input = cx.new(|cx| InputState::new(window, cx));
+        let url_input = cx.model(|cx| InputState::new(window, cx));
         let subscriptions = vec![
             cx.observe(&store, |this, _, cx| {
                 this.prune_deleted_webviews(cx);
                 this.release_idle_pages(cx);
                 this.sync_visibility(cx);
-                cx.notify();
+                cx.changed();
             }),
             #[cfg(preview_backend)]
             cx.subscribe(
@@ -165,7 +165,7 @@ impl PreviewPanel {
             ),
             cx.observe(&window_state, |this, _, cx| {
                 this.sync_visibility(cx);
-                cx.notify();
+                cx.changed();
             }),
             cx.subscribe_in(&url_input, window, Self::on_url_event),
             cx.on_release(|this, cx| {
@@ -176,7 +176,7 @@ impl PreviewPanel {
             }),
             #[cfg(preview_backend)]
             {
-                let owner = cx.entity_id();
+                let owner = cx.owner_id();
                 cx.on_release(move |this, cx| {
                     this.lifecycle()
                         .update(cx, |lifecycle, cx| lifecycle.forget_owner(owner, cx));
@@ -205,7 +205,7 @@ impl PreviewPanel {
         panel
     }
 
-    pub(crate) fn set_session(this: &Entity<Self>, session_id: Option<String>, cx: &mut App) {
+    pub(crate) fn set_session(this: &Model<Self>, session_id: Option<String>, cx: &mut ClientUi) {
         if this.read(cx).session_id != session_id {
             this.update(cx, |panel, cx| {
                 if let Some(shown) = panel.dev_servers.take() {
@@ -218,26 +218,26 @@ impl PreviewPanel {
                     panel.dev_servers.clone_from(&session_id);
                 }
                 panel.session_id = session_id;
-                cx.notify();
+                cx.changed();
             });
         }
     }
 
-    pub(crate) fn set_at_window_corner(this: &Entity<Self>, at_corner: bool, cx: &mut App) {
+    pub(crate) fn set_at_window_corner(this: &Model<Self>, at_corner: bool, cx: &mut ClientUi) {
         if this.read(cx).at_window_corner != at_corner {
             this.update(cx, |panel, cx| {
                 panel.at_window_corner = at_corner;
-                cx.notify();
+                cx.changed();
             });
         }
     }
 
-    pub(crate) fn set_covered(this: &Entity<Self>, covered: bool, cx: &mut App) {
+    pub(crate) fn set_covered(this: &Model<Self>, covered: bool, cx: &mut ClientUi) {
         if this.read(cx).covered != covered {
             this.update(cx, |panel, cx| {
                 panel.covered = covered;
                 panel.sync_visibility(cx);
-                cx.notify();
+                cx.changed();
             });
         }
     }
@@ -246,27 +246,33 @@ impl PreviewPanel {
         self.motion = crate::motion::owned::Owned::in_scene(scene);
     }
 
-    fn active_key(&mut self, cx: &mut Context<Self>) -> Option<String> {
+    fn active_key(&mut self, cx: &mut ModelCx<Self>) -> Option<String> {
         let current = self.identity(cx);
         self.reconcile_active_key(current, cx)
     }
 
-    fn identity(&self, cx: &App) -> Option<(String, String)> {
+    fn identity(&self, cx: &ClientUi) -> Option<(String, String)> {
         let session_id = self.session_id.as_deref()?;
         let key = self.store.read(cx).preview_key_for(session_id, cx)?;
         Some((session_id.to_owned(), key))
     }
 
-    fn navigate(&mut self, key: &str, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn navigate(&mut self, key: &str, url: &str, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let url = normalize_url(url);
         self.store
             .update(cx, |store, cx| store.set_preview_url(key, url.clone(), cx));
         self.navigate_backend(key, &url, window, cx);
         self.sync_visibility(cx);
-        cx.notify();
+        cx.changed();
     }
 
-    fn navigate_here(&mut self, key: &str, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn navigate_here(
+        &mut self,
+        key: &str,
+        url: &str,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) {
         if let Some(session_id) = self.session_id.clone() {
             self.store
                 .update(cx, |store, cx| store.show_preview_here(&session_id, cx));
@@ -275,7 +281,7 @@ impl PreviewPanel {
         self.navigate(key, url, window, cx);
     }
 
-    fn toggle_dev_servers(&mut self, cx: &mut Context<Self>) {
+    fn toggle_dev_servers(&mut self, cx: &mut ModelCx<Self>) {
         let shown = match self.dev_servers.take() {
             Some(shown) => {
                 self.store
@@ -289,17 +295,17 @@ impl PreviewPanel {
                 .update(cx, |store, cx| store.show_dev_servers(session_id, cx));
         }
         self.dev_servers = shown;
-        cx.notify();
+        cx.changed();
     }
 
-    fn user_acted(&mut self, cx: &mut Context<Self>) {
+    fn user_acted(&mut self, cx: &mut ModelCx<Self>) {
         if let Some(session_id) = self.session_id.clone() {
             self.store
                 .update(cx, |store, _| store.report_preview_input(&session_id));
         }
     }
 
-    fn place(&mut self, cx: &mut Context<Self>) -> PreviewPlace {
+    fn place(&mut self, cx: &mut ModelCx<Self>) -> PreviewPlace {
         let Some(session_id) = self.session_id.clone().filter(|_| preview_backend()) else {
             return PreviewPlace::Here;
         };
@@ -314,15 +320,15 @@ impl PreviewPanel {
         place
     }
 
-    fn show_here(&mut self, cx: &mut Context<Self>) {
+    fn show_here(&mut self, cx: &mut ModelCx<Self>) {
         if let Some(session_id) = self.session_id.clone() {
             self.store
                 .update(cx, |store, cx| store.show_preview_here(&session_id, cx));
-            cx.notify();
+            cx.changed();
         }
     }
 
-    fn render_elsewhere(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_elsewhere(&self, cx: &mut ModelCx<Self>) -> Widget {
         use crate::sizing::Sizable as _;
         material::empty_state(
             crate::icon::Icon::new(IconName::Monitor),
@@ -335,17 +341,17 @@ impl PreviewPanel {
                 .motion(&self.motion)
                 .small()
                 .label(tr!("preview.show_here"))
-                .on_click(cx.listener(|this, _, _, cx| this.show_here(cx))),
+                .on_activate(cx.handler(|this, _, _, cx| this.show_here(cx))),
         )
-        .into_any_element()
+        .widget()
     }
 
     fn on_url_event(
         &mut self,
-        input: &Entity<InputState>,
+        input: &Model<InputState>,
         event: &InputEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if let InputEvent::PressEnter { .. } = event {
             let url = input.read(cx).value().trim().to_string();
@@ -357,12 +363,12 @@ impl PreviewPanel {
         }
     }
 
-    fn active_url(&mut self, cx: &mut Context<Self>) -> Option<String> {
+    fn active_url(&mut self, cx: &mut ModelCx<Self>) -> Option<String> {
         let key = self.active_key(cx)?;
         self.store.read(cx).preview_url(&key)
     }
 
-    fn open_in_system_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_in_system_browser(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         #[cfg(all(preview_backend, any(target_os = "macos", target_os = "ios")))]
         let url = self.external_preview_url(cx);
         #[cfg(not(all(preview_backend, any(target_os = "macos", target_os = "ios"))))]
@@ -380,23 +386,23 @@ impl PreviewPanel {
         }
     }
 
-    fn copy_url(&mut self, cx: &mut Context<Self>) {
+    fn copy_url(&mut self, cx: &mut ModelCx<Self>) {
         if let Some(url) = self.active_url(cx) {
-            cx.write_to_clipboard(ClipboardItem::new_string(url));
+            cx.copy_text(url);
         }
     }
 
-    pub(crate) fn release_preview(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn release_preview(&mut self, cx: &mut ModelCx<Self>) {
         if let Some(key) = self.active_key(cx) {
             self.drop_webview(&key, cx);
             self.store
                 .update(cx, |store, cx| store.clear_preview_chrome(&key, cx));
         }
         self.mirrored = None;
-        cx.notify();
+        cx.changed();
     }
 
-    pub(crate) fn release_page(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn release_page(&mut self, cx: &mut ModelCx<Self>) {
         let Some((session_id, key)) = self.identity(cx) else {
             return;
         };
@@ -407,7 +413,7 @@ impl PreviewPanel {
         }
     }
 
-    fn release_idle_pages(&mut self, cx: &mut Context<Self>) {
+    fn release_idle_pages(&mut self, cx: &mut ModelCx<Self>) {
         if self.idle_releases.is_empty() {
             return;
         }
@@ -428,21 +434,21 @@ impl PreviewPanel {
         }
     }
 
-    fn close_panel(&mut self, cx: &mut Context<Self>) {
+    fn close_panel(&mut self, cx: &mut ModelCx<Self>) {
         self.release_preview(cx);
         self.store.update(cx, |store, cx| {
             store.close_preview_panel_for(self.session_id.as_deref(), cx)
         });
-        cx.notify();
+        cx.changed();
     }
 
-    fn render_inline_actions(&self, offer_ports: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_inline_actions(&self, offer_ports: bool, cx: &mut ModelCx<Self>) -> Widget {
         let expanded = self
             .store
             .read(cx)
             .panel_state_for(self.session_id.as_deref())
             .right_panel_expanded;
-        kids!(h_flex()
+        kids!(hstack()
             .gap_xs(cx)
             .items_center(), if offer_ports => material::toolbar_icon_button(
                         "preview-ports",
@@ -451,20 +457,20 @@ impl PreviewPanel {
                         false,
                     )
                     .selected(self.dev_servers.is_some())
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_dev_servers(cx))), material::toolbar_icon_button(
+                    .on_activate(cx.handler(|this, _, _, cx| this.toggle_dev_servers(cx))), material::toolbar_icon_button(
                     "preview-copy-url",
                     IconName::Copy,
                     tr!("preview.copy_url"),
                     false,
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.copy_url(cx))), material::toolbar_icon_button(
+                .on_activate(cx.handler(|this, _, _, cx| this.copy_url(cx))), material::toolbar_icon_button(
                     "preview-open-external",
                     IconName::ExternalLink,
                     tr!("preview.open_external"),
                     false,
                 )
-                .on_click(
-                    cx.listener(|this, _, window, cx| this.open_in_system_browser(window, cx)),
+                .on_activate(
+                    cx.handler(|this, _, window, cx| this.open_in_system_browser(window, cx)),
                 ), material::toolbar_icon_button(
                     "preview-expand",
                     if expanded {
@@ -480,7 +486,7 @@ impl PreviewPanel {
                     false,
                 )
                 .dbg("preview-expand")
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_activate(cx.handler(|this, _, _, cx| {
                     let session_id = this.session_id.clone();
                     this.store.update(cx, |store, cx| {
                         store.toggle_diff_expanded_for(session_id.as_deref(), cx)
@@ -491,12 +497,12 @@ impl PreviewPanel {
                     tr!("preview.close"),
                     false,
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))))
-            .into_any_element()
+                .on_activate(cx.handler(|this, _, _, cx| this.close_panel(cx))))
+            .widget()
     }
 
-    fn render_overflow_actions(&self, offer_ports: bool, cx: &mut Context<Self>) -> AnyElement {
-        let panel = cx.entity().downgrade();
+    fn render_overflow_actions(&self, offer_ports: bool, cx: &mut ModelCx<Self>) -> Widget {
+        let panel = cx.owner().downgrade();
         let shows_dev_servers = self.dev_servers.is_some();
         material::toolbar_icon_button(
             "preview-overflow",
@@ -508,13 +514,13 @@ impl PreviewPanel {
             let _ = panel.update(cx, |panel, cx| {
                 panel.compact_overflow_open = true;
                 panel.sync_visibility(cx);
-                cx.notify();
+                cx.changed();
             });
             let panel = panel.clone();
             cx.on_release(move |_, cx| {
                 let _ = panel.update(cx, |panel, cx| {
                     panel.compact_overflow_open = false;
-                    cx.notify();
+                    cx.changed();
                 });
             })
             .detach();
@@ -529,15 +535,15 @@ impl PreviewPanel {
                     )
                 })
         })
-        .into_any_element()
+        .widget()
     }
 
     fn render_chrome(
         &self,
         here: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> impl IntoWidget {
         let hosts_caption = self.at_window_corner && {
             let panel = self
                 .store
@@ -559,12 +565,12 @@ impl PreviewPanel {
         };
         kids!(
             material::bar("preview-chrome", kind, compact, cx)
-                .when(hosts_caption, |chrome| chrome.pr_0()),
+                .when(hosts_caption, |chrome| chrome.pad_right(0.0)),
             ..here
                 .then(|| self.history_controls(window, cx))
                 .into_iter()
                 .flatten(),
-            div()
+            block()
                 .grow_min()
                 .child(Input::new(&self.url_input).placeholder(tr!("preview.url_placeholder"))),
             {
@@ -588,8 +594,8 @@ impl PreviewPanel {
     pub(crate) fn on_preview_action(
         &mut self,
         action: &PreviewAction,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
+        _window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         match action {
             PreviewAction::Close => self.release_preview(cx),
@@ -605,20 +611,20 @@ impl PreviewPanel {
         icon: IconName,
         title: String,
         detail: Option<String>,
-        cx: &Context<Self>,
-    ) -> AnyElement {
+        cx: &ModelCx<Self>,
+    ) -> Widget {
         material::empty_state(
             crate::icon::Icon::new(icon),
             title,
             detail.unwrap_or_default(),
             cx,
         )
-        .into_any_element()
+        .widget()
     }
 }
 
-impl Render for PreviewPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for PreviewPanel {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let active = self.active_key(cx);
         let current_url = active
             .as_ref()
@@ -650,18 +656,20 @@ impl Render for PreviewPanel {
                     "",
                     cx,
                 )
-                .into_any_element(),
+                .widget(),
             };
-            layers.push((
-                layer,
-                v_flex().size_full().child(content).into_any_element(),
-            ));
+            layers.push((layer, vstack().fill().child(content).widget()));
         }
-        let body = fade.fill().render(layers).flex_1().min_h_0().w_full();
+        let body = fade
+            .fill()
+            .render(layers)
+            .grow()
+            .min_height(0.0)
+            .fill_width();
         let panel = kids!(
-            v_flex()
-                .size_full()
-                .on_action(cx.listener(Self::on_preview_action)),
+            vstack()
+                .fill()
+                .on_action(cx.handler(Self::on_preview_action)),
             self.render_chrome(state == 0, window, cx),
             ..self.render_port_row(window, cx),
             body
@@ -680,16 +688,16 @@ mod portable {
         pub(crate) fn set_compact_panel_selected(
             &mut self,
             _selected: bool,
-            _cx: &mut Context<Self>,
+            _cx: &mut ModelCx<Self>,
         ) {
         }
 
-        pub(super) fn observe_backend(&mut self, _cx: &mut Context<Self>) {}
+        pub(super) fn observe_backend(&mut self, _cx: &mut ModelCx<Self>) {}
 
         pub(super) fn reconcile_active_key(
             &mut self,
             current: Option<(String, String)>,
-            _cx: &mut Context<Self>,
+            _cx: &mut ModelCx<Self>,
         ) -> Option<String> {
             current.map(|(_, key)| key)
         }
@@ -698,18 +706,18 @@ mod portable {
             &mut self,
             _key: &str,
             _url: &str,
-            _window: &mut Window,
-            _cx: &mut Context<Self>,
+            _window: &mut Surface,
+            _cx: &mut ModelCx<Self>,
         ) {
         }
 
-        pub(super) fn drop_webview(&mut self, key: &str, _cx: &mut Context<Self>) {
+        pub(super) fn drop_webview(&mut self, key: &str, _cx: &mut ModelCx<Self>) {
             if self.mirrored.as_deref() == Some(key) {
                 self.mirrored = None;
             }
         }
 
-        pub(super) fn prune_deleted_webviews(&mut self, cx: &mut Context<Self>) {
+        pub(super) fn prune_deleted_webviews(&mut self, cx: &mut ModelCx<Self>) {
             if self
                 .mirrored
                 .as_ref()
@@ -721,40 +729,40 @@ mod portable {
 
         pub(super) fn history_controls(
             &self,
-            _window: &mut Window,
-            _cx: &mut Context<Self>,
-        ) -> Vec<AnyElement> {
+            _window: &mut Surface,
+            _cx: &mut ModelCx<Self>,
+        ) -> Vec<Widget> {
             Vec::new()
         }
 
         pub(super) fn render_port_row(
             &self,
-            _window: &mut Window,
-            _cx: &mut Context<Self>,
-        ) -> Option<AnyElement> {
+            _window: &mut Surface,
+            _cx: &mut ModelCx<Self>,
+        ) -> Option<Widget> {
             None
         }
 
-        pub fn sync_visibility(&mut self, _cx: &mut Context<Self>) {}
+        pub fn sync_visibility(&mut self, _cx: &mut ModelCx<Self>) {}
 
-        pub(crate) fn native_fade(&self, _cx: &App) -> Option<AnyElement> {
+        pub(crate) fn native_fade(&self, _cx: &ClientUi) -> Option<Widget> {
             None
         }
 
         pub(crate) fn observe_native_fade<T: 'static>(
-            _panel: &gpui::Entity<Self>,
-            _cx: &mut Context<T>,
-        ) -> Option<gpui::Subscription> {
+            _panel: &crate::session::Model<Self>,
+            _cx: &mut ModelCx<T>,
+        ) -> Option<crate::session::Subscription> {
             None
         }
 
         pub(super) fn render_body(
             &mut self,
             _active: Option<&str>,
-            _window: &mut Window,
-            _cx: &mut Context<Self>,
-        ) -> AnyElement {
-            div().into_any_element()
+            _window: &mut Surface,
+            _cx: &mut ModelCx<Self>,
+        ) -> Widget {
+            block().widget()
         }
     }
 }

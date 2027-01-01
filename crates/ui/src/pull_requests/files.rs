@@ -1,9 +1,8 @@
-use crate::scroll::AutoscrollTarget as _;
 use std::ops::Range;
 use std::rc::Rc;
 
+use crate::scene::RunStyle;
 use agent::FileChangeKind;
-use gpui::HighlightStyle;
 use tcode_core::session::ReviewSide;
 use tcode_protocol::{
     PullRequestFile, PullRequestFileText, PullRequestPatch, PullRequestRead,
@@ -34,7 +33,7 @@ enum Viewed {
     Unknown,
 }
 
-const FILE_COLUMN_WIDTH: gpui::Pixels = px(280.);
+const FILE_COLUMN_WIDTH: f32 = 280.;
 const FILE_COLUMN_MIN_WIDTH: f32 = 720.;
 
 #[derive(Clone, PartialEq)]
@@ -95,7 +94,7 @@ impl PullRequestView {
             .collect()
     }
 
-    fn ensure_list(&mut self, cx: &mut Context<Self>) {
+    fn ensure_list(&mut self, cx: &mut ModelCx<Self>) {
         let dark = cx.theme().mode.is_dark();
         let (ignore_ws, show_invisibles) = (self.ignore_ws, self.show_invisibles);
         let layouts = self.layouts();
@@ -141,25 +140,23 @@ impl PullRequestView {
         let appearance = crate::diff::RenderAppearance::of(cx);
         let current = self.current.clone();
         cx.spawn(async move |this, cx| {
-            let rendered = cx
-                .background_executor()
-                .spawn(async move {
-                    pending
-                        .iter()
-                        .map(|(file, text)| {
-                            render(
-                                file,
-                                text.as_ref(),
-                                ignore_ws,
-                                show_invisibles,
-                                &appearance.theme,
-                                &appearance.colors,
-                                &appearance.whitespace_style,
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .await;
+            let rendered = crate::session::background(async move {
+                pending
+                    .iter()
+                    .map(|(file, text)| {
+                        render(
+                            file,
+                            text.as_ref(),
+                            ignore_ws,
+                            show_invisibles,
+                            &appearance.theme,
+                            &appearance.colors,
+                            &appearance.whitespace_style,
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await;
             let _ = this.update(cx, |this, cx| {
                 let layouts = this.layouts();
                 let Some(page) = current.and_then(|current| this.pages.get_mut(&current)) else {
@@ -177,7 +174,7 @@ impl PullRequestView {
                     None => page.files_view.list = Some(DiffList::new(rendered, layouts, cx)),
                 }
                 page.files_view.rendered = Some(key);
-                cx.notify();
+                cx.changed();
             });
         })
         .detach();
@@ -187,7 +184,7 @@ impl PullRequestView {
         self.files_of()?.iter().position(|file| file.path == path)
     }
 
-    fn read_text(&mut self, file: usize, cx: &mut Context<Self>) {
+    fn read_text(&mut self, file: usize, cx: &mut ModelCx<Self>) {
         let Some(head) = self.head() else { return };
         let Some(entry) = self.files_of().and_then(|files| files.get(file)).cloned() else {
             return;
@@ -204,7 +201,7 @@ impl PullRequestView {
                 None => TextState::Unreadable,
             };
             page.files_view.texts.insert(path, state);
-            cx.notify();
+            cx.changed();
             return;
         }
         page.files_view
@@ -254,7 +251,7 @@ impl PullRequestView {
         );
     }
 
-    fn apply_text(&mut self, cx: &mut Context<Self>) {
+    fn apply_text(&mut self, cx: &mut ModelCx<Self>) {
         let appearance = crate::diff::RenderAppearance::of(cx);
         let (ignore_ws, show_invisibles) = (self.ignore_ws, self.show_invisibles);
         let Some(page) = self.page_mut() else { return };
@@ -294,15 +291,15 @@ impl PullRequestView {
             Some(gap) => list.expand(index, gap, direction),
             None => list.relayout(),
         }
-        cx.notify();
+        cx.changed();
     }
 
     fn mark_viewed(
         &mut self,
         path: String,
         viewed: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(page) = self.page_mut() else { return };
         page.viewed_marks.insert(path.clone(), viewed);
@@ -315,10 +312,10 @@ impl PullRequestView {
                 |this, window, cx| this.flush_viewed(window, cx),
             ));
         }
-        cx.notify();
+        cx.changed();
     }
 
-    fn flush_viewed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn flush_viewed(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some((session, key)) = self.current.clone() else {
             return;
         };
@@ -357,12 +354,12 @@ impl PullRequestView {
                     window.notify_error(t!("files.viewed_failed", reason = reason(&error)), cx);
                 }
                 page.viewed.expires_at = 0;
-                cx.notify();
+                cx.changed();
             });
         }
     }
 
-    fn set_all_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
+    fn set_all_collapsed(&mut self, collapsed: bool, cx: &mut ModelCx<Self>) {
         let paths: Vec<_> = self
             .files_of()
             .unwrap_or_default()
@@ -376,19 +373,19 @@ impl PullRequestView {
         });
     }
 
-    fn split(&self, cx: &App) -> bool {
+    fn split(&self, cx: &ClientUi) -> bool {
         self.store
             .read(cx)
             .diff_split_for(self.session().as_deref())
     }
 
-    fn wrap(&self, cx: &App) -> bool {
+    fn wrap(&self, cx: &ClientUi) -> bool {
         self.store
             .read(cx)
             .diff_word_wrap_for(self.session().as_deref())
     }
 
-    fn apply_option(&mut self, option: FilesOption, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply_option(&mut self, option: FilesOption, window: &mut Surface, cx: &mut ModelCx<Self>) {
         match option {
             FilesOption::Split => {
                 let session = self.session();
@@ -412,18 +409,18 @@ impl PullRequestView {
         if let Some(list) = self.page().and_then(|page| page.files_view.list.as_ref()) {
             list.remeasure();
         }
-        cx.notify();
+        cx.changed();
     }
 
-    fn on_option(&mut self, option: &FilesOption, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_option(&mut self, option: &FilesOption, window: &mut Surface, cx: &mut ModelCx<Self>) {
         self.apply_option(*option, window, cx);
     }
 
     pub(super) fn on_selection_menu(
         &mut self,
         action: &DiffSelectionMenu,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if *action == DiffSelectionMenu::AddComment {
             self.start_line_comment(window, cx);
@@ -435,15 +432,15 @@ impl PullRequestView {
             .map(DiffList::selected_lines)
             .unwrap_or_default();
         if !text.is_empty() {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            cx.copy_text(text);
         }
     }
 
-    fn scroll_to(&mut self, file: usize, cx: &mut Context<Self>) {
+    fn scroll_to(&mut self, file: usize, cx: &mut ModelCx<Self>) {
         if let Some(list) = self.page().and_then(|page| page.files_view.list.as_ref()) {
             list.scroll_to_file(file, cx);
         }
-        cx.notify();
+        cx.changed();
     }
 
     fn inline_threads(&self) -> Vec<&PullRequestReviewThread> {
@@ -479,7 +476,7 @@ impl PullRequestView {
             .collect()
     }
 
-    fn off_diff(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn off_diff(&self, window: &mut Surface, cx: &mut ModelCx<Self>) -> Option<Widget> {
         let card = self.off_diff_card(cx);
         let open = self.page()?.files_view.off_diff_open;
         let kept = crate::motion::shown("pr-off-diff-card", card, window, cx)?;
@@ -487,7 +484,7 @@ impl PullRequestView {
         Some(self.off_diff_body(kept, open, chevron, window, cx))
     }
 
-    fn off_diff_card(&self, cx: &mut Context<Self>) -> Option<(String, Vec<OffDiffRow>)> {
+    fn off_diff_card(&self, cx: &mut ModelCx<Self>) -> Option<(String, Vec<OffDiffRow>)> {
         let page = self.page()?;
         let conversation = page.conversation.data.as_ref()?;
         let inline: Vec<_> = self
@@ -531,9 +528,9 @@ impl PullRequestView {
     fn off_diff_thread_row(
         &self,
         thread: &PullRequestReviewThread,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let muted = cx.theme().muted_foreground;
         let xs = cx.theme().tokens.typography.xs;
         let line = thread
@@ -561,13 +558,13 @@ impl PullRequestView {
             material::accessible_clickable(
                 material::card_header_row(cx),
                 row_id,
-                gpui::Role::Button,
+                fuju::Role::Button,
                 format!("{line} {excerpt}"),
                 cx,
             )
             .text_token(&xs)
-            .cursor_pointer()
-            .bg(fill)
+            .pointer()
+            .background(fill)
             .on_hover(on_hover),
             line,
             excerpt,
@@ -576,10 +573,10 @@ impl PullRequestView {
         .child_if(thread.outdated, || {
             material::semantic_chip(t!("conversation.outdated"), cx.theme().secondary, muted, cx)
         })
-        .on_click(cx.listener(move |this, _, _, cx| {
+        .on_activate(cx.handler(move |this, _, _, cx| {
             this.show_thread(&id, cx);
         }))
-        .into_any_element()
+        .widget()
     }
 
     fn off_diff_body(
@@ -587,9 +584,9 @@ impl PullRequestView {
         kept: crate::motion::Shown<(String, Vec<OffDiffRow>)>,
         open: bool,
         chevron: crate::widgets::Chevron,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let (label, rows) = kept.value.clone();
         let muted = cx.theme().muted_foreground;
         let xs = cx.theme().tokens.typography.xs;
@@ -598,7 +595,7 @@ impl PullRequestView {
                 OffDiffRow::Pending(comment) => format!("pending-{}", comment.id),
                 OffDiffRow::Thread(thread) => format!("thread-{}", thread.id),
             };
-            (SharedString::from(key), row)
+            (SmolStr::from(key), row)
         });
         let rows = crate::motion::keyed(
             "pr-off-diff-rows",
@@ -611,50 +608,44 @@ impl PullRequestView {
             },
         );
         let card = kids!(
-            v_flex()
-                .flex_none()
-                .mx_2()
-                .mb_1()
-                .rounded(material::radius_card(cx))
-                .bg(cx.theme().muted),
+            vstack()
+                .fixed()
+                .margin_x(8.0)
+                .margin_bottom(4.0)
+                .round(material::radius_card(cx))
+                .background(cx.theme().muted),
             kids!(
                 material::accessible_clickable(
                     material::card_header_row(cx),
                     "pr-off-diff",
-                    gpui::Role::Button,
+                    fuju::Role::Button,
                     label.clone(),
                     cx,
                 )
                 .aria_expanded(open)
                 .text_token(&xs)
-                .cursor_pointer(),
-                chevron.text_color(muted),
+                .pointer(),
+                chevron.ink(muted),
                 fade_text(label)
             )
-            .on_click(cx.listener(|this, _, _, cx| {
+            .on_activate(cx.handler(|this, _, _, cx| {
                 this.edit_page(cx, |page| {
                     page.files_view.off_diff_open = !page.files_view.off_diff_open;
                 });
             })),
             crate::widgets::Collapsible::new("pr-off-diff-body", open).content(
-                v_flex()
+                vstack()
                     .id("pr-off-diff-rows")
-                    .max_h(px(240.))
+                    .max_height(240.)
                     .overflow_y_scroll()
-                    .pb_1()
-                    .child(rows.render(v_flex().w_full()))
-                    .autoscroll_target(),
+                    .pad_bottom(4.0)
+                    .child(rows.render(vstack().fill_width())),
             )
         );
         kept.fold(card)
     }
 
-    fn viewed_box(
-        &self,
-        file: usize,
-        labelled: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    fn viewed_box(&self, file: usize, labelled: bool, cx: &mut ModelCx<Self>) -> Option<Widget> {
         let entry = self.files_of()?.get(file)?.clone();
         let compact = self.compact(cx);
         let state = self.viewed_state(&entry.path);
@@ -665,16 +656,16 @@ impl PullRequestView {
             return Some(settle_viewed(
                 file,
                 false,
-                div()
+                block()
                     .id(ss!("pr-viewed-unknown-{file}"))
-                    .flex_none()
+                    .fixed()
                     .child(crate::muted_icon(IconName::CircleQuestionMark, cx))
                     .with_text_tooltip(if unreadable {
                         t!("files.viewed_unreadable")
                     } else {
                         t!("files.viewed_unknown", host_name = self.host_name(cx))
                     })
-                    .into_any_element(),
+                    .widget(),
                 cx,
             ));
         }
@@ -689,11 +680,11 @@ impl PullRequestView {
             t!("files.mark_viewed")
         }
         .into_owned();
-        let view = cx.entity();
+        let view = cx.owner();
         let mut checkbox = Checkbox::new(ss!("pr-viewed-{file}"))
             .checked(checked)
             .disabled(read_only)
-            .on_click(move |checked, window, cx| {
+            .on_activate(move |checked, window, cx| {
                 let path = path.clone();
                 let checked = *checked;
                 view.update(cx, |view, cx| view.mark_viewed(path, checked, window, cx));
@@ -704,16 +695,16 @@ impl PullRequestView {
         Some(settle_viewed(
             file,
             true,
-            div()
+            block()
                 .id(ss!("pr-viewed-box-{file}"))
-                .flex_none()
+                .fixed()
                 .center()
                 .text_xs_tok(cx)
-                .when(compact, |cell| cell.size(px(material::TOUCH_TARGET)))
-                .on_click(|_, _, cx| cx.stop_propagation())
+                .when(compact, |cell| cell.size(material::TOUCH_TARGET))
+                .on_activate(|_, _, cx| cx.stop_propagation())
                 .child(checkbox)
                 .with_text_tooltip(tooltip)
-                .into_any_element(),
+                .widget(),
             cx,
         ))
     }
@@ -731,12 +722,7 @@ impl PullRequestView {
         .into_owned()
     }
 
-    fn toolbar(
-        &self,
-        wide_column: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn toolbar(&self, wide_column: bool, window: &mut Surface, cx: &mut ModelCx<Self>) -> Widget {
         let compact = self.compact(cx);
         let page = self.page();
         let files = page.and_then(|page| page.files.data.as_ref());
@@ -787,9 +773,9 @@ impl PullRequestView {
                 counter.push_str(" · ");
                 counter.push_str(&t!("files.viewed_owner_tcode"));
             }
-            div()
+            block()
                 .id("pr-viewed-counter")
-                .flex_none()
+                .fixed()
                 .text_secondary(compact, cx)
                 .child(crate::motion::Sampled::new(move |window, cx| {
                     crate::motion::cross_fade(
@@ -798,10 +784,10 @@ impl PullRequestView {
                         window,
                         cx,
                         |text, _, _| {
-                            div()
-                                .whitespace_nowrap()
+                            block()
+                                .single_line()
                                 .child(fade_text(text.clone()))
-                                .into_any_element()
+                                .widget()
                         },
                     )
                 }))
@@ -840,9 +826,9 @@ impl PullRequestView {
                 cx,
             )
             .map(|shown| {
-                div()
-                    .flex_none()
-                    .mr(-gap * (1. - shown.progress()))
+                block()
+                    .fixed()
+                    .margin_right(-gap * (1. - shown.progress()))
                     .child(shown.fold_across(self.file_jump(shown.value.clone(), cx)))
             });
         let mut toolbar = kids!(
@@ -892,7 +878,7 @@ impl PullRequestView {
                         .icon(icon)
                         .selected(on)
                         .tooltip(label)
-                        .on_click(cx.listener(move |this, _, window, cx| {
+                        .on_activate(cx.handler(move |this, _, window, cx| {
                             this.apply_option(option, window, cx)
                         })),
                 );
@@ -911,7 +897,7 @@ impl PullRequestView {
                     } else {
                         t!("files.collapse_all")
                     })
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_activate(cx.handler(move |this, _, _, cx| {
                         this.set_all_collapsed(!all_collapsed, cx)
                     })),
                 Button::new("pr-files-column")
@@ -923,13 +909,13 @@ impl PullRequestView {
                     } else {
                         t!("files.show_list")
                     })
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_activate(cx.handler(|this, _, _, cx| {
                         this.file_column = !this.file_column;
-                        cx.notify();
+                        cx.changed();
                     }))
             );
         }
-        toolbar.into_any_element()
+        toolbar.widget()
     }
 
     fn filtered(&self, filter: &str) -> Vec<usize> {
@@ -948,10 +934,10 @@ impl PullRequestView {
         id: &'static str,
         filter: &str,
         in_popover: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+        cx: &mut ModelCx<Self>,
+    ) -> impl IntoWidget {
         let indexes = self.filtered(filter);
-        let view = cx.entity();
+        let view = cx.owner();
         crate::scroll::VirtualList::uniform(id, indexes.len(), move |range, _, cx| {
             view.update(cx, |view, cx| {
                 range
@@ -959,11 +945,11 @@ impl PullRequestView {
                     .collect()
             })
         })
-        .w_full()
+        .fill_width()
         .grow_min_h()
     }
 
-    fn file_row(&self, index: usize, in_popover: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn file_row(&self, index: usize, in_popover: bool, cx: &mut ModelCx<Self>) -> Widget {
         let compact = self.compact(cx);
         let Some(file) = self.files_of().and_then(|files| files.get(index)).cloned() else {
             return crate::empty();
@@ -992,9 +978,9 @@ impl PullRequestView {
         kids!(
             material::selectable_row_gliding(
                 material::accessible_clickable(
-                    h_flex(),
+                    hstack(),
                     ss!("pr-file-row-{in_popover}-{index}"),
-                    gpui::Role::Button,
+                    fuju::Role::Button,
                     file.path.clone(),
                     cx,
                 ),
@@ -1004,21 +990,21 @@ impl PullRequestView {
                 compact,
                 cx,
             )
-            .w_full()
+            .fill_width()
             .text_xs_tok(cx)
-            .cursor_pointer(),
+            .pointer(),
             Icon::new(IconName::File)
-                .text_color(kind_tone(file.kind).map_or(muted, |tone| tone.foreground(cx)),),
+                .ink(kind_tone(file.kind).map_or(muted, |tone| tone.foreground(cx)),),
             kids!(
-                h_flex().grow_clip(),
-                div()
+                hstack().grow_clip(),
+                block()
                     .flex_shrink(8.)
                     .clip_min()
-                    .text_color(muted)
+                    .ink(muted)
                     .child(fade_text(directory)),
-                div().flex_shrink(1.).clip_min().child(fade_text(name))
+                block().flex_shrink(1.).clip_min().child(fade_text(name))
             ),
-            ..availability.map(|(icon, color)| Icon::new(icon).text_color(color)),
+            ..availability.map(|(icon, color)| Icon::new(icon).ink(color)),
             ..file
                 .additions
                 .zip(file.deletions)
@@ -1030,40 +1016,40 @@ impl PullRequestView {
                 .filter(|_| !in_popover || compact)
         )
         .with_text_tooltip(tooltip)
-        .on_click(cx.listener(move |this, _, window, cx| {
+        .on_activate(cx.handler(move |this, _, window, cx| {
             this.scroll_to(index, cx);
             if in_popover {
-                window.dispatch_action(Box::new(gpui_base::actions::Cancel), cx);
+                window.dispatch_action(Box::new(crate::shortcut::Cancel), cx);
             }
         }))
-        .into_any_element()
+        .widget()
     }
 
     fn filter_input(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Entity<InputState> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::session::Model<InputState> {
         if let Some((input, _)) = &self.file_filter {
             return input.clone();
         }
-        let input = cx.new(|cx| InputState::new(window, cx));
-        let subscription = cx.observe(&input, |_, _, cx| cx.notify());
+        let input = cx.model(|cx| InputState::new(window, cx));
+        let subscription = cx.observe(&input, |_, _, cx| cx.changed());
         self.file_filter = Some((input.clone(), subscription));
         input
     }
 
-    fn file_jump(&self, label: String, cx: &mut Context<Self>) -> impl IntoElement {
+    fn file_jump(&self, label: String, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let compact = self.compact(cx);
         let muted = cx.theme().muted_foreground;
-        let view = cx.entity();
+        let view = cx.owner();
         let trigger = Button::new("pr-file-jump")
             .ghost_outline_compact()
             .child(kids!(
-                h_flex().gap_1p5().items_center().text_body(false, cx),
+                hstack().gap(6.0).items_center().text_body(false, cx),
                 Icon::new(IconName::Files),
                 fade_text(label),
-                Icon::new(IconName::ChevronDown).text_color(muted)
+                Icon::new(IconName::ChevronDown).ink(muted)
             ));
         let popover = Popover::new("pr-file-jump-popover").trigger(trigger);
         let popover = if compact {
@@ -1075,28 +1061,28 @@ impl PullRequestView {
             let input = view.filter_input(window, cx);
             let filter = input.read(cx).value().to_string();
             kids!(
-                v_flex().w(px(360.)).max_h(px(420.)).gap_1(),
+                vstack().width(360.).max_height(420.).gap(4.0),
                 Input::new(&input).placeholder(t!("files.filter")),
                 view.file_list("pr-file-jump-rows", &filter, true, cx)
             )
         }))
     }
 
-    fn file_column(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn file_column(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let input = self.filter_input(window, cx);
         let filter = input.read(cx).value().to_string();
         let count = self.count_label();
         kids!(
-            v_flex()
-                .flex_none()
-                .w(FILE_COLUMN_WIDTH)
-                .h_full()
-                .border_r_1()
+            vstack()
+                .fixed()
+                .width(FILE_COLUMN_WIDTH)
+                .fill_height()
+                .border_right(1.)
                 .border_color(cx.theme().border)
-                .p_1()
-                .gap_1(),
-            div()
-                .px_2()
+                .pad(4.0)
+                .gap(4.0),
+            block()
+                .pad_x(8.0)
                 .text_secondary(false, cx)
                 .child(fade_text(count)),
             Input::new(&input).placeholder(t!("files.filter")),
@@ -1104,11 +1090,7 @@ impl PullRequestView {
         )
     }
 
-    pub(super) fn render_files(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn render_files(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> Widget {
         let loading = self
             .page()
             .is_some_and(|page| page.files.data.is_none() && page.files.error.is_none());
@@ -1116,7 +1098,7 @@ impl PullRequestView {
         self.settle_body("files", loading, body, window, cx)
     }
 
-    fn files_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn files_body(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> Widget {
         self.ensure_list(cx);
         self.apply_text(cx);
         if let Some(failure) = self
@@ -1146,7 +1128,7 @@ impl PullRequestView {
                 String::new(),
                 cx,
             )
-            .into_any_element();
+            .widget();
         }
         let split = self.split(cx);
         let wrap = self.wrap(cx);
@@ -1192,9 +1174,9 @@ impl PullRequestView {
         )
         .map(|kept| {
             kept.fold(
-                div()
-                    .mx_2()
-                    .mb_1()
+                block()
+                    .margin_x(8.0)
+                    .margin_bottom(4.0)
                     .child(render_notice(kept.value.clone(), cx)),
             )
         });
@@ -1213,7 +1195,7 @@ impl PullRequestView {
             );
             let loading_line = || {
                 kids!(
-                    h_flex().gap_2().items_center(),
+                    hstack().gap(8.0).items_center(),
                     crate::widgets::spinner::Spinner::new(),
                     fade_text(t!("files.loading_more"))
                 )
@@ -1222,11 +1204,11 @@ impl PullRequestView {
                 .items_center()
                 .text_secondary(compact, cx)
                 .child_if(failed && failing < 1., || {
-                    div()
+                    block()
                         .fill_abs()
-                        .flex()
+                        .horizontal()
                         .items_center()
-                        .px(cx.theme().tokens.spacing.sm)
+                        .pad_x(cx.theme().tokens.spacing.sm)
                         .opacity(1. - failing)
                         .child(loading_line())
                 })
@@ -1234,14 +1216,14 @@ impl PullRequestView {
                 .when(failed, |row| {
                     kids!(
                         row,
-                        div()
-                            .min_w_0()
+                        block()
+                            .min_width(0.0)
                             .opacity(failing)
                             .child(t!("files.rest_failed")),
                         Button::new("pr-files-rest-retry")
                             .outline_xs()
                             .label(t!("detail.retry"))
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_activate(cx.handler(|this, _, _, cx| {
                                 this.edit_page(cx, |page| page.files_view.page_error = None);
                             }))
                     )
@@ -1256,12 +1238,12 @@ impl PullRequestView {
         let body = self.settle_body("files-list", !listed, body, window, cx);
         let off_diff = self.off_diff(window, cx);
         let content = kids!(
-            v_flex().grow_min().min_h_0(),
+            vstack().grow_min().min_height(0.0),
             ..partial,
             ..off_diff,
-            v_flex()
+            vstack()
                 .grow_min_h()
-                .when(compact, |body| body.px(px(material::COMPACT_PAGE_INSET)))
+                .when(compact, |body| body.pad_x(material::COMPACT_PAGE_INSET))
                 .child(body),
             ..footer
         );
@@ -1270,26 +1252,24 @@ impl PullRequestView {
             self.motion
                 .transition("file-column", if wide { 1f32 } else { 0. }, window, cx);
         let column = (column > 0.).then(|| {
-            kids!(div()
-                .relative()
-                .flex_none()
-                .h_full()
-                .w(FILE_COLUMN_WIDTH * column)
-                .overflow_hidden()
+            kids!(block()
+
+                .fixed()
+                .fill_height()
+                .width(FILE_COLUMN_WIDTH * column)
+                .clip()
                 .opacity(column), self.file_column(window, cx), if !wide => crate::motion::shield())
         });
         kids!(
-            v_flex()
-                .full_min_h()
-                .on_action(cx.listener(Self::on_option)),
+            vstack().full_min_h().on_action(cx.handler(Self::on_option)),
             self.toolbar(wide, window, cx),
             ..review_bar,
-            kids!(h_flex().grow_min_h().items_stretch(), ..column, content)
+            kids!(hstack().grow_min_h().items_stretch(), ..column, content)
         )
-        .into_any_element()
+        .widget()
     }
 
-    fn file_notice(&self, file: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn file_notice(&self, file: usize, cx: &mut ModelCx<Self>) -> Widget {
         let Some(entry) = self.files_of().and_then(|files| files.get(file)).cloned() else {
             return crate::empty();
         };
@@ -1319,25 +1299,25 @@ impl PullRequestView {
         let url = entry.url.clone();
         kids!(
             material::card(cx)
-                .flex_row()
-                .min_w_full()
-                .min_h(px(72.))
-                .my_1()
+                .horizontal()
+                .min_width(crate::scene::fraction(1.))
+                .min_height(72.)
+                .margin_y(4.0)
                 .items_center()
                 .text_secondary(false, cx)
                 .font_family(cx.theme().font_family.clone()),
             Icon::new(icon),
-            div().grow_min().child(text),
+            block().grow_min().child(text),
             ..url.map(|url| {
                 let host_name = self.host_name(cx);
                 Button::new(ss!("pr-file-open-{file}"))
                     .ghost_xs()
                     .icon(IconName::ExternalLink)
                     .label(t!("open_on_host", host_name = &host_name))
-                    .on_click(move |_, _, cx| cx.open_url(&url))
+                    .on_activate(move |_, _, cx| cx.open_url(&url))
             })
         )
-        .into_any_element()
+        .widget()
     }
 }
 
@@ -1356,7 +1336,7 @@ impl DiffListHost for PullRequestView {
         file: usize,
         lines: Range<u32>,
         direction: ExpandDir,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(path) = self
             .files_of()
@@ -1380,7 +1360,7 @@ impl DiffListHost for PullRequestView {
             page.files_view.pending_expand = Some((path, lines.start, direction));
             self.read_text(file, cx);
         }
-        cx.notify();
+        cx.changed();
     }
 
     fn gap_state(&self, file: usize, expandable: bool) -> GapState {
@@ -1404,67 +1384,73 @@ impl DiffListHost for PullRequestView {
         }
     }
 
-    fn header_title(&self, file: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn header_title(&self, file: usize, cx: &mut ModelCx<Self>) -> Widget {
         let Some(entry) = self.files_of().and_then(|files| files.get(file)) else {
             return crate::empty();
         };
         kids!(
-            h_flex()
-                .min_w_0()
-                .gap_1()
+            hstack()
+                .min_width(0.0)
+                .gap(4.0)
                 .text_body(false, cx)
-                .font_weight(gpui::FontWeight::MEDIUM),
+                .font_weight(500),
             ..entry.previous_path.as_ref().map(|previous| {
-                div()
+                block()
                     .clip_min()
                     .muted_fg(cx)
                     .child(fade_text(format!("{previous} →")))
             }),
-            div().clip_min().fg(cx).child(fade_text(entry.path.clone()))
+            block()
+                .clip_min()
+                .fg(cx)
+                .child(fade_text(entry.path.clone()))
         )
-        .into_any_element()
+        .widget()
     }
 
-    fn header_leading(&self, file: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn header_leading(&self, file: usize, cx: &mut ModelCx<Self>) -> Option<Widget> {
         let path = self.files_of()?.get(file)?.path.clone();
         let collapsed = self.collapsed(&path);
         let muted = cx.theme().muted_foreground;
         let id = ss!("pr-file-chevron-{file}");
         Some(
-            div()
+            block()
                 .id(id.clone())
-                .flex_none()
-                .child(crate::widgets::Chevron::new(id, !collapsed).text_color(muted))
+                .fixed()
+                .child(crate::widgets::Chevron::new(id, !collapsed).ink(muted))
                 .with_text_tooltip(tr!(if collapsed {
                     "pull_requests.files.expand_file"
                 } else {
                     "pull_requests.files.collapse_file"
                 }))
-                .into_any_element(),
+                .widget(),
         )
     }
 
-    fn header_note(&self, file: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn header_note(&self, file: usize, cx: &mut ModelCx<Self>) -> Option<Widget> {
         let path = &self.files_of()?.get(file)?.path;
         let changed = self.viewed_state(path) == Viewed::Changed;
-        let text = div()
+        let text = block()
             .text_secondary(false, cx)
-            .text_color(cx.theme().warning_foreground);
+            .ink(cx.theme().warning_foreground);
         Some(
             crate::motion::sampled_fade_if(
-                gpui::ElementId::from((gpui::ElementId::from(file), "pr-changed-since-viewed")),
+                crate::scene::ViewKey::from((
+                    crate::scene::ViewKey::from(file),
+                    "pr-changed-since-viewed",
+                )),
                 changed,
                 |_, _| text.child(fade_text(t!("files.changed_since_viewed"))),
             )
-            .into_any_element(),
+            .widget(),
         )
     }
 
-    fn header_trailing(&self, file: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn header_trailing(&self, file: usize, cx: &mut ModelCx<Self>) -> Option<Widget> {
         self.viewed_box(file, true, cx)
     }
 
-    fn header_clicked(&mut self, file: usize, cx: &mut Context<Self>) {
+    fn header_clicked(&mut self, file: usize, cx: &mut ModelCx<Self>) {
         let Some(path) = self
             .files_of()
             .and_then(|files| files.get(file))
@@ -1478,7 +1464,7 @@ impl DiffListHost for PullRequestView {
         });
     }
 
-    fn file_menu(&self, file: usize, cx: &App) -> FileMenu {
+    fn file_menu(&self, file: usize, cx: &ClientUi) -> FileMenu {
         let file = self.files_of().and_then(|files| files.get(file));
         let path = file.map(|file| file.path.clone()).unwrap_or_default();
         let url = file.and_then(|file| file.url.clone());
@@ -1496,8 +1482,8 @@ impl DiffListHost for PullRequestView {
         file: usize,
         old: Option<u32>,
         new: Option<u32>,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+        cx: &mut ModelCx<Self>,
+    ) -> Vec<Widget> {
         let Some(path) = self
             .files_of()
             .and_then(|files| files.get(file))
@@ -1519,7 +1505,7 @@ impl DiffListHost for PullRequestView {
             })
             .cloned()
             .collect();
-        let mut extras: Vec<AnyElement> = threads
+        let mut extras: Vec<Widget> = threads
             .iter()
             .map(|thread| self.thread_card(thread, true, cx))
             .collect();
@@ -1527,11 +1513,11 @@ impl DiffListHost for PullRequestView {
         extras
     }
 
-    fn review_comment_menu(&self, cx: &App) -> Option<(bool, SharedString)> {
+    fn review_comment_menu(&self, cx: &ClientUi) -> Option<(bool, SmolStr)> {
         self.line_comment_menu(cx)
     }
 
-    fn notice(&self, file: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn notice(&self, file: usize, cx: &mut ModelCx<Self>) -> Widget {
         self.file_notice(file, cx)
     }
 }
@@ -1543,7 +1529,7 @@ fn render(
     show_invisibles: bool,
     theme: &crate::highlight::HighlightTheme,
     colors: &DiffColors,
-    whitespace: &HighlightStyle,
+    whitespace: &RunStyle,
 ) -> RenderedFile {
     let patch = match &file.patch {
         PullRequestPatch::Hunks(hunks) => Some(hunks.as_str()),
@@ -1572,25 +1558,25 @@ fn render(
     rendered
 }
 
-fn settle_viewed(file: usize, known: bool, cell: AnyElement, cx: &App) -> AnyElement {
+fn settle_viewed(file: usize, known: bool, cell: Widget, cx: &ClientUi) -> Widget {
     let muted = cx.theme().muted_foreground;
     crate::motion::Sampled::new(move |window, cx| {
         let unknown = crate::motion::step(
-            gpui::ElementId::from((gpui::ElementId::from(file), "pr-viewed-known")),
+            crate::scene::ViewKey::from((crate::scene::ViewKey::from(file), "pr-viewed-known")),
             if known { 0. } else { 1. },
             window,
             cx,
         );
-        kids!(div()
-            .relative()
-            .flex_none(), div()
+        kids!(block()
+
+            .fixed(), block()
                     .opacity(if known { 1. - unknown } else { 1. })
-                    .child(cell), if known && unknown > 0. => div()
+                    .child(cell), if known && unknown > 0. => block()
                         .fill_abs()
                         .center()
                         .opacity(unknown)
-                        .child(Icon::new(IconName::CircleQuestionMark).text_color(muted)))
-        .into_any_element()
+                        .child(Icon::new(IconName::CircleQuestionMark).ink(muted)))
+        .widget()
     })
-    .into_any_element()
+    .widget()
 }

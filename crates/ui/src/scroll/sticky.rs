@@ -1,82 +1,57 @@
-use std::{cell::RefCell, ops::Range, rc::Rc};
-
-use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, ContentMask, ElementId, InteractiveElement as _,
-    IntoElement, ListState, ParentElement as _, Pixels, Styled as _, Window, div, point, size,
+use crate::scene::{
+    Container as _, Decorate as _, Interactive as _, IntoWidget, RowList, ViewKey, Widget, block,
 };
+use crate::session::{ClientUi, Surface};
+use std::ops::Range;
 
 pub(crate) struct StickyHeader {
     pub(crate) section: Range<usize>,
-    pub(crate) element: AnyElement,
+    pub(crate) element: Widget,
 }
 
-struct Stuck {
-    header: AnyElement,
-    area: Bounds<Pixels>,
-}
-
-// upstream: #1388
 pub(crate) fn sticky_header(
-    id: impl Into<ElementId>,
-    list: &ListState,
-    viewport: impl IntoElement,
-    header_over: impl Fn(usize, &mut Window, &mut App) -> Option<StickyHeader> + 'static,
-) -> AnyElement {
+    id: impl Into<ViewKey>,
+    list: &RowList,
+    viewport: impl IntoWidget,
+    header_over: impl Fn(usize, &mut Surface, &mut ClientUi) -> Option<StickyHeader> + 'static,
+) -> Widget {
     let list = list.clone();
-    let stuck = Rc::new(RefCell::new(None::<Stuck>));
-    let painted = stuck.clone();
-    crate::motion::wrap_prepaint_paint(
-        Some(id.into()),
-        viewport.into_any_element(),
-        move |_, bounds, child, window, cx| {
-            child.as_mut().expect("child").prepaint(window, cx);
-            let header = header_over(list.logical_scroll_top().item_ix, window, cx).filter(|it| {
-                list.bounds_for_item(it.section.start)
-                    .is_none_or(|row| row.top() < bounds.top())
-            });
-            *stuck.borrow_mut() = header.map(|StickyHeader { section, element }| {
-                let width = bounds.size.width;
-                let mut header = div()
-                    .w(width)
-                    .block_mouse_except_scroll()
-                    .child(element)
-                    .into_any_element();
-                let height = header
-                    .layout_as_root(
-                        size(AvailableSpace::Definite(width), AvailableSpace::MinContent),
-                        window,
-                        cx,
-                    )
-                    .height;
-                let shown = list
-                    .bounds_for_item(section.end)
-                    .map_or(height, |next| (next.top() - bounds.top()).min(height));
-                let area = Bounds::new(bounds.origin, size(width, shown));
-                window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
-                    header.prepaint_at(
-                        point(bounds.left(), bounds.top() + shown - height),
-                        window,
-                        cx,
-                    );
-                });
-                Stuck { header, area }
-            });
-        },
-        move |child, window, cx| {
-            let mut stuck = painted.borrow_mut();
-            let Some(Stuck { header, area }) = stuck.as_mut() else {
-                child.paint(window, cx);
-                return;
-            };
-            let clip = window.content_mask().bounds;
-            let below =
-                Bounds::from_corners(point(clip.left(), area.bottom()), clip.bottom_right());
-            window.with_content_mask(Some(ContentMask { bounds: below }), |window| {
-                child.paint(window, cx);
-            });
-            window.with_content_mask(Some(ContentMask { bounds: *area }), |window| {
-                header.paint(window, cx);
-            });
-        },
-    )
+    let id = id.into();
+    let viewport = viewport.widget();
+    Widget::build(move |window, cx| {
+        let top = list.top().index;
+        let header = header_over(top, window, cx).filter(|header| {
+            list.bounds_for_item(header.section.start)
+                .is_none_or(|row| row.y < list.viewport().y)
+        });
+        let handle = list.clone();
+        let header = header.map(move |StickyHeader { section, element }| {
+            block()
+                .absolute()
+                .left(0.)
+                .right(0.)
+                .top(0.)
+                .child(element)
+                .widget()
+                .positioned(move |at, _, _| {
+                    if let Some(row) = list.bounds_for_item(section.end) {
+                        let shift = (row.y - at.bounds().bottom()).min(0.);
+                        at.translate(fuju::Point::new(0., shift));
+                    }
+                })
+                .decorate(move |row, _, _| {
+                    row.on_wheel(move |wheel, _, cx| {
+                        handle.scroll_by(wheel.delta.y);
+                        cx.stop_propagation();
+                    })
+                })
+        });
+        block()
+            .id(id)
+            .fill()
+            .clip()
+            .child(viewport)
+            .child(header)
+            .widget()
+    })
 }

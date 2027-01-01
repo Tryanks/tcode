@@ -1,7 +1,7 @@
 use crate::material::event_card;
+use crate::scene::Decorate as _;
 use crate::ui_prelude::*;
-use gpui::Role;
-use gpui_base::StyledExt as _;
+use fuju::Role;
 use tcode_core::pull_request_watch::{WatchChangeKind, WatchNotice};
 
 use super::changed_files::ClickHandler;
@@ -12,95 +12,95 @@ const RECORD_GLYPH: f32 = 15.;
 const RECORD_INSET: f32 = 12.;
 
 pub(crate) struct PullRequestRecord {
-    pub(crate) said: SharedString,
-    pub(crate) at: Option<SharedString>,
-    pub(crate) title: SharedString,
-    pub(crate) place: SharedString,
-    pub(crate) branches: Option<(SharedString, SharedString)>,
+    pub(crate) said: SmolStr,
+    pub(crate) at: Option<SmolStr>,
+    pub(crate) title: SmolStr,
+    pub(crate) place: SmolStr,
+    pub(crate) branches: Option<(SmolStr, SmolStr)>,
     pub(crate) on_open: Option<ClickHandler>,
 }
 
-pub(crate) fn record_card(id: &str, record: PullRequestRecord, cx: &App) -> AnyElement {
+pub(crate) fn record_card(id: &str, record: PullRequestRecord, cx: &ClientUi) -> Widget {
     let theme = cx.theme();
     let typography = &theme.tokens.typography;
     let event = kids!(
-        h_flex().full_min().items_center().gap(px(7.)),
+        hstack().full_min().items_center().gap(7.),
         Icon::new(IconName::GitPullRequest)
-            .size(px(RECORD_GLYPH))
-            .text_color(theme.muted_foreground),
-        div().min_w_0().child(fade_text(record.said)),
+            .size(RECORD_GLYPH)
+            .ink(theme.muted_foreground),
+        block().min_width(0.0).child(fade_text(record.said)),
         ..record.at.map(|at| {
-            div()
-                .flex_none()
-                .ml_auto()
+            block()
+                .fixed()
+                .margin_left(crate::scene::Length::Auto)
                 .font_family(typography.mono.clone())
-                .text_size(px(RECORD_TIME))
+                .text_size(RECORD_TIME)
                 .child(at)
         })
     );
-    let title = div()
+    let title = block()
         .full_min()
-        .mt(px(4.))
-        .mb(px(1.))
+        .margin_top(4.)
+        .margin_bottom(1.)
         .text_token(&typography.sm)
         .font_medium()
-        .text_color(theme.foreground)
+        .ink(theme.foreground)
         .child(record.title);
-    let meta = h_flex()
+    let meta = hstack()
         .full_min()
         .flex_wrap()
         .items_center()
-        .gap(px(4.))
+        .gap(4.)
         .text_token(&typography.xs)
         .child(record.place)
         .when_some(record.branches, |meta, (head, base)| {
             kids!(
                 meta,
                 "·",
-                div()
-                    .min_w_0()
+                block()
+                    .min_width(0.0)
                     .font_family(typography.mono.clone())
                     .child(ss!("{head} → {base}"))
             )
         });
     let link = record.on_open.map(|on_open| {
         let selector = format!("pull-request-record-open-{id}");
-        let label = SharedString::from(tr_s!("pull_requests.record_open"));
+        let label = SmolStr::from(tr_s!("pull_requests.record_open"));
         crate::material::accessible_clickable(
-            div(),
-            SharedString::from(selector.clone()),
+            block(),
+            SmolStr::from(selector.clone()),
             Role::Link,
             label.clone(),
             cx,
         )
-        .mt(px(7.))
-        .cursor_pointer()
-        .text_color(theme.primary)
-        .on_click(move |event, window, cx| on_open(event, window, cx))
+        .margin_top(7.)
+        .pointer()
+        .ink(theme.primary)
+        .on_activate(move |event, window, cx| on_open(event, window, cx))
         .dbg(selector)
         .child(ss!("{label} ›"))
     });
     let selector = format!("pull-request-record-{id}");
     kids!(
-        v_flex()
+        vstack()
             .full_min()
-            .py(px(2.))
-            .pl(px(RECORD_INSET))
-            .border_l_2()
+            .pad_y(2.)
+            .pad_left(RECORD_INSET)
+            .border_left(2.)
             .border_color(theme.border)
             .text_token(&typography.xs)
-            .text_size(px(RECORD_LINE))
-            .text_color(theme.muted_foreground)
+            .text_size(RECORD_LINE)
+            .ink(theme.muted_foreground)
             .dbg(selector),
         event,
         title,
         meta,
         ..link
     )
-    .into_any_element()
+    .widget()
 }
 
-fn chip(notice: &WatchNotice, label: SharedString, cx: &App) -> gpui::Div {
+fn chip(notice: &WatchNotice, label: SmolStr, cx: &ClientUi) -> crate::scene::Block {
     use crate::material::{StatusTone, marked_status_chip, quiet_status_chip, status_chip};
     if matches!(notice, WatchNotice::Merged) {
         return marked_status_chip(cx.theme().merged, label, cx);
@@ -128,9 +128,9 @@ fn chip(notice: &WatchNotice, label: SharedString, cx: &App) -> gpui::Div {
 
 pub(crate) struct Update {
     pub(crate) key: String,
-    pub(crate) title: SharedString,
-    pub(crate) line: Option<SharedString>,
-    pub(crate) at: Option<SharedString>,
+    pub(crate) title: SmolStr,
+    pub(crate) line: Option<SmolStr>,
+    pub(crate) at: Option<SmolStr>,
     pub(crate) received: event_card::Received,
 }
 
@@ -138,8 +138,8 @@ pub(crate) fn update_card(
     update: Update,
     notice: &WatchNotice,
     motion: &crate::motion::owned::Owned,
-) -> AnyElement {
-    let kinds = SharedString::from(crate::pull_requests::watch_notice_kinds(notice));
+) -> Widget {
+    let kinds = SmolStr::from(crate::pull_requests::watch_notice_kinds(notice));
     let notice = notice.clone();
     let motion = motion.clone();
     crate::motion::Sampled::new(move |window, cx| {
@@ -153,18 +153,18 @@ pub(crate) fn update_card(
         let muted = cx.theme().muted_foreground;
         let on_toggle = received.on_toggle.clone();
         let text = kids!(
-            v_flex().grow_clip(),
-            div()
-                .min_w_0()
+            vstack().grow_clip(),
+            block()
+                .min_width(0.0)
                 .text_token(&cx.theme().tokens.typography.sm)
                 .font_medium()
-                .text_color(cx.theme().foreground)
+                .ink(cx.theme().foreground)
                 .child(fade_text(title.clone())),
             ..line.map(|line| {
-                div()
-                    .min_w_0()
+                block()
+                    .min_width(0.0)
                     .text_xs_tok(cx)
-                    .text_color(muted)
+                    .ink(muted)
                     .dbg(format!("pull-request-update-line-{key}"))
                     .child(fade_text(line))
             })
@@ -178,17 +178,13 @@ pub(crate) fn update_card(
                 cx,
             )
             .aria_expanded(received.expanded)
-            .cursor_pointer()
-            .on_click(move |event, window, cx| on_toggle(event, window, cx)),
+            .pointer()
+            .on_activate(move |event, window, cx| on_toggle(event, window, cx)),
             event_card::icon_tile(IconName::GitPullRequest, cx),
             text,
-            ..at.map(|at| div()
-                .flex_none()
-                .text_xs_tok(cx)
-                .text_color(muted)
-                .child(at)),
+            ..at.map(|at| block().fixed().text_xs_tok(cx).ink(muted).child(at)),
             chip(&notice, kinds.clone(), cx)
-                .flex_none()
+                .fixed()
                 .dbg(format!("pull-request-update-chip-{key}")),
             crate::widgets::Chevron::owned_icon(
                 &motion,
@@ -197,10 +193,10 @@ pub(crate) fn update_card(
                 window,
                 cx,
             )
-            .text_color(muted)
+            .ink(muted)
         );
         let body = received.fold_labelled_in_card(&motion, window, cx);
-        kids!(event_card::event_card(cx).dbg(key), header, ..body).into_any_element()
+        kids!(event_card::event_card(cx).dbg(key), header, ..body).widget()
     })
-    .into_any_element()
+    .widget()
 }

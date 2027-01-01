@@ -18,11 +18,12 @@ use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use crate::scene::{Component, IntoWidget, Pointer, PointerButton};
+use crate::session::{ClientUi, Model, ModelCx, Surface};
+use fuju::{Cursor, Modifiers, Point, Rect, Size};
 use gpui::{
-    App, Bounds, Context, CursorStyle, DevicePixels, DispatchEventResult, DispatchPhase, Element,
-    Entity, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Modifiers, MouseButton,
-    MouseDownEvent, NavigationDirection, Pixels, PlatformInput, Point, Render, ScrollDelta, Size,
-    Style, Window, WindowCompositionSurface,
+    DevicePixels, DispatchEventResult, DispatchPhase, Element, GlobalElementId, InspectorElementId,
+    LayoutId, NavigationDirection, PlatformInput, ScrollDelta, Style, WindowCompositionSurface,
 };
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
@@ -237,10 +238,10 @@ impl Drop for RawWebView {
 
 #[derive(Clone, Copy, PartialEq)]
 struct Placed {
-    document: Bounds<DevicePixels>,
+    document: Rect<DevicePixels>,
     rendered: Size<DevicePixels>,
-    portal: Bounds<DevicePixels>,
-    shown: Bounds<DevicePixels>,
+    portal: Rect<DevicePixels>,
+    shown: Rect<DevicePixels>,
     scale: f32,
 }
 
@@ -249,16 +250,16 @@ struct Page {
     composition: ICoreWebView2CompositionController,
     surface: WindowCompositionSurface,
     parent: HWND,
-    bounds: Cell<Bounds<Pixels>>,
+    bounds: Cell<Rect>,
     scale: Cell<f32>,
     placed: Cell<Option<Placed>>,
-    ahead: Cell<Size<Pixels>>,
+    ahead: Cell<Size>,
     portal_shown: Cell<bool>,
     hovered: Cell<bool>,
-    cursor: Cell<CursorStyle>,
+    cursor: Cell<Cursor>,
     focused: Cell<bool>,
     pressed: Cell<bool>,
-    wheel: Cell<Point<f32>>,
+    wheel: Cell<Point>,
     changed: RefCell<Option<Box<dyn Fn()>>>,
 }
 
@@ -266,7 +267,7 @@ pub struct WebView {
     page: Rc<Page>,
     visible: bool,
     window: gpui::AnyWindowHandle,
-    _moved: gpui::Subscription,
+    _moved: crate::session::Subscription,
 }
 
 pub(super) struct Prepared(Rc<Page>);
@@ -280,7 +281,7 @@ impl Prepared {
 impl WebView {
     pub(super) fn prepare(
         controller: ICoreWebView2CompositionController,
-        window: &mut Window,
+        window: &mut Surface,
     ) -> Result<Prepared, String> {
         let parent = parent_window(window)?;
         let raw = controller
@@ -307,7 +308,7 @@ impl WebView {
             ahead: Cell::default(),
             portal_shown: Cell::new(false),
             hovered: Cell::new(false),
-            cursor: Cell::new(CursorStyle::Arrow),
+            cursor: Cell::new(Cursor::Arrow),
             focused: Cell::new(false),
             pressed: Cell::new(false),
             wheel: Cell::default(),
@@ -320,15 +321,15 @@ impl WebView {
         Ok(Prepared(page))
     }
 
-    pub(super) fn new(prepared: Prepared, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(prepared: Prepared, window: &mut Surface, cx: &mut ModelCx<Self>) -> Self {
         let Prepared(page) = prepared;
-        let entity = cx.entity().downgrade();
+        let entity = cx.owner().downgrade();
         let async_cx = cx.to_async();
         *page.changed.borrow_mut() = Some(Box::new(move || {
             let entity = entity.clone();
             async_cx
                 .spawn(async move |cx| {
-                    let _ = entity.update(cx, |_, cx| cx.notify());
+                    let _ = entity.update(cx, |_, cx| cx.changed());
                 })
                 .detach();
         }));
@@ -351,7 +352,7 @@ impl WebView {
         self.visible
     }
 
-    pub fn bounds(&self) -> Bounds<Pixels> {
+    pub fn bounds(&self) -> Rect {
         self.page.bounds.get()
     }
 
@@ -368,7 +369,7 @@ impl WebView {
         unsafe { page.raw.controller.SetIsVisible(visible) }.map_err(|error| error.to_string())
     }
 
-    pub(super) fn stage(&self, size: Size<Pixels>) {
+    pub(super) fn stage(&self, size: Size) {
         let page = &self.page;
         let size = size.to_device_pixels(page.scale.get());
         page.placed.set(None);
@@ -383,7 +384,7 @@ impl WebView {
         }
     }
 
-    pub(super) fn lead(&self, ahead: Size<Pixels>) {
+    pub(super) fn lead(&self, ahead: Size) {
         self.page.ahead.set(ahead);
     }
 
@@ -437,7 +438,7 @@ mod parked {
     }
 }
 
-pub(super) fn parent_window(window: &Window) -> Result<HWND, String> {
+pub(super) fn parent_window(window: &Surface) -> Result<HWND, String> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     match HasWindowHandle::window_handle(window)
         .map_err(|error| error.to_string())?
@@ -575,7 +576,7 @@ impl Page {
         }
     }
 
-    fn place(&self, document: Bounds<Pixels>, shown: Bounds<Pixels>, window: &Window) {
+    fn place(&self, document: Rect, shown: Rect, window: &Surface) {
         let scale = window.scale_factor();
         if shown.is_empty() {
             self.hide_portal();
@@ -627,7 +628,7 @@ impl Page {
         }
     }
 
-    fn apply(&self, portal: Bounds<DevicePixels>, placed: Option<Placed>) {
+    fn apply(&self, portal: Rect<DevicePixels>, placed: Option<Placed>) {
         let Ok(surface) = self.surface.platform_surface() else {
             return;
         };
@@ -666,7 +667,7 @@ impl Page {
     /// routing the pointer to it.
     fn hide_portal(&self) {
         if self.portal_shown.replace(false) {
-            self.apply(Bounds::default(), None);
+            self.apply(Rect::default(), None);
         }
     }
 
@@ -676,7 +677,7 @@ impl Page {
         }
     }
 
-    fn client_point(&self, position: Point<Pixels>) -> POINT {
+    fn client_point(&self, position: Point) -> POINT {
         let origin = self.bounds.get().origin;
         let scale = self.scale.get();
         POINT {
@@ -718,7 +719,7 @@ impl Page {
                 }
             }
             PlatformInput::MouseDown(event) => {
-                let Some((kind, data)) = button_kind(event.button, Press::Down(event.click_count))
+                let Some((kind, data)) = button_kind(event.button, Press::Down(event.clicks))
                 else {
                     return handled;
                 };
@@ -837,26 +838,29 @@ enum Press {
     Up,
 }
 
-fn button_kind(button: MouseButton, press: Press) -> Option<(COREWEBVIEW2_MOUSE_EVENT_KIND, i32)> {
+fn button_kind(
+    button: PointerButton,
+    press: Press,
+) -> Option<(COREWEBVIEW2_MOUSE_EVENT_KIND, i32)> {
     let double = matches!(press, Press::Down(2));
     let down = matches!(press, Press::Down(_));
     let kinds = match button {
-        MouseButton::Left => [
+        PointerButton::Primary => [
             COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_DOWN,
             COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_DOUBLE_CLICK,
             COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_UP,
         ],
-        MouseButton::Right => [
+        PointerButton::Secondary => [
             COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_DOWN,
             COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_DOUBLE_CLICK,
             COREWEBVIEW2_MOUSE_EVENT_KIND_RIGHT_BUTTON_UP,
         ],
-        MouseButton::Middle => [
+        PointerButton::Middle => [
             COREWEBVIEW2_MOUSE_EVENT_KIND_MIDDLE_BUTTON_DOWN,
             COREWEBVIEW2_MOUSE_EVENT_KIND_MIDDLE_BUTTON_DOUBLE_CLICK,
             COREWEBVIEW2_MOUSE_EVENT_KIND_MIDDLE_BUTTON_UP,
         ],
-        MouseButton::Navigate(_) => [
+        PointerButton::Navigate(_) => [
             COREWEBVIEW2_MOUSE_EVENT_KIND_X_BUTTON_DOWN,
             COREWEBVIEW2_MOUSE_EVENT_KIND_X_BUTTON_DOUBLE_CLICK,
             COREWEBVIEW2_MOUSE_EVENT_KIND_X_BUTTON_UP,
@@ -868,8 +872,8 @@ fn button_kind(button: MouseButton, press: Press) -> Option<(COREWEBVIEW2_MOUSE_
         (false, _) => kinds[2],
     };
     let data = match button {
-        MouseButton::Navigate(NavigationDirection::Back) => 1,
-        MouseButton::Navigate(NavigationDirection::Forward) => 2,
+        PointerButton::Navigate(NavigationDirection::Back) => 1,
+        PointerButton::Navigate(NavigationDirection::Forward) => 2,
         _ => 0,
     };
     Some((kind, data))
@@ -877,7 +881,7 @@ fn button_kind(button: MouseButton, press: Press) -> Option<(COREWEBVIEW2_MOUSE_
 
 fn virtual_keys(
     modifiers: &Modifiers,
-    button: Option<MouseButton>,
+    button: Option<PointerButton>,
 ) -> COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS {
     let mut keys = COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE;
     if modifiers.shift {
@@ -887,13 +891,13 @@ fn virtual_keys(
         keys |= COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_CONTROL;
     }
     keys |= match button {
-        Some(MouseButton::Left) => COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_LEFT_BUTTON,
-        Some(MouseButton::Right) => COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_RIGHT_BUTTON,
-        Some(MouseButton::Middle) => COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_MIDDLE_BUTTON,
-        Some(MouseButton::Navigate(NavigationDirection::Back)) => {
+        Some(PointerButton::Primary) => COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_LEFT_BUTTON,
+        Some(PointerButton::Secondary) => COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_RIGHT_BUTTON,
+        Some(PointerButton::Middle) => COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_MIDDLE_BUTTON,
+        Some(PointerButton::Navigate(NavigationDirection::Back)) => {
             COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_X_BUTTON1
         }
-        Some(MouseButton::Navigate(NavigationDirection::Forward)) => {
+        Some(PointerButton::Navigate(NavigationDirection::Forward)) => {
             COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_X_BUTTON2
         }
         None => COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE,
@@ -901,37 +905,37 @@ fn virtual_keys(
     keys
 }
 
-fn cursor_style(id: u32) -> CursorStyle {
+fn cursor_style(id: u32) -> Cursor {
     let is = |cursor: PCWSTR| cursor.0 as usize == id as usize;
     if is(IDC_IBEAM) {
-        CursorStyle::IBeam
+        Cursor::IBeam
     } else if is(IDC_CROSS) {
-        CursorStyle::Crosshair
+        Cursor::Crosshair
     } else if is(IDC_HAND) {
-        CursorStyle::PointingHand
+        Cursor::PointingHand
     } else if is(IDC_SIZEWE) {
-        CursorStyle::ResizeLeftRight
+        Cursor::ResizeLeftRight
     } else if is(IDC_SIZENS) {
-        CursorStyle::ResizeUpDown
+        Cursor::ResizeUpDown
     } else if is(IDC_SIZENWSE) {
-        CursorStyle::ResizeUpLeftDownRight
+        Cursor::ResizeUpLeftDownRight
     } else if is(IDC_SIZENESW) {
-        CursorStyle::ResizeUpRightDownLeft
+        Cursor::ResizeUpRightDownLeft
     } else if is(IDC_NO) {
-        CursorStyle::OperationNotAllowed
+        Cursor::OperationNotAllowed
     } else {
-        CursorStyle::Arrow
+        Cursor::Arrow
     }
 }
 
-impl Render for WebView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        PageElement { view: cx.entity() }
+impl Component for WebView {
+    fn view(&mut self, _window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
+        PageElement { view: cx.owner() }
     }
 }
 
 struct PageElement {
-    view: Entity<WebView>,
+    view: Model<WebView>,
 }
 
 impl Element for PageElement {
@@ -941,8 +945,8 @@ impl Element for PageElement {
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) -> (LayoutId, ()) {
         let style = Style {
             size: Size::full(),
@@ -956,10 +960,10 @@ impl Element for PageElement {
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
+        bounds: Rect,
         _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) -> bool {
         let view = self.view.read(cx);
         let page = &view.page;
@@ -976,11 +980,11 @@ impl Element for PageElement {
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
+        _: Rect,
         _: &mut (),
         shown: &mut bool,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) {
         if !*shown {
             return;
@@ -989,7 +993,7 @@ impl Element for PageElement {
         if page.hovered.get() {
             window.set_window_cursor_style(page.cursor.get());
         }
-        window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+        window.on_mouse_event(move |_: &Pointer, phase, _, cx| {
             if phase != DispatchPhase::Capture {
                 return;
             }

@@ -1,8 +1,8 @@
 use crate::ui_prelude::*;
 use std::path::Path;
 
+use crate::scene::Decorate as _;
 use agent::ItemStatus;
-use gpui_base::StyledExt as _;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -405,7 +405,7 @@ impl Desktop<'_> {
         }
     }
 
-    fn steps(&self, call: &Call<'_>, act: &Act, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
+    fn steps(&self, call: &Call<'_>, act: &Act, ctx: &mut ToolCtx<'_, '_>) -> Widget {
         let output = call.output.unwrap_or_default();
         let report = report(output).map(|(value, _)| value);
         let results: Vec<&Value> = report
@@ -440,46 +440,46 @@ impl Desktop<'_> {
             };
             let selector = format!("tool-step-{}-{index}", call.id());
             let target = action.target(output);
-            v_flex()
+            vstack()
                 .full_min()
                 .dbg(selector)
                 .child(
-                    kids!(h_flex()
+                    kids!(hstack()
                         .full_min()
-                        .gap_2(), div()
-                                .flex_none()
-                                .w(px(16.))
+                        .gap(8.0), block()
+                                .fixed()
+                                .width(16.)
                                 .text_right()
                                 .text_meta_mono(false, cx)
-                                .child(number.to_string()), div()
-                                .flex_none()
+                                .child(number.to_string()), block()
+                                .fixed()
                                 .font_medium()
-                                .text_color(if skipped {
+                                .ink(if skipped {
                                     theme.muted_foreground
                                 } else {
                                     theme.foreground
                                 })
-                                .child(fade_text(action.verb().text(status))), if !target.is_empty() => div()
+                                .child(fade_text(action.verb().text(status))), if !target.is_empty() => block()
                                     .clip_min()
-                                    .text_color(theme.foreground.opacity(0.85))
+                                    .ink(theme.foreground.opacity(0.85))
                                     .child(fade_text(target)))
                         .when_some(label, |row, label| {
-                            row.child(div().flex_none().text_color(color).child(fade_text(label)))
+                            row.child(block().fixed().ink(color).child(fade_text(label)))
                         }),
                 )
                 .when_some(
                     message.filter(|message| !message.is_empty()),
                     |row, message| {
                         row.child(
-                            div()
-                                .pl(px(24.))
-                                .min_w_0()
-                                .text_color(theme.muted_foreground)
+                            block()
+                                .pad_left(24.)
+                                .min_width(0.0)
+                                .ink(theme.muted_foreground)
                                 .child(message.to_owned()),
                         )
                     },
                 )
-                .into_any_element()
+                .widget()
         });
         let expect = act.expect.as_ref().map(|condition| {
             let status = report
@@ -493,22 +493,22 @@ impl Desktop<'_> {
                 _ => (tr!("tools.expect.pending"), theme.muted_foreground),
             };
             kids!(
-                h_flex().full_min().gap_2().pl(px(24.)),
-                div()
-                    .flex_none()
-                    .text_color(theme.muted_foreground)
+                hstack().full_min().gap(8.0).pad_left(24.),
+                block()
+                    .fixed()
+                    .ink(theme.muted_foreground)
                     .child(fade_text(tr!("tools.expect.label"))),
-                div().min_w_0().child(condition.describe()),
-                div().flex_none().text_color(color).child(fade_text(label))
+                block().min_width(0.0).child(condition.describe()),
+                block().fixed().ink(color).child(fade_text(label))
             )
-            .into_any_element()
+            .widget()
         });
         section(
             &tr!("tools.steps_caption"),
             kids!(
-                v_flex()
+                vstack()
                     .full_min()
-                    .gap_1()
+                    .gap(4.0)
                     .text_secondary(false, cx)
                     .dbg(format!("tool-steps-{}", call.id())),
                 ..rows,
@@ -516,7 +516,7 @@ impl Desktop<'_> {
             ),
             cx,
         )
-        .into_any_element()
+        .widget()
     }
 }
 
@@ -529,7 +529,7 @@ impl ToolView for Desktop<'_> {
         }
     }
 
-    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
+    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Widget {
         let images = thumbnails(call, ctx);
         if call.status == ItemStatus::Failed {
             let steps = match &self.tool {
@@ -551,10 +551,10 @@ impl ToolView for Desktop<'_> {
                 Some(super::raw_section(call.entry, raw, ctx))
             } else {
                 let body = bounded_text(call.entry, "output", raw, true, Bound::HEAD, ctx);
-                Some(section(&tr!("tools.output"), body, ctx.app()).into_any_element())
+                Some(section(&tr!("tools.output"), body, ctx.app()).widget())
             }
         };
-        let sections: Vec<AnyElement> = match &self.tool {
+        let sections: Vec<Widget> = match &self.tool {
             Tool::FindRoots(_) => {
                 let nodes: Vec<Node> = text.lines().filter_map(root_node).collect();
                 let n = count(&text, "roots").unwrap_or(nodes.len());
@@ -609,7 +609,7 @@ impl ToolView for Desktop<'_> {
             Tool::ReadText(_) => match text.split_once("\n---\n") {
                 Some((_, page)) => {
                     let body = bounded_text(call.entry, "page", page, true, Bound::HEAD, ctx);
-                    let page = section(&tr!("tools.output"), body, ctx.app()).into_any_element();
+                    let page = section(&tr!("tools.output"), body, ctx.app()).widget();
                     std::iter::once(page).chain(raw(true, ctx)).collect()
                 }
                 None => raw(false, ctx).into_iter().collect(),

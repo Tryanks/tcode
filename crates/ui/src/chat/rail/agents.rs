@@ -3,8 +3,9 @@ use crate::ui_prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{Role, WeakEntity};
-use gpui_base::StyledExt as _;
+use crate::scene::Decorate as _;
+use crate::session::WeakModel;
+use fuju::Role;
 use tcode_core::control::RemoteChildOp;
 use tcode_protocol::BackgroundTaskStatus;
 
@@ -16,7 +17,7 @@ use crate::material::CARD_INSET;
 use crate::scroll::{LeftRows, VirtualList, row_key};
 use crate::store::SubThreadState;
 
-fn agents(rail: &RailView, cx: &App) -> Option<Agents> {
+fn agents(rail: &RailView, cx: &ClientUi) -> Option<Agents> {
     let lead = rail.session_id.as_deref()?;
     let store = rail.workspace_store.read(cx);
     if store.native_subagent_readonly_for(Some(lead), cx) {
@@ -25,17 +26,17 @@ fn agents(rail: &RailView, cx: &App) -> Option<Agents> {
     Some(Agents::of(store, lead, cx)).filter(Agents::any_listed)
 }
 
-pub(super) fn present(rail: &RailView, cx: &App) -> bool {
+pub(super) fn present(rail: &RailView, cx: &ClientUi) -> bool {
     agents(rail, cx).is_some()
 }
 
-pub(super) fn title(rail: &RailView, cx: &App) -> Option<SharedString> {
+pub(super) fn title(rail: &RailView, cx: &ClientUi) -> Option<SmolStr> {
     agents(rail, cx)
         .filter(Agents::native_only)
         .map(|_| tr_s!("agents.native_heading").into())
 }
 
-pub(super) fn summary(rail: &RailView, cx: &App) -> Option<SharedString> {
+pub(super) fn summary(rail: &RailView, cx: &ClientUi) -> Option<SmolStr> {
     let agents = agents(rail, cx)?;
     if agents.native_only() {
         let count = tr_s!("agents.native_count", count = agents.count());
@@ -53,11 +54,7 @@ pub(super) fn summary(rail: &RailView, cx: &App) -> Option<SharedString> {
     )
 }
 
-pub(super) fn body(
-    rail: &RailView,
-    _: &mut Window,
-    cx: &mut Context<RailView>,
-) -> Option<AnyElement> {
+pub(super) fn body(rail: &RailView, _: &mut Surface, cx: &mut ModelCx<RailView>) -> Option<Widget> {
     let lines = rail
         .motion
         .keep_last(
@@ -94,8 +91,8 @@ pub(super) fn body(
     let reveal = highlight
         .as_ref()
         .and_then(|item| lines.iter().position(|line| key(line) == item));
-    let rail = cx.weak_entity();
-    let draw = move |line: &Listed<AgentLine>, window: &mut Window, cx: &mut App| {
+    let rail = cx.weak();
+    let draw = move |line: &Listed<AgentLine>, window: &mut Surface, cx: &mut ClientUi| {
         let background = background.as_ref().and_then(|(background, place)| {
             let task = background.task_for(key(line))?;
             Some((background, task, place))
@@ -124,19 +121,19 @@ pub(super) fn body(
             ),
             Listed::Phase(phase, open) => {
                 let open = *open;
-                let toggle = clone_move!(rail, key = phase.key => move |cx: &mut App| {
+                let toggle = clone_move!(rail, key = phase.key => move |cx: &mut ClientUi| {
                     let _ = rail.update(cx, |rail, cx| {
                         rail.run_folds.set(key.clone(), !open);
-                        cx.notify();
+                        cx.changed();
                     });
                 });
-                let line = h_flex().px_1().py_0p5();
+                let line = hstack().pad_x(4.0).pad_y(2.0);
                 crate::agents_panel::phase_line("rail-run", line, phase, open, toggle, cx)
             }
         };
-        div().w_full().pl(indent).child(line).into_any_element()
+        block().fill_width().pad_left(indent).child(line).widget()
     };
-    let leaving = clone_move!(draw => move |key: u64, window: &mut Window, cx: &mut App| {
+    let leaving = clone_move!(draw => move |key: u64, window: &mut Surface, cx: &mut ClientUi| {
         let line = left.borrow().as_ref()?.get(key)?.clone();
         Some(draw(&line, window, cx))
     });
@@ -148,10 +145,10 @@ pub(super) fn body(
         .measure_all()
         .reveal(reveal)
         .scrollbar()
-        .size_full()
-        .px(px(CARD_INSET))
-        .pb(cx.theme().tokens.spacing.sm)
-        .into_any_element(),
+        .fill()
+        .pad_x(CARD_INSET)
+        .pad_bottom(cx.theme().tokens.spacing.sm)
+        .widget(),
     )
 }
 
@@ -166,34 +163,34 @@ fn key(line: &Listed<AgentLine>) -> &str {
 fn run_row(
     run: &RunHead,
     open: bool,
-    rail: &WeakEntity<RailView>,
-    store: &Entity<crate::store::WorkspaceStore>,
+    rail: &WeakModel<RailView>,
+    store: &Model<crate::store::WorkspaceStore>,
     (background, highlighted): BackgroundOf<'_>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let key = &run.key;
     let radius = crate::material::radius_card(cx);
     let elapsed =
         crate::workflow_run::elapsed(ss!("rail-run-elapsed-{key}"), run.since, run.ran, store, cx);
     let title = kids!(
-        h_flex()
+        hstack()
             .full_min()
-            .gap_1p5()
+            .gap(6.0)
             .items_center()
             .text_body(false, cx),
         crate::widgets::Chevron::new(ss!("rail-run-chevron-{key}"), open)
-            .text_color(cx.theme().muted_foreground),
-        div()
-            .flex()
+            .ink(cx.theme().muted_foreground),
+        block()
+            .horizontal()
             .grow_min()
             .font_medium()
             .fg(cx)
             .child(fade_flex(run.title.clone())),
         ..elapsed.map(|elapsed| {
-            div()
-                .flex_none()
-                .whitespace_nowrap()
+            block()
+                .fixed()
+                .single_line()
                 .text_secondary(false, cx)
                 .child(elapsed)
         }),
@@ -214,22 +211,22 @@ fn run_row(
         run.state,
         window,
         cx,
-        |state: &SubThreadState, _, cx| state.chip(cx).into_any_element(),
+        |state: &SubThreadState, _, cx| state.chip(cx).widget(),
     );
     let progress = kids!(
-        h_flex()
+        hstack()
             .full_min()
-            .gap_1p5()
-            .pt_0p5()
+            .gap(6.0)
+            .pad_top(2.0)
             .items_center()
             .text_secondary(false, cx),
-        div().flex_none().child(state),
+        block().fixed().child(state),
         format!("{} / {}", run.done, run.total)
     );
     let wash = crate::chat::background::wash(&format!("rail-run-{key}"), highlighted, window, cx);
     kids!(
         crate::material::accessible_clickable(
-            v_flex(),
+            vstack(),
             ss!("rail-run-{key}"),
             Role::Button,
             format!("{} · {}", run.title, run.state.label()),
@@ -237,24 +234,23 @@ fn run_row(
         )
         .aria_expanded(open)
         .dbg(format!("rail-run-{key}"))
-        .relative()
         .full_min()
-        .px_1()
-        .py_1()
-        .rounded(radius)
-        .cursor_pointer()
-        .when_some(wash, |row, wash| row.bg(wash)),
+        .pad_x(4.0)
+        .pad_y(4.0)
+        .round(radius)
+        .pointer()
+        .when_some(wash, |row, wash| row.background(wash)),
         crate::material::row_hover(radius, cx),
         title,
         progress
     )
-    .on_click(clone_move!(rail, key => move |_, _, cx| {
+    .on_activate(clone_move!(rail, key => move |_, _, cx| {
         let _ = rail.update(cx, |rail, cx| {
             rail.run_folds.set(key.clone(), !open);
-            cx.notify();
+            cx.changed();
         });
     }))
-    .into_any_element()
+    .widget()
 }
 
 type BackgroundOf<'a> = (
@@ -265,14 +261,14 @@ type BackgroundOf<'a> = (
 #[allow(clippy::too_many_arguments)]
 fn row(
     line: &AgentLine,
-    store: &Entity<crate::store::WorkspaceStore>,
+    store: &Model<crate::store::WorkspaceStore>,
     lead: Option<&str>,
-    host: Option<Entity<ChatView>>,
+    host: Option<Model<ChatView>>,
     origins: &crate::motion::expand::Origins,
     (background, highlighted): BackgroundOf<'_>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let title = if line.title.trim().is_empty() {
         tr_s!("agents.untitled")
     } else {
@@ -287,9 +283,9 @@ fn row(
                 store.read(cx).host_moment_here(since),
                 |elapsed| crate::chat::model::format_elapsed_seconds(elapsed).into(),
             )
-            .into_any_element(),
+            .widget(),
         ),
-        (None, Some(elapsed)) => Some(fade_text(elapsed.clone()).into_any_element()),
+        (None, Some(elapsed)) => Some(fade_text(elapsed.clone()).widget()),
         (None, None) => None,
     };
     let settle = line
@@ -298,21 +294,21 @@ fn row(
         .filter(|_| !store.read(cx).view_only())
         .map(|settle| settle_button(&line.key, settle, store, lead, cx));
     let title_line = kids!(
-        h_flex()
+        hstack()
             .full_min()
-            .gap_2()
+            .gap(8.0)
             .items_center()
             .text_body(false, cx),
-        div()
-            .flex()
+        block()
+            .horizontal()
             .grow_min()
             .font_medium()
-            .text_color(cx.theme().foreground)
+            .ink(cx.theme().foreground)
             .child(fade_flex(title)),
         ..elapsed.map(|elapsed| {
-            div()
-                .flex_none()
-                .whitespace_nowrap()
+            block()
+                .fixed()
+                .single_line()
                 .text_secondary(false, cx)
                 .child(elapsed)
         }),
@@ -344,17 +340,17 @@ fn row(
         line.state,
         window,
         cx,
-        |state: &SubThreadState, _, cx| state.chip(cx).into_any_element(),
+        |state: &SubThreadState, _, cx| state.chip(cx).widget(),
     );
     let about = kids!(
-        h_flex()
+        hstack()
             .full_min()
-            .gap_1p5()
-            .pt_0p5()
+            .gap(6.0)
+            .pad_top(2.0)
             .items_center()
             .text_secondary(false, cx)
             .muted_fg(cx),
-        div().flex_none().child(word),
+        block().fixed().child(word),
         if !facts.is_empty() => fade_flex(facts)
     );
     let activity = crate::agents_panel::activity_line(
@@ -371,13 +367,13 @@ fn row(
         window,
         cx,
         |preview, _, cx| {
-            div()
-                .w_full()
-                .pt_0p5()
+            block()
+                .fill_width()
+                .pad_top(2.0)
                 .text_secondary(false, cx)
                 .line_clamp(2)
-                .overflow_hidden()
-                .text_color(if failed {
+                .clip()
+                .ink(if failed {
                     cx.theme().danger_foreground
                 } else {
                     cx.theme().muted_foreground
@@ -389,13 +385,13 @@ fn row(
     let wash = crate::chat::background::wash(&origin, highlighted, window, cx);
     let opens = line.open.is_some() || line.elsewhere.is_some();
     let row = kids!(
-        v_flex()
-            .relative()
+        vstack()
+
             .full_min()
-            .px_1()
-            .py_1()
-            .rounded(radius)
-            .when_some(wash, |row, wash| row.bg(wash)),
+            .pad_x(4.0)
+            .pad_y(4.0)
+            .round(radius)
+            .when_some(wash, |row, wash| row.background(wash)),
         if opens => crate::material::row_hover(radius, cx),
         title_line,
         about,
@@ -403,14 +399,14 @@ fn row(
         ..result
     );
     if !opens {
-        return row.dbg(origin.to_string()).into_any_element();
+        return row.dbg(origin.to_string()).widget();
     }
     let row = crate::material::accessible_clickable(row, origin.clone(), Role::Button, label, cx)
         .dbg(origin.to_string())
         .when_some(line.open.clone(), |row, id| {
             let store = store.clone();
             let origin = origin.clone();
-            row.cursor_pointer().on_click(move |_, window, cx| {
+            row.pointer().on_activate(move |_, window, cx| {
                 crate::agents_panel::open_agent(
                     &store,
                     id.clone(),
@@ -422,28 +418,28 @@ fn row(
             })
         })
         .when_some(line.elsewhere.clone(), |row, (machine, thread)| {
-            row.cursor_pointer().on_click(move |_, window, cx| {
+            row.pointer().on_activate(move |_, window, cx| {
                 crate::machines::open_thread(&machine, &thread, None, window, cx);
             })
         });
-    origins.mark(origin, radius, row).into_any_element()
+    origins.mark(origin, radius, row).widget()
 }
 
 fn settle_button(
     key: &str,
     settle: Settle,
-    store: &Entity<crate::store::WorkspaceStore>,
+    store: &Model<crate::store::WorkspaceStore>,
     lead: Option<&str>,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     let store = store.clone();
     let lead = lead.map(str::to_owned);
     Button::new(ss!("rail-agent-settle-{key}"))
         .ghost_xs()
         .label(tr!("sidebar.settle"))
         .aria_label(tr!("agents.settle"))
-        .text_color(cx.theme().muted_foreground)
-        .on_click(move |_, _, cx| {
+        .ink(cx.theme().muted_foreground)
+        .on_activate(move |_, _, cx| {
             cx.stop_propagation();
             store.update(cx, |store, _| match settle.clone() {
                 Settle::Here(id) => store.settle_session(id),
@@ -454,5 +450,5 @@ fn settle_button(
                 }
             });
         })
-        .into_any_element()
+        .widget()
 }

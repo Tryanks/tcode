@@ -1,7 +1,7 @@
 use crate::ui_prelude::*;
 use std::borrow::Cow;
 
-use gpui::Div;
+use crate::scene::Block;
 
 use tcode_core::notice::{CallbackEvent, HostNotice, OrchestrateCallback};
 
@@ -72,23 +72,20 @@ pub(crate) fn callback_kind(event: &CallbackEvent) -> Cow<'static, str> {
     }
 }
 
-pub(crate) fn disclosure_body(key: &str, full_text: &str, cx: &App) -> Div {
+pub(crate) fn disclosure_body(key: &str, full_text: &str, cx: &ClientUi) -> Block {
     let muted = cx.theme().muted_foreground;
-    crate::material::card(cx)
-        .w_full()
-        .block_mouse_except_scroll()
-        .child(
-            div()
-                .id(ss!("disclosure-body-{key}"))
-                .w_full()
-                .max_h(px(DISCLOSURE_CARD_MAX_HEIGHT))
-                .overflow_y_scroll_area()
-                .child(
-                    div()
-                        .w_full()
-                        .text_body(false, cx)
-                        .text_color(muted)
-                        .child(full_text.to_string()),
-                ),
-        )
+    crate::material::card(cx).fill_width().child(
+        block()
+            .id(ss!("disclosure-body-{key}"))
+            .fill_width()
+            .max_height(DISCLOSURE_CARD_MAX_HEIGHT)
+            .overflow_y_scroll_area()
+            .child(
+                block()
+                    .fill_width()
+                    .text_body(false, cx)
+                    .ink(muted)
+                    .child(full_text.to_string()),
+            ),
+    )
 }

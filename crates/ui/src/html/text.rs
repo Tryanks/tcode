@@ -2,15 +2,10 @@ use crate::ui_prelude::*;
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui::{
-    Bounds, CursorStyle, Element, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior,
-    InspectorElementId, LayoutId, StyledText, TextLayout,
-};
-
 use crate::markdown::nodes::TextPosition;
-use crate::markdown::selection::{
-    EntryText, Membership, PaintedRun, PaintedRuns, RunOrigin, paint_selected,
-};
+use crate::markdown::selection::{EntryText, Membership, PaintedRun, PaintedRuns, RunOrigin};
+use crate::scene::{Control, RunStyle};
+use fuju::Cursor;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Lead {
@@ -20,7 +15,7 @@ enum Lead {
 }
 
 struct Segment {
-    text: SharedString,
+    text: SmolStr,
     row: Option<u32>,
     cell: Option<u32>,
     flow: Option<u32>,
@@ -182,12 +177,8 @@ impl TextSink {
         self.lead = Lead::Break;
     }
 
-    pub(super) fn run(
-        &mut self,
-        text: String,
-        highlights: Vec<(Range<usize>, HighlightStyle)>,
-    ) -> Run {
-        let text = SharedString::from(text);
+    pub(super) fn run(&mut self, text: String, highlights: Vec<(Range<usize>, RunStyle)>) -> Run {
+        let text = SmolStr::from(text);
         let segment = self.text.segments.len() as u32;
         self.text.segments.push(Segment {
             text: text.clone(),
@@ -196,95 +187,55 @@ impl TextSink {
             flow: self.flow,
             lead: std::mem::take(&mut self.lead),
         });
-        let styled = StyledText::new(text.clone());
-        let styled = if highlights.is_empty() {
-            styled
-        } else {
-            styled.with_highlights(highlights)
-        };
         Run {
-            layout: styled.layout().clone(),
-            styled,
+            highlights,
             text,
             selecting: self
                 .selecting
                 .clone()
                 .map(|selecting| (selecting, RunOrigin::new(Rc::from([segment])))),
             ibeam: !self.link,
-            selected: None,
         }
     }
 }
 
 pub(super) struct Run {
-    text: SharedString,
-    styled: StyledText,
-    layout: TextLayout,
+    text: SmolStr,
+    highlights: Vec<(Range<usize>, RunStyle)>,
     selecting: Option<(Selecting, RunOrigin)>,
     ibeam: bool,
-    selected: Option<Range<usize>>,
 }
 
-impl Element for Run {
-    crate::element_head!((), Option<Hitbox>);
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, Self::RequestLayoutState) {
-        self.styled.request_layout(None, None, window, cx)
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut Self::RequestLayoutState,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Self::PrepaintState {
-        self.styled
-            .prepaint(None, None, bounds, &mut (), window, cx);
-        let (selecting, origin) = self.selecting.as_ref()?;
-        let run = PaintedRun {
-            origin: origin.clone(),
-            text: self.text.clone(),
-            layout: self.layout.clone(),
-            bounds,
-            visible: window.content_mask().bounds,
-        };
-        self.selected = selecting
-            .membership
-            .selected_range(origin, self.text.len(), cx);
-        if let Some(selected) = &self.selected {
-            selecting.membership.register_edge(&run, selected, cx);
-        }
-        selecting.runs.push(run);
-        self.ibeam
-            .then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal))
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut Self::RequestLayoutState,
-        hitbox: &mut Self::PrepaintState,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        if let Some(hitbox) = hitbox {
-            window.set_cursor_style(CursorStyle::IBeam, hitbox);
-        }
-        self.styled
-            .paint(None, None, bounds, &mut (), &mut (), window, cx);
-        if let Some(selected) = &self.selected {
-            paint_selected(selected, &self.layout, bounds, window, cx);
-        }
+impl Control for Run {
+    fn compose(self, _: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
+        let selected = self
+            .selecting
+            .as_ref()
+            .and_then(|(s, o)| s.membership.selected_range(o, self.text.len(), cx))
+            .map(|r| (r, cx.theme().selection));
+        Widget::retained(None, move |branch, key, _, style| {
+            let mut p = style.label(self.text.as_str().into());
+            if self.ibeam && self.selecting.is_some() {
+                p.cursor = Some(Cursor::Text);
+            }
+            p.spans
+                .extend(self.highlights.into_iter().map(|(r, h)| h.span(r, style)));
+            p.text_marks.extend(selected);
+            branch.node(
+                key,
+                p,
+                |v, _| {
+                    if let Some((selecting, origin)) = self.selecting {
+                        selecting.runs.push(PaintedRun {
+                            origin,
+                            text: self.text,
+                            at: 0,
+                            layout: v.layout_ref(),
+                        });
+                    }
+                },
+                |_| {},
+            );
+        })
     }
 }

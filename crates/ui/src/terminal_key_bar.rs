@@ -1,6 +1,6 @@
 use crate::material;
+use crate::session::{Emits, Focus};
 use crate::ui_prelude::*;
-use gpui::{EventEmitter, FocusHandle};
 use tcode_protocol::terminal::{
     KeyboardModes, TerminalMode,
     mappings::{self, Modifiers},
@@ -65,7 +65,7 @@ impl StickyModifiers {
 }
 
 pub(crate) struct TerminalKeyBar {
-    terminal_focus: FocusHandle,
+    terminal_focus: Focus,
     encoder: TerminalKeyEncoder,
 }
 
@@ -135,7 +135,7 @@ impl TerminalKeyEncoder {
 }
 
 impl TerminalKeyBar {
-    pub(crate) fn new(terminal_focus: FocusHandle) -> Self {
+    pub(crate) fn new(terminal_focus: Focus) -> Self {
         Self {
             terminal_focus,
             encoder: TerminalKeyEncoder::default(),
@@ -167,17 +167,23 @@ impl TerminalKeyBar {
     fn key_button(
         &self,
         id: &'static str,
-        label: impl Into<gpui::SharedString>,
+        label: impl Into<smol_str::SmolStr>,
         accessibility_label: String,
         key: TerminalKey,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+        cx: &mut ModelCx<Self>,
+    ) -> impl IntoWidget {
         let focus = self.terminal_focus.clone();
-        Self::key(id, label, accessibility_label).on_click(cx.listener(move |_, _, window, cx| {
-            focus.focus(window, cx);
-            window.request_virtual_keyboard();
-            cx.emit(TerminalKeyBarEvent(key));
-        }))
+        Self::key(id, label, accessibility_label).on_activate(cx.handler(
+            move |_, _, window, cx| {
+                focus.focus(window, cx);
+                if let Some(target) = focus.target() {
+                    cx.request(move |window, cx| {
+                        window.request(cx, fuju::WindowRequest::ShowKeyboard(target.id()))
+                    });
+                }
+                cx.emit(TerminalKeyBarEvent(key));
+            },
+        ))
     }
 
     fn modifier_button(
@@ -187,31 +193,35 @@ impl TerminalKeyBar {
         accessibility_label: String,
         selected: bool,
         control: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+        cx: &mut ModelCx<Self>,
+    ) -> impl IntoWidget {
         let focus = self.terminal_focus.clone();
         Self::key(id, label, accessibility_label)
             .selected(selected)
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_activate(cx.handler(move |this, _, window, cx| {
                 if control {
                     this.encoder.modifiers.control = !this.encoder.modifiers.control;
                 } else {
                     this.encoder.modifiers.alt = !this.encoder.modifiers.alt;
                 }
                 focus.focus(window, cx);
-                window.request_virtual_keyboard();
-                cx.notify();
+                if let Some(target) = focus.target() {
+                    cx.request(move |window, cx| {
+                        window.request(cx, fuju::WindowRequest::ShowKeyboard(target.id()))
+                    });
+                }
+                cx.changed();
             }))
     }
 
     fn key(
         id: &'static str,
-        label: impl Into<gpui::SharedString>,
+        label: impl Into<smol_str::SmolStr>,
         accessibility_label: String,
     ) -> Button {
         Button::new(id)
             .ghost()
-            .with_size(px(material::TOUCH_TARGET))
+            .with_size(material::TOUCH_TARGET)
             .touch(true)
             .focusable(false)
             .label(label)
@@ -220,12 +230,12 @@ impl TerminalKeyBar {
     }
 }
 
-impl EventEmitter<TerminalKeyBarEvent> for TerminalKeyBar {}
+impl Emits<TerminalKeyBarEvent> for TerminalKeyBar {}
 
-impl Render for TerminalKeyBar {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for TerminalKeyBar {
+    fn view(&mut self, _window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let fixed = kids!(
-            h_flex().flex_none(),
+            hstack().fixed(),
             self.key_button(
                 "terminal-key-escape",
                 "Esc",
@@ -278,7 +288,7 @@ impl Render for TerminalKeyBar {
                 TerminalKey::Right,
             ),
         ];
-        let mut tail = h_flex().flex_none().pr(px(material::COMPACT_PAGE_INSET));
+        let mut tail = hstack().fixed().pad_right(material::COMPACT_PAGE_INSET);
         for (id, label, translation, key) in arrows {
             tail = tail.child(self.key_button(id, label, tr_s!(translation), key, cx));
         }
@@ -314,38 +324,38 @@ impl Render for TerminalKeyBar {
             material::bar("terminal-key-bar", material::Bar::Toolbar, true, cx)
                 .dbg("terminal-key-bar")
                 .aria_label(t!("key_bar"))
-                .pr_0()
+                .pad_right(0.0)
                 .clip_min()
                 .text_body(true, cx)
-                .border_t_1()
+                .border_top(1.)
                 .border_color(cx.theme().border)
-                .bg(cx.theme().popover),
+                .background(cx.theme().popover),
             fixed,
-            h_flex()
+            hstack()
                 .id("terminal-key-scroll")
                 .grow_min()
-                .h_full()
+                .fill_height()
                 .overflow_x_scroll_area()
                 .child(tail)
         )
     }
 }
 
-pub(crate) fn should_show_terminal_key_bar(terminal_focused: bool, cx: &App) -> bool {
+pub(crate) fn should_show_terminal_key_bar(terminal_focused: bool, cx: &ClientUi) -> bool {
     crate::window_seam::is_mobile(cx) && terminal_focused
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::TestAppContext;
+    use crate::test_frames::TestPage;
 
     #[test]
     fn sticky_ctrl_applies_to_one_key_and_a_combo_never_leaves_it_armed() {
         {
             let mut state = TerminalKeyEncoder {
                 modifiers: StickyModifiers {
-                    control: true,
+                    ctrl: true,
                     alt: false,
                 },
             };
@@ -373,7 +383,7 @@ mod tests {
             }
 
             state.modifiers = StickyModifiers {
-                control: true,
+                ctrl: true,
                 alt: false,
             };
             assert_eq!(
@@ -405,9 +415,10 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn bar_renders_only_for_a_focused_soft_keyboard_terminal(cx: &mut TestAppContext) {
-        use gpui::Focusable as _;
+    #[test]
+    fn bar_renders_only_for_a_focused_soft_keyboard_terminal() {
+        let cx = &mut crate::test_frames::TestPage::new();
+        use crate::scene::Focusable as _;
         use tcode_protocol::{ServerEvent, Topic};
         let mut status = crate::store::tests::draft_status();
         status.terminals = vec![crate::test_client::terminal_status(7, None, None)];
@@ -417,7 +428,7 @@ mod tests {
         let host = crate::test_client::ScriptedHost::local(cx);
         let store = host.store.clone();
         store.update(cx, |store, cx| store.show_alone(session_id.clone(), cx));
-        let (drawer, cx) = cx.add_window_view(|window, cx| {
+        let (drawer, cx) = cx.mount(|window, cx| {
             crate::terminal_drawer::TerminalDrawer::new(
                 store.clone(),
                 Some(session_id.clone()),
@@ -452,9 +463,9 @@ mod tests {
         ] {
             host.push(topic, event);
         }
-        cx.run_until_parked();
+        cx.flush();
         let focus = drawer.read_with(cx, |drawer, cx| drawer.focus_handle(cx));
-        cx.simulate_resize(gpui::size(px(393.), px(852.)));
+        cx.resize(fuju::Size::new(393., 852.));
         for (mobile, focused, visible) in [
             (false, true, false),
             (true, false, false),
@@ -472,9 +483,9 @@ mod tests {
                 }
                 window.refresh();
             });
-            cx.run_until_parked();
+            cx.flush();
             cx.update(|window, cx| window.draw(cx).clear(cx));
-            let bar = cx.debug_bounds("terminal-key-bar");
+            let bar = cx.bounds("terminal-key-bar");
             assert_eq!(bar.is_some(), visible, "mobile={mobile}, focused={focused}");
         }
     }

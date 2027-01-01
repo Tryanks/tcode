@@ -3,12 +3,14 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use crate::scene::Decorate as _;
+use crate::scene::Scroller;
+use crate::session::{Subscription, Task};
 use agent::{
     MarketplaceAction, PluginAction, PluginActionKind, PluginOp, PluginScope, PluginSourceKind,
     ProviderKind, ProviderPluginEntry, ProviderPluginMarketplace, Tri, UnmanagedPluginsKind,
 };
-use gpui::{Hsla, ScrollHandle, Subscription, Task, point};
-use gpui_base::StyledExt as _;
+use fuju::Color;
 use tcode_protocol::{
     PluginCatalogState, PluginChallenge, PluginChallengeKind, PluginOffer, PluginPage,
     PluginStaleReason, ProviderPluginCatalog, RuntimeOperationId,
@@ -82,21 +84,21 @@ crate::actions!(plugins_settings @partial =>
 );
 
 pub struct PluginsSettingsPanel {
-    store: Entity<WorkspaceStore>,
-    window_state: Entity<WindowState>,
-    page_scroll: ScrollHandle,
+    store: Model<WorkspaceStore>,
+    window_state: Model<WindowState>,
+    page_scroll: Scroller,
     shown: bool,
     tab: Option<Tab>,
     page: Page,
     project: Option<String>,
     listed: HashSet<(String, Option<PathBuf>)>,
     expanded: HashSet<String>,
-    search: Entity<InputState>,
+    search: Model<InputState>,
     browse: Browse,
     install: Option<InstallDraft>,
     column: Option<String>,
     touch: bool,
-    marketplace_source: Entity<InputState>,
+    marketplace_source: Model<InputState>,
     marketplace_accounts: BTreeSet<String>,
     package_in_project: bool,
     challenge: Option<RuntimeOperationId>,
@@ -109,7 +111,7 @@ pub struct PluginsSettingsPanel {
 struct Account {
     id: String,
     name: String,
-    color: Hsla,
+    color: Color,
     binary: Option<PathBuf>,
     user: Option<ProviderPluginCatalog>,
     project: Option<ProviderPluginCatalog>,
@@ -233,14 +235,14 @@ fn rows(accounts: &[Account], project: bool, scope: PluginScope) -> Vec<Row> {
 
 impl PluginsSettingsPanel {
     pub fn new(
-        store: Entity<WorkspaceStore>,
-        window_state: Entity<WindowState>,
-        page_scroll: ScrollHandle,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        store: Model<WorkspaceStore>,
+        window_state: Model<WindowState>,
+        page_scroll: Scroller,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx));
-        let marketplace_source = cx.new(|cx| InputState::new(window, cx));
+        let search = cx.model(|cx| InputState::new(window, cx));
+        let marketplace_source = cx.model(|cx| InputState::new(window, cx));
         let subscriptions = vec![
             cx.subscribe_in(
                 &store,
@@ -251,14 +253,14 @@ impl PluginsSettingsPanel {
                             this.list_missing(cx);
                             this.sync_challenge(window, cx);
                         }
-                        cx.notify();
+                        cx.changed();
                     }
-                    TopicKind::SessionStatus => cx.notify(),
+                    TopicKind::SessionStatus => cx.changed(),
                     _ => {}
                 },
             ),
-            cx.observe(&window_state, |_, _, cx| cx.notify()),
-            cx.observe(&search, |_, _, cx| cx.notify()),
+            cx.observe(&window_state, |_, _, cx| cx.changed()),
+            cx.observe(&search, |_, _, cx| cx.changed()),
         ];
         Self {
             store,
@@ -291,7 +293,7 @@ impl PluginsSettingsPanel {
         self.browse = Browse::default();
     }
 
-    pub fn focus_profile(&mut self, profile_id: String, cx: &mut Context<Self>) {
+    pub fn focus_profile(&mut self, profile_id: String, cx: &mut ModelCx<Self>) {
         self.tab = self
             .store
             .read(cx)
@@ -299,15 +301,15 @@ impl PluginsSettingsPanel {
             .map(Tab::Harness);
         self.page = Page::Tab;
         self.column = Some(profile_id);
-        self.page_scroll.set_offset(point(px(0.), px(0.)));
-        cx.notify();
+        self.page_scroll.set_offset(fuju::Point::new(0., 0.));
+        cx.changed();
     }
 
-    fn compact(&self, cx: &App) -> bool {
+    fn compact(&self, cx: &ClientUi) -> bool {
         self.window_state.read(cx).compact
     }
 
-    fn harnesses(&self, cx: &App) -> Vec<ProviderKind> {
+    fn harnesses(&self, cx: &ClientUi) -> Vec<ProviderKind> {
         let store = self.store.read(cx);
         let profiles = store.enabled_profiles();
         ProviderKind::NATIVE
@@ -317,7 +319,7 @@ impl PluginsSettingsPanel {
             .collect()
     }
 
-    fn available_tabs(&self, cx: &App) -> Vec<Tab> {
+    fn available_tabs(&self, cx: &ClientUi) -> Vec<Tab> {
         let lists_plugins = !self.store.read(cx).tcode_plugins().is_empty();
         lists_plugins
             .then_some(Tab::Tcode)
@@ -326,14 +328,14 @@ impl PluginsSettingsPanel {
             .collect()
     }
 
-    fn tab_shown(&self, cx: &App) -> Option<Tab> {
+    fn tab_shown(&self, cx: &ClientUi) -> Option<Tab> {
         let tabs = self.available_tabs(cx);
         self.tab
             .filter(|tab| tabs.contains(tab))
             .or(tabs.first().copied())
     }
 
-    fn project(&self, cx: &App) -> Option<tcode_core::project::Project> {
+    fn project(&self, cx: &ClientUi) -> Option<tcode_core::project::Project> {
         let store = self.store.read(cx);
         let projects = store.projects();
         let picked = self
@@ -347,11 +349,11 @@ impl PluginsSettingsPanel {
         projects.into_iter().find(|project| project.id == picked)
     }
 
-    fn project_root(&self, cx: &App) -> Option<PathBuf> {
+    fn project_root(&self, cx: &ClientUi) -> Option<PathBuf> {
         self.project(cx).map(|project| project.root)
     }
 
-    fn accounts(&self, kind: ProviderKind, cx: &App) -> Vec<Account> {
+    fn accounts(&self, kind: ProviderKind, cx: &ClientUi) -> Vec<Account> {
         let store = self.store.read(cx);
         let root = self.project_root(cx);
         store
@@ -360,7 +362,7 @@ impl PluginsSettingsPanel {
             .filter(|profile| profile.kind == kind)
             .map(|profile| Account {
                 name: store.provider_profile_display_name(&profile.id),
-                color: gpui::rgb(store.provider_profile_color(&profile.id)).into(),
+                color: fuju::Color::hex(store.provider_profile_color(&profile.id)).into(),
                 binary: profile.settings.binary_path.clone(),
                 user: store.provider_plugin_catalog(&profile.id, None).cloned(),
                 project: root.as_deref().and_then(|root| {
@@ -373,7 +375,7 @@ impl PluginsSettingsPanel {
             .collect()
     }
 
-    fn wanted(&self, cx: &App) -> Vec<(String, Option<PathBuf>)> {
+    fn wanted(&self, cx: &ClientUi) -> Vec<(String, Option<PathBuf>)> {
         let root = self.project_root(cx);
         let store = self.store.read(cx);
         let mut wanted = Vec::new();
@@ -392,7 +394,7 @@ impl PluginsSettingsPanel {
         wanted
     }
 
-    fn list_missing(&mut self, cx: &mut App) {
+    fn list_missing(&mut self, cx: &mut ClientUi) {
         for (profile_id, cwd) in self.wanted(cx) {
             if self.listed.insert((profile_id.clone(), cwd.clone())) {
                 self.store.update(cx, |store, _| {
@@ -402,7 +404,7 @@ impl PluginsSettingsPanel {
         }
     }
 
-    fn relist(&mut self, kind: ProviderKind, cx: &mut App) {
+    fn relist(&mut self, kind: ProviderKind, cx: &mut ClientUi) {
         let store = self.store.read(cx);
         let ours: Vec<(String, Option<PathBuf>)> = self
             .wanted(cx)
@@ -423,7 +425,7 @@ impl PluginsSettingsPanel {
         entry: &str,
         action: PluginAction,
         cwd: Option<PathBuf>,
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) {
         let (account, entry) = (account.to_string(), entry.to_string());
         self.store.update(cx, |store, _| {
@@ -431,7 +433,7 @@ impl PluginsSettingsPanel {
         });
     }
 
-    fn pending_challenges(&self, cx: &App) -> Vec<PluginChallenge> {
+    fn pending_challenges(&self, cx: &ClientUi) -> Vec<PluginChallenge> {
         self.store
             .read(cx)
             .provider_plugin_catalogs()
@@ -440,7 +442,7 @@ impl PluginsSettingsPanel {
             .collect()
     }
 
-    fn sync_challenge(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_challenge(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let challenges = self.pending_challenges(cx);
         if let Some(open) = self.challenge {
             if challenges.iter().any(|challenge| challenge.op_id == open) {
@@ -465,13 +467,13 @@ impl PluginsSettingsPanel {
     fn open_challenge(
         &self,
         challenge: PluginChallenge,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let store = self.store.clone();
-        let panel = cx.entity().downgrade();
+        let panel = cx.owner().downgrade();
         let op_id = challenge.op_id;
-        let answer = Rc::new(move |accept: bool, cx: &mut App| {
+        let answer = Rc::new(move |accept: bool, cx: &mut ClientUi| {
             store.update(cx, |store, _| store.resolve_plugin_challenge(op_id, accept));
             _ = panel.update(cx, |panel: &mut Self, _| {
                 panel.answered.insert(op_id);
@@ -506,13 +508,13 @@ impl PluginsSettingsPanel {
             let escape = answer.clone();
             let accept_button = Button::new_dbg("plugin-challenge-accept")
                 .label(accept_label.into_owned())
-                .on_click(move |_, window, cx| {
+                .on_activate(move |_, window, cx| {
                     accept(true, cx);
                     window.close_dialog(cx);
                 });
             alert
                 .wide()
-                .title(SharedString::from(title.into_owned()))
+                .title(SmolStr::from(title.into_owned()))
                 .description(challenge_body(&challenge, cx))
                 .on_cancel(move |_, _, cx| {
                     escape(false, cx);
@@ -522,7 +524,7 @@ impl PluginsSettingsPanel {
                     DialogActions::new().flex_wrap(),
                     Button::new_dbg("plugin-challenge-decline")
                         .label(decline_label.into_owned())
-                        .on_click(move |_, window, cx| {
+                        .on_activate(move |_, window, cx| {
                             decline(false, cx);
                             window.close_dialog(cx);
                         }),
@@ -540,8 +542,8 @@ impl PluginsSettingsPanel {
         added: AddedSource,
         accounts: Vec<Account>,
         project: Option<PathBuf>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let first = self.default_account(&accounts, cx);
         self.marketplace_accounts = first.into_iter().collect();
@@ -563,7 +565,7 @@ impl PluginsSettingsPanel {
             input.set_value("", window, cx);
             input.set_placeholder(placeholder, window, cx);
         });
-        let panel = cx.entity();
+        let panel = cx.owner();
         let input = self.marketplace_source.clone();
         let store = self.store.clone();
         window.open_dialog(cx, move |dialog, _, _| {
@@ -585,32 +587,32 @@ impl PluginsSettingsPanel {
                     let here = panel.read(cx).package_in_project;
                     let toggle = panel.clone();
                     content.child(
-                        kids!(v_flex()
-                            .w_full()
-                            .gap_1p5(), crate::typography::caption(
+                        kids!(vstack()
+                            .fill_width()
+                            .gap(6.0), crate::typography::caption(
                                 tr!("providers.plugins.marketplace_source"),
                                 cx,
                             ), Input::new(&field), crate::typography::secondary(help.clone(), false, cx), if in_project.is_some() => Checkbox::new("plugin-package-in-project")
                                         .label(tr!("providers.plugins.package_in_project"))
                                         .checked(here)
-                                        .on_click(move |checked, _, cx| {
+                                        .on_activate(move |checked, _, cx| {
                                             let checked = *checked;
                                             toggle.update(cx, |panel, cx| {
                                                 panel.package_in_project = checked;
-                                                cx.notify();
+                                                cx.changed();
                                             });
-                                        }), div()
-                                    .pt_2()
+                                        }), block()
+                                    .pad_top(8.0)
                                     .text_caption(cx)
                                     .child(tr!("providers.plugins.add_to_accounts")), ..accounts.iter().map(|account| {
                                 let id = account.id.clone();
                                 let panel = panel.clone();
                                 let selector = format!("plugin-marketplace-account-{id}");
-                                div().dbg(selector).child(
+                                block().dbg(selector).child(
                                     Checkbox::new(ss!("plugin-marketplace-account-{id}"))
                                         .label(account.name.clone())
                                         .checked(chosen.contains(&id))
-                                        .on_click(move |checked, _, cx| {
+                                        .on_activate(move |checked, _, cx| {
                                             let id = id.clone();
                                             let checked = *checked;
                                             panel.update(cx, |panel, cx| {
@@ -619,7 +621,7 @@ impl PluginsSettingsPanel {
                                                 } else {
                                                     panel.marketplace_accounts.remove(&id);
                                                 }
-                                                cx.notify();
+                                                cx.changed();
                                             });
                                         }),
                                 )
@@ -632,13 +634,13 @@ impl PluginsSettingsPanel {
                             Button::new("plugin-marketplace-cancel")
                                 .ghost()
                                 .label(tr!("settings.cancel"))
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                                .on_activate(|_, window, cx| window.close_dialog(cx)),
                         )
                         .child(
                             Button::new_dbg("plugin-marketplace-submit")
                                 .primary()
                                 .label(tr!("providers.plugins.add"))
-                                .on_click(move |_, window, cx| {
+                                .on_activate(move |_, window, cx| {
                                     let source = submit_input.read(cx).value().trim().to_string();
                                     let chosen = submit_panel.read(cx).marketplace_accounts.clone();
                                     if source.is_empty() || chosen.is_empty() {
@@ -675,7 +677,7 @@ impl PluginsSettingsPanel {
         });
     }
 
-    fn default_account(&self, accounts: &[Account], cx: &App) -> Option<String> {
+    fn default_account(&self, accounts: &[Account], cx: &ClientUi) -> Option<String> {
         let store = self.store.read(cx);
         let thread_profile = crate::shell::current_thread(cx)
             .and_then(|thread| store.session_of(thread))
@@ -690,7 +692,7 @@ impl PluginsSettingsPanel {
             .or_else(|| accounts.first().map(|account| account.id.clone()))
     }
 
-    fn begin_install(&mut self, offer: &PluginOffer, accounts: &[Account], cx: &mut Context<Self>) {
+    fn begin_install(&mut self, offer: &PluginOffer, accounts: &[Account], cx: &mut ModelCx<Self>) {
         let installable: Vec<Account> = accounts
             .iter()
             .filter(|account| !install_scopes(offer, &account.id).is_empty())
@@ -711,10 +713,10 @@ impl PluginsSettingsPanel {
             accounts: first,
             scope,
         });
-        cx.notify();
+        cx.changed();
     }
 
-    fn confirm_install(&mut self, cx: &mut Context<Self>) {
+    fn confirm_install(&mut self, cx: &mut ModelCx<Self>) {
         let Some(draft) = self.install.take() else {
             return;
         };
@@ -731,26 +733,26 @@ impl PluginsSettingsPanel {
                 cx,
             );
         }
-        cx.notify();
+        cx.changed();
     }
 
-    fn back(&mut self, cx: &mut Context<Self>) {
+    fn back(&mut self, cx: &mut ModelCx<Self>) {
         self.page = match self.page {
             Page::Browse => Page::Tab,
             Page::Tab | Page::Overview => Page::Overview,
         };
         self.install = None;
-        self.page_scroll.set_offset(point(px(0.), px(0.)));
-        cx.notify();
+        self.page_scroll.set_offset(fuju::Point::new(0., 0.));
+        cx.changed();
     }
 
-    fn open(&mut self, page: Page, tab: Tab, cx: &mut Context<Self>) {
+    fn open(&mut self, page: Page, tab: Tab, cx: &mut ModelCx<Self>) {
         self.tab = Some(tab);
         self.page = page;
         self.install = None;
         self.browse = Browse::default();
-        self.page_scroll.set_offset(point(px(0.), px(0.)));
-        cx.notify();
+        self.page_scroll.set_offset(fuju::Point::new(0., 0.));
+        cx.changed();
     }
 }
 
@@ -762,8 +764,8 @@ fn install_scopes<'a>(offer: &'a PluginOffer, account_id: &str) -> &'a [PluginSc
         .map_or(&[], |account| &account.installs)
 }
 
-impl Render for PluginsSettingsPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for PluginsSettingsPanel {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         if !self.shown && self.store.read(cx).settings_hydrated() {
             self.shown = true;
             self.list_missing(cx);
@@ -771,7 +773,7 @@ impl Render for PluginsSettingsPanel {
         }
         let compact = self.compact(cx);
         self.touch = compact;
-        let stacked = compact || window.viewport_size().width < px(STACKED_BELOW);
+        let stacked = compact || window.viewport_size().width < STACKED_BELOW;
         let tab = self.tab_shown(cx);
         let page = match (self.page, tab) {
             (_, None) => Page::Overview,
@@ -784,14 +786,14 @@ impl Render for PluginsSettingsPanel {
             (Page::Tab, Some(Tab::Harness(kind))) => self.harness_page(kind, stacked, window, cx),
             (Page::Browse, Some(Tab::Harness(kind))) => self.browse_page(kind, stacked, window, cx),
         };
-        v_flex()
-            .w_full()
+        vstack()
+            .fill_width()
             .gap(if compact {
                 cx.theme().tokens.spacing.lg
             } else {
                 material::section_gap(cx)
             })
-            .on_action(cx.listener(|this, action: &RunPluginAction, _, cx| {
+            .on_action(cx.handler(|this, action: &RunPluginAction, _, cx| {
                 this.run(
                     &action.profile_id,
                     &action.entry_id,
@@ -800,12 +802,12 @@ impl Render for PluginsSettingsPanel {
                     cx,
                 );
             }))
-            .on_action(cx.listener(|this, action: &ChooseProject, _, cx| {
+            .on_action(cx.handler(|this, action: &ChooseProject, _, cx| {
                 this.project = Some(action.project_id.clone());
                 this.list_missing(cx);
-                cx.notify();
+                cx.changed();
             }))
-            .on_action(cx.listener(|this, action: &RemoveMarketplace, _, cx| {
+            .on_action(cx.handler(|this, action: &RemoveMarketplace, _, cx| {
                 let (profile_id, name) = (action.profile_id.clone(), action.name.clone());
                 this.store.update(cx, |store, _| {
                     store.remove_provider_marketplace(profile_id, name, None)

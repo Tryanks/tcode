@@ -1,13 +1,10 @@
-use gpui::{Hsla, Rgba};
+use fuju::Color;
 
 use super::css::{MAX_NESTING, number};
 
-pub(crate) fn hsla_to_css(color: Hsla) -> String {
-    let rgba: Rgba = color.into();
-    let r = (rgba.r.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let g = (rgba.g.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let b = (rgba.b.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let a = rgba.a.clamp(0.0, 1.0);
+pub(crate) fn hsla_to_css(color: Color) -> String {
+    let Color { r, g, b, a } = color;
+    let a = f32::from(a) / 255.;
     if (a - 1.0).abs() < 0.002 {
         format!("#{r:02x}{g:02x}{b:02x}")
     } else {
@@ -15,11 +12,11 @@ pub(crate) fn hsla_to_css(color: Hsla) -> String {
     }
 }
 
-pub(crate) fn parse_color_for_mode(raw: &str, dark: bool, current: Hsla) -> Option<Hsla> {
+pub(crate) fn parse_color_for_mode(raw: &str, dark: bool, current: Color) -> Option<Color> {
     parse_nested_color(raw, dark, current, 0)
 }
 
-fn parse_nested_color(raw: &str, dark: bool, current: Hsla, depth: usize) -> Option<Hsla> {
+fn parse_nested_color(raw: &str, dark: bool, current: Color, depth: usize) -> Option<Color> {
     if depth > MAX_NESTING {
         return None;
     }
@@ -31,7 +28,7 @@ fn parse_nested_color(raw: &str, dark: bool, current: Hsla, depth: usize) -> Opt
         return Some(current);
     }
     if s.eq_ignore_ascii_case("transparent") {
-        return Some(Hsla::transparent_black());
+        return Some(Color::TRANSPARENT);
     }
     if let Some(hex) = s.strip_prefix('#') {
         return parse_hex(hex);
@@ -63,14 +60,16 @@ fn strip_func<'a>(s: &'a str, name: &str) -> Option<&'a str> {
     Some(inner.trim())
 }
 
-fn rgb_u32(hex: u32, alpha: f32) -> Hsla {
-    let r = ((hex >> 16) & 0xff) as f32 / 255.0;
-    let g = ((hex >> 8) & 0xff) as f32 / 255.0;
-    let b = (hex & 0xff) as f32 / 255.0;
-    Rgba { r, g, b, a: alpha }.into()
+fn rgb_u32(hex: u32, alpha: f32) -> Color {
+    Color::hex(hex).alpha(alpha)
 }
 
-fn parse_hex(hex: &str) -> Option<Hsla> {
+fn rgba(r: f32, g: f32, b: f32, a: f32) -> Color {
+    let [r, g, b, a] = [r, g, b, a].map(|n| (n * 255.).round() as u8);
+    Color::rgba(r, g, b, a)
+}
+
+fn parse_hex(hex: &str) -> Option<Color> {
     let bytes = hex.as_bytes();
     let hex_val = |b: u8| -> Option<u8> {
         match b {
@@ -109,10 +108,10 @@ fn parse_hex(hex: &str) -> Option<Hsla> {
         ),
         _ => return None,
     };
-    Some(Rgba { r, g, b, a }.into())
+    Some(rgba(r, g, b, a))
 }
 
-fn parse_rgb(inner: &str) -> Option<Hsla> {
+fn parse_rgb(inner: &str) -> Option<Color> {
     let (channels, alpha) = split_channels_and_alpha(inner);
     if channels.len() < 3 {
         return None;
@@ -132,10 +131,10 @@ fn parse_rgb(inner: &str) -> Option<Hsla> {
         Some(tok) => parse_alpha(tok)?,
         None => 1.0,
     };
-    Some(Rgba { r, g, b, a }.into())
+    Some(rgba(r, g, b, a))
 }
 
-fn parse_hsl(inner: &str) -> Option<Hsla> {
+fn parse_hsl(inner: &str) -> Option<Color> {
     let (channels, alpha) = split_channels_and_alpha(inner);
     if channels.len() < 3 {
         return None;
@@ -150,7 +149,7 @@ fn parse_hsl(inner: &str) -> Option<Hsla> {
         Some(tok) => parse_alpha(tok)?,
         None => 1.0,
     };
-    Some(Hsla { h, s, l, a })
+    Some(Color::hsla(h, s, l, a))
 }
 
 fn split_channels_and_alpha(inner: &str) -> (Vec<&str>, Option<&str>) {
@@ -206,7 +205,7 @@ fn parse_alpha(raw: &str) -> Option<f32> {
     }
 }
 
-fn parse_color_mix(inner: &str, dark: bool, current: Hsla, depth: usize) -> Option<Hsla> {
+fn parse_color_mix(inner: &str, dark: bool, current: Color, depth: usize) -> Option<Color> {
     let parts = split_top_level_commas(inner);
     if parts.len() != 3 {
         return None;
@@ -225,33 +224,27 @@ fn parse_color_mix(inner: &str, dark: bool, current: Hsla, depth: usize) -> Opti
         (None, Some(b)) => ((1.0 - b).clamp(0.0, 1.0), b.clamp(0.0, 1.0)),
         (None, None) => (0.5, 0.5),
     };
-    let r1: Rgba = c1.into();
-    let r2: Rgba = c2.into();
-    let a = r1.a * w1 + r2.a * w2;
-    let mixed = if a <= 1e-6 {
-        Rgba {
-            r: 0.0,
-            g: 0.0,
-            b: 0.0,
-            a: 0.0,
-        }
-    } else {
-        Rgba {
-            r: ((r1.r * r1.a * w1 + r2.r * r2.a * w2) / a).clamp(0.0, 1.0),
-            g: ((r1.g * r1.a * w1 + r2.g * r2.a * w2) / a).clamp(0.0, 1.0),
-            b: ((r1.b * r1.a * w1 + r2.b * r2.a * w2) / a).clamp(0.0, 1.0),
-            a: a.clamp(0.0, 1.0),
-        }
-    };
-    Some(mixed.into())
+    let left = f32::from(c1.a) * w1;
+    let right = f32::from(c2.a) * w2;
+    let alpha = left + right;
+    if alpha <= 0. {
+        return Some(Color::TRANSPARENT);
+    }
+    let mix = |x: u8, y: u8| ((f32::from(x) * left + f32::from(y) * right) / alpha).round() as u8;
+    Some(Color::rgba(
+        mix(c1.r, c2.r),
+        mix(c1.g, c2.g),
+        mix(c1.b, c2.b),
+        alpha.round() as u8,
+    ))
 }
 
 fn parse_mix_arg(
     arg: &str,
     dark: bool,
-    current: Hsla,
+    current: Color,
     depth: usize,
-) -> Option<(Hsla, Option<f32>)> {
+) -> Option<(Color, Option<f32>)> {
     let trimmed = arg.trim();
     let mut color_str = trimmed;
     let mut pct = None;

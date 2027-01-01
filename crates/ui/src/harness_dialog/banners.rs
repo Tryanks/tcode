@@ -5,8 +5,8 @@ impl HarnessDialog {
     pub(super) fn render_banners(
         &self,
         description: &HarnessDescription,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+        cx: &mut ModelCx<Self>,
+    ) -> Vec<Widget> {
         let mut banners = Vec::new();
         let store = self.store.read(cx);
         let builtin = self.builtin_id();
@@ -31,15 +31,15 @@ impl HarnessDialog {
             banners.push(
                 kids!(crate::material::notice(StatusTone::Danger, cx)
                     .dbg("harness-banner-failed")
-                    .items_start(), kids!(v_flex()
+                    .items_start(), kids!(vstack()
                             .grow_min()
-                            .gap_1(), crate::typography::body(
+                            .gap(4.0), crate::typography::body(
                                 tr!("providers.harness.failed"),
                                 false,
                                 cx,
                             ), crate::typography::code(command, cx), if !output.is_empty() => crate::typography::code(output, cx), {
                                 use crate::dsl::ParentUiExt as _;
-                                div().child_opt(description.doctor_command.clone(), |doctor| {
+                                block().child_opt(description.doctor_command.clone(), |doctor| {
                                     crate::typography::secondary(
                                         tr!("providers.harness.doctor", command = doctor),
                                         false,
@@ -50,7 +50,7 @@ impl HarnessDialog {
                             .ghost_xs()
                             .label(tr!("providers.harness.copy_diagnostic"))
                             .click_copy(diagnostic))
-                    .into_any_element(),
+                    .widget(),
             );
         }
         if let Some(detail) = snapshot.as_ref().and_then(|snapshot| {
@@ -119,17 +119,17 @@ impl HarnessDialog {
                         .primary_xs()
                         .loading(updating)
                         .label(tr!("providers.update_now"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_activate(cx.handler(move |this, _, _, cx| {
                             this.store
                                 .update(cx, |store, _| store.update_providers(vec![kind]))
                         })),
                 );
             }
-            let mut column = v_flex().w_full().gap_2().child(banner);
+            let mut column = vstack().fill_width().gap(8.0).child(banner);
             if let Some(command) = command.filter(|_| !automatic) {
                 column = column.child(self.command_line("harness-update-command", command, cx));
             }
-            banners.push(column.into_any_element());
+            banners.push(column.widget());
         }
         if let HarnessId::Native(kind) = &self.harness
             && let Some(error) = self
@@ -152,7 +152,7 @@ impl HarnessDialog {
                     crate::material::notice(StatusTone::Warning, cx)
                         .dbg("harness-banner-catalog-problems")
                         .child(kids!(
-                            v_flex().grow_min().gap_1(),
+                            vstack().grow_min().gap(4.0),
                             crate::typography::body(
                                 tr!("providers.harness.catalog_problems"),
                                 false,
@@ -160,7 +160,7 @@ impl HarnessDialog {
                             ),
                             crate::typography::secondary(problems, false, cx)
                         ))
-                        .into_any_element(),
+                        .widget(),
                 );
             }
         }
@@ -178,7 +178,7 @@ impl HarnessDialog {
                 kids!(
                     crate::material::notice(StatusTone::Info, cx)
                         .dbg("harness-banner-registry-update"),
-                    div()
+                    block()
                         .grow_min()
                         .text_body(false, cx)
                         .child(tr!("providers.harness.registry_update", version = latest)),
@@ -186,13 +186,13 @@ impl HarnessDialog {
                         .primary_xs()
                         .loading(installing)
                         .label(tr!("providers.update_now"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_activate(cx.handler(move |this, _, _, cx| {
                             let id = id.clone();
                             this.store
                                 .update(cx, |store, _| store.install_acp_agent(id))
                         }))
                 )
-                .into_any_element(),
+                .widget(),
             );
         }
         if !enabled {
@@ -203,15 +203,15 @@ impl HarnessDialog {
                     Button::new("harness-enable")
                         .xsmall()
                         .label(tr!("providers.harness.enable"))
-                        .on_click(cx.listener(|this, _, _, cx| this.set_enabled(true, cx)))
+                        .on_activate(cx.handler(|this, _, _, cx| this.set_enabled(true, cx)))
                 )
-                .into_any_element(),
+                .widget(),
             );
         }
         banners
     }
 
-    pub(crate) fn set_enabled(&self, enabled: bool, cx: &mut App) {
+    pub(crate) fn set_enabled(&self, enabled: bool, cx: &mut ClientUi) {
         set_harness_enabled(&self.store, &self.harness, enabled, cx);
     }
 
@@ -219,27 +219,27 @@ impl HarnessDialog {
         &self,
         id: &'static str,
         command: String,
-        cx: &mut Context<Self>,
-    ) -> impl gpui::IntoElement {
+        cx: &mut ModelCx<Self>,
+    ) -> impl crate::scene::IntoWidget {
         let copied = self.copied.is(id);
         let copy = command.clone();
         kids!(
-            h_flex()
-                .w_full()
-                .gap_1()
+            hstack()
+                .fill_width()
+                .gap(4.0)
                 .items_center()
-                .rounded(crate::material::radius_input(cx))
-                .border_1()
+                .round(crate::material::radius_input(cx))
+                .border(1.)
                 .border_color(cx.theme().border)
-                .bg(cx.theme().muted)
-                .pl_2(),
-            div().grow_min().py_1().text_code(cx).child(command),
+                .background(cx.theme().muted)
+                .pad_left(8.0),
+            block().grow_min().pad_y(4.0).text_code(cx).child(command),
             crate::widgets::copy::copy_button(
                 id,
                 copied,
                 self.compact(),
-                cx.listener(move |this, _, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                cx.handler(move |this, _, _, cx| {
+                    cx.copy_text(copy.clone());
                     this.copied
                         .mark(id.to_owned(), |this: &mut Self| &mut this.copied, cx);
                 }),
@@ -251,11 +251,11 @@ impl HarnessDialog {
     pub(super) fn render_install(
         &mut self,
         description: &HarnessDescription,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let binary = description.binary_name.clone().unwrap_or_default();
-        let mut rows = v_flex().w_full().gap_3().dbg("harness-install");
+        let mut rows = vstack().fill_width().gap(12.0).dbg("harness-install");
         rows = rows.child(crate::typography::body(
             tr!("providers.harness.not_found", binary = binary),
             false,
@@ -277,28 +277,28 @@ impl HarnessDialog {
                         tr_s!("providers.harness.elsewhere"),
                         None,
                         Some(
-                            kids!(h_flex()
-                                .w_full()
-                                .gap_2(), div().grow_min().child(
+                            kids!(hstack()
+                                .fill_width()
+                                .gap(8.0), block().grow_min().child(
                                         Input::new(&input).placeholder(tr!(
                                             "providers.harness.binary_path"
                                         )),
                                     ), Button::new("harness-install-recheck").outline_sm()
                                         .label(tr!("providers.harness.recheck"))
-                                        .on_click(cx.listener(|this, _, _, cx| this.recheck(cx))))
-                                .into_any_element(),
+                                        .on_activate(cx.handler(|this, _, _, cx| this.recheck(cx))))
+                                .widget(),
                         ),
                         cx,
                     ),
                 ],
             cx,
         ))
-        .into_any_element()
+        .widget()
     }
 }
 
-fn banner_text(text: impl IntoElement, body: bool, cx: &App) -> gpui::Div {
-    let el = div().grow_min();
+fn banner_text(text: impl IntoWidget, body: bool, cx: &ClientUi) -> crate::scene::Block {
+    let el = block().grow_min();
     if body {
         el.text_body(false, cx).child(text)
     } else {
@@ -309,11 +309,11 @@ fn banner_text(text: impl IntoElement, body: bool, cx: &App) -> gpui::Div {
 fn text_notice(
     tone: StatusTone,
     selector: Option<fn() -> String>,
-    text: impl IntoElement,
-    cx: &App,
-) -> AnyElement {
+    text: impl IntoWidget,
+    cx: &ClientUi,
+) -> Widget {
     crate::material::notice(tone, cx)
-        .when_some(selector, |notice, s| notice.debug_selector(s))
+        .when_some(selector, |notice, s| notice.test_id(s))
         .child(banner_text(text, false, cx))
-        .into_any_element()
+        .widget()
 }

@@ -1,26 +1,23 @@
 use super::report::Sheet;
 use super::*;
+use crate::motion::{self, Curve};
+use crate::scene::{Control, canvas};
 use chrono::TimeZone;
-use gpui::{Bounds, Hsla, Point};
-use gpui_base::plot::{
-    Curve, Plot, PlotAppear, PlotElement, PlotHover, TooltipState,
-    scale::{Scale, ScaleLinear, ScalePoint},
-    shape::Area,
-};
+use fuju::{Color, Point, Rect};
 
 struct Series {
-    name: SharedString,
-    color: Hsla,
+    name: SmolStr,
+    color: Color,
     buckets: Vec<UsageTotals>,
 }
 
 impl Series {
-    fn row(&self, amount: String, compact: bool, cx: &App) -> gpui::Div {
+    fn row(&self, amount: String, compact: bool, cx: &ClientUi) -> crate::scene::Block {
         kids!(
-            h_flex().gap_2().w_full(),
-            div().flex_none().size(px(8.)).rounded_full().bg(self.color),
-            div().grow_min().child(fade_text(self.name.clone())),
-            div().text_meta_mono(compact, cx).child(amount)
+            hstack().gap(8.0).fill_width(),
+            block().fixed().size(8.).pill().background(self.color),
+            block().grow_min().child(fade_text(self.name.clone())),
+            block().text_meta_mono(compact, cx).child(amount)
         )
     }
 }
@@ -29,8 +26,6 @@ struct Trend {
     view: View,
     series: Vec<Series>,
     totals: Vec<(String, String)>,
-    progress: f32,
-    pointer: Option<(Pixels, f32)>,
     generation: u64,
 }
 
@@ -51,7 +46,7 @@ impl UsagePage {
         start.format(format).to_string()
     }
 
-    pub(super) fn trend(&self, sheet: &Sheet, narrow: bool, cx: &App) -> gpui::Div {
+    pub(super) fn trend(&self, sheet: &Sheet, narrow: bool, cx: &ClientUi) -> crate::scene::Block {
         let boundaries = sheet.boundaries;
         let totals: Vec<_> = boundaries
             .iter()
@@ -59,7 +54,7 @@ impl UsagePage {
             .map(|(&at, row)| (self.bucket_label(at, true), self.view.display(row)))
             .collect();
         let Some(last) = totals.len().checked_sub(1) else {
-            return div();
+            return block();
         };
         let mut lines = sheet.lines.iter().collect::<Vec<_>>();
         lines.sort_by(|a, b| {
@@ -76,184 +71,218 @@ impl UsagePage {
                 buckets: line.buckets.to_vec(),
             })
             .collect();
-        let ranking = v_flex().gap_1().children(
+        let ranking = vstack().gap(4.0).children(
             series
                 .iter()
                 .zip(lines)
                 .map(|(series, line)| series.row(self.view.display(line.usage), narrow, cx)),
         );
         let summary = kids!(
-            v_flex().gap_2(),
-            div()
+            vstack().gap(8.0),
+            block()
                 .text_title(cx)
-                .text_size(px(30.))
-                .line_height(px(36.))
+                .text_size(30.)
+                .line_height(36.)
                 .child(self.view.display(&sheet.total)),
-            div()
+            block()
                 .text_caption(cx)
                 .child(ts!("sessions", count = sheet.total.sessions)),
             ranking
         );
         let ticks = if narrow { 2 } else { 6 };
-        let labels = h_flex()
+        let labels = hstack()
             .justify_between()
-            .w_full()
+            .fill_width()
             .text_caption(cx)
             .children((0..=ticks).map(|i| self.bucket_label(boundaries[i * last / ticks], false)));
-        let height = px(140.).max(px(58. + 22. * series.len() as f32));
+        let height = 140.0_f32.max(58. + 22. * series.len() as f32);
         let chart = Trend {
             view: self.view,
             series,
             totals,
-            progress: 1.,
-            pointer: None,
             generation: boundaries[0] + self.view as u64,
         };
         let plot = kids!(
-            v_flex().gap_1(),
-            div().w_full().h(height).child(chart),
+            vstack().gap(4.0),
+            block().fill_width().height(height).child(chart),
             labels
         );
         if narrow {
-            kids!(v_flex().w_full().gap_3(), summary.w_full(), plot.w_full())
+            kids!(
+                vstack().fill_width().gap(12.0),
+                summary.fill_width(),
+                plot.fill_width()
+            )
         } else {
             kids!(
-                h_flex().w_full().gap_6(),
-                summary.w(px(234.)).flex_none(),
+                hstack().fill_width().gap(24.0),
+                summary.width(234.).fixed(),
                 plot.grow_min()
             )
         }
     }
 }
 
-impl Trend {
-    fn scale(&self, bounds: Bounds<Pixels>) -> ScalePoint<usize> {
-        ScalePoint::new(0..self.totals.len(), [0., bounds.size.width.into()])
+#[derive(Default)]
+struct Hover {
+    index: usize,
+    width: f32,
+    active: bool,
+}
+
+fn tick(index: usize, last: usize) -> f32 {
+    if last == 0 {
+        0.5
+    } else {
+        index as f32 / last as f32
     }
 }
 
-impl IntoElement for Trend {
-    type Element = PlotElement<Self>;
-    fn into_element(self) -> Self::Element {
-        PlotElement::new(self)
-    }
-}
-
-impl Plot for Trend {
-    fn id(&self) -> Option<ElementId> {
-        Some("usage-trend".into())
-    }
-    fn accessibility_label(&self) -> Option<SharedString> {
-        Some(tr!("usage.title").into())
-    }
-    fn appear_generation(&self) -> Option<u64> {
-        Some(self.generation)
-    }
-    fn appear(&mut self, appear: PlotAppear, _: &mut Window, _: &mut App) {
-        self.progress = appear.progress();
-    }
-    fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        let height = f32::from(bounds.size.height);
-        let x = self.scale(bounds);
-        let view = self.view;
+impl Control for Trend {
+    fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
+        let last = self.totals.len().saturating_sub(1);
+        let hover = window.local(("usage-hover", self.generation), cx, |_, _| {
+            Hover::default()
+        });
+        let (index, width, active) = {
+            let state = hover.read(cx);
+            (state.index.min(last), state.width, state.active)
+        };
+        let progress = motion::appear(("usage-plot", self.generation), true, window, cx).progress;
+        let shown = motion::appear("usage-tip", active, window, cx);
+        let opacity = shown.progress;
+        let pointer = shown.should_render().then(|| {
+            motion::transition("usage-pointer", tick(index, last), Curve::STEP, window, cx)
+        });
+        let card = pointer.and_then(|x| self.tooltip(index, x, width, opacity, cx));
+        let ink = cx.theme().muted_foreground.opacity(opacity);
         let peak = self
             .series
             .iter()
             .flat_map(|line| &line.buckets)
-            .map(|row| view.amount(row))
-            .fold(0., f64::max);
-        let y = ScaleLinear::new(
-            [0., peak.max(f64::EPSILON)],
-            [height, height * (1. - self.progress)],
-        );
-        for line in &self.series {
-            let x = x.clone();
-            let y = y.clone();
-            Area::new()
-                .data(line.buckets.iter().enumerate())
-                .curve(Curve::Linear)
-                .x(move |(i, _)| x.tick_at(*i))
-                .y0(height)
-                .y1(move |(_, row)| y.tick(&view.amount(row)))
-                .stroke(line.color)
-                .fill(line.color.opacity(0.16))
-                .paint(&bounds, window);
-        }
-        if let Some((x, opacity)) = self.pointer {
-            window.paint_quad(gpui::fill(
-                Bounds::new(
-                    bounds.origin + gpui::point(x, px(0.)),
-                    gpui::size(px(1.), bounds.size.height),
-                ),
-                cx.theme().muted_foreground.opacity(opacity),
-            ));
-        }
-    }
-    fn tooltip_state(
-        &self,
-        pos: Point<Pixels>,
-        bounds: Bounds<Pixels>,
-        _: &App,
-    ) -> Option<TooltipState> {
-        let scale = self.scale(bounds);
-        let index = scale.nearest_index(pos.x.into());
-        Some(TooltipState::new(
-            index,
-            gpui::point(px(scale.tick_at(index)?), pos.y),
-            vec![],
-        ))
-    }
-    fn hover(&mut self, hover: Option<&PlotHover>, window: &mut Window, cx: &mut App) {
-        self.pointer = hover.map(|h| {
-            (
-                h.glide("usage-pointer", h.state().cross_line.x, window, cx),
-                h.progress(),
-            )
+            .map(|row| self.view.amount(row))
+            .fold(f64::EPSILON, f64::max);
+        let plot = canvas(move |canvas| {
+            let width = canvas.size.width;
+            let height = canvas.size.height;
+            for line in &self.series {
+                let mut edge = fuju::Path::new();
+                let mut area = fuju::Path::new();
+                area.move_to(Point::new(0., height));
+                for (index, row) in line.buckets.iter().enumerate() {
+                    let x = tick(index, last) * width;
+                    let y = height * (1. - progress * (self.view.amount(row) / peak) as f32);
+                    let p = Point::new(x, y);
+                    if index == 0 {
+                        edge.move_to(p);
+                    } else {
+                        edge.line_to(p);
+                    }
+                    area.line_to(p);
+                    if last == 0 {
+                        canvas.fill(Rect::new(x - 2., y - 2., 4., 4.), line.color, 2.);
+                    }
+                }
+                area.line_to(Point::new(width, height)).close();
+                canvas.path(area, line.color.opacity(0.16), 0.);
+                canvas.path(edge, line.color, 1.5);
+            }
+            if let Some(t) = pointer {
+                canvas.fill(
+                    Rect::new((width * t).min(width - 1.), 0., 1., height),
+                    ink,
+                    0.,
+                );
+            }
         });
+        plot.fill()
+            .clip()
+            .id("usage-trend")
+            .aria_label(tr!("usage.title"))
+            .on_input(false, move |event, info, _, cx| {
+                let active = match event {
+                    fuju::Event::PointerMove(_)
+                    | fuju::Event::PointerDown { .. }
+                    | fuju::Event::Touch {
+                        phase: fuju::Touch::Start | fuju::Touch::Move,
+                        ..
+                    } => true,
+                    fuju::Event::PointerLeave
+                    | fuju::Event::Hover(false)
+                    | fuju::Event::PointerCancel
+                    | fuju::Event::Touch {
+                        phase: fuju::Touch::End | fuju::Touch::Cancel,
+                        ..
+                    } => false,
+                    _ => return,
+                };
+                hover.update(cx, |state, cx| {
+                    let x = (info.position.x - info.bounds.x) / info.bounds.width.max(1.);
+                    let index = if active {
+                        (x.clamp(0., 1.) * last as f32).round() as usize
+                    } else {
+                        state.index
+                    };
+                    if state.index != index
+                        || state.active != active
+                        || state.width != info.bounds.width
+                    {
+                        state.index = index;
+                        state.active = active;
+                        state.width = info.bounds.width;
+                        cx.changed();
+                    }
+                });
+            })
+            .children(card)
     }
+}
+
+impl Trend {
     fn tooltip(
         &self,
-        state: &TooltipState,
-        _: Point<Pixels>,
-        bounds: Bounds<Pixels>,
-        _: &mut Window,
-        cx: &mut App,
-    ) -> Option<AnyElement> {
-        let (date, total) = self.totals.get(state.index)?;
-        let (x, opacity) = self.pointer?;
+        index: usize,
+        x: f32,
+        width: f32,
+        opacity: f32,
+        cx: &ClientUi,
+    ) -> Option<Widget> {
+        let (date, total) = self.totals.get(index)?;
         let rows = self.series.iter().filter_map(|line| {
-            let row = line.buckets.get(state.index)?;
+            let row = line.buckets.get(index)?;
             Some(line.row(self.view.display(row), false, cx))
         });
         let card = kids!(
-            v_flex()
+            vstack()
                 .absolute()
-                .top_1()
-                .gap_1()
-                .w(px(228.).min(bounds.size.width - px(8.)))
-                .when(x < bounds.size.width / 2., |tip| tip.right_1())
+                .top(4.0)
+                .gap(4.0)
+                .width((width - 8.).clamp(0., 228.))
+                .when(x < 0.5, |tip| tip.right(4.))
+                .when(x >= 0.5, |tip| tip.left(4.))
+                .pointer_events(fuju::PointerEvents::None)
                 .opacity(opacity)
-                .bg(cx.theme().popover)
-                .border_1()
+                .background(cx.theme().popover)
+                .border(1.)
                 .border_color(cx.theme().border)
-                .rounded_md()
-                .px_2()
-                .py_1()
+                .round(6.)
+                .pad_x(8.0)
+                .pad_y(4.0)
                 .text_caption(cx),
             date.clone(),
             ..rows,
             kids!(
-                h_flex()
-                    .w_full()
+                hstack()
+                    .fill_width()
                     .justify_between()
-                    .border_t_1()
+                    .border_top(1.)
                     .border_color(cx.theme().border)
-                    .pt_1()
-                    .text_color(cx.theme().foreground),
+                    .pad_top(4.0)
+                    .ink(cx.theme().foreground),
                 t!("total"),
-                div().text_meta_mono(false, cx).child(total.clone())
+                block().text_meta_mono(false, cx).child(total.clone())
             )
         );
-        Some(div().size_full().child(card).into_any_element())
+        Some(card.widget())
     }
 }

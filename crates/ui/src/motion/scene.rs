@@ -6,8 +6,8 @@ use std::{
     rc::Rc,
 };
 
-use gpui::{Div, Stateful};
-use gpui_base::motion::{Presence, PresencePhase};
+use crate::motion::{Presence, PresencePhase};
+use crate::scene::Block;
 
 pub(crate) struct Scene<K> {
     stack: Vec<Layer<K>>,
@@ -29,7 +29,7 @@ impl<K> Default for Scene<K> {
 }
 
 pub(crate) struct SceneFrame<K> {
-    id: ElementId,
+    id: ViewKey,
     current: K,
     layers: Vec<(K, f32)>,
 }
@@ -37,10 +37,10 @@ pub(crate) struct SceneFrame<K> {
 impl<K: Clone + Eq + Hash> Scene<K> {
     pub(crate) fn sample(
         &mut self,
-        id: impl Into<ElementId>,
+        id: impl Into<ViewKey>,
         current: K,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) -> SceneFrame<K> {
         let id = id.into();
         if !self.stack.iter().any(|layer| layer.key == current) {
@@ -63,13 +63,13 @@ impl<K: Clone + Eq + Hash> Scene<K> {
                 continue;
             }
             let sample = Presence::new(
-                ElementId::NamedChild(
+                ViewKey::Child(
                     std::sync::Arc::new(id.clone()),
                     format!("scene-{}", layer.generation).into(),
                 ),
                 index <= at,
             )
-            .transition(gpui_base::motion::Transition::new(STEP))
+            .transition(crate::motion::Curve::new(STEP))
             .sample(window, cx);
             match sample.phase {
                 PresencePhase::Absent => gone.push(index),
@@ -103,21 +103,24 @@ impl<K: Clone + Eq + Hash> SceneFrame<K> {
         self.layers.iter().map(|(key, _)| key)
     }
 
-    pub(crate) fn render(self, scenes: impl IntoIterator<Item = AnyElement>) -> Stateful<Div> {
+    pub(crate) fn render(self, scenes: impl IntoIterator<Item = Widget>) -> Block {
         let id = self.id;
-        div().id(id.clone()).relative().size_full().children(
-            self.layers
-                .into_iter()
-                .zip(scenes)
-                .map(|((key, opacity), content)| {
-                    let leaving = key != self.current;
-                    kids!(div()
+        block()
+            .id(id.clone())
+            .fill()
+            .children(
+                self.layers
+                    .into_iter()
+                    .zip(scenes)
+                    .map(|((key, opacity), content)| {
+                        let leaving = key != self.current;
+                        kids!(block()
                         .id((id.clone(), format!("scene-layer-{}", crate::hash_key(&key))))
                         .fill_abs()
                         .opacity(opacity), content, if leaving => super::shield())
-                    .into_any_element()
-                }),
-        )
+                        .widget()
+                    }),
+            )
     }
 }
 
@@ -126,7 +129,7 @@ pub(crate) struct Epoch(Rc<EpochState>);
 
 #[derive(Default)]
 struct EpochState {
-    shown: RefCell<Option<SharedString>>,
+    shown: RefCell<Option<SmolStr>>,
     count: Cell<u64>,
 }
 
@@ -136,7 +139,7 @@ impl Epoch {
         if shown.as_deref() == what {
             return false;
         }
-        *shown = what.map(|what| SharedString::from(what.to_owned()));
+        *shown = what.map(|what| SmolStr::from(what.to_owned()));
         self.0.count.set(self.0.count.get() + 1);
         true
     }
@@ -145,8 +148,8 @@ impl Epoch {
         self.0.count.set(self.0.count.get() + 1);
     }
 
-    pub(crate) fn id(&self, id: impl Into<ElementId>) -> ElementId {
-        ElementId::NamedChild(
+    pub(crate) fn id(&self, id: impl Into<ViewKey>) -> ViewKey {
+        ViewKey::Child(
             std::sync::Arc::new(id.into()),
             format!("scene-{}", self.count()).into(),
         )

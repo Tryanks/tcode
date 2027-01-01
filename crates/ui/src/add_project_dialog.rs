@@ -3,12 +3,12 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::overlay::DialogActions;
+use crate::scene::Decorate as _;
+use crate::scene::{Activation, Scroller};
+use crate::shortcut::{Confirm, SelectDown, SelectUp};
 use crate::sizing::fit_viewport;
 use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::progress::Progress;
-use gpui::{ClickEvent, ScrollHandle};
-use gpui_base::StyledExt as _;
-use gpui_base::actions::{Confirm, SelectDown, SelectUp};
 
 use crate::store::{TopicKind, WorkspaceStore, observe_store_topics};
 use crate::time::humanize_ago;
@@ -19,18 +19,18 @@ use tcode_protocol::{
 };
 
 crate::tr_scope!("sidebar.");
-gpui::actions!(add_project, [CompleteFolder]);
+crate::shortcut::commands!(add_project, [CompleteFolder]);
 
 const CONTEXT: &str = "AddProject";
 
-pub(crate) fn init(cx: &mut App) {
-    let field = Some("AddProject > Input");
+pub(crate) fn init(cx: &mut ClientUi) {
+    let field = Some("AddProjectInput");
     cx.bind_keys([
-        gpui::KeyBinding::new("up", SelectUp, field),
-        gpui::KeyBinding::new("down", SelectDown, field),
-        gpui::KeyBinding::new("enter", Confirm { secondary: false }, field),
+        crate::scene::Shortcut::new("up", SelectUp, field),
+        crate::scene::Shortcut::new("down", SelectDown, field),
+        crate::scene::Shortcut::new("enter", Confirm { secondary: false }, field),
         crate::shortcut::secondary("secondary-enter", Confirm { secondary: true }, field, cx),
-        gpui::KeyBinding::new("tab", CompleteFolder, field),
+        crate::scene::Shortcut::new("tab", CompleteFolder, field),
     ]);
 }
 
@@ -131,8 +131,8 @@ enum Primary {
 }
 
 pub(super) struct AddProjectDialog {
-    store: Entity<WorkspaceStore>,
-    path_input: Entity<InputState>,
+    store: Model<WorkspaceStore>,
+    path_input: Model<InputState>,
     recent: RecentState,
     error: Option<String>,
     pending_created_project: Option<String>,
@@ -140,25 +140,25 @@ pub(super) struct AddProjectDialog {
     starting_clone: bool,
     folders: FolderBrowser,
     highlight: Option<RowKey>,
-    list_scroll: ScrollHandle,
-    _subscriptions: Vec<gpui::Subscription>,
+    list_scroll: Scroller,
+    _subscriptions: Vec<crate::session::Subscription>,
 }
 
-pub(super) fn open(store: Entity<WorkspaceStore>, window: &mut Window, cx: &mut App) {
-    let dialog = cx.new(|cx| AddProjectDialog::new(store, window, cx));
+pub(super) fn open(store: Model<WorkspaceStore>, window: &mut Surface, cx: &mut ClientUi) {
+    let dialog = cx.model(|cx| AddProjectDialog::new(store, window, cx));
     show(dialog, window, cx);
 }
 
 pub(super) fn open_clone(
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     project_id: &str,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     let Some(clone) = store.read(cx).project_clone(project_id).cloned() else {
         return;
     };
-    let dialog = cx.new(|cx| {
+    let dialog = cx.model(|cx| {
         let mut dialog = AddProjectDialog::new(store, window, cx);
         dialog.clone_parent = clone
             .root
@@ -175,7 +175,7 @@ pub(super) fn open_clone(
     show(dialog, window, cx);
 }
 
-fn show(dialog: Entity<AddProjectDialog>, window: &mut Window, cx: &mut App) {
+fn show(dialog: Model<AddProjectDialog>, window: &mut Surface, cx: &mut ClientUi) {
     dialog.update(cx, |dialog, cx| dialog.scan(cx));
     window.open_entity_dialog(cx, dialog, |builder, dialog, _, cx| {
         let confirm = dialog.clone();
@@ -191,21 +191,21 @@ fn show(dialog: Entity<AddProjectDialog>, window: &mut Window, cx: &mut App) {
 }
 
 impl AddProjectDialog {
-    fn new(store: Entity<WorkspaceStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(store: Model<WorkspaceStore>, window: &mut Surface, cx: &mut ModelCx<Self>) -> Self {
         let placeholder = match store.read(cx).remote_host_name() {
             Some(host) => {
                 ts!("add_project_placeholder_host", host = host)
             }
             None => ts!("add_project_placeholder"),
         };
-        let path_input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let path_input = cx.model(|cx| InputState::new(window, cx).placeholder(placeholder));
         let subscriptions = vec![
             cx.subscribe(&path_input, |dialog, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     dialog.highlight = None;
                     dialog.error = None;
                     dialog.refresh_folders(cx);
-                    cx.notify();
+                    cx.changed();
                 }
             }),
             cx.subscribe_in(
@@ -224,7 +224,7 @@ impl AddProjectDialog {
             starting_clone: false,
             folders: FolderBrowser::default(),
             highlight: None,
-            list_scroll: ScrollHandle::new(),
+            list_scroll: Scroller::new(),
             _subscriptions: subscriptions,
             store,
             path_input,
@@ -235,11 +235,11 @@ impl AddProjectDialog {
         dialog
     }
 
-    fn typed(&self, cx: &App) -> String {
+    fn typed(&self, cx: &ClientUi) -> String {
         self.path_input.read(cx).value().to_string()
     }
 
-    fn path(&self, cx: &App) -> String {
+    fn path(&self, cx: &ClientUi) -> String {
         let typed = self.typed(cx);
         let trimmed = typed.trim_start();
         if trimmed.is_empty() || is_absolute(trimmed) {
@@ -249,11 +249,11 @@ impl AddProjectDialog {
         format!("{}{trimmed}", with_separator(new_dir))
     }
 
-    fn clone_name(&self, cx: &App) -> Option<String> {
+    fn clone_name(&self, cx: &ClientUi) -> Option<String> {
         tcode_core::git::clone_folder_name(&self.typed(cx)).map(str::to_owned)
     }
 
-    fn browsed(&self, cx: &App) -> (String, String) {
+    fn browsed(&self, cx: &ClientUi) -> (String, String) {
         if self.clone_name(cx).is_some() {
             let parent = self.clone_parent.clone().unwrap_or_else(|| {
                 let settings = self.store.read(cx).settings_ref();
@@ -264,13 +264,13 @@ impl AddProjectDialog {
         browse_target(&self.path(cx), &self.start_directory(cx))
     }
 
-    fn host_clones(&self, cx: &App) -> bool {
+    fn host_clones(&self, cx: &ClientUi) -> bool {
         self.store
             .read(cx)
             .host_takes(BuildVersion::clones_projects)
     }
 
-    fn start_directory(&self, cx: &App) -> String {
+    fn start_directory(&self, cx: &ClientUi) -> String {
         self.store
             .read(cx)
             .settings_ref()
@@ -278,17 +278,17 @@ impl AddProjectDialog {
             .to_owned()
     }
 
-    fn folder_path(&self, parent: Option<&str>, name: &str, cx: &App) -> String {
+    fn folder_path(&self, parent: Option<&str>, name: &str, cx: &ClientUi) -> String {
         let new_dir = self.store.read(cx).settings_ref().new_project_dir();
         format!("{}{name}", with_separator(parent.unwrap_or(new_dir)))
     }
 
-    fn is_new_project_dir(&self, directory: &str, cx: &App) -> bool {
+    fn is_new_project_dir(&self, directory: &str, cx: &ClientUi) -> bool {
         let new_dir = self.store.read(cx).settings_ref().new_project_dir();
         trim_trailing_separators(directory) == trim_trailing_separators(new_dir)
     }
 
-    fn refresh_folders(&mut self, cx: &mut Context<Self>) {
+    fn refresh_folders(&mut self, cx: &mut ModelCx<Self>) {
         let typed = self.typed(cx);
         let (directory, _) = self.browsed(cx);
         if self.folders.requested.as_ref() == Some(&directory) {
@@ -307,7 +307,7 @@ impl AddProjectDialog {
         directory: String,
         path: String,
         fall_back_home: bool,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let generation = self.folders.generation;
         let listing = self
@@ -322,11 +322,11 @@ impl AddProjectDialog {
                 return;
             }
             dialog.folders.answer = Some((directory, listing));
-            cx.notify();
+            cx.changed();
         });
     }
 
-    fn enter_folder(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn enter_folder(&mut self, path: String, window: &mut Surface, cx: &mut ModelCx<Self>) {
         self.error = None;
         self.highlight = None;
         let cloning = self.clone_name(cx).is_some();
@@ -341,10 +341,10 @@ impl AddProjectDialog {
         });
         self.refresh_folders(cx);
         self.list_scroll.scroll_to_item(0);
-        cx.notify();
+        cx.changed();
     }
 
-    fn scan(&mut self, cx: &mut Context<Self>) {
+    fn scan(&mut self, cx: &mut ModelCx<Self>) {
         let store = self.store.clone();
         let recent = store.update(cx, |store, cx| store.scan_external_history(cx));
         cx.spawn_then(recent, move |dialog, recent, cx| {
@@ -352,11 +352,11 @@ impl AddProjectDialog {
                 Ok(recent) => RecentState::Ready(recent),
                 Err(error) => RecentState::Failed(error),
             };
-            cx.notify();
+            cx.changed();
         });
     }
 
-    fn rows(&self, cx: &App) -> Rows {
+    fn rows(&self, cx: &ClientUi) -> Rows {
         let typed = self.typed(cx);
         let (directory, filter) = self.browsed(cx);
         let mut rows = Vec::new();
@@ -451,7 +451,7 @@ impl AddProjectDialog {
             })
     }
 
-    fn primary(&self, rows: &Rows, highlighted: Option<usize>, cx: &App) -> Primary {
+    fn primary(&self, rows: &Rows, highlighted: Option<usize>, cx: &ClientUi) -> Primary {
         match highlighted.and_then(|index| rows.rows.get(index)) {
             Some(Row::Recent(recent)) => return Primary::Recent(recent.clone()),
             Some(Row::Create {
@@ -515,7 +515,7 @@ impl AddProjectDialog {
         }
     }
 
-    fn confirm(&mut self, secondary: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn confirm(&mut self, secondary: bool, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if self.cloning(cx).is_some() {
             return;
         }
@@ -535,7 +535,7 @@ impl AddProjectDialog {
         self.run(primary, window, cx);
     }
 
-    fn run(&mut self, primary: Primary, window: &mut Window, cx: &mut Context<Self>) {
+    fn run(&mut self, primary: Primary, window: &mut Surface, cx: &mut ModelCx<Self>) {
         match primary {
             Primary::Add { root, .. } => self.create_draft(PathBuf::from(root), window, cx),
             Primary::Recent(recent) => self.choose_recent(recent, window, cx),
@@ -545,11 +545,11 @@ impl AddProjectDialog {
         }
     }
 
-    fn on_confirm(&mut self, action: &Confirm, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_confirm(&mut self, action: &Confirm, window: &mut Surface, cx: &mut ModelCx<Self>) {
         self.confirm(action.secondary, window, cx);
     }
 
-    fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
+    fn select_up(&mut self, _: &SelectUp, _: &mut Surface, cx: &mut ModelCx<Self>) {
         cx.stop_propagation();
         let rows = self.rows(cx);
         if let Some(index) = self.highlighted(&rows).filter(|index| *index > 0) {
@@ -557,7 +557,7 @@ impl AddProjectDialog {
         }
     }
 
-    fn select_down(&mut self, _: &SelectDown, _: &mut Window, cx: &mut Context<Self>) {
+    fn select_down(&mut self, _: &SelectDown, _: &mut Surface, cx: &mut ModelCx<Self>) {
         cx.stop_propagation();
         let rows = self.rows(cx);
         let Some(last) = rows.rows.len().checked_sub(1) else {
@@ -569,7 +569,12 @@ impl AddProjectDialog {
         self.move_highlight(next, &rows, cx);
     }
 
-    fn complete_folder(&mut self, _: &CompleteFolder, window: &mut Window, cx: &mut Context<Self>) {
+    fn complete_folder(
+        &mut self,
+        _: &CompleteFolder,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) {
         let rows = self.rows(cx);
         let chosen = self
             .highlight
@@ -590,18 +595,18 @@ impl AddProjectDialog {
         }
     }
 
-    fn move_highlight(&mut self, index: usize, rows: &Rows, cx: &mut Context<Self>) {
+    fn move_highlight(&mut self, index: usize, rows: &Rows, cx: &mut ModelCx<Self>) {
         self.highlight = rows.rows.get(index).map(Row::key);
         self.list_scroll.scroll_to_item(child_index(rows, index));
-        cx.notify();
+        cx.changed();
     }
 
     fn click_row(
         &mut self,
         key: &RowKey,
-        event: &ClickEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        event: &Activation,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let rows = self.rows(cx);
         let Some(index) = rows.rows.iter().position(|row| row.key() == *key) else {
@@ -609,7 +614,7 @@ impl AddProjectDialog {
         };
         match rows.rows[index].clone() {
             Row::Up(_) | Row::Folder { .. } | Row::Create { .. } | Row::Clone { .. }
-                if event.click_count() >= 2 => {}
+                if event.clicks >= 2 => {}
             Row::Up(target) | Row::Folder { target, .. } => self.enter_folder(target, window, cx),
             Row::Create { .. } | Row::Clone { .. } => {
                 let primary = self.primary(&rows, Some(index), cx);
@@ -617,16 +622,16 @@ impl AddProjectDialog {
             }
             Row::Recent(_) => {
                 self.highlight = Some(key.clone());
-                if event.click_count() >= 2 {
+                if event.clicks >= 2 {
                     let primary = self.primary(&rows, Some(index), cx);
                     self.run(primary, window, cx);
                 }
-                cx.notify();
+                cx.changed();
             }
         }
     }
 
-    fn create_draft(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    fn create_draft(&mut self, root: PathBuf, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let create = self
             .store
             .update(cx, |store, cx| store.create_project(root, cx));
@@ -637,8 +642,8 @@ impl AddProjectDialog {
         &mut self,
         name: String,
         parent: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let create = self
             .store
@@ -650,8 +655,8 @@ impl AddProjectDialog {
         &mut self,
         name: String,
         parent: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let url = self.typed(cx).trim().to_owned();
         self.error = None;
@@ -673,12 +678,12 @@ impl AddProjectDialog {
                 Ok(_) => dialog.error = Some(ts!("create_project_no_response")),
                 Err(error) => dialog.error = Some(error.message),
             }
-            cx.notify();
+            cx.changed();
         });
-        cx.notify();
+        cx.changed();
     }
 
-    fn cloning(&self, cx: &App) -> Option<(Option<PathBuf>, String)> {
+    fn cloning(&self, cx: &ClientUi) -> Option<(Option<PathBuf>, String)> {
         if self.starting_clone {
             return Some((None, String::new()));
         }
@@ -692,8 +697,8 @@ impl AddProjectDialog {
         }
     }
 
-    fn follow_clone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        cx.notify();
+    fn follow_clone(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
+        cx.changed();
         let Some(id) = self.pending_created_project.clone() else {
             return;
         };
@@ -714,7 +719,7 @@ impl AddProjectDialog {
             .update(cx, |input, cx| input.focus(window, cx));
     }
 
-    fn stop_clone(&mut self, cx: &mut Context<Self>) {
+    fn stop_clone(&mut self, cx: &mut ModelCx<Self>) {
         if let Some(id) = self.pending_created_project.clone() {
             self.store
                 .update(cx, |store, cx| store.cancel_project_clone(id, cx))
@@ -722,30 +727,30 @@ impl AddProjectDialog {
         }
     }
 
-    fn render_cloning(&self, progress: String, height: Pixels, cx: &App) -> AnyElement {
+    fn render_cloning(&self, progress: String, height: f32, cx: &ClientUi) -> Widget {
         kids!(
-            v_flex()
+            vstack()
                 .id("add-project-cloning")
-                .w_full()
-                .h(height)
+                .fill_width()
+                .height(height)
                 .justify_center()
-                .gap_3(),
+                .gap(12.0),
             Progress::new("add-project-clone-progress").loading(true),
-            div()
+            block()
                 .dbg("add-project-clone-line")
-                .min_h(px(ROW_HEIGHT))
+                .min_height(ROW_HEIGHT)
                 .text_code(cx)
                 .child(progress),
             crate::typography::secondary(t!("clone_keeps_running"), false, cx)
         )
-        .into_any_element()
+        .widget()
     }
 
     fn open_when_created(
         &mut self,
-        create: gpui::Task<Result<CommandResponse, tcode_protocol::ProtocolError>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        create: crate::session::Task<Result<CommandResponse, tcode_protocol::ProtocolError>>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.error = None;
         cx.spawn_in_then(
@@ -760,10 +765,10 @@ impl AddProjectDialog {
                 Err(error) => dialog.fail(error.message, cx),
             },
         );
-        cx.notify();
+        cx.changed();
     }
 
-    fn open_created_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_created_project(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(id) = self.pending_created_project.as_ref() else {
             return;
         };
@@ -776,12 +781,12 @@ impl AddProjectDialog {
         window.close_dialog(cx);
     }
 
-    fn fail(&mut self, reason: String, cx: &mut Context<Self>) {
+    fn fail(&mut self, reason: String, cx: &mut ModelCx<Self>) {
         self.error = Some(ts!("path_rejected", reason = reason));
-        cx.notify();
+        cx.changed();
     }
 
-    fn choose_recent(&mut self, recent: RecentDir, window: &mut Window, cx: &mut Context<Self>) {
+    fn choose_recent(&mut self, recent: RecentDir, window: &mut Surface, cx: &mut ModelCx<Self>) {
         self.error = None;
         let path = recent.path.clone();
         let create = self
@@ -818,14 +823,14 @@ impl AddProjectDialog {
                 };
                 let _ = this.update_in(cx, |dialog, _, cx| {
                     dialog.error = Some(ts!("import_failed", reason = reason));
-                    cx.notify();
+                    cx.changed();
                 });
                 return;
             }
             let _ = this.update_in(cx, |dialog, window, cx| {
                 window.close_dialog(cx);
                 let store = dialog.store.clone();
-                let progress = cx.new(|cx| ImportProgress::new(store, project_id, cx));
+                let progress = cx.model(|cx| ImportProgress::new(store, project_id, cx));
                 window.open_entity_dialog(cx, progress, |builder, _, _, _| {
                     builder
                         .title(ts!("importing"))
@@ -843,97 +848,96 @@ impl AddProjectDialog {
         index: usize,
         row: &Row,
         highlighted: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let muted = cx.theme().muted_foreground;
-        let (icon, label, trailing, accent): (IconName, AnyElement, Option<AnyElement>, bool) =
-            match row {
-                Row::Recent(recent) => {
-                    let name = recent
-                        .path
-                        .file_name()
-                        .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| recent.path.display().to_string());
-                    let ago = humanize_ago(
-                        self.store
-                            .read(cx)
-                            .host_now_secs(cx)
-                            .saturating_sub(recent.last_active_ms / 1000),
-                    );
-                    let count = recent.threads.len();
-                    let tag = if count == 1 {
-                        ts!("recent_import_count_one")
-                    } else {
-                        ts!("recent_import_count", count = count)
-                    };
-                    (
-                        IconName::History,
-                        kids!(
-                            h_flex().min_w_0().gap_2(),
-                            div().flex_none().font_bold().child(fade_text(name)),
-                            div()
-                                .min_w_0()
-                                .text_secondary(false, cx)
-                                .overflow_hidden()
-                                .child(fade_text(recent.path.display().to_string()))
-                        )
-                        .into_any_element(),
-                        Some(
-                            kids!(
-                                h_flex().gap_2(),
-                                tag_chip(tag, cx),
-                                crate::typography::secondary(fade_text(ago), false, cx)
-                            )
-                            .into_any_element(),
-                        ),
-                        false,
+        let (icon, label, trailing, accent): (IconName, Widget, Option<Widget>, bool) = match row {
+            Row::Recent(recent) => {
+                let name = recent
+                    .path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| recent.path.display().to_string());
+                let ago = humanize_ago(
+                    self.store
+                        .read(cx)
+                        .host_now_secs(cx)
+                        .saturating_sub(recent.last_active_ms / 1000),
+                );
+                let count = recent.threads.len();
+                let tag = if count == 1 {
+                    ts!("recent_import_count_one")
+                } else {
+                    ts!("recent_import_count", count = count)
+                };
+                (
+                    IconName::History,
+                    kids!(
+                        hstack().min_width(0.0).gap(8.0),
+                        block().fixed().font_bold().child(fade_text(name)),
+                        block()
+                            .min_width(0.0)
+                            .text_secondary(false, cx)
+                            .clip()
+                            .child(fade_text(recent.path.display().to_string()))
                     )
-                }
-                Row::Clone { parent, name, .. } => (
-                    IconName::Plus,
-                    fade_box(ts!(
-                        "clone_row",
+                    .widget(),
+                    Some(
+                        kids!(
+                            hstack().gap(8.0),
+                            tag_chip(tag, cx),
+                            crate::typography::secondary(fade_text(ago), false, cx)
+                        )
+                        .widget(),
+                    ),
+                    false,
+                )
+            }
+            Row::Clone { parent, name, .. } => (
+                IconName::Plus,
+                fade_box(ts!(
+                    "clone_row",
+                    path = trim_trailing_separators(parent).to_owned(),
+                    name = name.clone()
+                ))
+                .widget(),
+                None,
+                true,
+            ),
+            Row::Up(_) => (
+                IconName::CornerLeftUp,
+                block().child("..").widget(),
+                None,
+                false,
+            ),
+            Row::Folder { name, project, .. } => (
+                IconName::Folder,
+                fade_box(name.clone()).widget(),
+                project.then(|| tag_chip(ts!("already_project"), cx).widget()),
+                false,
+            ),
+            Row::Create {
+                parent,
+                name,
+                in_new_dir,
+            } => {
+                let label = if *in_new_dir {
+                    t!(
+                        "create_in_folder_row",
                         path = trim_trailing_separators(parent).to_owned(),
                         name = name.clone()
-                    ))
-                    .into_any_element(),
+                    )
+                } else {
+                    t!("create_here_row", name = name.clone())
+                };
+                (
+                    IconName::Plus,
+                    fade_box(label.into_owned()).widget(),
                     None,
                     true,
-                ),
-                Row::Up(_) => (
-                    IconName::CornerLeftUp,
-                    div().child("..").into_any_element(),
-                    None,
-                    false,
-                ),
-                Row::Folder { name, project, .. } => (
-                    IconName::Folder,
-                    fade_box(name.clone()).into_any_element(),
-                    project.then(|| tag_chip(ts!("already_project"), cx).into_any_element()),
-                    false,
-                ),
-                Row::Create {
-                    parent,
-                    name,
-                    in_new_dir,
-                } => {
-                    let label = if *in_new_dir {
-                        t!(
-                            "create_in_folder_row",
-                            path = trim_trailing_separators(parent).to_owned(),
-                            name = name.clone()
-                        )
-                    } else {
-                        t!("create_here_row", name = name.clone())
-                    };
-                    (
-                        IconName::Plus,
-                        fade_box(label.into_owned()).into_any_element(),
-                        None,
-                        true,
-                    )
-                }
-            };
+                )
+            }
+        };
         let fill = if highlighted {
             crate::material::ItemFill::Highlight(cx.theme().list_active)
         } else {
@@ -944,44 +948,44 @@ impl AddProjectDialog {
         kids!(
             crate::material::menu_item_frame(false, fill, cx)
                 .id(("add-project-row", index))
-                .debug_selector(move || match selector {
+                .test_id(move || match selector {
                     RowKey::Clone => "add-project-clone".to_owned(),
                     RowKey::Recent(path) => format!("add-project-recent-{}", path.display()),
                     RowKey::Up => "add-project-up".to_owned(),
                     RowKey::Folder(name) => format!("add-project-folder-{name}"),
                     RowKey::Create => "add-project-create".to_owned(),
                 })
-                .role(gpui::Role::ListBoxOption)
+                .role(fuju::Role::Option)
                 .aria_selected(highlighted)
-                .w_full()
-                .h(px(ROW_HEIGHT))
-                .flex_none()
+                .fill_width()
+                .height(ROW_HEIGHT)
+                .fixed()
                 .items_center()
-                .cursor_pointer()
-                .on_click(cx.listener(move |dialog, event, window, cx| {
+                .pointer()
+                .on_activate(cx.handler(move |dialog, event, window, cx| {
                     dialog.click_row(&key, event, window, cx);
                 })),
-            Icon::new(icon).text_color(if accent { cx.theme().primary } else { muted }),
-            div()
-                .min_w_0()
-                .flex_1()
+            Icon::new(icon).ink(if accent { cx.theme().primary } else { muted }),
+            block()
+                .min_width(0.0)
+                .grow()
                 .text_body(false, cx)
-                .overflow_hidden()
-                .when(accent, |label| label.text_color(cx.theme().primary))
+                .clip()
+                .when(accent, |label| label.ink(cx.theme().primary))
                 .child(label),
-            ..trailing.map(|trailing| div().flex_none().child(trailing))
+            ..trailing.map(|trailing| block().fixed().child(trailing))
         )
-        .into_any_element()
+        .widget()
     }
 }
 
-impl Render for AddProjectDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for AddProjectDialog {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let host = self.store.read(cx).remote_host_name().map(str::to_owned);
         let rows = self.rows(cx);
         let highlighted = self.highlighted(&rows);
         let typed = self.typed(cx);
-        let mut children: Vec<AnyElement> = Vec::new();
+        let mut children: Vec<Widget> = Vec::new();
         for (index, row) in rows.rows.iter().enumerate() {
             if rows.recents_from == Some(index) {
                 let label = match &host {
@@ -1022,26 +1026,25 @@ impl Render for AddProjectDialog {
         };
         if let Some((text, danger)) = note {
             children.push(
-                div()
-                    .px_2()
-                    .py_1()
+                block()
+                    .pad_x(8.0)
+                    .pad_y(4.0)
                     .text_secondary(false, cx)
-                    .when(danger, |note| note.text_color(cx.theme().danger_foreground))
+                    .when(danger, |note| note.ink(cx.theme().danger_foreground))
                     .child(text)
-                    .into_any_element(),
+                    .widget(),
             );
         }
         let loading = rows.waiting
             || (typed.trim().is_empty() && matches!(self.recent, RecentState::Loading));
-        let list_height =
-            fit_viewport(LIST_HEIGHT, window.viewport_size().height - px(LIST_CHROME));
+        let list_height = fit_viewport(LIST_HEIGHT, window.viewport_size().height - LIST_CHROME);
         if let Some((_, progress)) = self.cloning(cx) {
             return kids!(
-                v_flex().id("add-project").gap_2(),
-                Input::new(&self.path_input).w_full().disabled(true),
+                vstack().id("add-project").gap(8.0),
+                Input::new(&self.path_input).fill_width().disabled(true),
                 self.render_cloning(progress, list_height, cx)
             )
-            .into_any_element();
+            .widget();
         }
         let path_hint = host.as_ref().map(|host| ts!("host_path_hint", host = host));
         let modifier = if cfg!(target_os = "macos") {
@@ -1049,15 +1052,15 @@ impl Render for AddProjectDialog {
         } else {
             "Ctrl"
         };
-        kids!(v_flex()
+        kids!(vstack()
         .id("add-project")
-        .gap_2()
-        .key_context(CONTEXT)
-        .on_action(cx.listener(Self::on_confirm))
-        .on_action(cx.listener(Self::complete_folder))
-        .capture_action(cx.listener(Self::select_up))
-        .capture_action(cx.listener(Self::select_down))
-        .child(Input::new(&self.path_input).w_full())
+        .gap(8.0)
+        .shortcuts(CONTEXT)
+        .on_action(cx.handler(Self::on_confirm))
+        .on_action(cx.handler(Self::complete_folder))
+        .capture_action(cx.handler(Self::select_up))
+        .capture_action(cx.handler(Self::select_down))
+        .child(block().shortcuts("AddProjectInput").fill_width().child(Input::new(&self.path_input).fill_width()))
         .when_some(path_hint, |column, hint| {
             column.child(crate::typography::secondary(hint, false, cx))
         }), ..crate::material::shown_error(
@@ -1065,12 +1068,12 @@ impl Render for AddProjectDialog {
             self.error.clone(),
             window,
             cx,
-        ), div()
+        ), block()
                 .id("add-project-list")
-                .role(gpui::Role::ListBox)
+                .role(fuju::Role::ListBox)
                 .aria_label(t!("add_project"))
-                .w_full()
-                .h(list_height)
+                .fill_width()
+                .height(list_height)
                 .overflow_y_scroll_area()
                 .track_scroll(&self.list_scroll)
                 .children(children), if loading => Progress::new("add-project-loading").loading(true), crate::typography::secondary(
@@ -1078,7 +1081,7 @@ impl Render for AddProjectDialog {
             false,
             cx,
         ))
-        .into_any_element()
+        .widget()
     }
 }
 
@@ -1093,46 +1096,46 @@ fn child_index(rows: &Rows, index: usize) -> usize {
     child
 }
 
-fn caption(label: String, detail: Option<String>, cx: &App) -> AnyElement {
-    h_flex()
-        .w_full()
-        .flex_none()
-        .gap_2()
-        .px_2()
-        .pt_2()
-        .pb_1()
-        .child(div().flex_none().text_caption(cx).child(fade_text(label)))
+fn caption(label: String, detail: Option<String>, cx: &ClientUi) -> Widget {
+    hstack()
+        .fill_width()
+        .fixed()
+        .gap(8.0)
+        .pad_x(8.0)
+        .pad_top(8.0)
+        .pad_bottom(4.0)
+        .child(block().fixed().text_caption(cx).child(fade_text(label)))
         .when_some(detail, |row, detail| {
             row.child(
-                div()
-                    .min_w_0()
-                    .flex_1()
+                block()
+                    .min_width(0.0)
+                    .grow()
                     .text_secondary(false, cx)
-                    .overflow_hidden()
+                    .clip()
                     .child(fade_text(detail)),
             )
         })
-        .into_any_element()
+        .widget()
 }
 
-fn tag_chip(text: String, cx: &App) -> gpui::Div {
-    div()
-        .px_2()
-        .rounded(crate::material::radius_chip(cx))
-        .bg(cx.theme().primary.opacity(0.1))
-        .text_color(cx.theme().primary)
+fn tag_chip(text: String, cx: &ClientUi) -> crate::scene::Block {
+    block()
+        .pad_x(8.0)
+        .round(crate::material::radius_chip(cx))
+        .background(cx.theme().primary.opacity(0.1))
+        .ink(cx.theme().primary)
         .text_secondary(false, cx)
         .child(fade_text(text))
 }
 
 struct ImportProgress {
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     project_id: String,
-    _subscription: gpui::Subscription,
+    _subscription: crate::session::Subscription,
 }
 
 impl ImportProgress {
-    fn new(store: Entity<WorkspaceStore>, project_id: String, cx: &mut Context<Self>) -> Self {
+    fn new(store: Model<WorkspaceStore>, project_id: String, cx: &mut ModelCx<Self>) -> Self {
         Self {
             _subscription: observe_store_topics(&store, &[TopicKind::ExternalImport], cx),
             store,
@@ -1141,8 +1144,8 @@ impl ImportProgress {
     }
 }
 
-impl Render for ImportProgress {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for ImportProgress {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let state = self
             .store
             .read(cx)
@@ -1187,42 +1190,42 @@ impl Render for ImportProgress {
                     false,
                     cx,
                 )
-                .into_any_element(),
+                .widget(),
             ));
         }
         if let Some((imported, skipped, failed)) = summary {
             let failures = (!failed.is_empty()).then(|| {
                 kids!(
-                    v_flex().gap_1(),
+                    vstack().gap(4.0),
                     crate::typography::secondary(
                         t!("import_failures", count = failed.len()),
                         false,
                         cx,
                     ),
-                    div()
+                    block()
                         .id("external-import-failures")
-                        .max_h(px(160.))
+                        .max_height(160.)
                         .overflow_y_scroll_area()
                         .text_code(cx)
                         .children(failed.into_iter().map(|failure| {
-                            div().child(format!("{}: {}", failure.file.display(), failure.error))
+                            block().child(format!("{}: {}", failure.file.display(), failure.error))
                         }))
                 )
             });
             layers.push((
                 1,
                 kids!(
-                    v_flex().gap_3(),
+                    vstack().gap(12.0),
                     crate::typography::title(
                         t!("import_summary", imported = imported, skipped = skipped),
                         cx,
                     ),
                     ..failures,
-                    h_flex().w_full().justify_end().child(
+                    hstack().fill_width().justify_end().child(
                         Button::new("external-import-ok")
                             .primary()
                             .label(t!("import_ok"))
-                            .on_click(move |_, window, cx| {
+                            .on_activate(move |_, window, cx| {
                                 store.update(cx, |store, _cx| {
                                     store.unwatch_external_import(&project_id);
                                 });
@@ -1230,22 +1233,22 @@ impl Render for ImportProgress {
                             }),
                     )
                 )
-                .into_any_element(),
+                .widget(),
             ));
         }
-        kids!(v_flex()
-            .gap_3()
-            .py_2(), Progress::new("external-import-progress").value(percent), if !layers.is_empty() => outcome.render(layers).w_full())
+        kids!(vstack()
+            .gap(12.0)
+            .pad_y(8.0), Progress::new("external-import-progress").value(percent), if !layers.is_empty() => outcome.render(layers).fill_width())
     }
 }
 
-fn render_add_footer(dialog: &Entity<AddProjectDialog>, cx: &App) -> gpui::Div {
+fn render_add_footer(dialog: &Model<AddProjectDialog>, cx: &ClientUi) -> crate::scene::Block {
     let footer = |summary: String, actions: DialogActions| {
         kids!(
-            h_flex().w_full().gap_3().items_center(),
-            div()
-                .min_w_0()
-                .flex_1()
+            hstack().fill_width().gap(12.0).items_center(),
+            block()
+                .min_width(0.0)
+                .grow()
                 .text_secondary(false, cx)
                 .child(summary),
             actions
@@ -1266,14 +1269,14 @@ fn render_add_footer(dialog: &Entity<AddProjectDialog>, cx: &App) -> gpui::Div {
                 Button::new_dbg("add-project-stop-clone")
                     .label(t!("clone_stop"))
                     .disabled(root.is_none())
-                    .on_click(update_win_cb!(stop => |dialog, _, cx| dialog.stop_clone(cx))),
+                    .on_activate(update_win_cb!(stop => |dialog, _, cx| dialog.stop_clone(cx))),
             ),
         );
     }
     let rows = this.rows(cx);
     let highlighted = this.highlighted(&rows);
     let primary = this.primary(&rows, highlighted, cx);
-    let (summary, label, enabled): (String, SharedString, bool) = match &primary {
+    let (summary, label, enabled): (String, SmolStr, bool) = match &primary {
         Primary::Add {
             root,
             project: true,
@@ -1332,7 +1335,7 @@ fn render_add_footer(dialog: &Entity<AddProjectDialog>, cx: &App) -> gpui::Div {
                 .primary()
                 .label(label)
                 .disabled(!enabled)
-                .on_click(update_win_cb!(go => |dialog, window, cx| {
+                .on_activate(update_win_cb!(go => |dialog, window, cx| {
                     let rows = dialog.rows(cx);
                     let highlighted = dialog.highlighted(&rows);
                     let primary = dialog.primary(&rows, highlighted, cx);
@@ -1447,7 +1450,7 @@ fn tool_counts(threads: &[ExternalThread]) -> String {
 mod tests {
     use std::cell::RefCell;
 
-    use gpui::{TestAppContext, VisualTestContext};
+    use crate::test_frames::{Driver, TestPage};
     use tcode_protocol::{ClientPayload, Command, Query, QueryResponse, ServerEvent, Topic};
     use tcode_runtime::pipe::HostServices;
     use tcode_services::user_files::UserDirectories;
@@ -1465,7 +1468,7 @@ mod tests {
     const HOME: &str = "/host/home";
 
     impl Host {
-        fn open(cx: &mut TestAppContext) -> (Self, &mut VisualTestContext) {
+        fn open(cx: &mut TestPage) -> (Self, &mut Driver) {
             let scripted = ScriptedHost::manual(WorkspaceAttachment::Local, cx);
             cx.update(|cx| {
                 crate::shortcut::init(cx);
@@ -1476,7 +1479,7 @@ mod tests {
             let (_, cx) = crate::test_client::open_empty_root(cx);
             cx.update(|window, cx| open(store, window, cx));
             draw_settled(cx);
-            cx.simulate_keystrokes("tab");
+            cx.keys("tab");
             (
                 Self {
                     scripted,
@@ -1486,9 +1489,9 @@ mod tests {
             )
         }
 
-        fn sync(&self, cx: &mut VisualTestContext) {
+        fn sync(&self, cx: &mut Driver) {
             self.scripted.poll();
-            cx.run_until_parked();
+            cx.flush();
             draw_settled(cx);
         }
 
@@ -1523,7 +1526,7 @@ mod tests {
             }
         }
 
-        fn list(&self, id: u64, directory: &str, entries: &[&str], cx: &mut VisualTestContext) {
+        fn list(&self, id: u64, directory: &str, entries: &[&str], cx: &mut Driver) {
             let directory = PathBuf::from(directory);
             self.scripted.reply_query(
                 id,
@@ -1536,7 +1539,7 @@ mod tests {
             self.sync(cx);
         }
 
-        fn refuse(&self, id: u64, cx: &mut VisualTestContext) {
+        fn refuse(&self, id: u64, cx: &mut Driver) {
             self.scripted.reply_query(
                 id,
                 Err(tcode_protocol::ProtocolError::new(
@@ -1547,7 +1550,7 @@ mod tests {
             self.sync(cx);
         }
 
-        fn recents(&self, paths: &[&str], cx: &mut VisualTestContext) {
+        fn recents(&self, paths: &[&str], cx: &mut Driver) {
             let asked =
                 self.take(|p| matches!(p, ClientPayload::Query(Query::ScanExternalHistory)));
             let [(id, _)] = asked.as_slice() else {
@@ -1585,23 +1588,23 @@ mod tests {
             self.commands().into_iter().map(|(_, c)| c).collect()
         }
 
-        fn list_home(&self, entries: &[&str], cx: &mut VisualTestContext) {
+        fn list_home(&self, entries: &[&str], cx: &mut Driver) {
             let id = self.listing_of("~");
             self.list(id, HOME, entries, cx);
         }
     }
 
-    fn shown(cx: &mut VisualTestContext, row: &str) -> bool {
-        cx.debug_bounds(row.to_owned().leak()).is_some()
+    fn shown(cx: &mut Driver, row: &str) -> bool {
+        cx.bounds(row.to_owned().leak()).is_some()
     }
 
-    fn type_text(cx: &mut VisualTestContext, text: &str) {
-        cx.simulate_input(text);
+    fn type_text(cx: &mut Driver, text: &str) {
+        cx.type_text(text);
         draw_settled(cx);
     }
 
-    fn press(cx: &mut VisualTestContext, keys: &str) {
-        cx.simulate_keystrokes(keys);
+    fn press(cx: &mut Driver, keys: &str) {
+        cx.keys(keys);
         draw_settled(cx);
     }
 
@@ -1612,8 +1615,9 @@ mod tests {
         "ctrl-enter"
     };
 
-    #[gpui::test]
-    fn a_listing_on_its_way_offers_no_folder_of_the_last_one(cx: &mut TestAppContext) {
+    #[test]
+    fn a_listing_on_its_way_offers_no_folder_of_the_last_one() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let (host, cx) = Host::open(cx);
         host.list_home(&["Applications", "src"], cx);
         assert!(shown(cx, "add-project-folder-Applications"));
@@ -1629,8 +1633,9 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn a_typed_path_opens_where_the_host_put_the_project(cx: &mut TestAppContext) {
+    #[test]
+    fn a_typed_path_opens_where_the_host_put_the_project() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let (host, cx) = Host::open(cx);
         host.list_home(&["src"], cx);
         type_text(cx, "~/src/app");
@@ -1671,11 +1676,7 @@ mod tests {
         );
     }
 
-    fn push_clones(
-        host: &Host,
-        clones: Vec<tcode_protocol::ProjectClone>,
-        cx: &mut VisualTestContext,
-    ) {
+    fn push_clones(host: &Host, clones: Vec<tcode_protocol::ProjectClone>, cx: &mut Driver) {
         host.scripted.push(
             Topic::ProjectClones,
             ServerEvent::ProjectClonesReplaced(clones),
@@ -1692,8 +1693,9 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn a_git_address_is_cloned_into_the_folder_chosen_below_it(cx: &mut TestAppContext) {
+    #[test]
+    fn a_git_address_is_cloned_into_the_folder_chosen_below_it() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let (host, cx) = Host::open(cx);
         host.list_home(&["work"], cx);
         type_text(cx, "git@github.com:team/app.git");
@@ -1742,8 +1744,9 @@ mod tests {
         }));
     }
 
-    #[gpui::test]
-    fn a_failed_clone_opens_with_its_address_ready_to_try_again(cx: &mut TestAppContext) {
+    #[test]
+    fn a_failed_clone_opens_with_its_address_ready_to_try_again() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let (host, cx) = Host::open(cx);
         press(cx, "escape");
         let failed = app_clone(ProjectCloneState::Failed {
@@ -1761,7 +1764,7 @@ mod tests {
             }]
         );
         push_clones(&host, Vec::new(), cx);
-        cx.simulate_keystrokes("tab");
+        cx.keys("tab");
         press(cx, "enter");
         assert_eq!(
             host.just_commands(),
@@ -1773,8 +1776,9 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn the_secondary_enter_adds_the_folder_a_name_finds(cx: &mut TestAppContext) {
+    #[test]
+    fn the_secondary_enter_adds_the_folder_a_name_finds() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let (host, cx) = Host::open(cx);
         host.list_home(&[], cx);
         type_text(cx, "~/SRC");
@@ -1792,8 +1796,9 @@ mod tests {
         assert!(host.listings().is_empty(), "it does not go into the folder");
     }
 
-    #[gpui::test]
-    fn the_chosen_row_stays_chosen_when_rows_arrive_above_it(cx: &mut TestAppContext) {
+    #[test]
+    fn the_chosen_row_stays_chosen_when_rows_arrive_above_it() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let (host, cx) = Host::open(cx);
         host.list_home(&["alpha", "beta"], cx);
         press(cx, "down down");
@@ -1804,24 +1809,25 @@ mod tests {
         host.listing_of("/host/home/alpha/");
     }
 
-    #[gpui::test]
-    fn a_double_click_goes_into_one_folder(cx: &mut TestAppContext) {
+    #[test]
+    fn a_double_click_goes_into_one_folder() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let (host, cx) = Host::open(cx);
         host.list_home(&["alpha"], cx);
         let position = cx
-            .debug_bounds("add-project-folder-alpha")
+            .bounds("add-project-folder-alpha")
             .expect("the folder row")
             .center();
-        let click = |cx: &mut VisualTestContext, click_count| {
-            cx.simulate_event(gpui::MouseDownEvent {
-                button: gpui::MouseButton::Left,
+        let click = |cx: &mut Driver, click_count| {
+            cx.event(crate::scene::Pointer {
+                button: crate::scene::PointerButton::Primary,
                 position,
                 modifiers: Default::default(),
                 click_count,
                 first_mouse: false,
             });
-            cx.simulate_event(gpui::MouseUpEvent {
-                button: gpui::MouseButton::Left,
+            cx.event(crate::scene::Pointer {
+                button: crate::scene::PointerButton::Primary,
                 position,
                 modifiers: Default::default(),
                 click_count,
@@ -1839,8 +1845,9 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn tab_completes_a_typed_name_and_otherwise_moves_on(cx: &mut TestAppContext) {
+    #[test]
+    fn tab_completes_a_typed_name_and_otherwise_moves_on() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let (host, cx) = Host::open(cx);
         host.list_home(&["alpha"], cx);
         type_text(cx, "~/al");
@@ -1861,8 +1868,9 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn a_failed_listing_does_not_outlive_its_directory(cx: &mut TestAppContext) {
+    #[test]
+    fn a_failed_listing_does_not_outlive_its_directory() {
+        let cx = &mut crate::test_frames::TestPage::new();
         let (host, cx) = Host::open(cx);
         host.list_home(&[], cx);
         type_text(cx, "/nowhere/x");
@@ -1880,8 +1888,9 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn a_remote_project_root_is_judged_by_the_host(cx: &mut TestAppContext) {
+    #[test]
+    fn a_remote_project_root_is_judged_by_the_host() {
+        let cx = &mut crate::test_frames::TestPage::new();
         cx.update(|cx| {
             crate::test_client::init(cx);
             crate::shortcut::init(cx);
@@ -1913,19 +1922,19 @@ mod tests {
         let store = live.store.clone();
         let store_for_view = store.clone();
         let (dialog, cx) = crate::test_client::add_root_view(cx, move |window, cx| {
-            cx.new(|cx| AddProjectDialog::new(store_for_view.clone(), window, cx))
+            cx.model(|cx| AddProjectDialog::new(store_for_view.clone(), window, cx))
         });
         cx.update(|window, cx| {
             let field = dialog.read(cx).path_input.clone();
             field.update(cx, |field, cx| field.focus(window, cx));
         });
-        let retype = |cx: &mut VisualTestContext, text: &str| {
-            cx.simulate_keystrokes(SELECT_ALL);
-            cx.simulate_input(text);
+        let retype = |cx: &mut Driver, text: &str| {
+            cx.keys(SELECT_ALL);
+            cx.type_text(text);
         };
 
         retype(cx, r"C:\Users\dev\src");
-        cx.simulate_keystrokes("enter");
+        cx.keys("enter");
         live.wait_until(cx, "host path refusal", |cx| {
             dialog.read_with(cx, |dialog, _| dialog.error.is_some())
         });
@@ -1945,12 +1954,12 @@ mod tests {
         retype(cx, "~/work");
         live.driver
             .settle_until(cx, "the host's folder listing", |cx| {
-                cx.debug_bounds("add-project-folder-workspace").is_some()
+                cx.bounds("add-project-folder-workspace").is_some()
             });
-        assert!(cx.debug_bounds("add-project-folder-data").is_none());
+        assert!(cx.bounds("add-project-folder-data").is_none());
 
         retype(cx, "~/workspace/");
-        cx.simulate_keystrokes(SECONDARY_ENTER);
+        cx.keys(SECONDARY_ENTER);
         live.wait_until(cx, "host project draft", |cx| {
             store.read_with(cx, |store, _| store.sole_thread().is_some())
         });
