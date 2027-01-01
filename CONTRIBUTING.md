@@ -259,12 +259,12 @@ Provider CLIs are resolved from `PATH` (`claude`, `codex`, `pi`, `opencode`,
 
 CI runs on every push, with no change-scoped shortcuts. On Linux it checks
 formatting, runs Clippy and runs every test in the workspace. On Windows and
-macOS it runs Clippy on the whole workspace and the tests of the crates that
-meet the operating system: files, processes, git, terminals, desktop
-automation and the network (`cargo platform-tests`, an alias in
-[`.cargo/config.toml`](.cargo/config.toml)). The Linux job also runs the shared interface
-tests against Fuju's headless window. Platform-specific UI tests for macOS
-and Windows need a local run on that operating system.
+macOS it runs Clippy on the whole workspace and the tests for files,
+processes, git, terminals, desktop automation, networking, Fuju, the UI and
+the desktop host (`cargo platform-tests` in [`.cargo/config.toml`](.cargo/config.toml)).
+These runs cover the platform renderers and input adapters as well as shared
+UI behaviour in Fuju's headless window. Live window and device interactions
+still need a run on the relevant platform.
 
 The Linux job uses the following commands.
 

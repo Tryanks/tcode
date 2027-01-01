@@ -7,7 +7,7 @@ rustflags = ["-C", "target-feature=+crt-static"]
 rustflags = ["-C", "target-feature=+crt-static"]
 
 [alias]
-platform-tests = "nextest run -p tcode-services -p agent -p term -p computer-use-mcp -p tcode-traverse -p tcode-speech --tests"
+platform-tests = "nextest run -p tcode-services -p agent -p term -p computer-use-mcp -p tcode-traverse -p tcode-speech -p fuju -p tcode-ui -p tcode --tests"
 
 [env]
 MACOSX_DEPLOYMENT_TARGET = "27.0"
