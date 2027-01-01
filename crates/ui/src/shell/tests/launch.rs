@@ -297,6 +297,42 @@ fn cold_start_discards_transient_settings_and_pair_pages() {
     }
 }
 
+fn restored_family(host: &MountedShell) -> u64 {
+    asked(
+        host,
+        |query| matches!(query, tcode_protocol::Query::ThreadFamily { session_id } if session_id == "thread-a"),
+    )
+}
+
+#[test]
+fn a_restored_draft_stays_in_the_composer_when_the_thread_lookup_returns_empty() {
+    let cx = &mut Driver::new();
+    let _g = locale();
+    let (shell, host, _, cx) = mount_restored(cx, &["hosts", "threads", "thread"], true);
+    let mut draft = codex_meta("/project", "thread-a", 0);
+    let text = "unsubmitted draft on Android";
+    draft.draft_text = Some(text.into());
+    restore_index_with(&shell, &host, vec![draft], cx);
+    let read = restored_family(&host);
+    answer_query(
+        &host,
+        read,
+        Err(tcode_protocol::ProtocolError::new(
+            "thread_not_found",
+            "no thread thread-a to read",
+        )),
+    );
+    serve_status(&host, "thread-a", true);
+    host.send([
+        ev_settings(Default::default()),
+        ev_snap("thread-a", 0, Vec::new()),
+    ]);
+    await_loaded(&shell, "thread-a", cx);
+    settle(cx);
+    click("composer-card", cx);
+    assert_eq!(cx.text_input().unwrap().text.as_ref(), text);
+}
+
 #[test]
 fn cold_start_keeps_an_unlisted_thread_only_if_its_host_still_has_it_in_either_delivery_order() {
     let cx = &mut crate::test_frames::Driver::new();
@@ -318,20 +354,7 @@ fn cold_start_keeps_an_unlisted_thread_only_if_its_host_still_has_it_in_either_d
             restore_status(&shell, &host, cx);
         }
         restore_index(&shell, &host, false, cx);
-        host.drain_observed();
-        let read = host
-            .observed
-            .borrow()
-            .iter()
-            .find_map(|message| match &message.payload {
-                ClientPayload::Query(tcode_protocol::Query::ThreadFamily { session_id })
-                    if session_id == "thread-a" =>
-                {
-                    Some(message.id)
-                }
-                _ => None,
-            })
-            .expect("the window reads the unlisted thread from its host");
+        let read = restored_family(&host);
         let family = if settled {
             let mut meta = codex_meta("/project", "thread-a", 0);
             meta.settled_at = Some(1);

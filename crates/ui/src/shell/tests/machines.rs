@@ -288,18 +288,6 @@ fn a_link_to_a_machine_outside_the_scope_shows_it_and_then_the_thread() {
     assert_eq!(view(&shell, cx).visible, [remote("nas")]);
 }
 
-fn asked(host: &MountedShell, wanted: impl Fn(&tcode_protocol::Query) -> bool) -> u64 {
-    host.drain_observed();
-    host.observed
-        .borrow()
-        .iter()
-        .find_map(|message| match &message.payload {
-            ClientPayload::Query(query) if wanted(query) => Some(message.id),
-            _ => None,
-        })
-        .expect("the window asks the conversation's machine")
-}
-
 #[test]
 fn a_bare_link_to_a_thread_that_stayed_behind_opens_on_the_machine_the_conversation_came_from() {
     let cx = &mut crate::test_frames::Driver::new();

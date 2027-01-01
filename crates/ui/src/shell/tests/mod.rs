@@ -636,6 +636,19 @@ fn await_restore_update(
 }
 
 fn restore_index(shell: &Model<AppShell>, host: &MountedShell, present: bool, cx: &mut Driver) {
+    let sessions = present
+        .then(|| codex_meta("/project", "thread-a", 0))
+        .into_iter()
+        .collect();
+    restore_index_with(shell, host, sessions, cx);
+}
+
+fn restore_index_with(
+    shell: &Model<AppShell>,
+    host: &MountedShell,
+    sessions: Vec<tcode_core::project::SessionMeta>,
+    cx: &mut Driver,
+) {
     host.drain_observed();
     let scope_request = host
         .observed
@@ -660,10 +673,6 @@ fn restore_index(shell: &Model<AppShell>, host: &MountedShell, present: bool, cx
         Vec::new(),
         cx,
     );
-    let sessions = present
-        .then(|| codex_meta("/project", "thread-a", 0))
-        .into_iter()
-        .collect();
     push_event(
         &host.incoming,
         Topic::Index,
@@ -1598,6 +1607,18 @@ fn held_git_diff_read(host: &MountedShell, cx: &mut Driver) -> u64 {
         panic!("expected one working tree read, got {reads:?}");
     };
     *id
+}
+
+fn asked(host: &MountedShell, wanted: impl Fn(&tcode_protocol::Query) -> bool) -> u64 {
+    host.drain_observed();
+    host.observed
+        .borrow()
+        .iter()
+        .find_map(|message| match &message.payload {
+            ClientPayload::Query(query) if wanted(query) => Some(message.id),
+            _ => None,
+        })
+        .expect("the window asks the conversation's machine")
 }
 
 fn answer_query(

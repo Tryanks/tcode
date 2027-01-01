@@ -1,6 +1,12 @@
 use super::*;
 
 impl WorkspaceStore {
+    fn accept_index_session(&mut self, meta: &mut SessionMeta) {
+        self.family_tasks.remove(&meta.id);
+        self.family_unread.remove(&meta.id);
+        title_draft(meta);
+    }
+
     pub(super) fn receive(&mut self, envelope: EventEnvelope, cx: &mut ModelCx<Self>) {
         let event = match envelope.event {
             ServerEvent::Runtime(event) => return cx.emit(event),
@@ -266,9 +272,7 @@ impl WorkspaceStore {
                     reach = Reach::Thread(session_id.clone(), &[Part::Outputs]);
                 }
                 (Topic::Index, ServerEvent::IndexUpsertSession(meta)) => {
-                    title_draft(meta);
-                    self.family_tasks.remove(&meta.id);
-                    self.family_unread.remove(&meta.id);
+                    self.accept_index_session(meta);
                     if let Some(archived) = &mut self.archived_replica {
                         archived.sessions.retain(|archived| archived.id != meta.id);
                     }
@@ -359,7 +363,9 @@ impl WorkspaceStore {
                             );
                         }
                     }
-                    snapshot.sessions.iter_mut().for_each(title_draft);
+                    for meta in &mut snapshot.sessions {
+                        self.accept_index_session(meta);
+                    }
                     let unvouched = self.keep_outside_index(&mut snapshot.sessions);
                     self.index_replica = (
                         std::mem::take(&mut snapshot.sessions),
