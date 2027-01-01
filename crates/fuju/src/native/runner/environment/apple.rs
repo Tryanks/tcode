@@ -91,6 +91,17 @@ impl Observer {
         }
     }
 
+    pub(in crate::native) fn follow_keyboard(&self, app: &mut App) {
+        unsafe extern "C" {
+            fn fj_keyboard_in_motion(owner: *mut c_void) -> f32;
+        }
+        // SAFETY: The observer owns the layout guide's tracking view on the UIKit thread.
+        let height = unsafe { fj_keyboard_in_motion(self.0) };
+        if height >= 0. {
+            app.update_window(|info| info.keyboard.bottom = height);
+        }
+    }
+
     pub(in crate::native) fn schedule_display(&self, requested: bool) -> bool {
         unsafe extern "C" {
             fn fj_schedule_display(owner: *mut c_void, requested: bool) -> bool;

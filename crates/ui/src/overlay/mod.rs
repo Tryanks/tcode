@@ -255,7 +255,7 @@ impl Component for Overlays {
             .collect::<Vec<_>>();
 
         let compact = crate::window_seam::window_is_compact(window, cx);
-        let seam = crate::window_seam::content_insets_gliding("overlay-seam", None, window, cx);
+        let seam = crate::window_seam::content_insets(window);
         let inset = crate::material::COMPACT_PAGE_INSET;
         let place = self.toast_place.scope(u64::from(compact)).in_window();
         let toasts = block()

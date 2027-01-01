@@ -55,6 +55,8 @@ typedef void (*FjObserverCallback)(void *);
     FjObserverCallback changed, dispose;
 #if TARGET_OS_IOS
     __weak UIView *frameView;
+    UIView *keyboardEdge;
+    CFTimeInterval keyboardUntil;
     CADisplayLink *frames;
 #endif
 }
@@ -66,6 +68,13 @@ typedef void (*FjObserverCallback)(void *);
 }
 
 #if TARGET_OS_IOS
+- (void)keyboardWillMove:(NSNotification *)notification {
+    NSTimeInterval duration = [notification.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
+    if (!frames || !duration || !frameView.window) return;
+    keyboardUntil = CACurrentMediaTime() + duration;
+    frames.paused = NO;
+}
+
 - (void)display:(CADisplayLink *)link {
     [frameView setNeedsDisplay];
 }
@@ -92,6 +101,8 @@ void *fj_watch_environment(void *owner, FjObserverCallback changed, FjObserverCa
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:observer selector:@selector(notify:)
         name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification object:nil];
 #else
+    [center addObserver:observer selector:@selector(keyboardWillMove:)
+        name:UIKeyboardWillChangeFrameNotification object:nil];
     for (NSNotificationName notification in @[
         UIAccessibilityDarkerSystemColorsStatusDidChangeNotification,
         UIAccessibilityReduceMotionStatusDidChangeNotification,
@@ -106,17 +117,36 @@ void *fj_watch_environment(void *owner, FjObserverCallback changed, FjObserverCa
 
 void fj_unwatch_environment(void *observer) {
 #if TARGET_OS_IOS
-    [((__bridge FjEnvironmentObserver *)observer)->frames invalidate];
+    FjEnvironmentObserver *watch = (__bridge FjEnvironmentObserver *)observer;
+    [watch->frames invalidate];
+    [watch->keyboardEdge removeFromSuperview];
 #endif
     (void)CFBridgingRelease(observer);
 }
 
 #if TARGET_OS_IOS
 bool fj_schedule_display(void *owner, bool requested) {
-    CADisplayLink *link = ((__bridge FjEnvironmentObserver *)owner)->frames;
+    FjEnvironmentObserver *observer = (__bridge FjEnvironmentObserver *)owner;
+    CADisplayLink *link = observer->frames;
     if (!link) return false;
-    if (link.paused == requested) link.paused = !requested;
-    return requested;
+    BOOL moving = observer->keyboardUntil > 0 && observer->frameView.window.windowScene.activationState == UISceneActivationStateForegroundActive;
+    BOOL active = requested || moving;
+    if (link.paused == active) link.paused = !active;
+    return active;
+}
+
+float fj_keyboard_in_motion(void *owner) {
+    FjEnvironmentObserver *observer = (__bridge FjEnvironmentObserver *)owner;
+    if (!observer->keyboardUntil) return -1;
+    UIView *view = observer->frameView;
+    CALayer *edge = observer->keyboardEdge.layer;
+    if (CACurrentMediaTime() < observer->keyboardUntil) {
+        edge = edge.presentationLayer ?: edge;
+    } else {
+        observer->keyboardUntil = 0;
+    }
+    CGFloat height = CGRectGetMaxY(view.bounds) - CGRectGetMinY(edge.frame);
+    return height > view.safeAreaInsets.bottom ? height : 0;
 }
 
 bool fj_attach_scene(void *owner, void *raw, bool visible) {
@@ -157,6 +187,18 @@ bool fj_attach_scene(void *owner, void *raw, bool visible) {
         if (@available(iOS 27, *)) {
             FjEnvironmentObserver *observer = (__bridge FjEnvironmentObserver *)owner;
             observer->frameView = view;
+            UIView *edge = [UIView new];
+            edge.userInteractionEnabled = NO;
+            edge.accessibilityElementsHidden = YES;
+            edge.translatesAutoresizingMaskIntoConstraints = NO;
+            [view addSubview:edge];
+            [NSLayoutConstraint activateConstraints:@[
+                [edge.topAnchor constraintEqualToAnchor:view.keyboardLayoutGuide.topAnchor],
+                [edge.leadingAnchor constraintEqualToAnchor:view.leadingAnchor],
+                [edge.widthAnchor constraintEqualToConstant:1],
+                [edge.heightAnchor constraintEqualToConstant:1]
+            ]];
+            observer->keyboardEdge = edge;
             CADisplayLink *link = [scene displayLinkWithTarget:observer selector:@selector(display:)];
             float maximum = scene.screen.maximumFramesPerSecond;
             link.preferredFrameRateRange = CAFrameRateRangeMake(1, maximum, maximum);

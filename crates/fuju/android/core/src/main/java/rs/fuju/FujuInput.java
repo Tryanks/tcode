@@ -17,6 +17,7 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.WindowInsetsAnimation;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.CursorAnchorInfo;
 import android.view.inputmethod.EditorInfo;
@@ -182,6 +183,7 @@ public final class FujuInput {
         long session;
         int purpose, action;
         boolean autocorrect, multiline, showPending;
+        WindowInsetsAnimation keyboardAnimation;
         float left, top, height;
         Batch state;
         Connection active;
@@ -192,6 +194,36 @@ public final class FujuInput {
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             setFocusable(false);
             setWillNotDraw(true);
+            if (Build.VERSION.SDK_INT >= 30) followKeyboard();
+        }
+
+        private void followKeyboard() {
+            setWindowInsetsAnimationCallback(new WindowInsetsAnimation.Callback(
+                    WindowInsetsAnimation.Callback.DISPATCH_MODE_STOP) {
+                @Override public void onPrepare(WindowInsetsAnimation animation) {
+                    if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0) {
+                        keyboardAnimation = animation;
+                    }
+                }
+
+                @Override public WindowInsets onProgress(WindowInsets frame,
+                        java.util.List<WindowInsetsAnimation> running) {
+                    if (keyboardAnimation != null) keyboardInsets(frame);
+                    return frame;
+                }
+
+                @Override public void onEnd(WindowInsetsAnimation animation) {
+                    if (animation == keyboardAnimation) {
+                        keyboardAnimation = null;
+                        requestApplyInsets();
+                    }
+                }
+            });
+        }
+
+        private void keyboardInsets(WindowInsets frame) {
+            android.graphics.Insets r = frame.getInsets(WindowInsets.Type.ime());
+            output.send(0, 2, null, r.left, r.top, r.right, r.bottom);
         }
 
         void retire() {
@@ -240,8 +272,7 @@ public final class FujuInput {
                 android.graphics.Insets safe = insets.getInsets(
                         WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                 output.send(0, 5, null, safe.left, safe.top, safe.right, safe.bottom);
-                android.graphics.Insets r = insets.getInsets(WindowInsets.Type.ime());
-                output.send(0, 2, null, r.left, r.top, r.right, r.bottom);
+                if (keyboardAnimation == null) keyboardInsets(insets);
             }
             return insets;
         }

@@ -327,6 +327,8 @@ impl Surface {
                     return Ok(());
                 }
                 self.pacing.last = Some(Instant::now());
+                #[cfg(target_os = "ios")]
+                self._settings.follow_keyboard(app);
                 app.tick();
                 self.paint_frame()?;
                 let app = &mut self.spec.app;

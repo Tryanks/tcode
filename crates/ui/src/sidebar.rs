@@ -1575,13 +1575,11 @@ impl Component for SessionsSidebar {
 
         let root = crate::window_seam::inset_from_seam(
             vstack().fill().background(cx.theme().sidebar),
-            "sidebar-seam",
             crate::window_seam::Sides {
                 right: false,
                 ..crate::window_seam::Sides::ALL
             },
             window,
-            cx,
         )
         .ink(cx.theme().sidebar_foreground);
         let root = crate::on_actions!(

@@ -687,11 +687,7 @@ fn composer_history_survives_submission_and_destination_switches() {
     focus_composer(&composer, cx);
     cx.type_text("Keep this prompt");
     paint(cx);
-    cx.keys(if cfg!(target_os = "macos") {
-        "cmd-a"
-    } else {
-        "ctrl-a"
-    });
+    cx.keys(crate::test_frames::SELECT_ALL);
     assert_eq!(
         cx.text_input().unwrap().selection.range(),
         0.."Keep this prompt".len()

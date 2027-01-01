@@ -7,10 +7,8 @@ fn page_surface(window: &mut Surface, cx: &mut ClientUi) -> Block {
         vstack()
             .fill()
             .background(crate::material::content_surface(cx)),
-        "page-seam",
         crate::window_seam::Sides::ALL,
         window,
-        cx,
     )
 }
 

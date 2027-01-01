@@ -473,7 +473,7 @@ impl Popover {
             });
         if presence.should_render() && (open || progress > 0.) {
             let viewport = window.viewport_size();
-            let insets = crate::window_seam::content_insets_gliding("sheet-seam", None, window, cx);
+            let insets = crate::window_seam::content_insets(window);
             let max_height = crate::overlay::sheet_max_height(&insets, window);
             let chrome_height = material::SHEET_GRABBER_HEIGHT + material::SHEET_TITLE_HEIGHT + 1.;
             let close = state.clone();

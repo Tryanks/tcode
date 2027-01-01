@@ -2,20 +2,25 @@ package rs.fuju;
 
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.graphics.Insets;
 import android.os.SystemClock;
 import android.test.ActivityInstrumentationTestCase2;
 import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsAnimation;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
 import com.tryanks.tcode.TcodeActivity;
 import java.util.ArrayList;
+import java.util.List;
 
 @SuppressWarnings("deprecation")
 public final class FujuInputTest extends ActivityInstrumentationTestCase2<TcodeActivity> {
     private record Edit(String text, int anchor, int cursor, int from, int to) {}
     private final ArrayList<Edit> sent = new ArrayList<>();
     private final ArrayList<String> pasted = new ArrayList<>();
+    private final ArrayList<Integer> heights = new ArrayList<>();
     private InputConnection input;
     private FujuInput client;
     private long session;
@@ -36,6 +41,8 @@ public final class FujuInputTest extends ActivityInstrumentationTestCase2<TcodeA
             if (kind == 0) {
                 assertEquals(session, id);
                 sent.add(new Edit(text, anchor, cursor, from, to));
+            } else if (kind == 2) {
+                heights.add(to);
             } else if (kind == 3) {
                 assertEquals(session, id);
                 pasted.add(text);
@@ -58,6 +65,30 @@ public final class FujuInputTest extends ActivityInstrumentationTestCase2<TcodeA
             assertNotNull(input);
         });
         sent.clear();
+    }
+
+    public void testComposerReceivesTheKeyboardPositionBeforeTheDestination() throws Throwable {
+        bind("", 0);
+        runTestOnUiThread(() -> {
+            View field = getActivity().getCurrentFocus();
+            int ime = WindowInsets.Type.ime();
+            WindowInsetsAnimation slide = new WindowInsetsAnimation(ime, null, 260);
+            Insets end = Insets.of(0, 0, 0, 1100);
+            WindowInsets target = new WindowInsets.Builder().setInsets(ime, end).build();
+            heights.clear();
+            field.dispatchWindowInsetsAnimationPrepare(slide);
+            field.dispatchApplyWindowInsets(target);
+            field.dispatchWindowInsetsAnimationStart(slide, new WindowInsetsAnimation.Bounds(Insets.NONE, end));
+            List<Integer> steps = List.of(104, 491, 733, 580, 1100);
+            for (int height : steps) {
+                WindowInsets frame = new WindowInsets.Builder().setInsets(ime, Insets.of(0, 0, 0, height)).build();
+                field.dispatchWindowInsetsAnimationProgress(frame, List.of(slide));
+            }
+            field.dispatchWindowInsetsAnimationEnd(slide);
+            assertEquals(steps, heights);
+            field.dispatchApplyWindowInsets(new WindowInsets.Builder().build());
+            assertEquals(Integer.valueOf(0), heights.get(heights.size() - 1));
+        });
     }
 
     public void testImeEditPanelActionsEditTheDraftAndClipboard() throws Throwable {

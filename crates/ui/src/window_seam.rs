@@ -29,71 +29,17 @@ pub(crate) fn content_insets(window: &Surface) -> Edges {
     }
 }
 
-pub(crate) fn content_insets_gliding(
-    id: &'static str,
-    owner: Option<&crate::motion::owned::Owned>,
-    window: &mut Surface,
-    cx: &mut ClientUi,
-) -> Edges {
-    let target = content_insets(window);
-    glide_insets(id, owner, target, window, cx)
-}
-
-pub(crate) fn insets_along(
-    id: &'static str,
-    sides: Sides,
-    window: &mut Surface,
-    cx: &mut ClientUi,
-) -> Edges {
-    let seam = content_insets(window);
-    let along = |runs: bool, inset: f32| if runs { inset } else { 0.0 };
-    let target = Edges {
-        top: along(sides.top, seam.top),
-        right: along(sides.right, seam.right),
-        bottom: along(sides.bottom, seam.bottom),
-        left: along(sides.left, seam.left),
-    };
-    glide_insets(id, None, target, window, cx)
-}
-
 pub(crate) fn inset_from_seam<E: crate::scene::Decorate>(
     surface: E,
-    id: &'static str,
     sides: Sides,
-    window: &mut Surface,
-    cx: &mut ClientUi,
+    window: &Surface,
 ) -> E {
-    let inset = insets_along(id, sides, window, cx);
+    let inset = content_insets(window);
     surface
-        .pad_top(inset.top)
-        .pad_bottom(inset.bottom)
-        .pad_left(inset.left)
-        .pad_right(inset.right)
-}
-
-fn glide_insets(
-    id: &'static str,
-    owner: Option<&crate::motion::owned::Owned>,
-    target: Edges,
-    window: &mut Surface,
-    cx: &mut ClientUi,
-) -> Edges {
-    let clock = crate::motion::Clock::from(owner);
-    let mut edge = |name: &'static str, value: f32| {
-        clock.transition(
-            crate::scene::ViewKey::Child(std::sync::Arc::new(id.into()), name.into()),
-            value,
-            &crate::motion::Curve::STEP,
-            window,
-            cx,
-        )
-    };
-    Edges {
-        top: edge("top", target.top),
-        right: edge("right", target.right),
-        bottom: edge("bottom", target.bottom),
-        left: edge("left", target.left),
-    }
+        .pad_top(if sides.top { inset.top } else { 0. })
+        .pad_bottom(if sides.bottom { inset.bottom } else { 0. })
+        .pad_left(if sides.left { inset.left } else { 0. })
+        .pad_right(if sides.right { inset.right } else { 0. })
 }
 
 pub(crate) fn compact_for(content_width: f32) -> bool {

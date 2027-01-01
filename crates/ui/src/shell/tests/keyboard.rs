@@ -75,17 +75,25 @@ fn keyboard_cover_changes_keep_editor_focus_until_explicit_dismissal() {
     ]);
     await_loaded(&shell, "thread-a", cx);
     settle(cx);
+    cx.set_reduce_motion(false);
     click("composer-card", cx);
-    crate::test_frames::occlude(
-        cx,
-        fuju::Edges {
-            bottom: 400.,
-            ..Default::default()
-        },
-    );
-    draw(cx);
-    crate::test_frames::occlude(cx, fuju::Edges::default());
-    draw(cx);
+    settle(cx);
+    let rest = bounds("composer-card", cx).bottom();
+    for bottom in [48., 175., 320., 400., 293., 351., 209., 69., 0.] {
+        crate::test_frames::occlude(
+            cx,
+            fuju::Edges {
+                bottom,
+                ..Default::default()
+            },
+        );
+        draw(cx);
+        let actual = bounds("composer-card", cx).bottom();
+        assert!(
+            (actual + bottom - rest).abs() <= 1.,
+            "the composer at {actual} follows {bottom} from {rest}"
+        );
+    }
     cx.type_text("keyboard draft");
     let card = bounds("composer-card", cx);
     tap(fuju::Point::new(card.center().x, card.y - 40.), cx);

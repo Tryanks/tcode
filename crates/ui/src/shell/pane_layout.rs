@@ -590,13 +590,11 @@ impl AppShell {
             .shadow_small();
         crate::window_seam::inset_from_seam(
             surface,
-            "chat-column-seam",
             crate::window_seam::Sides {
                 left: collapsed,
                 ..crate::window_seam::Sides::ALL
             },
             window,
-            cx,
         )
         .when_some(column.layout_swap.opacity(), |surface, opacity| {
             surface.opacity(opacity)

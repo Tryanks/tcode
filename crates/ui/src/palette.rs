@@ -1187,12 +1187,7 @@ impl Component for CommandPalette {
         }
         let muted = cx.theme().muted_foreground;
         let viewport = window.viewport_size();
-        let insets = crate::window_seam::content_insets_gliding(
-            "palette-seam",
-            Some(&self.motion),
-            window,
-            cx,
-        );
+        let insets = crate::window_seam::content_insets(window);
         let reserve = if compact {
             crate::window_caption::CAPTION_STRIP_HEIGHT
         } else {

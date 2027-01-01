@@ -307,7 +307,7 @@ impl SheetForm {
             window,
             cx,
         );
-        let insets = crate::window_seam::content_insets_gliding("dialog-seam", None, window, cx);
+        let insets = crate::window_seam::content_insets(window);
         let max_height = super::sheet_max_height(&insets, window);
         Self {
             focus,
