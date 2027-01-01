@@ -646,6 +646,7 @@ impl App {
         if self.focus == next {
             return;
         }
+        self.follow_caret = None;
         let new_path = self.path(next);
         let old_path = std::mem::replace(&mut self.focus_path, new_path.clone());
         if let Some(id) = self.focus.take() {
@@ -682,7 +683,7 @@ impl App {
     /// Scroll each containing viewport just far enough to show a descendant.
     pub fn reveal(&mut self, id: NodeId) {
         if let Some(rect) = self.bounds(id) {
-            self.reveal_rect(id, rect, None);
+            self.reveal_rect(&self.path(Some(id)), rect, None, None);
         }
     }
     pub(super) fn reveal_caret(&mut self) -> bool {
@@ -695,20 +696,52 @@ impl App {
         let Some(caret) = self.caret() else {
             return false;
         };
-        let screen = self.window_info().visual_viewport();
-        let view = self.tree.borrow().nodes[id].viewport.intersection(screen);
-        if caret.x >= view.x
-            && caret.y >= view.y
-            && caret.right() <= view.right()
-            && caret.bottom() <= view.bottom()
-        {
-            return false;
-        }
-        self.reveal_rect(id, caret, Some(screen));
+        let window = self.window_info();
+        let screen = window.visual_viewport();
+        let t = self.tree.borrow();
+        // The first layout after a keyboard opens can have no scroll
+        // range yet. Keep following through subsequent inset animations,
+        // even if the caret was briefly visible on an intermediate frame.
+        let field = if window.keyboard != Edges::ZERO {
+            let mut adjusted = false;
+            for &node in &self.focus_path {
+                let Some(n) = t.nodes.get(node) else { continue };
+                match n.scroll_source {
+                    ScrollSource::Layout => (),
+                    ScrollSource::Focus => adjusted |= node != id,
+                    _ => return false, // Respect an explicit scroll.
+                }
+                if n.overlay.is_some() {
+                    break;
+                }
+            }
+            self.follow_caret = Some(id);
+            if adjusted {
+                return false; // Wait for the previous scroll to be published.
+            }
+            Some(t.nodes[id].bounds)
+        } else {
+            let view = t.nodes[id].viewport.intersection(screen);
+            if caret.x >= view.x
+                && caret.y >= view.y
+                && caret.right() <= view.right()
+                && caret.bottom() <= view.bottom()
+            {
+                return false;
+            }
+            None
+        };
+        drop(t);
+        self.reveal_rect(&self.focus_path, caret, Some(screen), field);
         self.tree.borrow().changed
     }
-    fn reveal_rect(&mut self, id: NodeId, mut rect: Rect, screen: Option<Rect>) {
-        let path = self.path(Some(id));
+    fn reveal_rect(
+        &self,
+        path: &[NodeId],
+        mut rect: Rect,
+        screen: Option<Rect>,
+        mut field: Option<Rect>,
+    ) {
         let mut t = self.tree.borrow_mut();
         // A popup has its own surface placement, even when it bubbles
         // events to its owner. Scrolling the owner cannot move its contents.
@@ -738,16 +771,38 @@ impl App {
                     break;
                 }
             }
-            let delta = Point::new(
+            // Allow one line around a caret above the keyboard. In a short
+            // viewport give up that margin before hiding any of the line.
+            let margin = if field.is_some() {
+                local.height.min((view.height - local.height).max(0.) * 0.5)
+            } else {
+                0.
+            };
+            let mut delta = Point::new(
                 (local.right() - view.right()).max(0.).min(local.x - view.x),
-                (local.bottom() - view.bottom())
+                (local.bottom() - view.bottom() + margin)
                     .max(0.)
-                    .min(local.y - view.y),
+                    .min(local.y - view.y - margin),
             );
+            if let Some(field) = field {
+                // Keep a short editor fully visible when it fits.
+                let bounds = inv.bounds(field);
+                if bounds.height <= view.height
+                    && bounds.y <= local.y
+                    && local.bottom() <= bounds.bottom()
+                {
+                    delta.y = delta
+                        .y
+                        .max(bounds.bottom() - view.bottom())
+                        .min(bounds.y - view.y);
+                }
+            }
             let moved = n.scroll_by(delta);
             if moved != Point::ZERO {
                 n.scroll_source = ScrollSource::Focus;
-                rect = rect.offset(n.world.point(Point::ZERO) - n.world.point(moved));
+                let shift = n.world.point(Point::ZERO) - n.world.point(moved);
+                rect = rect.offset(shift);
+                field = field.map(|r| r.offset(shift));
                 t.changed = true;
             }
         }

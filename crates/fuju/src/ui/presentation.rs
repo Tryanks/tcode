@@ -5,7 +5,9 @@ use std::ops::Range;
 /// The current properties of one [Branch::node]. Use ordinary builders
 /// for views whose properties can subscribe directly to their inputs.
 ///
-/// The layout defaults to a column. Border widths describe painting.
+/// The layout defaults to a column with `flex_shrink = 0`. A panel that
+/// should compress in a narrow parent can set `layout.flex_shrink = 1.`.
+/// Border widths describe painting.
 /// Reserve space for a border with the corresponding layout properties.
 #[derive(Clone)]
 pub struct Presentation {

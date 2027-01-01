@@ -642,3 +642,34 @@ fn replacing_rows_preserves_geometry_but_invalidates_old_targets() {
     app.update(|cx| rows.reconcile(cx, [(3, 19.75), (4, 20.25)]));
     assert!(!after.same_layout(&read(&app)));
 }
+
+#[test]
+fn a_programmatic_row_jump_overrides_keyboard_follow_without_unmounting_the_editor() {
+    let mut handles = None;
+    let mut app = App::new(|ui| {
+        let rows = ui.keyed::<usize, ()>();
+        let list = ui
+            .list(rows, |ui, &i, _| {
+                if i == 0 {
+                    let draft = ui.state(String::from("Draft"));
+                    ui.text_field(draft).height(40.).test_id("draft");
+                } else {
+                    ui.column(|_| {}).height(40.);
+                }
+            })
+            .estimated_row_height(40.)
+            .overscan(300.)
+            .height(100.);
+        handles = Some((rows, list.target()));
+    });
+    let (rows, list) = handles.unwrap();
+    app.resize(Size::new(320., 200.), 1.);
+    app.update(|cx| rows.reconcile(cx, (0..6).map(|i| (i, ()))));
+    let field = app.find("draft").unwrap();
+    app.focus(Some(field));
+    app.update_window(|w| w.keyboard.bottom = 100.);
+    app.flush();
+    app.update(|cx| list.scroll_to_row(cx, 3, ListAlign::Start));
+    assert_eq!(app.focused(), Some(field));
+    assert_eq!(app.scroll_offset(list.id()).unwrap().y, 120.);
+}

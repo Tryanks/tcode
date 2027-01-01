@@ -746,6 +746,11 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
             offset: a.offset as f32,
         });
         control.following = opts.follow && scroll >= max;
+        if self.jump.is_some() || force_end {
+            // An explicit jump wins over automatic keyboard following,
+            // even if the focused row stays mounted in the overscan.
+            t.nodes[parent].scroll_source = ScrollSource::Program;
+        }
         if !changed {
             self.jump = None;
         }

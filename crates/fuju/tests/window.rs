@@ -1126,3 +1126,61 @@ fn a_press_handler_can_protect_focus_until_touch_release() {
     click(&mut app, p);
     assert_eq!(app.focused(), Some(button));
 }
+
+#[test]
+fn keyboard_insets_can_arrive_before_a_scroll_view_shrinks() {
+    let mut size = None;
+    let mut app = App::new(|ui| {
+        let h = ui.state(360.);
+        size = Some(h);
+        ui.scroll(|ui| {
+            ui.text("Heading").height(280.);
+            let draft = ui.state("Composing".to_owned());
+            ui.text_field(draft).height(40.).test_id("input");
+            ui.text("Footer").height(40.);
+        })
+        .height(h)
+        .test_id("panel");
+    });
+    app.resize(Size::new(320., 360.), 1.);
+    let input = app.find("input").unwrap();
+    let panel = app.find("panel").unwrap();
+    app.focus(Some(input));
+    app.event(Event::Preedit {
+        text: "pin".into(),
+        selection: None,
+    });
+    let height = size.unwrap();
+    app.update_window(|w| w.keyboard.bottom = 220.);
+    app.flush();
+    assert_eq!(app.scroll_offset(panel), Some(Point::ZERO));
+    assert!(app.caret().unwrap().y > 140.);
+    app.scene();
+    assert!(!app.needs_frame());
+    let resize = |app: &mut App, h| app.update(|cx| height.set(cx, h));
+    resize(&mut app, 300.);
+    resize(&mut app, 200.);
+    resize(&mut app, 140.);
+    assert!(app.caret().unwrap().bottom() <= 140.01);
+    // The editor reaches the keyboard edge before the panel finishes
+    // making space for the rest of the form.
+    resize(&mut app, 96.);
+    assert!(app.bounds(input).unwrap().bottom() <= 96.01);
+    resize(&mut app, 24.);
+    let caret = app.caret().unwrap();
+    assert!(caret.y >= 0. && caret.bottom() <= 24.01);
+    app.scene();
+    assert!(!app.needs_frame());
+    assert!(app.text_input(input).unwrap().marked.is_some());
+
+    // The next transition also starts before there is room to scroll.
+    app.update_window(|w| w.keyboard.bottom = 0.);
+    resize(&mut app, 360.);
+    app.update_window(|w| w.keyboard.bottom = 220.);
+    app.flush();
+    resize(&mut app, 300.);
+    app.scroll_to(panel, Point::new(0., 12.));
+    app.flush();
+    resize(&mut app, 140.);
+    assert_eq!(app.scroll_offset(panel).unwrap().y, 12.);
+}
