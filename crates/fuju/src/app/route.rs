@@ -546,6 +546,9 @@ impl App {
         if captured {
             self.pointer.capture = Some(id)
         }
+        if handled && matches!(event, Event::Scroll { .. }) {
+            self.pointer.scroll_target = Some(id);
+        }
         if inv.paint {
             tree.change(id, inv.layout)
         }

@@ -6,6 +6,15 @@
 #import <UIKit/UIKit.h>
 #endif
 
+#if TARGET_OS_OSX
+bool fj_scroll_momentum(void *raw) {
+    NSView *view = (__bridge NSView *)raw;
+    NSEvent *event = NSApp.currentEvent;
+    return event.type == NSEventTypeScrollWheel && event.window == view.window
+        && event.momentumPhase != NSEventPhaseNone;
+}
+#endif
+
 typedef struct {
     float safe[4], keyboard;
     bool contrast, reduced;

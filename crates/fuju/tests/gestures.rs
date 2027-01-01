@@ -32,13 +32,22 @@ fn scroll_ownership_and_zoom_obey_the_event_source() {
     let inner = app.find("inner").unwrap();
     let outer = app.find("outer").unwrap();
     let m = Modifiers::default();
-    assert!(app.wheel(p, delta, m, false, Some(Touch::Start)));
+    assert!(app.wheel(p, delta, m, WheelInput::Trackpad(Touch::Start)));
     assert_eq!(app.scroll_offset(inner).unwrap().y, 110.);
-    app.wheel(Point::new(8., 123.), delta, m, false, Some(Touch::End));
+    app.wheel(
+        Point::new(8., 123.),
+        delta,
+        m,
+        WheelInput::Trackpad(Touch::End),
+    );
     assert_eq!(app.scroll_offset(outer).unwrap().y, 0.);
-    assert!(app.wheel(p, delta, Modifiers { ctrl: true, ..m }, true, None));
+    for phase in [Touch::Start, Touch::Move, Touch::End] {
+        assert!(app.wheel(Point::new(8., 123.), delta, m, WheelInput::Momentum(phase)));
+        assert_eq!(app.scroll_offset(outer).unwrap().y, 0.);
+    }
+    assert!(app.wheel(p, delta, Modifiers { ctrl: true, ..m }, WheelInput::Notch));
     assert_eq!(app.scroll_offset(outer).unwrap().y, 0.);
-    app.wheel(p, Point::new(0., 15.), m, true, None);
+    app.wheel(p, Point::new(0., 15.), m, WheelInput::Notch);
     assert_eq!(app.scroll_offset(outer).unwrap().y, 15.);
     app.scroll_to(inner, Point::ZERO);
     app.flush();
@@ -46,6 +55,72 @@ fn scroll_ownership_and_zoom_obey_the_event_source() {
         *log.borrow(),
         [ScrollSource::Trackpad, ScrollSource::Program]
     );
+}
+
+#[test]
+fn a_precise_wheel_stays_with_the_handler_that_consumed_the_first_delta() {
+    let accepted = Rc::new(RefCell::new(0.));
+    let mut app = App::new(|ui| {
+        let received = accepted.clone();
+        ui.scroll(|ui| {
+            ui.column(|_| {}).size(100., 80.).on_event(move |_, event| {
+                if let Event::Scroll { delta, .. } = event {
+                    *received.borrow_mut() += delta.y;
+                    return true;
+                }
+                false
+            });
+            ui.column(|_| {}).size(100., 400.);
+        })
+        .size(100., 150.)
+        .test_id("page");
+    });
+    let page = app.find("page").unwrap();
+    let delta = Point::new(0., 21.);
+    for (y, phase) in [(20., Touch::Start), (120., Touch::Move), (120., Touch::End)] {
+        assert!(app.wheel(
+            Point::new(20., y),
+            delta,
+            Modifiers::default(),
+            WheelInput::Trackpad(phase)
+        ));
+    }
+    assert_eq!(*accepted.borrow(), 63.);
+    assert_eq!(app.scroll_offset(page), Some(Point::ZERO));
+}
+
+#[test]
+fn pixel_scroll_packets_without_phases_stop_chaining_until_the_next_gesture() {
+    let mut app = App::new(|ui| {
+        ui.scroll(|ui| {
+            ui.scroll(|ui| {
+                ui.column(|_| {}).size(100., 130.);
+            })
+            .size(100., 80.)
+            .layout(|s| s.flex_shrink = 0.)
+            .test_id("nested");
+            ui.column(|_| {}).size(100., 400.);
+        })
+        .size(100., 150.)
+        .test_id("page");
+    });
+    let inner = app.find("nested").unwrap();
+    let outer = app.find("page").unwrap();
+    let scroll = |app: &mut App, ms| {
+        app.wheel(
+            Point::new(30., 30.),
+            Point::new(0., 60.),
+            Modifiers::default(),
+            WheelInput::Pixels(Duration::from_millis(ms)),
+        )
+    };
+    scroll(&mut app, 0);
+    assert_eq!(app.scroll_offset(inner).unwrap().y, 50.);
+    app.advance(Duration::from_secs(1));
+    scroll(&mut app, 16);
+    assert_eq!(app.scroll_offset(outer).unwrap().y, 0.);
+    scroll(&mut app, 1000);
+    assert_eq!(app.scroll_offset(outer).unwrap().y, 60.);
 }
 
 #[test]
@@ -351,8 +426,19 @@ fn horizontal_pans_can_claim_a_contact_without_a_tap_or_vertical_scroll() {
                 (Touch::Move, Point::ZERO - moved),
                 (Touch::End, Point::ZERO),
             ] {
-                app.wheel(start, delta, Modifiers::default(), false, Some(phase));
+                app.wheel(
+                    start,
+                    delta,
+                    Modifiers::default(),
+                    WheelInput::Trackpad(phase),
+                );
             }
+            app.wheel(
+                start,
+                Point::ZERO - moved,
+                Modifiers::default(),
+                WheelInput::Momentum(Touch::Start),
+            );
         } else {
             app.touch(1, Touch::Start, start);
             app.touch(1, Touch::Move, start + moved);

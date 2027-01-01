@@ -565,7 +565,7 @@ addToLibrary({
         const legacy = e.wheelDeltaY !== undefined ? e.wheelDeltaY : 0;
         const legacyX = e.wheelDeltaX !== undefined ? e.wheelDeltaX : 0;
         const notched = e.deltaMode !== 0 || ((legacy !== 0 || legacyX !== 0) && legacy % 120 === 0 && legacyX % 120 === 0) ? 1 : 0;
-        FujuDomWeb.deliver(() => FujuDomWeb.call(FujuDomWeb.WHEEL, w.id, x, y, e.deltaX, e.deltaY, e.deltaMode, notched, FujuDomWeb.modifiers(e)));
+        FujuDomWeb.deliver(() => FujuDomWeb.call(FujuDomWeb.WHEEL, w.id, x, y, e.deltaX, e.deltaY, e.deltaMode, notched, FujuDomWeb.modifiers(e), e.timeStamp));
       }, { passive: false });
 
       w.observer = new ResizeObserver((entries) => {

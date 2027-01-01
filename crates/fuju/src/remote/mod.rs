@@ -491,7 +491,7 @@ impl Session {
                     rotation: (a[5] as f32).to_radians(),
                 }
             }
-            (3, 8) => {
+            (3, 9) => {
                 let position = Point::new(a[1] as f32, a[2] as f32);
                 let unit = match a[5] as i32 {
                     1 => Point::new(16., 16.),
@@ -502,8 +502,11 @@ impl Session {
                     position,
                     Point::new(a[3] as f32 * unit.x, a[4] as f32 * unit.y),
                     modifiers(a[7]),
-                    a[6] != 0.,
-                    None,
+                    if a[6] != 0. {
+                        crate::WheelInput::Notch
+                    } else {
+                        crate::WheelInput::Pixels(Duration::from_millis(a[8] as u64))
+                    },
                 );
                 return Ok(true);
             }

@@ -56,7 +56,7 @@ impl Scrollbar {
 #[derive(Clone, Copy, Default)]
 struct State {
     bounds: Rect,
-    offset: Option<f32>,
+    position: Option<(fuju::Size, f32)>,
     last: Option<Instant>,
     timer: bool,
     hover: bool,
@@ -114,14 +114,15 @@ impl Control for Scrollbar {
         let state: Rc<Cell<State>> = clock.keep((self.id.clone(), "state"), window, cx);
         let port = self.port;
         let mut current = state.get();
-        let viewport = span(port.viewport());
+        let bounds = port.viewport();
+        let viewport = span(bounds);
         let limit = along(port.limit());
         let offset = along(port.position());
         let now = cx.clock().now();
         if current
-            .offset
-            .replace(offset)
-            .is_some_and(|before| before != offset)
+            .position
+            .replace((bounds.size(), offset))
+            .is_some_and(|(size, before)| size == bounds.size() && before != offset)
         {
             current.last = Some(now);
         }
@@ -288,6 +289,68 @@ impl Control for Scrollbar {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scrolling_shows_the_thumb_across_reparenting_but_resizing_at_the_end_does_not() {
+        use crate::scene::Scroller;
+        use crate::test_frames::{Driver, draw_settled};
+
+        #[derive(Default)]
+        struct Page {
+            scroll: Scroller,
+            motion: Owned,
+            lifted: bool,
+        }
+
+        impl Component for Page {
+            fn view(&mut self, _: &mut Surface, _: &mut ModelCx<Self>) -> impl IntoWidget {
+                let thumb = Scrollbar::vertical(&self.scroll).motion(&self.motion);
+                block()
+                    .fill()
+                    .child(
+                        vstack()
+                            .fill()
+                            .track_scroll(&self.scroll)
+                            .overflow_y_scroll()
+                            .child(block().fixed().height(2400.)),
+                    )
+                    .child(if self.lifted {
+                        block().absolute().inset(0.).child(thumb).widget()
+                    } else {
+                        thumb.widget()
+                    })
+            }
+        }
+
+        let cx = &mut Driver::new();
+        cx.with_client(crate::test_client::init);
+        let (page, cx) = cx.mount(|_, _| Page::default());
+        cx.set_reduce_motion(true);
+        cx.resize(fuju::Size::new(320., 400.));
+        draw_settled(cx);
+        let ink = cx.update(|_, cx| cx.theme().scrollbar_thumb);
+        let visible = |cx: &mut Driver| {
+            draw_settled(cx);
+            cx.scene()
+                .items
+                .into_iter()
+                .any(|item| matches!(item.paint, fuju::Paint::Quad {color, ..} if color == ink))
+        };
+        let center = Point::new(100., 100.);
+        cx.wheel(center, Point::new(0., 3000.), None);
+        assert!(visible(cx));
+        page.update(cx, |p, cx| {
+            p.lifted = true;
+            cx.changed();
+        });
+        assert!(visible(cx));
+        cx.advance(Duration::from_secs(2));
+        assert!(!visible(cx));
+        let before = page.read_with(cx, |p, _| p.scroll.position());
+        cx.resize(fuju::Size::new(320., 600.));
+        assert!(!visible(cx), "the thumb must stay hidden after a resize");
+        assert!(page.read_with(cx, |p, _| p.scroll.position().y < before.y));
+    }
+
     #[test]
     fn a_thumb_with_minimum_length_reaches_both_edges_without_jumping() {
         let rail = Rail::new(500., 500., 9000., 4500.);

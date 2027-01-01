@@ -6,6 +6,8 @@ use std::time::Duration;
 mod apple;
 #[cfg(target_vendor = "apple")]
 pub(super) use apple::Observer;
+#[cfg(target_os = "macos")]
+pub(super) use apple::wheel_input;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]

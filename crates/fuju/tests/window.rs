@@ -1341,8 +1341,7 @@ fn queued_host_work_cannot_reenter_an_app_after_a_panicking_callback() {
         Point::ZERO,
         Point::new(0., 40.),
         Modifiers::default(),
-        true,
-        None
+        WheelInput::Notch
     ));
     assert!(app.scene().items.is_empty());
     assert!(app.snapshot().items.is_empty());

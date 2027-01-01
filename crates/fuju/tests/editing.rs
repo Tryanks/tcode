@@ -132,8 +132,7 @@ fn multiline_cursor_keeps_its_column_and_can_scroll_away_from_the_selection() {
         Point::new(2., 5.),
         Point::new(0., -100.),
         Modifiers::default(),
-        true,
-        None
+        WheelInput::Notch
     ));
     app.scene();
     assert_eq!(app.scroll_offset(id).unwrap(), Point::ZERO);

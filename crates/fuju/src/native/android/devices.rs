@@ -66,7 +66,7 @@ impl Devices {
                         -p.axis_value(Axis::Hscroll) * 32.,
                         -p.axis_value(Axis::Vscroll) * 32.,
                     );
-                    return app.wheel(position, delta, modifiers, true, None);
+                    return app.wheel(position, delta, modifiers, WheelInput::Notch);
                 }
                 HoverMove | HoverEnter => {
                     return app.pointer_event(kind, 0, Event::PointerMove(position));

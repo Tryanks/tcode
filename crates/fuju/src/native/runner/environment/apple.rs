@@ -40,6 +40,22 @@ impl Drop for Observer {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub(in crate::native::runner) fn wheel_input(window: &Window, phase: Touch) -> WheelInput {
+    unsafe extern "C" {
+        fn fj_scroll_momentum(view: *mut c_void) -> bool;
+    }
+    if let Ok(handle) = window.window_handle()
+        && let RawWindowHandle::AppKit(view) = handle.as_raw()
+        // SAFETY: The window lends its live view while handling this AppKit scroll event.
+        && unsafe { fj_scroll_momentum(view.ns_view.as_ptr()) }
+    {
+        WheelInput::Momentum(phase)
+    } else {
+        WheelInput::Trackpad(phase)
+    }
+}
+
 pub(super) fn refresh(app: &mut App, window: &Window) {
     let Ok(handle) = window.window_handle() else {
         return;

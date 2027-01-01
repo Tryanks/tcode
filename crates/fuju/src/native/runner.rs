@@ -404,21 +404,21 @@ impl Surface {
                 }
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
-                let notched = matches!(delta, MouseScrollDelta::LineDelta(..));
-                let delta = match delta {
-                    MouseScrollDelta::LineDelta(x, y) => {
-                        Point::new(-x * WHEEL_LINE_SIZE, -y * WHEEL_LINE_SIZE)
+                let (delta, input) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => (
+                        Point::new(-x * WHEEL_LINE_SIZE, -y * WHEEL_LINE_SIZE),
+                        WheelInput::Notch,
+                    ),
+                    MouseScrollDelta::PixelDelta(p) => {
+                        let phase = touch_phase(phase);
+                        #[cfg(target_os = "macos")]
+                        let input = environment::wheel_input(&self.window, phase);
+                        #[cfg(not(target_os = "macos"))]
+                        let input = WheelInput::Trackpad(phase);
+                        (Point::ZERO - pos(p), input)
                     }
-                    MouseScrollDelta::PixelDelta(p) => Point::ZERO - pos(p),
                 };
-                app.wheel(
-                    position,
-                    delta,
-                    modifiers,
-                    notched,
-                    (!notched).then(|| touch_phase(phase)),
-                );
-                self.update_cursor();
+                app.wheel(position, delta, modifiers, input);
                 return Ok(());
             }
             WindowEvent::PinchGesture { delta, phase, .. } if delta.is_finite() => {

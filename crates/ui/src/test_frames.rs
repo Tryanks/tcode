@@ -398,8 +398,12 @@ impl Driver {
         self.flush();
     }
     pub(crate) fn wheel(&mut self, position: Point, delta: Point, phase: Option<Touch>) {
-        self.app
-            .wheel(position, delta, Modifiers::default(), false, phase);
+        self.app.wheel(
+            position,
+            delta,
+            Modifiers::default(),
+            phase.map_or(fuju::WheelInput::Notch, fuju::WheelInput::Trackpad),
+        );
         self.flush();
     }
     pub(crate) fn frame(&mut self) -> bool {

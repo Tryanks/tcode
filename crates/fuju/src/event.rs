@@ -130,6 +130,14 @@ pub enum Touch {
     Cancel,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WheelInput {
+    Notch,
+    Pixels(std::time::Duration),
+    Trackpad(Touch),
+    Momentum(Touch),
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PointerKind {
     #[default]

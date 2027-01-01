@@ -66,6 +66,7 @@ pub(super) struct Pointers {
     pair: Option<Pair>,
     pinch_target: Option<NodeId>,
     wheel_target: Option<NodeId>,
+    last_pixels: Option<(Point, Duration)>,
     trackpad: Option<Trackpad>,
     incoming: Option<(PointerKind, u8)>,
     pub middle: Option<PanOrigin>,
@@ -192,6 +193,7 @@ impl App {
                 modifiers,
             } => {
                 self.cancel_scroll();
+                self.pointer.wheel_target = None;
                 let target = self.hit_test(position);
                 let p = &mut self.pointer;
                 p.locate(position, kind);
@@ -343,8 +345,7 @@ impl App {
         position: Point,
         mut delta: Point,
         modifiers: Modifiers,
-        notched: bool,
-        phase: Option<Touch>,
+        input: WheelInput,
     ) -> bool {
         if !self.begin_input() {
             return false;
@@ -352,6 +353,7 @@ impl App {
         self.cancel_scroll();
         self.pointer.locate(position, PointerKind::Mouse);
         self.pointer.modifiers = modifiers;
+        let notched = input == WheelInput::Notch;
         self.pointer.source = if notched {
             ScrollSource::Wheel
         } else {
@@ -360,14 +362,25 @@ impl App {
         if notched && modifiers.shift && delta.x == 0. {
             delta = Point::new(delta.y, 0.)
         }
-        if phase.is_none() || phase == Some(Touch::Start) {
-            self.pointer.wheel_target = None
+        let previous = self.pointer.last_pixels.take();
+        let starts = match input {
+            WheelInput::Notch | WheelInput::Trackpad(Touch::Start) => true,
+            WheelInput::Pixels(now) => {
+                self.pointer.last_pixels = Some((position, now));
+                previous.is_none_or(|(point, at)| {
+                    point != position || now < at || now - at >= Duration::from_millis(250)
+                })
+            }
+            _ => false,
+        };
+        if starts {
+            self.pointer.wheel_target = None;
         }
         let hit = self
             .hit_test(position)
             .filter(|&id| self.in_scope(id) && self.available(id));
         self.set_hover(hit);
-        if !notched && let Some(phase) = phase {
+        if let WheelInput::Trackpad(phase) = input {
             if phase == Touch::Start {
                 self.cancel_trackpad();
                 self.pointer.trackpad = hit.map(|target| Trackpad {
@@ -410,19 +423,27 @@ impl App {
         {
             self.pointer.wheel_target = None;
         }
+        let momentum = matches!(input, WheelInput::Momentum(_));
+        if momentum && self.pointer.wheel_target.is_none()
+            || matches!(
+                input,
+                WheelInput::Trackpad(Touch::Cancel) | WheelInput::Momentum(Touch::Cancel)
+            )
+        {
+            self.pointer.wheel_target = None;
+            self.flush();
+            return false;
+        }
         let path = self.path(self.pointer.wheel_target.or(hit));
-        let owner = self
+        self.pointer.scroll_target = self
             .pointer
             .wheel_target
             .or_else(|| self.scroll_target(&path, delta, false));
-        self.pointer.scroll_target = owner;
-        self.pointer.wheel_target = if matches!(phase, Some(Touch::Move | Touch::Start)) {
-            owner
-        } else {
-            None
+        let handled = self.route(&path, &Event::Scroll { position, delta });
+        self.pointer.wheel_target = match input {
+            WheelInput::Notch | WheelInput::Momentum(Touch::End) => None,
+            _ => self.pointer.scroll_target,
         };
-        let handled =
-            phase != Some(Touch::Cancel) && self.route(&path, &Event::Scroll { position, delta });
         self.flush();
         handled
     }
