@@ -29,7 +29,7 @@ log = "0.4"
 smol = "2"
 async-channel = "2"
 futures-lite = "2"
-jsonc-parser = { version = "0.34", features = ["cst"] }
+jsonc-parser = { version = "0.35", features = ["cst"] }
 unicode-width = "0.2"
 url = "2"
 
