@@ -642,6 +642,9 @@ impl Runtime {
         if self.flushing || self.is_failed() || !self.is_alive(self.root) {
             return;
         }
+        if receive {
+            self.timers.sample_input();
+        }
         if self.mailbox.begin_turn(receive) || self.rx.graph.has_jobs() {
             self.enter(Self::flush_pending)
         }

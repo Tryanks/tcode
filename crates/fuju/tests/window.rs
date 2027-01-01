@@ -488,6 +488,40 @@ fn an_auxiliary_panel_and_a_passive_hint_share_a_locked_dialog() {
 }
 
 #[test]
+fn an_animation_started_by_a_click_does_not_include_the_previous_idle_period() {
+    let started = Rc::new(Cell::new(Duration::ZERO));
+    let press = started.clone();
+    let mut source = None;
+    let mut app = App::new(|ui| {
+        source = Some(ui.clock());
+        ui.text("Preview")
+            .size(120., 48.)
+            .test_id("open")
+            .on_activate(move |cx| {
+                press.set(cx.clock().elapsed().unwrap());
+            });
+    });
+    app.tick();
+    let clock = source.unwrap();
+    let frame = clock.elapsed().unwrap();
+    let idle = std::time::Instant::now();
+    app.scene();
+    let button = app.find("open").unwrap();
+    let position = app.bounds(button).unwrap().center();
+    let earliest = frame + idle.elapsed();
+    click(&mut app, position);
+    assert!(
+        started.get() >= earliest,
+        "frame {frame:?}, click {:?}, earliest {earliest:?}",
+        started.get()
+    );
+    app.advance(Duration::from_millis(16));
+    let simulated = clock.elapsed().unwrap();
+    click(&mut app, position);
+    assert_eq!(started.get(), simulated);
+}
+
+#[test]
 fn a_secondary_paint_does_not_complete_geometry_waiters() {
     let step = Rc::new(Cell::new(0));
     let trace = step.clone();

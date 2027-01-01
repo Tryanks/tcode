@@ -158,6 +158,20 @@ impl Default for Timers {
 }
 
 impl Timers {
+    pub(super) fn sample_input(&self) {
+        if !self.manual.get() {
+            self.sample(None);
+        }
+    }
+
+    fn sample(&self, step: Option<Duration>) -> Instant {
+        let now = Instant::now();
+        let previous = self.last.replace(now);
+        let dt = step.unwrap_or_else(|| now.saturating_duration_since(previous));
+        self.elapsed.set(self.elapsed.get().saturating_add(dt));
+        now
+    }
+
     fn insert(&self, scope: ScopeId, phase: Phase, delay: Duration, action: Action) -> u64 {
         let id = self.next.get();
         self.next
@@ -262,17 +276,12 @@ impl Runtime {
         self.step(Some(dt))
     }
     fn step(&mut self, manual: Option<Duration>) {
+        self.timers.manual.set(manual.is_some());
         self.flush();
         if self.is_failed() {
             return;
         }
-        let now = Instant::now();
-        let previous = self.timers.last.replace(now);
-        let dt = manual.unwrap_or_else(|| now.saturating_duration_since(previous));
-        self.timers
-            .elapsed
-            .set(self.timers.elapsed.get().saturating_add(dt));
-        self.timers.manual.set(manual.is_some());
+        let now = self.timers.sample(manual);
         let mut ready = Vec::new();
         let mut resumes_task = false;
         for (&id, e) in self.timers.entries.borrow_mut().iter_mut() {
