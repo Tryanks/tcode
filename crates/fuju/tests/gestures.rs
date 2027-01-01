@@ -360,11 +360,15 @@ fn horizontal_pans_can_claim_a_contact_without_a_tap_or_vertical_scroll() {
         }
         assert_eq!(
             *log.borrow(),
-            [
-                (Touch::Start, start, Point::ZERO),
-                (Touch::Move, start, moved),
-                (Touch::End, start, moved)
-            ]
+            if trackpad {
+                vec![
+                    (Touch::Start, start, Point::ZERO),
+                    (Touch::Move, start, moved),
+                    (Touch::End, start, moved),
+                ]
+            } else {
+                vec![(Touch::Start, start, moved), (Touch::End, start, moved)]
+            }
         );
         let list = app.find("list").unwrap();
         assert_eq!(app.scroll_offset(list), Some(Point::ZERO));
@@ -442,4 +446,110 @@ fn middle_pan_stays_in_the_pressed_viewport_and_stops_when_the_owner_leaves() {
     assert_eq!(origin(&app), None);
     app.advance(frame);
     assert_eq!(app.scroll_offset(outer), Some(Point::ZERO));
+}
+
+#[test]
+fn a_captured_swipe_follows_the_owner_after_the_hit_child_leaves() {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let mut app = App::new(|ui| {
+        let events = log.clone();
+        ui.scroll(|ui| {
+            let show = ui.state(true);
+            ui.column(|ui| {
+                ui.show(show, |ui| {
+                    ui.text("row")
+                        .size(120., 64.)
+                        .on_activate(|_| panic!("swipe became a tap"))
+                        .test_id("child");
+                });
+            })
+            .height(600.)
+            .on_capture(move |cx, event| {
+                if let Event::Pan {
+                    phase,
+                    origin,
+                    travel,
+                } = *event
+                {
+                    if phase == Touch::Start {
+                        if travel.x.abs() <= travel.y.abs() {
+                            return false;
+                        }
+                        show.set(cx, false);
+                    }
+                    events.borrow_mut().push((phase, origin, travel));
+                    return true;
+                }
+                false
+            });
+        })
+        .size(120., 150.)
+        .test_id("list");
+    });
+    let list = app.find("list").unwrap();
+    let origin = Point::new(11., 50.);
+    app.touch(1, Touch::Start, origin);
+    app.touch(1, Touch::Move, Point::new(14., 48.));
+    assert!(log.borrow().is_empty());
+    app.touch(1, Touch::Move, Point::new(40., 49.));
+    assert!(app.find("child").is_none());
+    app.touch(1, Touch::Move, Point::new(192., 25.));
+    app.touch(1, Touch::End, Point::new(220., 18.));
+    assert_eq!(
+        *log.borrow(),
+        [
+            (Touch::Start, origin, Point::new(29., -1.)),
+            (Touch::Move, origin, Point::new(181., -25.)),
+            (Touch::End, origin, Point::new(209., -32.)),
+        ]
+    );
+    assert_eq!(app.scroll_offset(list), Some(Point::ZERO));
+    app.touch(2, Touch::Start, origin);
+    app.touch(2, Touch::Move, Point::new(12., 10.));
+    app.touch(2, Touch::End, Point::new(12., 10.));
+    assert_eq!(app.scroll_offset(list).unwrap().y, 40.);
+    app.touch(3, Touch::Start, origin);
+    app.touch(3, Touch::Move, Point::new(30., 50.));
+    app.event(Event::WindowFocus(false));
+    assert_eq!(log.borrow().last().unwrap().0, Touch::Cancel);
+    assert!(!app.touch(3, Touch::End, origin));
+}
+
+#[test]
+fn interrupting_a_swipe_with_a_pinch_ends_each_stream_once() {
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let mut app = App::new(|ui| {
+        let events = trace.clone();
+        ui.column(|_| {}).size(240., 240.).on_event(move |_, ev| {
+            let item = match *ev {
+                Event::Touch { phase, .. } => ("raw", phase),
+                Event::Pan { phase, .. } => ("pan", phase),
+                Event::Pinch { phase, .. } => ("pinch", phase),
+                _ => return false,
+            };
+            events.borrow_mut().push(item);
+            item.0 != "raw"
+        });
+    });
+    let at = |x| Point::new(x, 20.);
+    app.touch(1, Touch::Start, at(20.));
+    app.touch(1, Touch::Move, at(40.));
+    app.touch(2, Touch::Start, at(100.));
+    app.touch(2, Touch::Move, at(120.));
+    app.event(Event::PointerCancel);
+    app.touch(2, Touch::End, at(120.));
+    app.touch(1, Touch::End, at(40.));
+    assert_eq!(
+        *trace.borrow(),
+        [
+            ("raw", Touch::Start),
+            ("raw", Touch::Move),
+            ("pan", Touch::Start),
+            ("raw", Touch::Cancel),
+            ("pan", Touch::Cancel),
+            ("pinch", Touch::Start),
+            ("pinch", Touch::Move),
+            ("pinch", Touch::Cancel),
+        ]
+    );
 }

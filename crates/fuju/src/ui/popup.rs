@@ -13,12 +13,13 @@ pub enum PopupMode {
     Passive,
 }
 
+/// Preferred side of a popup anchor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
-    Left,
-    Right,
     Top,
+    Right,
     Bottom,
+    Left,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -27,10 +28,13 @@ pub enum Placement {
     Center,
     /// Top left in window coordinates, for example a context menu.
     At(Point),
+    /// Anchor to a caret, selection or other rectangle in window coordinates.
+    /// None hides the popup until the anchor is available.
     Relative {
-        side: Side,
         bounds: Option<Rect>,
+        side: Side,
     },
+    Parent(Side),
     Below(NodeId),
     Above(NodeId),
     Left(NodeId),
@@ -51,6 +55,9 @@ pub struct PopupOptions {
     pub placement: Placement,
     /// Alignment along the chosen edge of the anchor.
     pub align: PopupAlign,
+    /// Constrain measurement, placement and clipping to this part of the
+    /// window. Bind to [WindowInfo::visual_viewport] to avoid an on-screen keyboard.
+    pub work_area: Option<Rect>,
     pub gap: f32,
     pub offset: Point,
     /// Minimum space to the window edges when there is room.
@@ -67,6 +74,7 @@ impl Default for PopupOptions {
             mode: PopupMode::Modal,
             placement: Placement::Center,
             align: PopupAlign::Start,
+            work_area: None,
             gap: 0.,
             offset: Point::ZERO,
             margin: 0.,
@@ -81,22 +89,25 @@ impl Default for PopupOptions {
 impl PopupOptions {
     /// Use the opposite side when the requested side would overflow
     /// and the opposite side offers more room.
-    pub(crate) fn position(
+    pub fn position(
         self,
         window: Size,
         size: Size,
-        parent: Option<Rect>,
         anchor: impl FnOnce(NodeId) -> Option<Rect>,
     ) -> Option<Point> {
+        let area = self.area(window);
+        if area.is_empty() {
+            return None;
+        }
         let align = |extent| match self.align {
             PopupAlign::Start => 0.,
             PopupAlign::Center => extent / 2.,
             PopupAlign::End => extent,
         };
         let margin = self.margin.max(0.);
-        let side = |start: f32, end: f32, w: f32, total: f32, prefer_after: bool| {
-            let before = start - self.gap - margin;
-            let after = total - margin - end - self.gap;
+        let choose = |start: f32, end: f32, w: f32, low: f32, high: f32, prefer_after: bool| {
+            let before = start - low - self.gap - margin;
+            let after = high - margin - end - self.gap;
             if (prefer_after && (after >= w || after >= before))
                 || (!prefer_after && before < w && after > before)
             {
@@ -105,72 +116,60 @@ impl PopupOptions {
                 start - self.gap - w
             }
         };
-        let p = match self.placement {
-            Placement::Center => Point::new(
-                (window.width - size.width) / 2.,
-                (window.height - size.height) / 2.,
+        let adjacent = |a: Rect, side: Side| match side {
+            Side::Top | Side::Bottom => Point::new(
+                a.x + align(a.width - size.width),
+                choose(
+                    a.y,
+                    a.bottom(),
+                    size.height,
+                    area.y,
+                    area.bottom(),
+                    side == Side::Bottom,
+                ),
             ),
+            Side::Left | Side::Right => Point::new(
+                choose(
+                    a.x,
+                    a.right(),
+                    size.width,
+                    area.x,
+                    area.right(),
+                    side == Side::Right,
+                ),
+                a.y + align(a.height - size.height),
+            ),
+        };
+        let p = match self.placement {
+            Placement::Center => {
+                area.origin()
+                    + Point::new(
+                        (area.width - size.width) / 2.,
+                        (area.height - size.height) / 2.,
+                    )
+            }
             Placement::At(p) => p,
-            Placement::Relative { side: edge, bounds } => {
-                let a = bounds.or(parent)?;
-                match edge {
-                    Side::Bottom | Side::Top => Point::new(
-                        a.x + align(a.width - size.width),
-                        side(
-                            a.y,
-                            a.bottom(),
-                            size.height,
-                            window.height,
-                            edge == Side::Bottom,
-                        ),
-                    ),
-                    Side::Left | Side::Right => Point::new(
-                        side(
-                            a.x,
-                            a.right(),
-                            size.width,
-                            window.width,
-                            edge == Side::Right,
-                        ),
-                        a.y + align(a.height - size.height),
-                    ),
-                }
-            }
-            Placement::Below(id) | Placement::Above(id) => {
-                let a = anchor(id)?;
-                Point::new(
-                    a.x + align(a.width - size.width),
-                    side(
-                        a.y,
-                        a.bottom(),
-                        size.height,
-                        window.height,
-                        matches!(self.placement, Placement::Below(_)),
-                    ),
-                )
-            }
-            Placement::Left(id) | Placement::Right(id) => {
-                let a = anchor(id)?;
-                Point::new(
-                    side(
-                        a.x,
-                        a.right(),
-                        size.width,
-                        window.width,
-                        matches!(self.placement, Placement::Right(_)),
-                    ),
-                    a.y + align(a.height - size.height),
-                )
-            }
+            Placement::Parent(_) => return None,
+            Placement::Relative { bounds, side } => adjacent(bounds?, side),
+            Placement::Below(id) => adjacent(anchor(id)?, Side::Bottom),
+            Placement::Above(id) => adjacent(anchor(id)?, Side::Top),
+            Placement::Left(id) => adjacent(anchor(id)?, Side::Left),
+            Placement::Right(id) => adjacent(anchor(id)?, Side::Right),
         } + self.offset;
         let fit = |v: f32, room: f32| {
             let m = margin.min(room.max(0.) / 2.);
             v.clamp(m, (room - m).max(m))
         };
         Some(Point::new(
-            fit(p.x, window.width - size.width),
-            fit(p.y, window.height - size.height),
+            area.x + fit(p.x - area.x, area.width - size.width),
+            area.y + fit(p.y - area.y, area.height - size.height),
         ))
+    }
+
+    pub(crate) fn area(self, window: Size) -> Rect {
+        let bounds = Rect::from(window);
+        self.work_area
+            .map_or(bounds, |area| area.intersection(bounds))
     }
 }
 
@@ -213,12 +212,19 @@ impl Ui<'_> {
             rt.run(scope, |cx| current.set(cx, value));
         });
         self.show(open, move |ui| {
+            let window = ui.window().info();
+            let limits = ui.memo(move |rx| {
+                let options = current.get(rx);
+                options
+                    .work_area
+                    .map(|_| options.area(window.get(rx).size).size())
+            });
             ui.column(|ui| build(ui))
-                .layout(|style| {
+                .layout_with(limits, |style, size: Option<Size>| {
                     style.position = taffy::Position::Absolute;
                     style.max_size = taffy::Size {
-                        width: percent(1.),
-                        height: percent(1.),
+                        width: size.map_or_else(|| percent(1.), |s| length(s.width)),
+                        height: size.map_or_else(|| percent(1.), |s| length(s.height)),
                     };
                 })
                 .prop(current, false, move |n, options: PopupOptions| {

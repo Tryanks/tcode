@@ -44,12 +44,15 @@ pub enum Event {
         phase: Touch,
         position: Point,
     },
-    /// Scale is relative to gesture start, rotation is clockwise in radians.
+    /// Offered once a single contact crosses the drag threshold. Consume
+    /// Start to own this pan. Both points use window coordinates so moving
+    /// the receiving view cannot change the measured displacement.
     Pan {
         phase: Touch,
         origin: Point,
         travel: Point,
     },
+    /// Scale is relative to gesture start, rotation is clockwise in radians.
     Pinch {
         phase: Touch,
         center: Point,

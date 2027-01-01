@@ -70,6 +70,7 @@ pub struct TextStyle {
     /// Positive values move the baseline up.
     pub rise: Option<f32>,
     pub object_width: Option<f32>,
+    pub object_height: Option<f32>,
 }
 
 impl TextStyle {
@@ -83,6 +84,7 @@ impl TextStyle {
         self.strikethrough = next.strikethrough.or(self.strikethrough);
         self.rise = next.rise.or(self.rise);
         self.object_width = next.object_width.or(self.object_width);
+        self.object_height = next.object_height.or(self.object_height);
     }
 }
 
@@ -768,6 +770,7 @@ impl<'a> Paragraph<'a> {
         if elided {
             let mut style = runs.last().map(|r| r.style.clone()).unwrap_or_default();
             style.object_width = None;
+            style.object_height = None;
             let mut end = bytes.end;
             let mut ellipsis = self.run(end..end, &style, self.base.is_rtl(), "…");
             if runs.iter().map(|r| r.metrics.width).sum::<f32>() + ellipsis.metrics.width > width {
@@ -827,7 +830,12 @@ impl<'a> Paragraph<'a> {
             .options
             .line_height
             .filter(|h| h.is_finite() && *h > 0.)
-            .unwrap_or((metrics.ascent + metrics.descent).max(minimum));
+            .unwrap_or((metrics.ascent + metrics.descent).max(minimum))
+            .max(
+                runs.iter()
+                    .filter_map(|r| r.style.object_height)
+                    .fold(0., f32::max),
+            );
         let baseline = top + (height + metrics.ascent - metrics.descent) / 2.;
         let spare = if width.is_finite() {
             (width - metrics.width).max(0.)

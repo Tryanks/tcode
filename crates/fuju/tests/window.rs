@@ -660,3 +660,52 @@ fn refreshing_the_same_destination_does_not_extend_an_animation() {
     app.scene();
     assert_eq!(app.next_wake(), None);
 }
+
+#[test]
+fn a_selection_popup_flips_with_the_keyboard_without_losing_its_contents() {
+    let mut saved = None;
+    let caret = Rect::new(10., 100.25, 1., 20.);
+    let mut app = App::new(|ui| {
+        let bounds = ui.state(Some(caret));
+        saved = Some(bounds);
+        let open = ui.state(true);
+        let window = ui.window().info();
+        ui.popup_with(
+            open,
+            bind(move |rx| PopupOptions {
+                placement: Placement::Relative {
+                    bounds: bounds.get(rx),
+                    side: Side::Bottom,
+                },
+                align: PopupAlign::Center,
+                gap: 2.5,
+                margin: 3.,
+                work_area: Some(window.get(rx).visual_viewport()),
+                ..Default::default()
+            }),
+            |ui| {
+                ui.text("Actions")
+                    .size(80., 30.)
+                    .focusable()
+                    .test_id("actions");
+            },
+        );
+    });
+    app.update_window(|w| {
+        w.size = Size::new(240., 260.);
+        w.safe_area = Edges::new(6.25, 14., 0., 5.);
+    });
+    app.flush();
+    let menu = app.find("actions").unwrap();
+    assert_eq!(app.bounds(menu).unwrap().origin(), Point::new(9.25, 122.75));
+    app.update_window(|w| w.keyboard.bottom = 123.);
+    app.flush();
+    assert_eq!(app.bounds(menu).unwrap().origin(), Point::new(9.25, 67.75));
+    assert_eq!(app.focused(), Some(menu));
+    let anchor = saved.unwrap();
+    app.update(|cx| anchor.set(cx, None));
+    assert!(app.bounds(menu).is_none());
+    assert_ne!(app.focused(), Some(menu));
+    app.update(|cx| anchor.set(cx, Some(caret)));
+    assert_eq!(app.focused(), Some(menu));
+}

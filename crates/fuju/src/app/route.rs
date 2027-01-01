@@ -177,7 +177,7 @@ impl App {
         if blur {
             self.focus_inner(None)
         }
-        self.refresh_middle() || cancel || leave || blur
+        self.cancel_inactive_pan() || self.refresh_middle() || cancel || leave || blur
     }
     fn top_popup(&self) -> Option<NodeId> {
         let t = self.tree.borrow();
@@ -431,7 +431,13 @@ impl App {
         if !n.effective_enabled
             && !matches!(
                 event,
-                Event::Focus(false) | Event::Hover(false) | Event::PointerCancel
+                Event::Focus(false)
+                    | Event::Hover(false)
+                    | Event::PointerCancel
+                    | Event::Pan {
+                        phase: Touch::Cancel,
+                        ..
+                    }
             )
         {
             return false;
@@ -926,6 +932,7 @@ impl App {
             }
             Event::PointerCancel => {
                 self.finish_drag(None);
+                self.cancel_contacts();
                 self.cancel_press();
                 return true;
             }

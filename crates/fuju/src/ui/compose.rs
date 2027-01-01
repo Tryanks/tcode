@@ -37,6 +37,8 @@ pub struct Presentation {
     pub font: Option<Font>,
     pub text_options: TextOptions,
     pub spans: Vec<TextSpan>,
+    pub text_marks: Vec<(std::ops::Range<usize>, Color)>,
+    pub links: Vec<std::ops::Range<usize>>,
     pub image: Option<Image>,
     pub image_options: ImageOptions,
 }
@@ -84,6 +86,8 @@ impl Default for Presentation {
             font: None,
             text_options: TextOptions::default(),
             spans: Vec::new(),
+            text_marks: Vec::new(),
+            links: Vec::new(),
             image: None,
             image_options: ImageOptions::default(),
         }
@@ -164,6 +168,8 @@ impl Presentation {
             || n.clickable != self.clickable
             || n.pointer_events != self.pointer_events
             || n.cursor != self.cursor
+            || n.links != self.links
+            || n.text_marks != self.text_marks
             || n.clip != self.clip
             || n.user_scroll != self.user_scroll
             || n.middle_scroll != self.middle_scroll
@@ -235,6 +241,8 @@ impl Presentation {
         n.clickable = self.clickable;
         n.pointer_events = self.pointer_events;
         n.cursor = self.cursor;
+        n.links = self.links;
+        n.text_marks = self.text_marks;
         n.clip = self.clip;
         n.user_scroll = self.user_scroll;
         n.middle_scroll = self.middle_scroll;

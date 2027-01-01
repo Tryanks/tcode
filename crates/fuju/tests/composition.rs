@@ -468,3 +468,47 @@ fn selection_scroll_is_limited_to_the_gesture_area() {
     assert_eq!(app.scroll_offset(parent), Some(Point::new(0., 45.)));
     assert_eq!(app.scroll_offset(sibling), Some(Point::ZERO));
 }
+
+#[test]
+fn a_wrapped_inline_child_occupies_the_replaced_range_and_fits_its_line() {
+    let mut app = App::new(|ui| {
+        ui.compose::<u32, _>(
+            |_| (),
+            |branch, _| {
+                let mut text = Presentation {
+                    test_id: "paragraph".into(),
+                    text: Some("abc 界 xyz".into()),
+                    ..Default::default()
+                };
+                text.text_options.wrap = true;
+                text.text_options.line_height = Some(17.);
+                text.layout.size.width = length(74.);
+                branch.node(
+                    0,
+                    text,
+                    |mut v, _| v.inline_objects(std::iter::once(4..7).collect()),
+                    |children| {
+                        children.once(1, |ui| {
+                            ui.spacer().size(69., 42.).test_id("chip");
+                        });
+                    },
+                );
+            },
+        );
+    });
+    app.flush();
+    let paragraph = app.find("paragraph").unwrap();
+    let child = app.bounds(app.find("chip").unwrap()).unwrap();
+    let text = app.text_geometry(paragraph).unwrap();
+    let rect = text.selection(4..7).next().unwrap();
+    assert_eq!(rect, child);
+    assert_eq!(child.height, 42.);
+    assert!(child.y >= 17.);
+    assert!(
+        text.caret(fuju::TextHit {
+            offset: 8,
+            ..Default::default()
+        })
+        .y >= child.bottom()
+    );
+}

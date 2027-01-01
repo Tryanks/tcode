@@ -51,10 +51,10 @@ pub mod prelude {
         LineJoin, LinearGradient, ListAlign, ListInfo, ListMetrics, ListPosition, LiveRegion,
         Modifiers, Movement, NodeId, Orientation, Paint, PaintTarget, PanOrigin, Path, Placement,
         Point, PointerEvents, PointerKind, PopupAlign, PopupMode, PopupOptions, Preferences, Read,
-        Rect, Reply, ReturnKey, Role, Rx, ScrollSource, SemanticNode, Shortcut, Shortcuts, Size,
-        State, Stroke, Target, TextAlign, TextBoundaries, TextCommand, TextDirection, TextEdit,
-        TextGeometry, TextHit, TextInput, TextInputState, TextLayout, TextOptions, TextSelection,
-        TextSpan, TextStyle, TextSystem, Timer, Toggle, Touch, Ui, ValueRange, Vector, Verb, View,
-        WindowHandle, WindowInfo, WindowRequest, bind,
+        Rect, Reply, ReturnKey, Role, Rx, ScrollSource, SemanticNode, Shortcut, Shortcuts, Side,
+        Size, State, Stroke, Target, TextAlign, TextBoundaries, TextCommand, TextDirection,
+        TextEdit, TextGeometry, TextHit, TextInput, TextInputState, TextLayout, TextOptions,
+        TextSelection, TextSpan, TextStyle, TextSystem, Timer, Toggle, Touch, Ui, ValueRange,
+        Vector, Verb, View, WindowHandle, WindowInfo, WindowRequest, bind,
     };
 }

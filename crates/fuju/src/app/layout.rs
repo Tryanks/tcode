@@ -166,6 +166,11 @@ impl Node {
                 .as_ref()
                 .map_or(0..self.text_layout.lines.len(), |r| r.painted.clone());
             self.text_layout.paint_background(&mut c, p, lines.clone());
+            for (range, color) in &self.text_marks {
+                for r in self.text_layout.selection_in(range.clone(), lines.clone()) {
+                    c.fill(r.offset(p), *color, 0.);
+                }
+            }
             if let Some(e) = &self.editor {
                 let e = e.read();
                 if e.text().is_empty() && !e.is_composing() && !self.placeholder.is_empty() {
@@ -383,18 +388,23 @@ impl Tree {
                 continue;
             }
             let l = node.layout.result;
-            let popup = node.overlay.unwrap();
-            let Some(p) = popup.options.position(
-                size,
-                Size::new(l.size.width, l.size.height),
-                self.layout_parent(id).map(|parent| parent.bounds),
-                |id| {
-                    self.nodes
-                        .get(id)
-                        .filter(|n| n.layout.visible && !n.viewport.is_empty())
-                        .map(|n| n.bounds)
-                },
-            ) else {
+            let mut popup = node.overlay.unwrap();
+            if let Placement::Parent(side) = popup.options.placement {
+                popup.options.placement = Placement::Relative {
+                    bounds: self.layout_parent(id).map(|parent| parent.bounds),
+                    side,
+                };
+            }
+            let Some(p) =
+                popup
+                    .options
+                    .position(size, Size::new(l.size.width, l.size.height), |id| {
+                        self.nodes
+                            .get(id)
+                            .filter(|n| n.layout.visible && !n.viewport.is_empty())
+                            .map(|n| n.bounds)
+                    })
+            else {
                 continue;
             };
             let x = p.x - l.location.x;
@@ -403,7 +413,7 @@ impl Tree {
                 id,
                 fonts,
                 Affine::translate(x, y),
-                ChildPlacement::from(Rect::from(size)),
+                ChildPlacement::from(popup.options.area(size)),
                 1.,
                 true,
             )

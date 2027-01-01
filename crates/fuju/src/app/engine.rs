@@ -69,6 +69,71 @@ pub struct LayoutChildren<'a> {
     baseline: Option<f32>,
 }
 
+struct InlineObjects(Vec<Range<usize>>);
+impl View<'_> {
+    pub fn inline_objects(&mut self, ranges: Vec<Range<usize>>) {
+        self.set_element(Box::new(InlineObjects(ranges)), true);
+    }
+}
+
+impl Element for InlineObjects {
+    fn layout(&mut self, limits: Limits, children: &mut LayoutChildren) -> Size {
+        let sizes: Vec<_> = (0..children.len().min(self.0.len()))
+            .map(|index| {
+                children.measure(
+                    index,
+                    Limits::loose(Size::new(limits.max.width, f32::INFINITY)),
+                )
+            })
+            .collect();
+        let node = &children.engine.nodes[children.parent];
+        let Some(text) = node.text.as_deref() else {
+            return limits.min;
+        };
+        let mut spans = node.spans.clone();
+        spans.extend(self.0.iter().zip(&sizes).map(|(range, size)| TextSpan {
+            range: range.clone(),
+            style: TextStyle {
+                object_width: Some(size.width),
+                object_height: Some(size.height),
+                ..Default::default()
+            },
+        }));
+        let layout = TextLayout::styled(
+            children.fonts(),
+            text,
+            children.font(),
+            limits.max.width,
+            node.text_options,
+            &spans,
+        );
+        let size = limits.constrain(layout.size);
+        if let Some(line) = layout.lines.first() {
+            children.set_baseline(line.baseline);
+        }
+        if children.is_final() {
+            for (i, (range, size)) in self.0.iter().zip(sizes).enumerate() {
+                if let Some(r) = layout.selection(range.clone()).next() {
+                    children.place(
+                        i,
+                        Rect::new(
+                            r.x,
+                            r.y + (r.height - size.height) * 0.5,
+                            r.width,
+                            size.height,
+                        ),
+                    );
+                }
+            }
+            let node = &mut children.engine.nodes[children.parent];
+            node.text_layout = Rc::new(layout);
+            node.text_width = limits.max.width;
+            node.text_revision = None;
+        }
+        size
+    }
+}
+
 impl LayoutChildren<'_> {
     pub fn len(&self) -> usize {
         self.engine.nodes[self.parent].layout.children.len()
