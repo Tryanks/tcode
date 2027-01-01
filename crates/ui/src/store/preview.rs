@@ -1,5 +1,5 @@
 use crate::ui_prelude::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use tcode_protocol::{
     Command, DevServer, PreviewClient, PreviewSession, PreviewTab, ServerEvent, Subscription, Topic,
@@ -28,10 +28,8 @@ impl PreviewReplica {
 
 pub(super) struct PreviewReplica {
     client: PreviewClient,
-    pub(super) offered: bool,
+    offered: bool,
     sessions: HashMap<String, HeldPreview>,
-    rendering: HashSet<String>,
-    asked: HashMap<String, bool>,
     dev_servers: HashMap<String, DevServersShown>,
 }
 
@@ -41,10 +39,54 @@ struct DevServersShown {
     revision: Model<Revision>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LocalPage {
+    Absent,
+    Parked,
+    Rendering,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Claim {
+    IfFree,
+    TakeOver,
+}
+
 struct HeldPreview {
     session: PreviewSession,
     replicated: bool,
+    page: LocalPage,
+    claim: Option<Claim>,
     revision: Model<Revision>,
+}
+
+impl HeldPreview {
+    fn release(&mut self, cx: &mut ModelCx<WorkspaceStore>) {
+        if self.page != LocalPage::Absent {
+            self.page = LocalPage::Absent;
+            cx.emit(PreviewReleased {
+                session_id: self.session.session_id.clone(),
+            });
+        }
+    }
+
+    fn update(
+        &mut self,
+        session: &PreviewSession,
+        elsewhere: bool,
+        cx: &mut ModelCx<WorkspaceStore>,
+    ) {
+        if self.page == LocalPage::Rendering {
+            self.session.renderer.clone_from(&session.renderer);
+            self.session.user_acted_since_snapshot = session.user_acted_since_snapshot;
+        } else {
+            if self.page == LocalPage::Parked && (elsewhere || session.tabs != self.session.tabs) {
+                self.release(cx);
+            }
+            self.session.clone_from(session);
+        }
+        self.replicated = true;
+    }
 }
 
 impl PreviewReplica {
@@ -57,9 +99,14 @@ impl PreviewReplica {
             },
             offered: false,
             sessions: HashMap::new(),
-            rendering: HashSet::new(),
-            asked: HashMap::new(),
             dev_servers: HashMap::new(),
+        }
+    }
+
+    pub(super) fn withdraw(&mut self, cx: &mut ModelCx<WorkspaceStore>) {
+        self.offered = false;
+        for (_, mut held) in self.sessions.drain() {
+            held.release(cx);
         }
     }
 
@@ -72,6 +119,8 @@ impl PreviewReplica {
                     ..PreviewSession::default()
                 },
                 replicated: false,
+                page: LocalPage::Absent,
+                claim: None,
                 revision: Revision::new(cx),
             })
     }
@@ -121,12 +170,14 @@ impl WorkspaceStore {
         }
     }
 
-    pub(super) fn unfollow_preview(&mut self, session_id: &str) {
+    pub(super) fn unfollow_preview(&mut self, session_id: &str, cx: &mut ModelCx<Self>) {
         if self.offers_preview() {
-            if !self.preview.rendering.contains(session_id)
-                && let Some(held) = self.preview.sessions.get_mut(session_id)
+            if let Some(held) = self.preview.sessions.get_mut(session_id)
+                && held.page != LocalPage::Rendering
             {
+                held.release(cx);
                 held.replicated = false;
+                held.claim = None;
             }
             let _ = self.host.unsubscribe(Subscription::new(topic(session_id)));
         }
@@ -142,55 +193,47 @@ impl WorkspaceStore {
             (
                 Topic::PreviewSession { session_id },
                 ServerEvent::PreviewSessionReplaced(session),
-            ) => {
-                if self.preview.asked.get(session_id) == Some(&false) {
-                    self.preview.asked.remove(session_id);
-                }
-                let rendering = self.preview.rendering.contains(session_id);
+            ) if self.preview.offered => {
+                let elsewhere = session
+                    .renderer
+                    .as_ref()
+                    .is_some_and(|renderer| renderer.id != self.preview.client.id);
                 let held = self.preview.held(session_id, cx);
-                let tabs = if rendering {
-                    std::mem::take(&mut held.session.tabs)
-                } else {
-                    session.tabs.clone()
-                };
-                held.session = PreviewSession {
-                    tabs,
-                    ..session.clone()
-                };
-                held.replicated = true;
+                if held.claim != Some(Claim::TakeOver) {
+                    held.claim = None;
+                    if held.page == LocalPage::Rendering
+                        && (elsewhere || session.renderer.is_none())
+                    {
+                        held.page = LocalPage::Parked;
+                    }
+                }
+                held.update(session, elsewhere, cx);
                 Some(vec![session_id.clone()])
             }
-            (Topic::Preview { .. }, ServerEvent::PreviewRenderingReplaced(sessions)) => {
+            (Topic::Preview { .. }, ServerEvent::PreviewRenderingReplaced(sessions))
+                if self.preview.offered =>
+            {
                 let mut changed = Vec::new();
                 for session in sessions {
                     let id = &session.session_id;
-                    self.preview.asked.remove(id);
-                    let adopt = self.preview.rendering.insert(id.clone());
                     let held = self.preview.held(id, cx);
-                    if adopt {
-                        held.session = session.clone();
-                        held.replicated = true;
-                    } else {
-                        held.session.renderer = session.renderer.clone();
-                    }
+                    held.claim = None;
+                    held.update(session, false, cx);
+                    held.page = LocalPage::Rendering;
                     changed.push(id.clone());
                 }
-                let released: Vec<String> = self
-                    .preview
-                    .rendering
-                    .iter()
-                    .filter(|id| {
-                        !sessions.iter().any(|session| &session.session_id == *id)
-                            && self.preview.asked.get(*id) != Some(&true)
-                    })
-                    .cloned()
-                    .collect();
-                for session_id in released {
-                    self.preview.rendering.remove(&session_id);
-                    cx.emit(PreviewReleased {
-                        session_id: session_id.clone(),
-                    });
-                    changed.push(session_id);
+                for (id, held) in &mut self.preview.sessions {
+                    if held.page == LocalPage::Rendering
+                        && held.claim != Some(Claim::TakeOver)
+                        && !sessions.iter().any(|session| session.session_id == *id)
+                    {
+                        if self.threads.get(id).is_some_and(|thread| thread.open) {
+                            held.page = LocalPage::Parked;
+                        } else {
+                            held.release(cx);
+                        }
+                        changed.push(id.clone());
+                    }
                 }
                 Some(changed)
             }
@@ -252,22 +295,21 @@ impl WorkspaceStore {
         }
     }
 
-    #[cfg(preview_backend)]
     pub(crate) fn renders_preview(&self, session_id: &str) -> bool {
-        self.preview.rendering.contains(session_id)
+        self.preview
+            .sessions
+            .get(session_id)
+            .is_some_and(|held| held.page == LocalPage::Rendering)
     }
 
     pub(crate) fn preview_place(&self, session_id: &str, cx: &ClientUi) -> PreviewPlace {
-        let held = self.preview.sessions.get(session_id);
-        if let Some(held) = held {
-            Revision::watch(&held.revision, cx);
-        }
-        if self.preview.rendering.contains(session_id) {
-            return PreviewPlace::Here;
-        }
-        let Some(held) = held else {
+        let Some(held) = self.preview.sessions.get(session_id) else {
             return PreviewPlace::Settling;
         };
+        Revision::watch(&held.revision, cx);
+        if held.page == LocalPage::Rendering {
+            return PreviewPlace::Here;
+        }
         match &held.session.renderer {
             Some(renderer) if held.replicated && renderer.id != self.preview.client.id => {
                 PreviewPlace::Elsewhere(renderer.name.clone())
@@ -277,18 +319,18 @@ impl WorkspaceStore {
     }
 
     pub(crate) fn claim_preview(&mut self, session_id: &str) {
+        let Some(held) = self.preview.sessions.get_mut(session_id) else {
+            return;
+        };
         if !self.preview.offered
-            || self.preview.rendering.contains(session_id)
-            || self.preview.asked.contains_key(session_id)
-            || !self
-                .preview
-                .sessions
-                .get(session_id)
-                .is_some_and(|held| held.replicated && held.session.renderer.is_none())
+            || !held.replicated
+            || held.page == LocalPage::Rendering
+            || held.claim.is_some()
+            || held.session.renderer.is_some()
         {
             return;
         }
-        self.preview.asked.insert(session_id.to_owned(), false);
+        held.claim = Some(Claim::IfFree);
         self.dispatch(Command::ShowPreviewHere {
             session_id: session_id.to_owned(),
             client_id: self.preview.client.id.clone(),
@@ -297,12 +339,12 @@ impl WorkspaceStore {
     }
 
     pub(crate) fn show_preview_here(&mut self, session_id: &str, cx: &mut ModelCx<Self>) {
-        if !self.preview.offered || self.preview.rendering.contains(session_id) {
+        if !self.preview.offered || self.renders_preview(session_id) {
             return;
         }
-        self.preview.held(session_id, cx);
-        self.preview.asked.insert(session_id.to_owned(), true);
-        self.preview.rendering.insert(session_id.to_owned());
+        let held = self.preview.held(session_id, cx);
+        held.page = LocalPage::Rendering;
+        held.claim = Some(Claim::TakeOver);
         self.dispatch(Command::ShowPreviewHere {
             session_id: session_id.to_owned(),
             client_id: self.preview.client.id.clone(),
@@ -313,7 +355,7 @@ impl WorkspaceStore {
     }
 
     pub(crate) fn report_preview_input(&mut self, session_id: &str) {
-        if self.preview.rendering.contains(session_id) {
+        if self.renders_preview(session_id) {
             self.dispatch(Command::ReportPreviewInput {
                 session_id: session_id.to_owned(),
                 client_id: self.preview.client.id.clone(),
@@ -372,7 +414,7 @@ impl WorkspaceStore {
             return;
         }
         let tabs = held.session.tabs.clone();
-        if self.preview.rendering.contains(&session_id) {
+        if self.renders_preview(&session_id) {
             self.dispatch(Command::ReportPreviewTabs {
                 session_id: session_id.clone(),
                 client_id: self.preview.client.id.clone(),

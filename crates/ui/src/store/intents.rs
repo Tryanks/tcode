@@ -362,7 +362,7 @@ impl WorkspaceStore {
             }
         }
         self.release_left_threads();
-        self.unfollow_preview(session_id);
+        self.unfollow_preview(session_id, cx);
         for topic in [
             tcode_protocol::Topic::SessionEvents {
                 session_id: session_id.to_owned(),

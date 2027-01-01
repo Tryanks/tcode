@@ -642,6 +642,13 @@ impl Component for PreviewPanel {
         }
 
         let place = self.place(cx);
+        #[cfg(preview_backend)]
+        if place != PreviewPlace::Here
+            && let Some(key) = active.as_deref()
+        {
+            self.lifecycle()
+                .update(cx, |lifecycle, cx| lifecycle.hide_now(Some(key), cx));
+        }
         let state = match place {
             PreviewPlace::Here => 0,
             PreviewPlace::Elsewhere(_) => 1,

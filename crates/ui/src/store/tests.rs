@@ -2004,6 +2004,102 @@ impl WorkspaceStore {
 
 #[cfg(preview_backend)]
 #[test]
+fn reclaiming_the_same_preview_after_reconnect_keeps_the_page() {
+    use super::{PreviewPlace, PreviewReleased};
+    use tcode_protocol::{PreviewClient, PreviewSession, PreviewTab};
+
+    for session_first in [false, true] {
+        let cx = &mut Driver::new();
+        let (workspace, _outgoing, _incoming, _link) =
+            crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
+        let releases = rc_subscribe::<PreviewReleased>(&workspace, cx);
+        let here = workspace.update(cx, |store, cx| {
+            store.show_alone("one".into(), cx);
+            PreviewClient {
+                id: store.preview.client_id().into(),
+                name: "Phone".into(),
+                on_host: false,
+            }
+        });
+        let page = PreviewSession {
+            session_id: "one".into(),
+            renderer: Some(here.clone()),
+            tabs: vec![PreviewTab {
+                url: Some("http://localhost:5173/".into()),
+                canvas: None,
+            }],
+            ..PreviewSession::default()
+        };
+        let assignment = |sessions| {
+            envelope(
+                Topic::Preview {
+                    client: here.clone(),
+                },
+                ServerEvent::PreviewRenderingReplaced(sessions),
+            )
+        };
+        let snapshot = |page| {
+            envelope(
+                Topic::PreviewSession {
+                    session_id: "one".into(),
+                },
+                ServerEvent::PreviewSessionReplaced(page),
+            )
+        };
+        let send = |cx: &mut Driver, event| {
+            workspace.update(cx, |store, cx| store.receive(event, cx));
+            cx.flush();
+        };
+        let place =
+            |cx: &Driver| workspace.read_with(cx, |store, cx| store.preview_place("one", cx));
+        send(cx, assignment(vec![page.clone()]));
+        assert_eq!(place(cx), PreviewPlace::Here);
+        let unassigned = snapshot(PreviewSession {
+            renderer: None,
+            ..page.clone()
+        });
+        let mut events = [assignment(Vec::new()), unassigned];
+        if session_first {
+            events.reverse();
+        }
+        for event in events {
+            send(cx, event);
+        }
+        assert_eq!(place(cx), PreviewPlace::Settling);
+        workspace.update(cx, |store, _| {
+            assert!(!store.renders_preview("one"));
+            store.claim_preview("one");
+        });
+        send(cx, assignment(vec![page.clone()]));
+        assert_eq!(place(cx), PreviewPlace::Here);
+        assert!(releases.borrow().is_empty());
+
+        send(cx, assignment(Vec::new()));
+        let mut changed = page.clone();
+        changed.renderer = None;
+        changed.tabs[0].url = Some("http://localhost:5173/other".into());
+        send(cx, snapshot(changed));
+        assert_eq!(releases.borrow().len(), 1);
+        assert_eq!(
+            workspace
+                .read_with(cx, |store, _| store.preview_url("one"))
+                .as_deref(),
+            Some("http://localhost:5173/other")
+        );
+
+        send(cx, assignment(vec![page.clone()]));
+        send(cx, assignment(Vec::new()));
+        workspace.update(cx, |store, cx| {
+            store.apply_scope(&tcode_protocol::Scope::Full, true, cx);
+        });
+        send(cx, assignment(vec![page]));
+        assert_eq!(releases.borrow().len(), 2);
+        assert_eq!(place(cx), PreviewPlace::Settling);
+    }
+}
+
+#[cfg(preview_backend)]
+#[test]
 fn show_here_moves_a_threads_preview_between_clients() {
     let desk_cx = &mut Driver::new();
     let laptop_cx = &mut Driver::new();

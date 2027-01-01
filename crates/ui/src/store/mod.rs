@@ -760,6 +760,7 @@ impl WorkspaceStore {
                 if matches!(
                     subscription.topic,
                     Topic::Preview { .. }
+                        | Topic::PreviewSession { .. }
                         | Topic::Hosting
                         | Topic::Terminal { .. }
                         | Topic::DiskUsage
@@ -769,7 +770,6 @@ impl WorkspaceStore {
                     let _ = self.host.unsubscribe(subscription);
                 }
             }
-            self.preview.offered = false;
         }
         let next = match scope {
             Scope::Full => WorkspaceScope::Full,
@@ -783,6 +783,9 @@ impl WorkspaceStore {
             },
         };
         let changed = self.scope != next;
+        if changed || (view_only && access_changed) {
+            self.preview.withdraw(cx);
+        }
         let needs_baseline = changed || access_changed || self.applied_scope_request.is_none();
         if changed {
             for subscription in self.host.subscriptions() {
