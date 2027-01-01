@@ -288,6 +288,7 @@ impl Runtime {
             .set(self.timers.elapsed.get().saturating_add(dt));
         self.timers.manual.set(manual.is_some());
         let mut ready = Vec::new();
+        let mut resumes_task = false;
         for (&id, e) in self.timers.entries.borrow_mut().iter_mut() {
             if e.phase != Phase::Tick {
                 continue;
@@ -296,6 +297,7 @@ impl Runtime {
             e.last = now;
             e.delay = e.delay.saturating_sub(elapsed);
             if e.delay.is_zero() {
+                resumes_task |= matches!(e.action, Action::Waiting(_));
                 ready.push((id, elapsed))
             }
         }
@@ -306,7 +308,13 @@ impl Runtime {
         for (id, dt) in ready {
             self.run_timer(id, dt);
         }
-        self.flush()
+        self.flush();
+        if resumes_task {
+            // Waking a future enqueues its poll. Give that continuation
+            // one batch to send UI updates for this frame. Never drain to
+            // exhaustion or let layout retries advance the mailbox.
+            self.flush();
+        }
     }
 
     /// Finish the primary frame in a custom host. [crate::App::paint] does

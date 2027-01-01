@@ -16,7 +16,7 @@ desktop = [
     "native",
     "window-attention",
 ]
-native-dialogs = ["dep:dirs"]
+native-dialogs = ["native", "dep:dirs", "dep:rfd"]
 native-preview = [
     "fuju/webview",
     "dep:tcode-traverse",
@@ -53,6 +53,7 @@ ureq = { version = "3", default-features = false, features = ["rustls", "gzip", 
 smol_str = { version = "0.3", features = ["serde"] }
 url = "2"
 dirs = { version = "7", optional = true }
+rfd = { version = "0.15", optional = true }
 percent-encoding = "2"
 uuid = { version = "1", features = ["v4"] }
 agent = { path = "../agent", default-features = false }
@@ -142,6 +143,7 @@ windows = { version = "0.62", optional = true, features = [
 ] }
 
 [dev-dependencies]
+fuju = { path = "../fuju", default-features = false, features = ["remote-web"] }
 agent = { path = "../agent", default-features = false, features = ["test-support"] }
 tcode-core = { path = "../core", default-features = false, features = ["test-support"] }
 tcode-protocol = { path = "../protocol", default-features = false, features = ["test-support"] }

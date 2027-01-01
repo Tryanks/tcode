@@ -2,7 +2,7 @@ use super::ChatView;
 use crate::session::Model;
 use crate::store::WorkspaceStore;
 use crate::test_client::{LiveHost, ScriptedHost};
-use crate::test_frames::{Driver, TestPage};
+use crate::test_frames::Driver;
 use crate::test_frames::{draw, draw_settled};
 use crate::window_state::WindowState;
 use std::sync::{Arc, atomic::AtomicU64};
@@ -17,7 +17,7 @@ pub(in crate::chat) static NEXT_RESIDENCY_TEST_ID: AtomicU64 = AtomicU64::new(0)
 
 #[test]
 fn a_compact_composer_shows_effort_approval_and_context() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
 
     let mut timeline = synthetic_markdown_timeline(1);
     timeline.usage = Some(agent::TokenUsage {
@@ -29,7 +29,7 @@ fn a_compact_composer_shows_effort_approval_and_context() {
     meta.provider = agent::ProviderKind::Codex;
     meta.model = Some("effort-layout".into());
     let session_id = meta.id.clone();
-    cx.update(crate::markdown::init);
+    cx.with_client(crate::markdown::init);
     let mut host = LiveHost::bare(cx, "chat-residency-test", |disk, _| {
         disk.save_models(
             agent::ProviderKind::Codex,
@@ -102,7 +102,7 @@ fn a_compact_composer_shows_effort_approval_and_context() {
 }
 
 pub(crate) fn add_chat_window(
-    cx: &mut TestPage,
+    cx: &mut Driver,
     build: impl FnOnce(&mut crate::session::Surface, &mut crate::session::ModelCx<ChatView>) -> ChatView,
 ) -> (Model<ChatView>, &mut crate::test_frames::Driver) {
     struct Framed {
@@ -128,7 +128,7 @@ pub(crate) fn add_chat_window(
 }
 
 pub(crate) fn add_chat_window_hosting_dialogs(
-    cx: &mut TestPage,
+    cx: &mut Driver,
     build: impl FnOnce(&mut crate::session::Surface, &mut crate::session::ModelCx<ChatView>) -> ChatView,
 ) -> (Model<ChatView>, &mut crate::test_frames::Driver) {
     let mut chat = None;
@@ -204,12 +204,12 @@ pub(in crate::chat) fn single_assistant_timeline(id: &str, text: &str) -> Timeli
 }
 
 pub(in crate::chat) fn seed_chat(
-    cx: &mut TestPage,
+    cx: &mut Driver,
     timeline: Timeline,
 ) -> (Model<WorkspaceStore>, Model<WindowState>, String) {
     let (store, window_state, session_id, live, _) =
         seed_chat_scripted(cx, log_of(&timeline), false, None, false);
-    cx.on_quit(move || drop(live));
+    cx.keep(live);
     (store, window_state, session_id)
 }
 
@@ -338,10 +338,10 @@ pub(crate) struct RunningThread {
     pub(crate) provider: ScriptedHandles,
 }
 
-pub(in crate::chat) fn live_turn(cx: &mut TestPage) -> (LiveHost, String, ScriptedHandles) {
+pub(in crate::chat) fn live_turn(cx: &mut Driver) -> (LiveHost, String, ScriptedHandles) {
     let meta = thread_meta(None);
     let scripts = tcode_runtime::app::Scripts::default();
-    cx.update(crate::markdown::init);
+    cx.with_client(crate::markdown::init);
     let mut live = LiveHost::with_services(
         cx,
         "chat-residency-test",
@@ -366,7 +366,7 @@ pub(in crate::chat) fn show_thread(
     store: &Model<WorkspaceStore>,
     driver: &mut crate::store::tests::LocalHostDriver,
     thread: &str,
-    cx: &mut TestPage,
+    cx: &mut Driver,
 ) {
     store.update(cx, |store, cx| store.show_alone(thread.to_owned(), cx));
     driver.wait_until(cx, "selected conversation", |cx| {
@@ -378,10 +378,10 @@ pub(in crate::chat) fn open_shown<'a>(
     store: &Model<WorkspaceStore>,
     thread: &str,
     size: fuju::Size,
-    cx: &'a mut TestPage,
+    cx: &'a mut Driver,
 ) -> (Model<ChatView>, &'a mut Driver) {
     let store = store.clone();
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.with_client(|cx| cx.set_reduce_motion(true));
     let window_state = cx.model(|_| WindowState::default());
     let (chat, cx) = add_chat_window(cx, |window, cx| {
         ChatView::new(store, window_state, Some(thread.to_owned()), window, cx)
@@ -391,7 +391,7 @@ pub(in crate::chat) fn open_shown<'a>(
 }
 
 pub(crate) fn running_thread(
-    cx: &mut TestPage,
+    cx: &mut Driver,
     events: Vec<agent::AgentEvent>,
     arrived: impl Fn(&WorkspaceStore, &crate::session::ClientUi) -> bool,
 ) -> RunningThread {
@@ -408,7 +408,7 @@ pub(crate) fn running_thread(
                     .is_some_and(|status| status.activity.turn_running)
         })
     });
-    cx.on_quit(move || drop(live));
+    cx.keep(live);
     RunningThread {
         store,
         session_id,
@@ -421,7 +421,7 @@ pub(crate) fn scripted_turn(
     driver: &mut crate::store::tests::LocalHostDriver,
     thread: &str,
     provider: agent::ProviderKind,
-    cx: &mut TestPage,
+    cx: &mut Driver,
 ) -> ScriptedHandles {
     let scripted = scripts.script(provider);
     let handles = (scripted.commands.clone(), scripted.events.clone());
@@ -445,7 +445,7 @@ pub(crate) fn scripted_turn(
 }
 
 pub(crate) fn seeded_store(
-    cx: &mut TestPage,
+    cx: &mut Driver,
     log: impl IntoIterator<Item = agent::AgentEvent>,
     paged: bool,
     provider: Option<agent::ProviderKind>,
@@ -456,7 +456,7 @@ pub(crate) fn seeded_store(
         message: "short".into(),
     });
     let log: Vec<_> = warnings.chain(log).collect();
-    cx.update(crate::markdown::init);
+    cx.with_client(crate::markdown::init);
     let live = LiveHost::with_services(
         cx,
         "chat-residency-test",
@@ -470,14 +470,14 @@ pub(crate) fn seeded_store(
 }
 
 pub(in crate::chat) fn seeded_chat_host_on(
-    cx: &mut TestPage,
+    cx: &mut Driver,
     log: Vec<agent::AgentEvent>,
     paged: bool,
     provider: Option<agent::ProviderKind>,
     launcher: tcode_runtime::app::ProviderLauncher,
 ) -> (tcode_runtime::pipe::SpawnedHost, String) {
-    cx.update(crate::test_client::init);
-    cx.update(crate::markdown::init);
+    cx.with_client(crate::test_client::init);
+    cx.with_client(crate::markdown::init);
     let store = tcode_services::store::SessionStore::open_at(crate::store::tests::scratch_root(
         "chat-residency-test",
     ))
@@ -507,13 +507,13 @@ pub(in crate::chat) struct TwoThreads {
 }
 
 pub(in crate::chat) fn seed_two_threads(
-    cx: &mut TestPage,
+    cx: &mut Driver,
     first: Timeline,
     second: Timeline,
 ) -> TwoThreads {
     let (first_meta, second_meta) = (thread_meta(None), thread_meta(None));
     let scripts = tcode_runtime::app::Scripts::default();
-    cx.update(crate::markdown::init);
+    cx.with_client(crate::markdown::init);
     let mut live = LiveHost::with_services(
         cx,
         "chat-residency-test",
@@ -573,7 +573,7 @@ pub(crate) type ScriptedHandles = (
 );
 
 pub(in crate::chat) fn seed_chat_scripted(
-    cx: &mut TestPage,
+    cx: &mut Driver,
     log: Vec<agent::AgentEvent>,
     paged: bool,
     provider: Option<agent::ProviderKind>,
@@ -657,13 +657,13 @@ pub(in crate::chat) fn qa_turns(count: usize, repeat: usize) -> Vec<agent::Agent
 
 impl ScriptedThread {
     pub(in crate::chat) fn new(
-        cx: &mut TestPage,
+        cx: &mut Driver,
         events: Vec<agent::AgentEvent>,
         held_from: usize,
         running: bool,
     ) -> Self {
         let host = ScriptedHost::local(cx);
-        cx.update(crate::markdown::init);
+        cx.with_client(crate::markdown::init);
         let mut status = crate::store::tests::draft_status();
         status.session_id = THREAD.into();
         status.draft = false;
@@ -785,7 +785,7 @@ impl ScriptedThread {
         let pages = std::iter::from_fn(|| {
             cx.flush();
             draw(cx);
-            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.frame();
             cx.flush();
             let before = self.answer_page(8)?;
             cx.flush();
@@ -802,7 +802,7 @@ impl ScriptedThread {
 
     pub(in crate::chat) fn open<'a>(
         &self,
-        cx: &'a mut TestPage,
+        cx: &'a mut Driver,
     ) -> (Model<ChatView>, &'a mut Driver) {
         self.open_at(fuju::Size::new((1_024.), 700.), cx)
     }
@@ -810,7 +810,7 @@ impl ScriptedThread {
     pub(in crate::chat) fn open_at<'a>(
         &self,
         size: fuju::Size,
-        cx: &'a mut TestPage,
+        cx: &'a mut Driver,
     ) -> (Model<ChatView>, &'a mut Driver) {
         let store = self.store.clone();
         let window_state = cx.model(|_| WindowState::default());

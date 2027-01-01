@@ -126,6 +126,17 @@ impl PortableFonts {
     }
 }
 impl TextSystem for PortableFonts {
+    fn advance(&self, text: &str, font: &Font) -> f32 {
+        self.buffer(text, font, 1.)
+            .and_then(|buf| {
+                buf.layout_runs()
+                    .next()
+                    .filter(|r| !r.glyphs.is_empty())
+                    .map(|r| r.line_w)
+            })
+            .unwrap_or_else(|| TestFonts.advance(text, font))
+    }
+
     fn measure(&self, text: &str, font: &Font) -> TextMetrics {
         let Some(buf) = self.buffer(text, font, 1.) else {
             return TestFonts.measure(text, font);

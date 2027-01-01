@@ -1,6 +1,6 @@
-use crate::ui_prelude::*;
 #[cfg(not(any(target_os = "android", target_os = "windows")))]
-use gpui_webview::WebView;
+use crate::preview_panel::document::WebView;
+use crate::ui_prelude::*;
 use serde_json::Value;
 use tcode_protocol::PreviewResponse;
 

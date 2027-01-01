@@ -202,7 +202,7 @@ pub fn pair_error(error: &PairError) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_frames::TestPage;
+    use crate::test_frames::Driver;
 
     use super::*;
 
@@ -221,7 +221,7 @@ mod tests {
 
     #[test]
     fn a_pasted_link_is_the_whole_request_and_anything_else_is_flagged() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (form, cx) = cx.mount(|window, cx| Holder(PairForm::new(window, cx)));
         let url = tcode_client::pairing::pair_url(&invite());
         cx.update(|window, cx| {

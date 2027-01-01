@@ -1,3 +1,4 @@
+// Adapted for Fuju.rs, including field input, focus and accessibility placement.
 // The page side of Tryanks.Fuju.Web that applies frames and reports input: the same code in a WebAssembly page and
 // in a page served by a desktop application. Written as an Emscripten JavaScript library so that the wasm build links it;
 // a page that loads it as a plain script defines addToLibrary first.
@@ -1123,6 +1124,16 @@ addToLibrary({
       FujuDomWeb.setAttr(el, 'data-fuju-focused', f.a11yFocused ? 'true' : null);
     },
 
+    a11yBounds(el, node) {
+      const b = node.bounds || [0, 0, 0, 0];
+      const style = el.style;
+      const left = b[0] + 'px', topPx = b[1] + 'px', width = Math.max(1, b[2]) + 'px', height = Math.max(1, b[3]) + 'px';
+      if (style.left !== left) style.left = left;
+      if (style.top !== topPx) style.top = topPx;
+      if (style.width !== width) style.width = width;
+      if (style.height !== height) style.height = height;
+    },
+
     a11yUpdate(w, el, node, top) {
       FujuDomWeb.applyAttrs(el, el.__fujuAttrs, node.attrs || {});
       el.__fujuAttrs = node.attrs || {};
@@ -1147,13 +1158,7 @@ addToLibrary({
         el.indeterminate = !!node.indeterminate;
       }
 
-      const b = node.bounds || [0, 0, 0, 0];
-      const style = el.style;
-      const left = b[0] + 'px', topPx = b[1] + 'px', width = Math.max(1, b[2]) + 'px', height = Math.max(1, b[3]) + 'px';
-      if (style.left !== left) style.left = left;
-      if (style.top !== topPx) style.top = topPx;
-      if (style.width !== width) style.width = width;
-      if (style.height !== height) style.height = height;
+      FujuDomWeb.a11yBounds(el, node);
 
       el.__fujuClick = !!node.click;
       el.__fujuFocus = !!node.focus;
@@ -1293,6 +1298,7 @@ addToLibrary({
     },
 
     a11yDestroy(w) {
+      w.a11ySnapshot = null;
       if (!w.a11yRoot) return;
       const hadFocus = w.a11yRoot.contains(document.activeElement);
       w.a11yRoot.remove();

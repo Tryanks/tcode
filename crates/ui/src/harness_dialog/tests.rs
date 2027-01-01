@@ -1,6 +1,6 @@
 use super::*;
 use crate::test_client::ScriptedHost;
-use crate::test_frames::{Driver, TestPage};
+use crate::test_frames::Driver;
 use crate::test_frames::{click, click_draw, draw, draw_settled, resize};
 use fuju::Modifiers;
 use tcode_core::provider_status::ProviderAuth;
@@ -13,7 +13,7 @@ fn host_with(
     settings: Settings,
     providers: ProvidersStatus,
     sessions: Vec<tcode_core::project::SessionMeta>,
-    cx: &mut TestPage,
+    cx: &mut Driver,
 ) -> ScriptedHost {
     seeded(ScriptedHost::local(cx), settings, providers, sessions, cx)
 }
@@ -23,7 +23,7 @@ fn seeded(
     settings: Settings,
     providers: ProvidersStatus,
     sessions: Vec<tcode_core::project::SessionMeta>,
-    cx: &mut TestPage,
+    cx: &mut Driver,
 ) -> ScriptedHost {
     host.push(Topic::Settings, ServerEvent::SettingsSnapshot(settings));
     host.push(
@@ -49,7 +49,7 @@ fn sent_patches(host: &ScriptedHost) -> Vec<(String, ProfileSettingsPatch)> {
 fn open<'a>(
     host: &ScriptedHost,
     harness: HarnessId,
-    cx: &'a mut TestPage,
+    cx: &'a mut Driver,
 ) -> (Model<HarnessDialog>, &'a mut Driver) {
     let store = host.store.clone();
     let (dialog, cx) = cx.mount(|window, cx| HarnessDialog::new(store, harness, true, window, cx));
@@ -150,7 +150,7 @@ fn settings_and_status() -> (Settings, ProvidersStatus) {
 
 #[test]
 fn sections_follow_the_harness_description() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (settings, status) = settings_and_status();
     let host = host_with(settings, status, Vec::new(), cx);
@@ -270,7 +270,7 @@ fn model(id: &str) -> agent::ModelSpec {
 
 #[test]
 fn model_switches_edit_the_default_account_and_each_profile_separately() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (mut settings, mut status) = settings_and_status();
     let kind = ProviderKind::ClaudeCode;
@@ -316,7 +316,7 @@ fn model_switches_edit_the_default_account_and_each_profile_separately() {
 
 #[test]
 fn quick_model_switches_all_reach_the_host_in_the_form_its_protocol_takes() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let kind = ProviderKind::ClaudeCode;
     let edit = |patch| Command::UpdateProfileSettings {
@@ -384,7 +384,7 @@ fn quick_model_switches_all_reach_the_host_in_the_form_its_protocol_takes() {
 
 #[test]
 fn an_unnamed_env_row_keeps_its_sensitivity_choice_across_a_host_refresh() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (settings, status) = settings_and_status();
     let host = host_with(settings.clone(), status, Vec::new(), cx);
@@ -408,7 +408,7 @@ fn an_unnamed_env_row_keeps_its_sensitivity_choice_across_a_host_refresh() {
 
 #[test]
 fn account_edits_the_host_has_not_confirmed_stay_in_the_ones_after_them() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (mut settings, status) = settings_and_status();
     settings
@@ -450,7 +450,7 @@ fn account_edits_the_host_has_not_confirmed_stay_in_the_ones_after_them() {
 
 #[test]
 fn an_older_host_keeps_acp_favorites_without_a_visibility_switch() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (settings, mut status) = settings_and_status();
     status
@@ -472,7 +472,7 @@ fn an_older_host_keeps_acp_favorites_without_a_visibility_switch() {
 
 #[test]
 fn an_acp_model_switch_and_favorite_target_the_installed_agent() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (mut settings, mut status) = settings_and_status();
     settings.acp_agents.get_mut("gemini").unwrap().hidden_models =
@@ -510,7 +510,7 @@ fn an_acp_model_switch_and_favorite_target_the_installed_agent() {
 
 #[test]
 fn unreadable_secrets_are_said_beside_the_variables() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (settings, mut status) = settings_and_status();
     status.secrets_unreadable = Some("secrets.json is unreadable".into());
@@ -521,7 +521,7 @@ fn unreadable_secrets_are_said_beside_the_variables() {
 
 #[test]
 fn a_harness_shows_its_own_mcp_servers_and_saves_its_default_permission() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (settings, status) = settings_and_status();
     let host = host_with(settings, status, Vec::new(), cx);
@@ -571,7 +571,7 @@ fn a_harness_shows_its_own_mcp_servers_and_saves_its_default_permission() {
 
 #[test]
 fn states_show_as_banners_and_a_missing_cli_as_its_install() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (mut settings, mut status) = settings_and_status();
     settings.provider_mut(ProviderKind::ClaudeCode).enabled = false;
@@ -655,7 +655,7 @@ fn states_show_as_banners_and_a_missing_cli_as_its_install() {
 
 #[test]
 fn fields_are_saved_as_they_are_left() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (settings, status) = settings_and_status();
     let host = host_with(settings, status, Vec::new(), cx);

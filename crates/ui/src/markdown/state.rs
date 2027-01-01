@@ -100,7 +100,7 @@ pub struct MarkdownState {
     pub(super) link_press_origin: Option<Point>,
     text: String,
     parsed: Rc<BlockNode>,
-    items: Rc<[RootItem]>,
+    pub(super) items: Rc<[RootItem]>,
     root_block_starts: Option<Vec<usize>>,
     defines_links: bool,
     item_heights: Rc<RefCell<render::ItemHeights>>,
@@ -942,7 +942,7 @@ impl MarkdownState {
 mod tests {
     use crate::scene::{Component, IntoWidget, block};
     use crate::session::{Model, ModelCx, Surface};
-    use crate::test_frames::{Driver, TestPage};
+    use crate::test_frames::Driver;
 
     use super::*;
 
@@ -969,9 +969,9 @@ mod tests {
 
     #[test]
     fn streamed_appends_match_full_parse() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
-        cx.update(super::super::init);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
+        cx.with_client(super::super::init);
         let documents = [
             "plain paragraph\ncontinued line\n\n# atx heading\n\nSetext heading\n===\n",
             "- outer\n  - nested one\n  - nested two\n\n1. ordered\n   1. nested ordered\n\n> quoted\n>\n> - with a list\n",
@@ -986,10 +986,10 @@ mod tests {
         ];
 
         for document in documents {
-            let expected = cx.update(|cx| cx.model(|cx| MarkdownState::new(document, cx)));
+            let expected = cx.with_client(|cx| cx.model(|cx| MarkdownState::new(document, cx)));
             let expected_tree = expected.read_with(cx, |state, _| state.parsed.clone());
             for chunk_size in [1, 7, 64] {
-                let streamed = cx.update(|cx| cx.model(|cx| MarkdownState::new("", cx)));
+                let streamed = cx.with_client(|cx| cx.model(|cx| MarkdownState::new("", cx)));
                 for chunk in document.as_bytes().chunks(chunk_size) {
                     let chunk = std::str::from_utf8(chunk).expect("test corpus is ASCII");
                     streamed.update(cx, |state, cx| state.push_str(chunk, cx));
@@ -1011,7 +1011,7 @@ mod tests {
                             .iter()
                             .flat_map(|inline| &inline.marks)
                             .filter_map(|(_, mark)| {
-                                mark.link.as_ref().map(|link| link.url.as_ref())
+                                mark.link.as_ref().map(|link| link.url.as_str())
                             })
                             .collect::<Vec<_>>();
                         assert_eq!(urls, ["https://example.com"], "chunk size {chunk_size}");
@@ -1030,11 +1030,11 @@ mod tests {
         use crate::scene::PointerButton;
         use fuju::Modifiers;
         cx.press(start, PointerButton::Primary, Modifiers::default());
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        crate::test_frames::draw(cx);
         cx.move_to(end, Modifiers::default());
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        crate::test_frames::draw(cx);
         cx.release(end, PointerButton::Primary, Modifiers::default());
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        crate::test_frames::draw(cx);
         view.read_with(cx, |root, cx| {
             let state = root.markdown.read(cx);
             let document = &state.selection.as_ref().unwrap().document;
@@ -1042,18 +1042,18 @@ mod tests {
         })
     }
 
-    fn open<'a>(text: &str, cx: &'a mut TestPage) -> (Model<SelectAllRoot>, &'a mut Driver) {
-        cx.update(crate::test_client::init);
-        cx.update(super::super::init);
+    fn open<'a>(text: &str, cx: &'a mut Driver) -> (Model<SelectAllRoot>, &'a mut Driver) {
+        cx.with_client(crate::test_client::init);
+        cx.with_client(super::super::init);
         let text = text.to_string();
         let (view, cx) = cx.mount(|_, cx| SelectAllRoot::new(&text, cx));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        crate::test_frames::draw(cx);
         (view, cx)
     }
 
     #[test]
     fn a_drag_through_a_table_takes_each_cell_whole_before_the_next() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
 
         let (view, cx) = open(
             "| name | value |\n| --- | --- |\n\
@@ -1063,8 +1063,8 @@ mod tests {
         );
         let first = cx.bounds("markdown-table-cell-content-1-0").unwrap();
         let second = cx.bounds("markdown-table-cell-content-1-1").unwrap();
-        let start = fuju::Point::new(first.left() + 1., first.top() + 4.);
-        let end = fuju::Point::new(second.right() - 1., second.top() + 4.);
+        let start = fuju::Point::new(first.x + 1., first.y + 4.);
+        let end = fuju::Point::new(second.right() - 1., second.y + 4.);
         assert_eq!(
             drag(&view, start, end, cx),
             "a long first cell whose words wrap over several rows of the table, because the \

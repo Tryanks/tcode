@@ -49,6 +49,7 @@ impl Canvas<'_> {
         let mut child = Canvas {
             transform: self.transform * map,
             commands: self.commands,
+            widths: self.widths,
             clips: self.clips.clone(),
             ..*self
         };
@@ -59,6 +60,7 @@ impl Canvas<'_> {
         let mut child = Canvas {
             opacity: self.opacity * value.clamp(0., 1.),
             commands: self.commands,
+            widths: self.widths,
             clips: self.clips.clone(),
             ..*self
         };
@@ -81,6 +83,7 @@ impl Canvas<'_> {
         });
         let mut child = Canvas {
             commands: self.commands,
+            widths: self.widths,
             clips: clips.into(),
             ..*self
         };

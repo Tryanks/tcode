@@ -1,6 +1,6 @@
 use super::*;
 use crate::test_client::ScriptedHost;
-use crate::test_frames::TestPage;
+use crate::test_frames::Driver;
 use crate::test_frames::{draw_settled, resize, tap};
 use tcode_protocol::{
     PullRequestCapabilities, PullRequestComment, PullRequestPatch, Query, QueryResponse,
@@ -114,7 +114,7 @@ impl Component for PhonePage {
 
 #[test]
 fn the_phone_navigation_menu_delivers_its_link_action() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
 
     let Mounted { host, view, cx } = mount(cx);
     let session = pr_session(
@@ -138,7 +138,7 @@ fn the_phone_navigation_menu_delivers_its_link_action() {
         view.window_state
             .update(cx, |state, cx| state.set_compact(true, cx))
     });
-    cx.replace_root_view(|_, _| PhonePage(view.clone()));
+    cx.mount(|_, _| PhonePage(view.clone()));
     resize(cx, 393., 852.);
     draw_settled(cx);
     let more = cx.bounds("phone-action-1").unwrap().center();
@@ -157,9 +157,9 @@ fn the_phone_navigation_menu_delivers_its_link_action() {
     );
 }
 
-fn mount(cx: &mut TestPage) -> Mounted<'_> {
+fn mount(cx: &mut Driver) -> Mounted<'_> {
     let host = ScriptedHost::local(cx);
-    cx.update(crate::markdown::init);
+    cx.with_client(crate::markdown::init);
     let window_state = cx.model(|_| WindowState::default());
     let store = host.store.clone();
     let (view, cx) = cx.mount(|_, cx| PullRequestView::new(store, window_state.clone(), cx));
@@ -202,7 +202,7 @@ fn conversation() -> PullRequestConversation {
 
 #[test]
 fn an_expiry_reread_keeps_the_pages_read_after_page_one_and_the_scroll() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let m = mount(cx);
     m.cx.update(|_, cx| cx.set_reduce_motion(true));
     let later = 3600;
@@ -309,7 +309,7 @@ fn an_expiry_reread_keeps_the_pages_read_after_page_one_and_the_scroll() {
 
 #[test]
 fn a_reread_with_a_new_comment_keeps_the_readers_place() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let m = mount(cx);
     let with_comments = |count: usize| {
         let mut conv = conversation();
@@ -365,7 +365,7 @@ fn a_reread_with_a_new_comment_keeps_the_readers_place() {
 
 #[test]
 fn the_labels_row_is_absent_where_the_host_has_no_labels() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     for (labels, applied, shown) in [
         (true, false, true),
         (false, false, false),

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::session::Task;
-use crate::test_frames::{Driver, TestPage};
+use crate::test_frames::Driver;
 use agent::ProviderKind;
 use tcode_client::{
     ConnectionState, HostLink,
@@ -555,14 +555,14 @@ pub(crate) fn poll_link(link: &HostLink) {
 
 pub(crate) fn manual_store(
     attachment: WorkspaceAttachment,
-    cx: &mut TestPage,
+    cx: &mut Driver,
 ) -> (
     Model<WorkspaceStore>,
     async_channel::Receiver<String>,
     async_channel::Sender<String>,
     HostLink,
 ) {
-    cx.update(init);
+    cx.with_client(init);
     let (to_host, outgoing) = async_channel::unbounded();
     let (incoming, from_host) = async_channel::unbounded();
     let link = link_to(&attachment, to_host, from_host);
@@ -575,7 +575,7 @@ pub(crate) fn manual_store(
 fn unseeded_store(
     attachment: WorkspaceAttachment,
     current_host: Option<tcode_client::host::LiveHost>,
-    cx: &mut TestPage,
+    cx: &mut Driver,
 ) -> (
     Model<WorkspaceStore>,
     async_channel::Receiver<String>,
@@ -583,13 +583,13 @@ fn unseeded_store(
     HostLink,
     Task<()>,
 ) {
-    cx.update(init);
+    cx.with_client(init);
     let (to_host, outgoing) = async_channel::unbounded();
     let (incoming, from_host) = async_channel::unbounded();
     let link = link_to(&attachment, to_host, from_host);
     let pump_link = link.clone();
     let pump = cx
-        .background_executor
+        .with_client(|cx| cx.local.clone())
         .spawn(async move { pump_link.pump().await });
     let store = cx
         .model(|cx| WorkspaceStore::new_attached(link.clone(), attachment, None, current_host, cx));
@@ -609,7 +609,7 @@ fn link_to(
 
 pub(crate) fn scripted_store(
     attachment: WorkspaceAttachment,
-    cx: &mut TestPage,
+    cx: &mut Driver,
 ) -> (
     Model<WorkspaceStore>,
     async_channel::Receiver<String>,
@@ -631,7 +631,7 @@ pub(crate) struct ScriptedHost {
 }
 
 impl ScriptedHost {
-    pub(crate) fn local(cx: &mut TestPage) -> Self {
+    pub(crate) fn local(cx: &mut Driver) -> Self {
         let (store, outgoing, incoming, link, pump) =
             scripted_store(WorkspaceAttachment::Local, cx);
         Self {
@@ -643,7 +643,7 @@ impl ScriptedHost {
         }
     }
 
-    pub(crate) fn remote(host_id: &str, name: &str, cx: &mut TestPage) -> Self {
+    pub(crate) fn remote(host_id: &str, name: &str, cx: &mut Driver) -> Self {
         let (store, outgoing, incoming, link, pump) = scripted_store(
             WorkspaceAttachment::Remote {
                 host_id: host_id.into(),
@@ -660,7 +660,7 @@ impl ScriptedHost {
         }
     }
 
-    pub(crate) fn remote_at(protocol: u32, cx: &mut TestPage) -> Self {
+    pub(crate) fn remote_at(protocol: u32, cx: &mut Driver) -> Self {
         let machine = PairedHost {
             version: Some(tcode_protocol::BuildVersion::only_protocol(protocol)),
             ..paired_host("machine", "Machine")
@@ -683,7 +683,7 @@ impl ScriptedHost {
         }
     }
 
-    pub(crate) fn unseeded(attachment: WorkspaceAttachment, cx: &mut TestPage) -> Self {
+    pub(crate) fn unseeded(attachment: WorkspaceAttachment, cx: &mut Driver) -> Self {
         let (store, outgoing, incoming, link, pump) = unseeded_store(attachment, None, cx);
         Self {
             store,
@@ -694,7 +694,7 @@ impl ScriptedHost {
         }
     }
 
-    pub(crate) fn manual(attachment: WorkspaceAttachment, cx: &mut TestPage) -> Self {
+    pub(crate) fn manual(attachment: WorkspaceAttachment, cx: &mut Driver) -> Self {
         let (store, outgoing, incoming, link) = manual_store(attachment, cx);
         Self {
             store,
@@ -705,8 +705,8 @@ impl ScriptedHost {
         }
     }
 
-    pub(crate) fn own_page(cx: &mut TestPage) -> Self {
-        cx.update(init);
+    pub(crate) fn own_page(cx: &mut Driver) -> Self {
+        cx.with_client(init);
         let (to_host, outgoing) = async_channel::unbounded();
         let (incoming, from_host) = async_channel::unbounded();
         let link = HostLink::new_remote(to_host, from_host, None);
@@ -723,8 +723,8 @@ impl ScriptedHost {
         }
     }
 
-    pub(crate) fn manual_unseeded(attachment: WorkspaceAttachment, cx: &mut TestPage) -> Self {
-        cx.update(init);
+    pub(crate) fn manual_unseeded(attachment: WorkspaceAttachment, cx: &mut Driver) -> Self {
+        cx.with_client(init);
         let (to_host, outgoing) = async_channel::unbounded();
         let (incoming, from_host) = async_channel::unbounded();
         let link = link_to(&attachment, to_host, from_host);
@@ -853,7 +853,7 @@ pub(crate) fn host_index(
 }
 
 pub(crate) fn answer_outside_index(
-    cx: &mut TestPage,
+    cx: &mut Driver,
     requests: async_channel::Receiver<String>,
     replies: async_channel::Sender<String>,
     outside: Vec<SessionMeta>,
@@ -864,7 +864,7 @@ pub(crate) fn answer_outside_index(
         sessions,
         ..Default::default()
     };
-    cx.background_executor.spawn(async move {
+    cx.with_client(|cx| cx.local.clone()).spawn(async move {
         while let Ok(line) = requests.recv().await {
             let message = decode_client_line(&line).unwrap();
             let ClientPayload::Query(query) = message.payload else {
@@ -941,7 +941,7 @@ pub(crate) fn seed_full_scope(
     store: &Model<WorkspaceStore>,
     incoming: &async_channel::Sender<String>,
     deferred: Vec<String>,
-    cx: &mut TestPage,
+    cx: &mut Driver,
 ) {
     seed_full_scope_reply(store, incoming, 1, deferred, cx);
 }
@@ -951,7 +951,7 @@ pub(crate) fn seed_full_scope_reply(
     incoming: &async_channel::Sender<String>,
     request_id: u64,
     deferred: Vec<String>,
-    cx: &mut TestPage,
+    cx: &mut Driver,
 ) {
     seed_scope_reply(store, incoming, request_id, deferred, false, cx);
 }
@@ -962,7 +962,7 @@ pub(crate) fn seed_scope_reply(
     request_id: u64,
     deferred: Vec<String>,
     view_only: bool,
-    cx: &mut TestPage,
+    cx: &mut Driver,
 ) {
     push_request_event(
         incoming,
@@ -983,8 +983,8 @@ pub(crate) fn seed_scope_reply(
     }
 }
 
-pub(crate) fn place_shown_threads(store: &Model<WorkspaceStore>, cx: &mut TestPage) {
-    cx.update(|cx| {
+pub(crate) fn place_shown_threads(store: &Model<WorkspaceStore>, cx: &mut Driver) {
+    cx.with_client(|cx| {
         cx.subscribe(store, |store, shown: &crate::store::ShowThread, cx| {
             store.update(cx, |store, cx| {
                 store.show_alone(shown.session_id.clone(), cx)
@@ -1022,7 +1022,7 @@ impl LocalHostDriver {
         }
     }
 
-    pub(crate) fn attach_local(&self, cx: &mut TestPage) -> Model<WorkspaceStore> {
+    pub(crate) fn attach_local(&self, cx: &mut Driver) -> Model<WorkspaceStore> {
         cx.model(|cx| {
             WorkspaceStore::new_attached(
                 self.link.clone(),
@@ -1034,7 +1034,7 @@ impl LocalHostDriver {
         })
     }
 
-    pub(crate) fn workspace(&mut self, cx: &mut TestPage) -> Model<WorkspaceStore> {
+    pub(crate) fn workspace(&mut self, cx: &mut Driver) -> Model<WorkspaceStore> {
         let workspace = self.attach_local(cx);
         place_shown_threads(&workspace, cx);
         self.wait_until(cx, "workspace baseline", |cx| {
@@ -1045,7 +1045,7 @@ impl LocalHostDriver {
 
     pub(crate) fn await_with_events<T>(
         &mut self,
-        cx: &mut TestPage,
+        cx: &mut Driver,
         future: impl std::future::Future<Output = T>,
     ) -> T {
         let mut future = std::pin::pin!(future);
@@ -1065,23 +1065,18 @@ impl LocalHostDriver {
         answer.expect("reply observed")
     }
 
-    pub(crate) fn recv<T>(
-        &mut self,
-        cx: &mut TestPage,
-        receiver: &async_channel::Receiver<T>,
-    ) -> T {
+    pub(crate) fn recv<T>(&mut self, cx: &mut Driver, receiver: &async_channel::Receiver<T>) -> T {
         self.await_with_events(cx, receiver.recv())
             .expect("the sender is open")
     }
 
-    pub(crate) fn step(&mut self, cx: &mut TestPage) {
+    pub(crate) fn step(&mut self, cx: &mut Driver) {
         if let Some(pump) = &mut self.pump {
             let mut task_cx = std::task::Context::from_waker(&self.waker);
             if pump.as_mut().poll(&mut task_cx).is_ready() {
                 self.pump = None;
             }
         }
-        cx.flush();
         cx.flush();
     }
 
@@ -1095,9 +1090,9 @@ impl LocalHostDriver {
 
     pub(crate) fn wait_until(
         &mut self,
-        cx: &mut TestPage,
+        cx: &mut Driver,
         what: &str,
-        mut ready: impl FnMut(&TestPage) -> bool,
+        mut ready: impl FnMut(&Driver) -> bool,
     ) {
         loop {
             self.step(cx);
@@ -1124,20 +1119,20 @@ impl LocalHostDriver {
         }
     }
 
-    pub(crate) fn command(&mut self, cx: &mut TestPage, command: Command) {
+    pub(crate) fn command(&mut self, cx: &mut Driver, command: Command) {
         let link = self.link.clone();
         self.await_with_events(cx, link.command(command))
             .expect("typed host command");
     }
 
-    pub(crate) fn round_trip(&mut self, cx: &mut TestPage) {
+    pub(crate) fn round_trip(&mut self, cx: &mut Driver) {
         let link = self.link.clone();
         self.await_with_events(cx, link.query(Query::Ping))
             .expect("the host answers a ping");
         self.step(cx);
     }
 
-    pub(crate) fn shutdown(&mut self, cx: &mut TestPage, host: &SpawnedHost) {
+    pub(crate) fn shutdown(&mut self, cx: &mut Driver, host: &SpawnedHost) {
         let link = self.link.clone();
         self.await_with_events(cx, link.shutdown())
             .expect("stop host");
@@ -1216,7 +1211,7 @@ pub(crate) fn thread(
     meta
 }
 
-pub(crate) fn archived(cx: &TestPage, workspace: &Model<WorkspaceStore>, id: &str) -> bool {
+pub(crate) fn archived(cx: &Driver, workspace: &Model<WorkspaceStore>, id: &str) -> bool {
     workspace.read_with(cx, |store, _| store.is_archived_in_replica(id))
 }
 
@@ -1263,7 +1258,7 @@ pub(crate) struct LiveHost {
 
 impl LiveHost {
     pub(crate) fn new(
-        cx: &mut TestPage,
+        cx: &mut Driver,
         tag: &str,
         seed: impl FnOnce(&SessionStore, &std::path::Path),
     ) -> Self {
@@ -1271,7 +1266,7 @@ impl LiveHost {
     }
 
     pub(crate) fn bare(
-        cx: &mut TestPage,
+        cx: &mut Driver,
         tag: &str,
         seed: impl FnOnce(&SessionStore, &std::path::Path),
     ) -> Self {
@@ -1287,7 +1282,7 @@ impl LiveHost {
     }
 
     pub(crate) fn with_services(
-        cx: &mut TestPage,
+        cx: &mut Driver,
         tag: &str,
         services: HostServices,
         seed: impl FnOnce(&SessionStore, &std::path::Path),
@@ -1304,7 +1299,7 @@ impl LiveHost {
     }
 
     pub(crate) fn remote(
-        cx: &mut TestPage,
+        cx: &mut Driver,
         host_id: &str,
         viewer: bool,
         seed: impl FnOnce(&SessionStore, &std::path::Path),
@@ -1324,7 +1319,7 @@ impl LiveHost {
     }
 
     pub(crate) fn attach(
-        cx: &mut TestPage,
+        cx: &mut Driver,
         tag: &str,
         services: HostServices,
         attachment: WorkspaceAttachment,
@@ -1332,8 +1327,8 @@ impl LiveHost {
         place_shown: bool,
         seed: impl FnOnce(&SessionStore, &std::path::Path),
     ) -> Self {
-        if !cx.update(|cx| cx.has_global::<crate::attachment::ClientAttachment>()) {
-            cx.update(init);
+        if !cx.with_client(|cx| cx.has_global::<crate::attachment::ClientAttachment>()) {
+            cx.with_client(init);
         }
         let dir = ScratchDir::new(tag);
         let disk = SessionStore::open_at(dir.0.clone()).unwrap();
@@ -1392,7 +1387,7 @@ impl LiveHost {
 
     pub(crate) fn start_draft(
         &mut self,
-        cx: &mut TestPage,
+        cx: &mut Driver,
         project_id: impl Into<String>,
         cwd: std::path::PathBuf,
     ) -> String {
@@ -1419,26 +1414,26 @@ impl LiveHost {
 
     pub(crate) fn wait_until(
         &mut self,
-        cx: &mut TestPage,
+        cx: &mut Driver,
         what: &str,
-        ready: impl FnMut(&TestPage) -> bool,
+        ready: impl FnMut(&Driver) -> bool,
     ) {
         self.driver.wait_until(cx, what, ready);
     }
 
-    pub(crate) fn command(&mut self, cx: &mut TestPage, command: Command) {
+    pub(crate) fn command(&mut self, cx: &mut Driver, command: Command) {
         self.driver.command(cx, command);
     }
 
-    pub(crate) fn round_trip(&mut self, cx: &mut TestPage) {
+    pub(crate) fn round_trip(&mut self, cx: &mut Driver) {
         self.driver.round_trip(cx);
     }
 
-    pub(crate) fn shutdown(self, cx: &mut TestPage) {
+    pub(crate) fn shutdown(self, cx: &mut Driver) {
         self.shutdown_all(cx, Vec::new());
     }
 
-    pub(crate) fn shutdown_all(mut self, cx: &mut TestPage, extra: Vec<LocalHostDriver>) {
+    pub(crate) fn shutdown_all(mut self, cx: &mut Driver, extra: Vec<LocalHostDriver>) {
         self.shutdown = true;
         self.driver
             .link
@@ -1511,7 +1506,7 @@ impl Drop for LiveHost {
 }
 
 pub(crate) fn add_root_view<V: Component + 'static>(
-    cx: &mut TestPage,
+    cx: &mut Driver,
     build: impl FnOnce(&mut Surface, &mut ClientUi) -> Model<V> + 'static,
 ) -> (Model<V>, &mut Driver) {
     let captured = Rc::new(RefCell::new(None));
@@ -1525,7 +1520,7 @@ pub(crate) fn add_root_view<V: Component + 'static>(
     (view, cx)
 }
 
-pub(crate) fn open_empty_root(cx: &mut TestPage) -> (Model<crate::overlay::Root>, &mut Driver) {
+pub(crate) fn open_empty_root(cx: &mut Driver) -> (Model<crate::overlay::Root>, &mut Driver) {
     cx.mount(|window, cx| {
         let view = cx.model(|_| crate::test_frames::EmptyRoot);
         crate::overlay::Root::new(view, window, cx)
@@ -1548,6 +1543,7 @@ pub(crate) fn session_status(session: &str, cwd: &std::path::Path) -> SessionSta
     }
 }
 
+#[cfg(feature = "remote-hosting")]
 pub(crate) fn remote_controller(
     root: &std::path::Path,
     host_name: Option<&str>,

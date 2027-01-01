@@ -12,6 +12,11 @@ pub struct TextMetrics {
 }
 pub trait TextSystem {
     fn measure(&self, text: &str, font: &Font) -> TextMetrics;
+    /// Same width as `measure`, including trailing spaces. A platform can
+    /// skip computing caret positions for text drawn directly on a canvas.
+    fn advance(&self, text: &str, font: &Font) -> f32 {
+        self.measure(text, font).width
+    }
 }
 /// Deterministic geometry for headless tests. Native and remote hosts install their own.
 #[derive(Default)]
@@ -61,6 +66,41 @@ impl RunKey {
             fallbacks: font.fallbacks.clone(),
             features: font.features.clone(),
         }
+    }
+}
+
+/// Canvas draws often vary only in position and color. Keep two bounded
+/// generations of short runs in the window that owns the text system.
+#[derive(Default)]
+pub(crate) struct CanvasWidths {
+    current: std::collections::HashMap<RunKey, f32>,
+    previous: std::collections::HashMap<RunKey, f32>,
+}
+
+impl CanvasWidths {
+    pub(crate) fn get(
+        &mut self,
+        fonts: &dyn TextSystem,
+        text: &std::sync::Arc<str>,
+        font: &Font,
+    ) -> f32 {
+        if text.len() > 1024 {
+            return fonts.advance(text, font);
+        }
+        let key = RunKey::new(text, font);
+        if let Some(&width) = self.current.get(&key) {
+            return width;
+        }
+        let width = self
+            .previous
+            .remove(&key)
+            .unwrap_or_else(|| fonts.advance(text, font));
+        if self.current.len() == 4096 {
+            self.previous.clear();
+            std::mem::swap(&mut self.current, &mut self.previous);
+        }
+        self.current.insert(key, width);
+        width
     }
 }
 

@@ -489,8 +489,8 @@ mod tests {
     use crate::chat::tests::*;
     use crate::scene::PointerButton;
     use crate::session::Focus;
+    use crate::test_frames::Driver;
     use crate::test_frames::draw_settled;
-    use crate::test_frames::{Driver, TestPage};
     use crate::window_state::WindowState;
     use fuju::Modifiers;
     use tcode_core::session::TurnMeta;
@@ -538,13 +538,13 @@ mod tests {
         }
     }
 
-    fn open(cx: &mut TestPage) -> (TwoThreads, Model<Panes>, &mut Driver) {
+    fn open(cx: &mut Driver) -> (TwoThreads, Model<Panes>, &mut Driver) {
         open_on(turns(), cx)
     }
 
-    fn open_on(timeline: Timeline, cx: &mut TestPage) -> (TwoThreads, Model<Panes>, &mut Driver) {
+    fn open_on(timeline: Timeline, cx: &mut Driver) -> (TwoThreads, Model<Panes>, &mut Driver) {
         let threads = seed_two_threads(cx, timeline, single_assistant_timeline("other", "Other"));
-        cx.update(|cx| cx.set_reduce_motion(true));
+        cx.with_client(|cx| cx.set_reduce_motion(true));
         let store = threads.store.clone();
         let window_state = cx.model(|_| WindowState::default());
         let (panes, cx) = cx.mount(|window, cx| Panes {
@@ -554,7 +554,7 @@ mod tests {
             other: cx.focus_handle(),
         });
         cx.resize(fuju::Size::new((1_224.), 900.));
-        cx.update(|window, _| window.activate_window());
+        cx.set_active(true);
         draw_settled(cx);
         let chat = panes.read_with(cx, |panes, _| panes.chat.clone());
         chat.update_in(cx, |chat, window, cx| chat.focus_composer(window, cx));
@@ -591,7 +591,7 @@ mod tests {
 
     #[test]
     fn a_press_inside_the_jumped_to_turn_lets_its_mark_go() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (threads, panes, cx) = open(cx);
 
         jump(&threads, 1, cx);
@@ -608,7 +608,7 @@ mod tests {
         );
 
         let link = cx.bounds("markdown-block-0").expect("the answer's link");
-        click(fuju::Point::new(link.left() + 8., link.center().y), cx);
+        click(fuju::Point::new(link.x + 8., link.center().y), cx);
         assert_eq!(cx.opened_url().as_deref(), Some("https://example.com"));
         assert_eq!(
             marked(&panes, cx),
@@ -637,8 +637,8 @@ mod tests {
 
         jump(&threads, 3, cx);
         let (start, end) = (
-            fuju::Point::new(link.left() + 80., link.center().y),
-            fuju::Point::new(link.left() + 160., link.center().y),
+            fuju::Point::new(link.x + 80., link.center().y),
+            fuju::Point::new(link.x + 160., link.center().y),
         );
         cx.press(start, PointerButton::Primary, Modifiers::default());
         draw_settled(cx);
@@ -663,7 +663,7 @@ mod tests {
 
     #[test]
     fn a_quote_in_a_sent_message_marks_the_passage_it_quotes() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let reply = "Tea is made by steeping the leaves in hot water.";
         let passage = "steeping the leaves";
         let start = reply.find(passage).expect("the passage is in the reply");
@@ -703,12 +703,12 @@ mod tests {
 
     #[test]
     fn a_passage_selected_in_a_reply_is_offered_to_the_field_and_kept_from_the_bar_over_it() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (threads, panes, cx) = open(cx);
         let reply = cx.bounds("markdown-block-0").expect("a reply");
         let (start, end) = (
-            fuju::Point::new(reply.left() + 80., reply.center().y),
-            fuju::Point::new(reply.left() + 160., reply.center().y),
+            fuju::Point::new(reply.x + 80., reply.center().y),
+            fuju::Point::new(reply.x + 160., reply.center().y),
         );
         cx.press(start, PointerButton::Primary, Modifiers::default());
         draw_settled(cx);
@@ -743,13 +743,13 @@ mod tests {
 
     #[test]
     fn a_passage_selected_in_one_thread_is_not_offered_in_the_next() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (mut threads, panes, cx) = open(cx);
         let chat = panes.read_with(cx, |panes, _| panes.chat.clone());
         let reply = cx.bounds("markdown-block-0").expect("a reply");
         let (start, end) = (
-            fuju::Point::new(reply.left() + 80., reply.center().y),
-            fuju::Point::new(reply.left() + 160., reply.center().y),
+            fuju::Point::new(reply.x + 80., reply.center().y),
+            fuju::Point::new(reply.x + 160., reply.center().y),
         );
         cx.press(start, PointerButton::Primary, Modifiers::default());
         draw_settled(cx);
@@ -773,7 +773,7 @@ mod tests {
 
     #[test]
     fn the_jumped_to_turn_mark_goes_when_the_keyboard_is_used() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (mut threads, panes, cx) = open(cx);
         let chat = panes.read_with(cx, |panes, _| panes.chat.clone());
 
@@ -797,10 +797,7 @@ mod tests {
 
         jump(&threads, 3, cx);
         let composer = cx.bounds("chat-composer").expect("the composer");
-        click(
-            fuju::Point::new(composer.left() + 80., composer.top() + 24.),
-            cx,
-        );
+        click(fuju::Point::new(composer.x + 80., composer.y + 24.), cx);
         assert_eq!(
             marked(&panes, cx),
             None,
@@ -820,7 +817,7 @@ mod tests {
         chat.update_in(cx, |chat, window, cx| chat.focus_composer(window, cx));
         jump(&threads, 3, cx);
         assert_eq!(marked(&panes, cx), Some(3));
-        cx.deactivate_window();
+        cx.set_active(false);
         draw_settled(cx);
         assert_eq!(
             marked(&panes, cx),
@@ -828,7 +825,7 @@ mod tests {
             "moving to another window kept the mark"
         );
 
-        cx.update(|window, _| window.activate_window());
+        cx.set_active(true);
         chat.update_in(cx, |chat, window, cx| chat.focus_composer(window, cx));
         jump(&threads, 3, cx);
         assert_eq!(marked(&panes, cx), Some(3));
@@ -864,7 +861,7 @@ mod tests {
 
     #[test]
     fn the_mark_stays_on_its_turn_as_history_is_read_in_above() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let mut thread = ScriptedThread::new(cx, qa_turns(20, 8), 4 * 16, false);
         let store = thread.store.clone();
         let (view, cx) = thread.open(cx);

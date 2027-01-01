@@ -9,7 +9,7 @@ use std::{
 use crate::scene::RunStyle;
 use crate::scene::{Control, ImageFit, fraction};
 use crate::widgets::tooltip::{Tooltip, tooltip_area};
-use fuju::{Color, Role, Size};
+use fuju::{Role, Size};
 
 use super::{
     inline::{Inline, InlineState},
@@ -18,23 +18,6 @@ use super::{
     selection::RunOrigin,
     state::{MarkdownState, PendingContextTarget},
 };
-
-const INLINE_CODE_PADDING_X: f32 = 4.;
-const INLINE_CODE_PADDING_Y: f32 = 1.;
-
-#[derive(Clone)]
-pub(super) struct InlineCodeStyle {
-    pub(super) font_family: SmolStr,
-    pub(super) font_size: f32,
-    pub(super) background: Color,
-    pub(super) radius: f32,
-}
-
-impl InlineCodeStyle {
-    fn line_height(&self) -> f32 {
-        self.font_size + 3.
-    }
-}
 
 pub(super) struct InlineFlow {
     id: ViewKey,
@@ -48,7 +31,7 @@ pub(super) struct TextRun {
     pub(super) text: SmolStr,
     pub(super) links: Vec<(Range<usize>, LinkMark)>,
     pub(super) highlights: Vec<(Range<usize>, RunStyle)>,
-    pub(super) code_style: Option<InlineCodeStyle>,
+    pub(super) fonts: Vec<(Range<usize>, SmolStr)>,
 }
 
 pub(super) enum InlineFlowItem {
@@ -59,7 +42,6 @@ pub(super) enum InlineFlowItem {
         path: String,
     },
     Text {
-        state: Arc<Mutex<InlineState>>,
         base: usize,
         run: TextRun,
     },
@@ -163,38 +145,9 @@ impl Control for InlineFlow {
         for (index, item) in self.items.into_iter().enumerate() {
             let origin = |offset| RunOrigin::new(self.path.clone()).offset(offset);
             let element = match item {
-                InlineFlowItem::Text { state, base, run } => {
-                    let Some(code) = run.code_style else {
-                        paragraph.push_text(origin(base), run);
-                        continue;
-                    };
-                    let height = code.line_height();
-                    let len = run.text.len();
-                    let fades = view.read(cx).fades(&origin(base), len);
-                    state.lock().unwrap().set_text(run.text);
-                    let inline = Inline::new(
-                        index,
-                        view.clone(),
-                        state,
-                        run.links,
-                        run.highlights,
-                        Vec::new(),
-                    )
-                    .origin(Some(origin(base)));
-                    block()
-                        .fixed()
-                        .pad_x(INLINE_CODE_PADDING_X)
-                        .pad_y(INLINE_CODE_PADDING_Y)
-                        .round(code.radius)
-                        .background(
-                            code.background
-                                .opacity(super::stream_fade::surround_opacity(&fades, len)),
-                        )
-                        .font_family(code.font_family)
-                        .text_size(code.font_size)
-                        .line_height(height)
-                        .child(inline)
-                        .widget()
+                InlineFlowItem::Text { base, run } => {
+                    paragraph.push_text(origin(base), run);
+                    continue;
                 }
                 InlineFlowItem::Image { url, link, title } => {
                     let source = view.read(cx).image_source(&url);

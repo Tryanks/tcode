@@ -1,7 +1,7 @@
 use super::*;
 use crate::scene::Component;
 use crate::test_client::{ScratchDir, ScriptedHost, TestHost, paired_host};
-use crate::test_frames::TestPage;
+use crate::test_frames::Driver;
 use crate::test_frames::{click, draw, draw_settled};
 use tcode_protocol::{
     ClientPayload, GroupAccess, GroupAction, GroupChoice, GroupDeviceAccess, GroupInfo,
@@ -16,7 +16,7 @@ use crate::store::WorkspaceAttachment;
 pub(super) struct PageHost(pub(super) ScriptedHost);
 
 impl PageHost {
-    pub(super) fn of_another_machine(cx: &mut TestPage) -> Self {
+    pub(super) fn of_another_machine(cx: &mut Driver) -> Self {
         let scripted = ScriptedHost::manual(
             WorkspaceAttachment::Remote {
                 host_id: "home".into(),
@@ -24,13 +24,13 @@ impl PageHost {
             },
             cx,
         );
-        cx.update(|cx| cx.set_reduce_motion(true));
+        cx.with_client(|cx| cx.set_reduce_motion(true));
         Self(scripted)
     }
 
-    pub(super) fn own_page(cx: &mut TestPage) -> Self {
+    pub(super) fn own_page(cx: &mut Driver) -> Self {
         let page = ScriptedHost::own_page(cx);
-        cx.update(|cx| {
+        cx.with_client(|cx| {
             cx.set_reduce_motion(true);
             crate::test_client::attach(Rc::new(TestHost::named("Safari", "browser")), true, cx)
         });
@@ -41,7 +41,7 @@ impl PageHost {
         &self,
         section: impl FnOnce(Model<crate::store::WorkspaceStore>, &mut ClientUi) -> Model<V> + 'static,
         state: HostingState,
-        cx: &'a mut TestPage,
+        cx: &'a mut Driver,
     ) -> &'a mut crate::test_frames::Driver {
         let store = self.0.store.clone();
         let (_, cx) = crate::test_client::add_root_view(cx, move |_, cx| {
@@ -76,7 +76,7 @@ impl PageHost {
     }
 }
 
-struct PageProbe<V>(Model<V>);
+struct PageProbe<V: 'static>(Model<V>);
 
 impl<V: Component + 'static> Component for PageProbe<V> {
     fn view(&mut self, _: &mut Surface, _: &mut ModelCx<Self>) -> impl IntoWidget {
@@ -145,16 +145,16 @@ fn mount_hosts(
     host: Rc<dyn ClientHost>,
     local: bool,
     width: f32,
-    cx: &mut TestPage,
+    cx: &mut Driver,
 ) -> (
     Model<RemotePanel>,
     Requests,
     &mut crate::test_frames::Driver,
 ) {
-    cx.update(crate::test_client::init);
+    cx.with_client(crate::test_client::init);
     let requests = Requests::default();
     let seen = requests.clone();
-    cx.update(|cx| {
+    cx.with_client(|cx| {
         cx.set_reduce_motion(true);
         cx.set_global(ClientAttachment::new(host, local, move |request, _, _| {
             seen.borrow_mut().push(request)
@@ -226,7 +226,7 @@ fn hosting_a_group(host_id: &str, closed: bool, link: Option<&str>) -> HostingSt
     }
 }
 
-fn linked(id: &str, cx: &mut TestPage) -> ScriptedHost {
+fn linked(id: &str, cx: &mut Driver) -> ScriptedHost {
     ScriptedHost::manual(
         crate::store::WorkspaceAttachment::Remote {
             host_id: id.into(),
@@ -328,7 +328,7 @@ impl ClientHost for Camera {
 
 #[test]
 fn a_browser_page_is_the_window_of_the_machine_that_serves_it() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_client::pairing::{PairInvite, pair_url};
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let machine = ScriptedHost::own_page(cx);
@@ -409,7 +409,7 @@ fn a_browser_page_is_the_window_of_the_machine_that_serves_it() {
 
 #[test]
 fn unreadable_saved_machines_say_so_on_the_hosts_page() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let dir = ScratchDir::new("hosts-page-unreadable");
     std::fs::create_dir_all(dir.as_path()).unwrap();
@@ -425,7 +425,7 @@ fn unreadable_saved_machines_say_so_on_the_hosts_page() {
 
 #[test]
 fn a_pasted_link_says_what_it_does_and_waits_for_the_button() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let invite = device_invite();
     let sent = Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -439,7 +439,7 @@ fn a_pasted_link_says_what_it_does_and_waits_for_the_button() {
     let (panel, requests, cx) = mount_hosts(Rc::new(phone), false, 393., cx);
     panel.update(cx, |panel, cx| panel.add(cx));
     draw_settled(cx);
-    cx.copy_text(tcode_client::pairing::pair_url(&invite));
+    cx.set_clipboard(tcode_client::pairing::pair_url(&invite));
     cx.dispatch_action(crate::widgets::input::Paste);
     draw_settled(cx);
     assert!(sent.borrow().is_empty(), "a pasted link sends nothing");
@@ -457,7 +457,7 @@ fn a_pasted_link_says_what_it_does_and_waits_for_the_button() {
 
 #[test]
 fn a_scanned_code_is_sent_without_the_button() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let invite = device_invite();
     let phone = Camera {
@@ -478,7 +478,7 @@ fn a_scanned_code_is_sent_without_the_button() {
 
 #[test]
 fn a_link_that_found_no_path_asks_for_the_address_and_retries_with_it() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use std::net::IpAddr;
     use tcode_client::pairing::PairInvite;
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -553,7 +553,7 @@ fn a_link_that_found_no_path_asks_for_the_address_and_retries_with_it() {
 #[cfg(feature = "remote-hosting")]
 #[test]
 fn superseded_pairing_does_not_overwrite_the_saved_machine() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let dir = ScratchDir::new("stale-pairing");
     let client = Rc::new(tcode_traverse::NativeClientHost::new(
@@ -600,7 +600,7 @@ fn superseded_pairing_does_not_overwrite_the_saved_machine() {
 
 #[test]
 fn update_all_asks_every_machine_that_can_act_on_it_and_no_other() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_protocol::{BuildVersion, UpdateMode, UpdateReply, UpdateRequest, UpdateWay};
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let machine = |id: &str, version: &str, mode| PairedHost {
@@ -657,7 +657,7 @@ fn update_all_asks_every_machine_that_can_act_on_it_and_no_other() {
 
 #[test]
 fn with_nothing_to_update_to_the_page_offers_to_look_for_a_release() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_protocol::{BuildVersion, Command, UpdateMode, UpdateWay};
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let own = ScriptedHost::local(cx);
@@ -696,7 +696,7 @@ fn with_nothing_to_update_to_the_page_offers_to_look_for_a_release() {
 
 #[test]
 fn a_machine_closed_to_devices_reads_as_closed_while_the_device_retries() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let host = crate::test_client::ScriptedHost::remote("nas", "NAS", cx);
     host.link
@@ -705,13 +705,13 @@ fn a_machine_closed_to_devices_reads_as_closed_while_the_device_retries() {
             reason: Some(tcode_client::ConnectionFailure::AccessClosed),
         });
     cx.flush();
-    let line = cx.update(|cx| connection_label(host.store.read(cx), cx));
+    let line = cx.with_client(|cx| connection_label(host.store.read(cx), cx));
     assert_eq!(line, "Accepts nothing");
 }
 
 #[test]
 fn clicking_selects_a_scope_and_a_machine_that_takes_nothing_stays_listed() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let mut shut = saved_member("shut", Some(tcode_protocol::Hidden::FromGroup));
     shut.groups[0].id = "shut".into();
@@ -758,7 +758,7 @@ fn clicking_selects_a_scope_and_a_machine_that_takes_nothing_stays_listed() {
 
 #[test]
 fn a_group_member_not_open_here_can_be_renamed_through_one_that_is() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let den = linked("den", cx);
     let phone = TestHost::named("Phone", "phone").with_hosts(vec![
@@ -784,7 +784,7 @@ fn a_group_member_not_open_here_can_be_renamed_through_one_that_is() {
 
 #[test]
 fn a_group_invitation_is_minted_on_a_member_that_accepts_connections() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (studio, den) = (linked("studio", cx), linked("den", cx));
     let phone = TestHost::named("Phone", "phone").with_hosts(vec![
@@ -826,7 +826,7 @@ fn a_group_invitation_is_minted_on_a_member_that_accepts_connections() {
 
 #[test]
 fn a_group_whose_members_all_accept_nothing_still_mints_its_invitation() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (studio, den) = (linked("studio", cx), linked("den", cx));
     let phone = TestHost::named("Phone", "phone").with_hosts(vec![
@@ -856,15 +856,15 @@ fn a_group_whose_members_all_accept_nothing_still_mints_its_invitation() {
 #[cfg(feature = "remote-hosting")]
 #[test]
 fn a_computer_whose_window_alone_is_in_a_group_asks_a_member_once_to_bring_it_in() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
 
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    cx;
+
     let dir = ScratchDir::new("half-joined");
     let (controller, _mux, _link, _rx, _tx) =
         crate::test_client::remote_controller(dir.as_path(), Some("Desk"));
     let den = linked("den", cx);
-    cx.update(|cx| cx.set_global(controller));
+    cx.with_client(|cx| cx.set_global(controller));
     let desk = TestHost::named("Desk", "desk").with_hosts(vec![saved_member("den", None)]);
     let (panel, _, cx) = mount_hosts(Rc::new(desk), true, 1024., cx);
     panel.update(cx, |panel, cx| {

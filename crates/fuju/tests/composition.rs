@@ -564,3 +564,44 @@ fn active_options_follow_a_mounted_list_through_reordering_and_removal() {
     app.update(|cx| rows.set(cx, (vec![3, 1], 1)));
     assert_eq!(active(&app), app.find("choice-1"));
 }
+
+#[test]
+fn replacing_a_custom_layout_repositions_the_same_child() {
+    use fuju::{Element, LayoutChildren, Limits, Rect, Size};
+    struct Offset(f32);
+    impl Element for Offset {
+        fn layout(&mut self, _: Limits, children: &mut LayoutChildren) -> Size {
+            children.place(0, Rect::new(self.0, 0., 30., 20.));
+            Size::new(150., 25.)
+        }
+    }
+    let mut offset = None;
+    let mut app = App::new(|ui| {
+        let x = ui.state(10.);
+        offset = Some(x);
+        ui.compose(
+            move |rx| x.get(rx),
+            |branch, x| {
+                branch.node(
+                    1,
+                    Presentation::default(),
+                    |mut view, _| {
+                        view.set_element(Box::new(Offset(x)), true);
+                    },
+                    |children| {
+                        children.once(2, |ui| {
+                            ui.text("row").test_id("item");
+                        })
+                    },
+                );
+            },
+        );
+    });
+    app.flush();
+    let child = app.find("item").unwrap();
+    assert_eq!(app.bounds(child).unwrap().x, 10.);
+    app.update(|cx| offset.unwrap().set(cx, 40.));
+    app.flush();
+    assert_eq!(app.find("item"), Some(child));
+    assert_eq!(app.bounds(child).unwrap().x, 40.);
+}

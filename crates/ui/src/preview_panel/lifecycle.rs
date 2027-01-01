@@ -7,9 +7,9 @@ use std::time::Duration;
 use super::android::WebView;
 #[cfg(target_os = "windows")]
 use super::webview2::WebView;
-use crate::session::{ModelId, WeakModel};
 #[cfg(not(any(target_os = "android", target_os = "windows")))]
-use gpui_webview::WebView;
+use crate::preview_panel::document::WebView;
+use crate::session::{ModelId, WeakModel};
 use preview_mcp::page::{self, Evaluated};
 use serde_json::Value;
 use tcode_protocol::PreviewResponse;
@@ -22,21 +22,18 @@ use super::page_agent;
 use super::unavailable_message;
 use crate::store::WorkspaceStore;
 
-#[cfg(any(target_os = "windows", target_os = "android"))]
 pub(super) const STARTING_MESSAGE: &str = "preview is starting; retry the operation shortly";
 
 const CLOSED: &str = "preview browser was closed";
 
 #[derive(Clone)]
 pub enum Availability {
-    #[cfg(any(target_os = "windows", target_os = "android"))]
     Starting,
     Ready(Model<WebView>),
     Unavailable,
 }
 
 enum WebViewSlot {
-    #[cfg(any(target_os = "windows", target_os = "android"))]
     Creating {
         id: u64,
         pending_url: Option<String>,
@@ -57,7 +54,6 @@ struct Page {
 impl WebViewSlot {
     fn ready(&self) -> Option<&Model<WebView>> {
         match self {
-            #[cfg(any(target_os = "windows", target_os = "android"))]
             Self::Creating { .. } => None,
             Self::Ready { view, .. } => Some(view),
         }
@@ -69,7 +65,6 @@ impl WebViewSlot {
 
     fn page(&self) -> Option<&Page> {
         match self {
-            #[cfg(any(target_os = "windows", target_os = "android"))]
             Self::Creating { .. } => None,
             Self::Ready { page, .. } => Some(page),
         }
@@ -77,7 +72,6 @@ impl WebViewSlot {
 
     fn page_mut(&mut self) -> Option<&mut Page> {
         match self {
-            #[cfg(any(target_os = "windows", target_os = "android"))]
             Self::Creating { .. } => None,
             Self::Ready { page, .. } => Some(page),
         }
@@ -85,7 +79,6 @@ impl WebViewSlot {
 
     fn availability(&self) -> Availability {
         match self {
-            #[cfg(any(target_os = "windows", target_os = "android"))]
             Self::Creating { .. } => Availability::Starting,
             Self::Ready { view, .. } => Availability::Ready(view.clone()),
         }
@@ -245,7 +238,6 @@ impl BrowserLifecycle {
                 let webview = webview.clone();
                 self.load(key, &webview, url, cx);
             }
-            #[cfg(any(target_os = "windows", target_os = "android"))]
             Availability::Starting => {
                 if let Some(WebViewSlot::Creating { pending_url, .. }) = self.slots.get_mut(key) {
                     *pending_url = Some(url.to_string());
@@ -320,17 +312,6 @@ impl BrowserLifecycle {
         }
     }
 
-    /// Show `key`'s page for the panel `owner`, whose element has laid it out
-    /// for this frame, letting go of what that panel showed. Pages other
-    /// panels show are theirs to place.
-    ///
-    /// On macOS and iOS a page fades in and out (`PreviewPanel::native_fade`).
-    /// Gap: on Windows, Linux and Android it shows and hides at once.
-    /// gpui-fast-windows' native surface has no opacity (its
-    /// `DCompositionCreateDevice` visual is not an `IDCompositionVisual3`),
-    /// gpui-webview has none, and an X11 child window or an Android view is
-    /// not faded here; a snapshot drawn by GPUI in the page's place is the
-    /// open alternative.
     pub(super) fn show_for(&mut self, owner: ModelId, key: Option<&str>, cx: &mut ModelCx<Self>) {
         #[cfg_attr(not(any(target_os = "macos", target_os = "ios")), allow(unused_mut))]
         let mut fading = self.set_wanted(owner, key);
@@ -353,7 +334,7 @@ impl BrowserLifecycle {
             }
             #[cfg(not(target_os = "android"))]
             if visible {
-                let size = view.read(cx).bounds().size;
+                let size = view.read(cx).bounds().size();
                 if size.width > 0. && size.height > 0. {
                     self.panel_size = Some(size);
                 }
@@ -393,7 +374,7 @@ impl BrowserLifecycle {
         if view.visible() {
             return;
         }
-        let own = Some(view.bounds().size).filter(|size| size.width > 0. && size.height > 0.);
+        let own = Some(view.bounds().size()).filter(|size| size.width > 0. && size.height > 0.);
         let size = canvas.or(self.panel_size).or(own).unwrap_or(fallback);
         #[cfg(target_os = "windows")]
         view.stage(size);
@@ -403,7 +384,7 @@ impl BrowserLifecycle {
             size: wry::dpi::LogicalSize::new(f64::from(size.width), f64::from(size.height)).into(),
         };
         #[cfg(not(target_os = "windows"))]
-        if let Err(error) = view.set_bounds(rect) {
+        if let Err(error) = view.raw().set_bounds(rect) {
             log::debug!("preview: failed to size hidden webview {key}: {error}");
         }
         #[cfg(target_os = "ios")]
@@ -547,6 +528,7 @@ impl BrowserLifecycle {
     fn remote_browser(&self, key: &str) -> Option<&super::remote::RemoteBrowser> {
         match self.slots.get(key)? {
             WebViewSlot::Ready { remote, .. } => remote.as_ref(),
+            WebViewSlot::Creating { .. } => None,
         }
     }
 
@@ -960,7 +942,6 @@ impl BrowserLifecycle {
     ) {
         match self.ensure(key, initial_url, window, cx) {
             Availability::Ready(_) => {}
-            #[cfg(any(target_os = "windows", target_os = "android"))]
             Availability::Starting => {
                 let _ = evaluation.reply.try_send(Err(STARTING_MESSAGE.into()));
                 return;
@@ -1009,7 +990,6 @@ impl BrowserLifecycle {
         })
     }
 
-    #[cfg(any(target_os = "windows", target_os = "android"))]
     fn remove_creation(&mut self, creation_id: u64) -> Option<(String, Option<String>)> {
         let key = self.slots.iter().find_map(|(key, slot)| {
             matches!(
@@ -1103,9 +1083,9 @@ fn leave(view: &Model<WebView>, cx: &mut ClientUi) {
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod fade {
+    use crate::preview_panel::document::WebView;
     use crate::session::{ClientUi, Model};
     use fuju::Rect;
-    use gpui_webview::WebView;
 
     use crate::motion::native_fade::NativeView;
 
@@ -1190,7 +1170,7 @@ mod platform {
         lifecycle: &mut BrowserLifecycle,
         key: &str,
         _initial_url: Option<&str>,
-        window: &mut Surface,
+        _window: &mut Surface,
         cx: &mut ModelCx<BrowserLifecycle>,
     ) -> Availability {
         #[cfg(target_os = "linux")]
@@ -1200,58 +1180,65 @@ mod platform {
         }
         let nonce = page_agent::nonce();
         let (page, events, receiver) = lifecycle.open_page(nonce.clone(), false);
-        let builder = page_agent::observe(wry::WebViewBuilder::new().with_devtools(true), &events);
-        let builder = match super::super::proxy::builder(builder, lifecycle.proxy.as_ref()) {
-            Ok(builder) => builder,
-            Err(error) => {
-                lifecycle.record_unavailable(error, cx);
-                return Availability::Unavailable;
-            }
-        };
-        #[cfg(target_os = "linux")]
-        let wayland = super::super::wayland::active(window);
-        #[cfg(target_os = "linux")]
-        let built = if wayland {
-            super::super::wayland::build(builder, window, cx)
-        } else {
-            WebView::build(builder, window, cx)
-        };
-        #[cfg(not(target_os = "linux"))]
-        let built = WebView::build(builder, window, cx);
-        let webview = match built {
-            Ok(webview) => cx.model(|_| webview),
-            Err(error) => {
-                lifecycle.record_unavailable(error.to_string(), cx);
-                return Availability::Unavailable;
-            }
-        };
-        keep_pages_out_of_fullscreen(webview.read(cx).raw());
-        page_agent::install(webview.read(cx).raw(), events, &nonce);
-        lifecycle.watch_page(page.id, receiver, cx);
-        #[cfg(target_os = "linux")]
-        if !wayland {
-            trap_gdk_x_errors();
-        }
-        #[cfg(target_os = "ios")]
-        super::super::ios::adopt(webview.read(cx).raw());
-        #[cfg(target_os = "macos")]
-        keep_scripts_off_the_keyboard(webview.read(cx).raw());
-        webview.update(cx, |view, _| set_webview_visible(view, false));
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        let remote = lifecycle
-            .endpoint
-            .clone()
-            .map(|endpoint| super::super::remote::RemoteBrowser::install(&webview, endpoint, cx));
+        let opening = WebView::open(events.clone(), lifecycle.proxy.clone(), cx);
+        let id = page.id;
         lifecycle.slots.insert(
-            key.to_string(),
-            WebViewSlot::Ready {
-                view: webview.clone(),
-                #[cfg(any(target_os = "macos", target_os = "ios"))]
-                remote,
-                page,
+            key.into(),
+            WebViewSlot::Creating {
+                id,
+                pending_url: _initial_url.map(str::to_owned),
             },
         );
-        Availability::Ready(webview)
+        cx.spawn(async move |this, cx| {
+            let result = futures_lite::future::or(opening, async {
+                cx.clock().sleep(Duration::from_secs(15)).await;
+                Err("Web view creation timed out".into())
+            })
+            .await;
+            let _ = this.update(cx, |lifecycle, cx| {
+                let Some((key, pending_url)) = lifecycle.remove_creation(id) else {
+                    return;
+                };
+                if !lifecycle.owner_is_live() {
+                    return;
+                }
+                let webview = match result {
+                    Ok(webview) => cx.model(|_| webview),
+                    Err(error) => {
+                        lifecycle.record_unavailable(error, cx);
+                        return;
+                    }
+                };
+                keep_pages_out_of_fullscreen(webview.read(cx).raw());
+                page_agent::install(webview.read(cx).raw(), events, &nonce);
+                lifecycle.watch_page(id, receiver, cx);
+                #[cfg(target_os = "linux")]
+                trap_gdk_x_errors();
+                #[cfg(target_os = "ios")]
+                super::super::ios::adopt(webview.read(cx).raw());
+                #[cfg(target_os = "macos")]
+                keep_scripts_off_the_keyboard(webview.read(cx).raw());
+                #[cfg(any(target_os = "macos", target_os = "ios"))]
+                let remote = lifecycle.endpoint.clone().map(|endpoint| {
+                    super::super::remote::RemoteBrowser::install(&webview, endpoint, cx)
+                });
+                lifecycle.slots.insert(
+                    key.clone(),
+                    WebViewSlot::Ready {
+                        view: webview.clone(),
+                        #[cfg(any(target_os = "macos", target_os = "ios"))]
+                        remote,
+                        page,
+                    },
+                );
+                if let Some(url) = pending_url {
+                    lifecycle.load(&key, &webview, &url, cx);
+                }
+                cx.changed();
+            });
+        })
+        .detach();
+        Availability::Starting
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -1564,21 +1551,18 @@ mod platform {
 mod tests {
     use std::rc::Weak;
 
-    use crate::test_frames::TestPage;
+    use crate::test_frames::Driver;
 
     use super::BrowserLifecycle;
 
     #[test]
     fn each_panel_keeps_the_page_it_shows() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (left, right) = (cx.model(|_| ()).id(), cx.model(|_| ()).id());
-        let lifecycle = cx.model(|_| {
-            BrowserLifecycle::new(
-                Weak::new(),
-                crate::session::WeakModel::new_invalid(),
-                Ok(None),
-            )
-        });
+        let (store, _requests, _replies, _link) =
+            crate::test_client::manual_store(crate::store::WorkspaceAttachment::Local, cx);
+        let lifecycle =
+            cx.model(|_| BrowserLifecycle::new(Weak::new(), store.downgrade(), Ok(None)));
         lifecycle.update(cx, |lifecycle, cx| {
             lifecycle.show_for(left, Some("thread-1"), cx);
             lifecycle.show_for(right, Some("thread-2"), cx);

@@ -573,7 +573,7 @@ impl Popover {
 mod tests {
     use super::*;
     use crate::scene::Component;
-    use crate::test_frames::TestPage;
+    use crate::test_frames::Driver;
     use std::cell::Cell;
 
     struct SheetHarness(Rc<Cell<usize>>);
@@ -653,8 +653,8 @@ mod tests {
 
     #[test]
     fn all_popovers_consume_dismissal_release_even_after_redraw() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
         for kind in [Kind::Popover, Kind::Sheet, Kind::Dropdown] {
             for redraw in [false, true] {
                 let clicks = Rc::new(Cell::new(0));
@@ -669,27 +669,17 @@ mod tests {
                     }
                 });
                 cx.resize(fuju::Size::new(393., 852.));
-                cx.update(|window, cx| window.draw(cx).clear(cx));
+                crate::test_frames::draw(cx);
                 let trigger = cx.bounds("outside-trigger").unwrap().center();
                 cx.click_at(trigger, Default::default());
-                cx.update(|window, cx| window.draw(cx).clear(cx));
-                cx.update(|window, cx| window.draw(cx).clear(cx));
+                crate::test_frames::draw(cx);
+                crate::test_frames::draw(cx);
                 let position = cx.bounds("outside-target").unwrap().center();
-                cx.event(crate::scene::Pointer {
-                    button: PointerButton::Primary,
-                    position,
-                    click_count: 1,
-                    ..Default::default()
-                });
+                cx.press(position, PointerButton::Primary, Default::default());
                 if redraw {
-                    cx.update(|window, cx| window.draw(cx).clear(cx));
+                    crate::test_frames::draw(cx);
                 }
-                cx.event(crate::scene::Pointer {
-                    button: PointerButton::Primary,
-                    position,
-                    click_count: 1,
-                    ..Default::default()
-                });
+                cx.release(position, PointerButton::Primary, Default::default());
                 assert_eq!(clicks.get(), 0);
                 assert_eq!(
                     releases.get(),
@@ -706,8 +696,8 @@ mod tests {
 
     #[test]
     fn a_dismissal_without_a_press_leaves_the_next_click_alone() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
         let clicks = Rc::new(Cell::new(0));
         let releases = Rc::new(Cell::new(0));
         let (_, cx) = cx.mount({
@@ -720,11 +710,11 @@ mod tests {
             }
         });
         cx.resize(fuju::Size::new(393., 852.));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        crate::test_frames::draw(cx);
         let trigger = cx.bounds("outside-trigger").unwrap().center();
         cx.click_at(trigger, Default::default());
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        crate::test_frames::draw(cx);
+        crate::test_frames::draw(cx);
         assert!(cx.bounds("touch-picker-sheet").is_some());
 
         cx.keys("escape");
@@ -738,19 +728,19 @@ mod tests {
 
     #[test]
     fn bottom_sheet_options_receive_clicks_above_the_backdrop() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
         let selected = Rc::new(Cell::new(0));
         let (_, window) = cx.mount({
             let selected = selected.clone();
             move |_, _| SheetHarness(selected)
         });
-        window.update(|window, cx| window.draw(cx).clear(cx));
-        window.update(|window, cx| window.draw(cx).clear(cx));
+        crate::test_frames::draw(window);
+        crate::test_frames::draw(window);
         let trigger = window.bounds("sheet-trigger").expect("trigger");
         window.click_at(trigger.center(), fuju::Modifiers::default());
-        window.update(|window, cx| window.draw(cx).clear(cx));
-        window.update(|window, cx| window.draw(cx).clear(cx));
+        crate::test_frames::draw(window);
+        crate::test_frames::draw(window);
         assert_eq!(
             selected.get(),
             0,
@@ -821,14 +811,14 @@ mod tests {
 
     fn covered_phone(
         sheet_content: SheetContent,
-        cx: &mut TestPage,
+        cx: &mut Driver,
     ) -> (
         crate::scene::Scroller,
         Rc<Cell<usize>>,
         &mut crate::test_frames::Driver,
     ) {
-        cx.update(crate::test_client::init);
-        cx.update(crate::window_seam::force_mobile_layout);
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::window_seam::force_mobile_layout);
         let scroll = crate::scene::Scroller::new();
         let menus = Rc::new(Cell::new(0));
         let (_, cx) = crate::test_client::add_root_view(cx, {
@@ -862,7 +852,7 @@ mod tests {
 
     #[test]
     fn a_sheet_keeps_touches_from_what_it_covers() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         use crate::test_frames::{click, draw, draw_settled, long_press_at};
         let (scroll, menus, cx) = covered_phone(tall(500.), cx);
         let drag_the_thumb = |cx: &mut crate::test_frames::Driver| {
@@ -882,7 +872,7 @@ mod tests {
         draw_settled(cx);
 
         click(cx, "sheet-trigger");
-        assert!(cx.bounds("touch-picker-sheet").unwrap().contains(&row));
+        assert!(cx.bounds("touch-picker-sheet").unwrap().contains(row));
         assert_eq!(drag_the_thumb(cx), -60.);
         draw_settled(cx);
         long_press_at(cx, row);
@@ -891,7 +881,7 @@ mod tests {
 
     #[test]
     fn a_dialog_keeps_touches_from_what_it_dims() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         use crate::overlay::{OverlayExt as _, dialog_open};
         use crate::test_frames::{draw_settled, long_press_at, tap};
         let (_, menus, cx) = covered_phone(tall(0.), cx);
@@ -914,7 +904,7 @@ mod tests {
 
     #[test]
     fn the_first_tap_after_a_flick_over_a_dialog_reaches_its_button() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         use crate::overlay::{OverlayExt as _, dialog_open};
         use crate::test_frames::{draw, draw_settled, tap};
         let (_, _, cx) = covered_phone(tall(0.), cx);
@@ -933,13 +923,9 @@ mod tests {
                 });
                 draw_settled(cx);
                 let done = cx.bounds("done").unwrap();
-                let y = if on_the_dialog {
-                    done.top() - 24.
-                } else {
-                    400.
-                };
+                let y = if on_the_dialog { done.y - 24. } else { 400. };
                 drag(cx, 1, 100., &[y, y + 20., y + 40., y + 60.]);
-                cx.update(|window, cx| window.simulate_next_frame(cx));
+                cx.frame();
                 draw(cx);
                 tap(cx, 2, done.center());
                 draw_settled(cx);
@@ -953,7 +939,7 @@ mod tests {
 
     #[test]
     fn the_first_tap_after_a_flick_over_a_sheets_footer_reaches_it() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         use crate::test_frames::{click, draw, tap};
         let taps = Rc::new(Cell::new(0));
         let tapped = taps.clone();
@@ -970,7 +956,7 @@ mod tests {
         let footer = cx.bounds("sheet-footer").unwrap().center();
         let y = footer.y;
         drag(cx, 1, 200., &[y, y - 20., y - 40., y - 60.]);
-        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.frame();
         draw(cx);
         tap(cx, 2, footer);
         assert_eq!(taps.get(), 1);

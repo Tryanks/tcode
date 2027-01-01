@@ -248,13 +248,11 @@ impl Engine<'_> {
         final_pass: bool,
     ) -> LayoutChildren<'_> {
         if final_pass {
-            let mut placed = self.nodes[parent].layout.placed.take().unwrap();
-            for (child, _) in placed.drain(..) {
-                if let Some(n) = self.nodes.get_mut(child) {
-                    n.layout.placed_by_parent = false;
-                }
+            self.nodes[parent].layout.placed.as_mut().unwrap().clear();
+            for i in 0..self.nodes[parent].layout.children.len() {
+                let child = node(self.nodes[parent].layout.children[i]);
+                self.nodes[child].layout.placed_by_parent = false;
             }
-            self.nodes[parent].layout.placed = Some(placed);
         }
         LayoutChildren {
             engine: Engine {

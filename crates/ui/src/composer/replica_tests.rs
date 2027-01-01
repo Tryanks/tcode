@@ -1,6 +1,6 @@
 use super::*;
 use crate::test_client::{LiveHost, Recognizer, Recorder, ScratchDir, ScriptedHost, draft_status};
-use crate::test_frames::{Driver, TestPage};
+use crate::test_frames::Driver;
 use crate::test_frames::{click_draw, draw, draw_settled, resize_desktop, tap, touch};
 use fuju::Modifiers;
 use std::time::Duration;
@@ -9,13 +9,13 @@ use tcode_protocol::{
     SessionStatus, Topic, test_support::session_snapshot,
 };
 
-fn attach(cx: &mut TestPage) -> (ScriptedHost, SessionStatus) {
+fn attach(cx: &mut Driver) -> (ScriptedHost, SessionStatus) {
     attach_as(crate::store::WorkspaceAttachment::Local, cx)
 }
 
 fn attach_as(
     attachment: crate::store::WorkspaceAttachment,
-    cx: &mut TestPage,
+    cx: &mut Driver,
 ) -> (ScriptedHost, SessionStatus) {
     let host = match attachment {
         crate::store::WorkspaceAttachment::Local => ScriptedHost::local(cx),
@@ -23,7 +23,7 @@ fn attach_as(
             ScriptedHost::remote(&host_id, &host_name, cx)
         }
     };
-    cx.update(crate::markdown::init);
+    cx.with_client(crate::markdown::init);
     let status = draft_status();
     host.store.update(cx, |store, cx| {
         store.show_alone(status.session_id.clone(), cx)
@@ -32,12 +32,12 @@ fn attach_as(
 }
 
 fn paint(cx: &mut Driver) {
-    cx.update(|window, cx| window.draw(cx).clear(cx));
+    crate::test_frames::draw(cx);
 }
 
 fn focus_composer(composer: &Model<Composer>, cx: &mut Driver) {
+    crate::test_frames::draw(cx);
     cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
         composer.update(cx, |composer, cx| composer.focus(window, cx));
     });
 }
@@ -45,7 +45,7 @@ fn focus_composer(composer: &Model<Composer>, cx: &mut Driver) {
 fn composer_view<'a>(
     store: &Model<WorkspaceStore>,
     session_id: Option<String>,
-    cx: &'a mut TestPage,
+    cx: &'a mut Driver,
 ) -> (Model<Composer>, &'a mut Driver) {
     let store = store.clone();
     let (composer, cx) = crate::test_client::add_root_view(cx, move |window, cx| {
@@ -61,7 +61,7 @@ fn composer_view<'a>(
 fn composer_on<'a>(
     host: &ScriptedHost,
     mut status: SessionStatus,
-    cx: &'a mut TestPage,
+    cx: &'a mut Driver,
 ) -> (Model<Composer>, &'a mut Driver) {
     status.draft = false;
     let session_id = status.session_id.clone();
@@ -100,12 +100,7 @@ fn queued(
 
 fn drop_paths(paths: Vec<PathBuf>, cx: &mut Driver) {
     let position = cx.bounds("composer-card").unwrap().center();
-    cx.event(gpui::FileDropEvent::Entered {
-        position,
-        paths: ExternalPaths(paths.into()),
-    });
-    cx.event(gpui::FileDropEvent::Pending { position });
-    cx.event(gpui::FileDropEvent::Submit { position });
+    cx.drop_files(position, paths);
     draw_settled(cx);
 }
 
@@ -177,7 +172,7 @@ fn scratch_file(tag: &str, name: &str, body: &str) -> (ScratchDir, PathBuf) {
 
 #[test]
 fn a_local_file_goes_whole_and_a_folder_or_large_file_as_its_path() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, status) = attach(cx);
     let (root, notes) = scratch_file("composer-local-file", "notes.txt", "notes");
     let large = root.join("large.log");
@@ -204,7 +199,7 @@ fn a_local_file_goes_whole_and_a_folder_or_large_file_as_its_path() {
 
 #[test]
 fn attachments_stay_with_the_thread_they_were_added_to() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, status) = attach(cx);
     let first = status.session_id.clone();
     let mut other = status.clone();
@@ -244,7 +239,7 @@ fn attachments_stay_with_the_thread_they_were_added_to() {
 #[cfg(feature = "native-dialogs")]
 #[test]
 fn the_desktop_plus_attaches_picked_files_as_a_drop_would() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, status) = attach(cx);
     let (root, notes) = scratch_file("composer-picked-files", "notes.txt", "notes");
     let plan = root.join("plan.md");
@@ -252,11 +247,7 @@ fn the_desktop_plus_attaches_picked_files_as_a_drop_would() {
     let (_composer, cx) = composer_on(&host, status, cx);
     let plus = cx.bounds("attach-files").expect("the desktop draws a +");
     cx.click_at(plus.center(), fuju::Modifiers::default());
-    assert!(cx.did_prompt_for_paths());
-    cx.simulate_path_prompt_response(|options| {
-        assert!(options.files && options.multiple);
-        Some(vec![notes.clone(), plan.clone()])
-    });
+    cx.choose_attachments(vec![notes.clone(), plan.clone()]);
     draw_settled(cx);
     assert!(cx.bounds("attached-file-0").is_some());
     assert!(cx.bounds("attached-file-1").is_some());
@@ -272,7 +263,7 @@ fn the_desktop_plus_attaches_picked_files_as_a_drop_would() {
 
 #[test]
 fn a_pasted_file_is_attached_rather_than_refused() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, status) = attach(cx);
     let (_root, notes) = scratch_file("composer-pasted-file", "notes.txt", "notes");
     let (composer, cx) = composer_on(&host, status, cx);
@@ -291,13 +282,13 @@ fn a_pasted_file_is_attached_rather_than_refused() {
 
 #[test]
 fn a_remote_file_uploads_in_chunks_and_a_failure_can_be_retried() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     for library in [false, true] {
         retry_remote_upload(library, cx);
     }
 }
 
-fn retry_remote_upload(library: bool, cx: &mut TestPage) {
+fn retry_remote_upload(library: bool, cx: &mut Driver) {
     use crate::test_frames::click;
 
     let (host, status) = attach_as(remote(), cx);
@@ -313,7 +304,7 @@ fn retry_remote_upload(library: bool, cx: &mut TestPage) {
     std::fs::write(&path, &content).unwrap();
     let (picked, media) = async_channel::bounded(1);
     if library {
-        cx.update(|cx| {
+        cx.with_client(|cx| {
             crate::test_client::attach(
                 Rc::new(crate::test_client::TestHost {
                     media: Some(media),
@@ -404,7 +395,7 @@ fn retry_remote_upload(library: bool, cx: &mut TestPage) {
 
 #[test]
 fn a_remote_client_refuses_folders_and_files_over_the_link_ceiling() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let path = |direct, lan| tcode_protocol::PathInfo {
         direct,
         relay: (!direct).then(|| "https://relay.example.invalid".into()),
@@ -471,7 +462,7 @@ fn answer_images(host: &ScriptedHost, cx: &mut Driver) -> (Vec<Vec<u8>>, Vec<Pat
 
 #[test]
 fn a_long_image_goes_whole_on_the_local_network_and_elsewhere_once_confirmed() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let tall = image::DynamicImage::new_rgb8(100, tcode_core::attachments::MAX_EDGE_PX * 2);
     let mut original = std::io::Cursor::new(Vec::new());
     tall.write_to(&mut original, image::ImageFormat::Png)
@@ -504,7 +495,7 @@ fn a_long_image_goes_whole_on_the_local_network_and_elsewhere_once_confirmed() {
         let scaled = saved;
         for sent in [std::slice::from_ref(&original), &scaled] {
             let image = cx.bounds("attached-image-0").unwrap().center();
-            cx.click_at(image, Modifiers::none());
+            cx.click_at(image, Default::default());
             assert_eq!(answer_images(&host, cx).0, Vec::<Vec<u8>>::new());
             cx.keys("enter");
             let (saved, removed) = answer_images(&host, cx);
@@ -516,7 +507,7 @@ fn a_long_image_goes_whole_on_the_local_network_and_elsewhere_once_confirmed() {
 
 #[test]
 fn a_rewound_prompt_goes_before_the_draft_of_the_client_that_asked() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, status) = attach(cx);
     let session_id = status.session_id.clone();
     let topic = Topic::SessionStatus {
@@ -567,7 +558,7 @@ fn quoted() -> (tcode_core::quote::QuoteSource, &'static str) {
 
 #[test]
 fn a_quote_is_a_one_line_handle_in_the_field_and_the_whole_passage_when_sent() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, status) = attach(cx);
     let (composer, cx) = composer_on(&host, status, cx);
     let (source, passage) = quoted();
@@ -592,7 +583,7 @@ fn a_quote_is_a_one_line_handle_in_the_field_and_the_whole_passage_when_sent() {
 
 #[test]
 fn a_quote_that_comes_back_to_the_field_is_a_handle_again_and_still_sent_whole() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, status) = attach(cx);
     let session_id = status.session_id.clone();
     let (composer, cx) = composer_on(&host, status, cx);
@@ -622,7 +613,7 @@ fn a_quote_that_comes_back_to_the_field_is_a_handle_again_and_still_sent_whole()
 
 #[test]
 fn a_passage_offered_from_a_selection_is_written_where_the_caret_was_once_the_field_is_clicked() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, status) = attach(cx);
     let (composer, cx) = composer_on(&host, status, cx);
     let (source, passage) = quoted();
@@ -646,7 +637,7 @@ fn a_passage_offered_from_a_selection_is_written_where_the_caret_was_once_the_fi
     offer(passage, cx);
     let card = cx.bounds("composer-card").unwrap();
     cx.click_at(
-        fuju::Point::new(card.left() + 80., card.top() + 24.),
+        fuju::Point::new(card.x + 80., card.y + 24.),
         Modifiers::default(),
     );
     cx.keys("enter");
@@ -657,7 +648,7 @@ fn a_passage_offered_from_a_selection_is_written_where_the_caret_was_once_the_fi
 
 #[test]
 fn a_suggested_prompt_is_written_by_tab_and_sent_only_by_the_user() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     status.prompt_suggestion = Some("run the tests".into());
     let (composer, cx) = composer_on(&host, status, cx);
@@ -684,7 +675,7 @@ fn a_suggested_prompt_is_written_by_tab_and_sent_only_by_the_user() {
 
 #[test]
 fn composer_history_survives_submission_and_destination_switches() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     let store = host.store.clone();
     let session_id = Some(status.session_id.clone());
@@ -729,8 +720,8 @@ fn composer_history_survives_submission_and_destination_switches() {
                 cx,
             );
         });
-        window.draw(cx).clear(cx);
     });
+    crate::test_frames::draw(cx);
     switch(&restored_status, cx);
     cx.flush();
     focus_composer(&composer, cx);
@@ -749,11 +740,11 @@ fn composer_history_survives_submission_and_destination_switches() {
 
 #[test]
 fn a_send_during_dictation_goes_with_the_recognizers_last_words() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_client::speech::SpeechEvent;
     let (host, status) = attach(cx);
     let recognizer = std::rc::Rc::new(Recognizer::default());
-    cx.update(|cx| crate::test_client::dictate_with(recognizer.clone(), cx));
+    cx.with_client(|cx| crate::test_client::dictate_with(recognizer.clone(), cx));
     let (_composer, cx) = composer_on(&host, status, cx);
     cx.type_text("Note: ");
     draw_settled(cx);
@@ -796,12 +787,12 @@ fn a_send_during_dictation_goes_with_the_recognizers_last_words() {
 
 #[test]
 fn a_recording_for_a_model_that_hears_is_sent_only_when_the_user_stops_it() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_client::speech::SpeechEvent;
     let (host, mut status) = attach(cx);
     let dictation = std::rc::Rc::new(Recognizer::default());
     let recorder = std::rc::Rc::new(Recorder::default());
-    cx.update(|cx| {
+    cx.with_client(|cx| {
         let client = crate::test_client::TestHost {
             speech: Some(dictation.clone()),
             recorder: Some(recorder.clone()),
@@ -1017,7 +1008,7 @@ impl tcode_client::speech::SpeechModel for AbsentModel {
 
 #[test]
 fn the_mic_asks_before_downloading_a_missing_model_and_records_nothing_without_it() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, status) = attach(cx);
     let recognizer = std::rc::Rc::new(Recognizer::default());
     let model = std::sync::Arc::new(AbsentModel::default());
@@ -1025,7 +1016,7 @@ fn the_mic_asks_before_downloading_a_missing_model_and_records_nothing_without_i
         recognizer: recognizer.clone(),
         model: model.clone(),
     };
-    cx.update(|cx| {
+    cx.with_client(|cx| {
         let client = crate::test_client::TestHost {
             model_speech: Some(speech),
             ..Default::default()
@@ -1065,7 +1056,7 @@ fn the_mic_asks_before_downloading_a_missing_model_and_records_nothing_without_i
 
 #[test]
 fn unavailable_permission_rows_cannot_be_chosen() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     let session_id = Some(status.session_id.clone());
     let mut descriptor = agent::permission_control(status.provider).unwrap();
@@ -1107,7 +1098,7 @@ struct DraftHost {
 }
 
 fn draft_host(
-    cx: &mut TestPage,
+    cx: &mut Driver,
     name: &str,
     configure: impl FnOnce(
         &tcode_services::store::SessionStore,
@@ -1116,8 +1107,8 @@ fn draft_host(
     ),
 ) -> DraftHost {
     use agent::ProviderKind;
-    cx.update(|cx| cx.set_reduce_motion(true));
-    cx.update(crate::markdown::init);
+    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.with_client(crate::markdown::init);
     let scripted = tcode_runtime::app::scripted_provider(ProviderKind::ClaudeCode);
     let launches = scripted.launches.clone();
     let services = tcode_runtime::pipe::HostServices {
@@ -1157,7 +1148,7 @@ fn draft_host(
     }
 }
 
-fn two_accounts(cx: &mut TestPage, name: &str) -> DraftHost {
+fn two_accounts(cx: &mut Driver, name: &str) -> DraftHost {
     draft_host(cx, name, |_, _, settings| {
         settings.profiles.insert(
             "second-account".to_owned(),
@@ -1186,7 +1177,7 @@ fn open_picker(cx: &mut crate::test_frames::Driver) {
 
 fn star_in_rail_and_open_favorites<'a>(
     env: &mut DraftHost,
-    cx: &'a mut TestPage,
+    cx: &'a mut Driver,
     rail: PickerRail,
     check_favorites: impl FnOnce(&mut crate::test_frames::Driver, &Model<WorkspaceStore>),
     picked: impl Fn(agent::ProviderKind, Option<&str>, Option<&str>, Option<&str>) -> bool,
@@ -1234,7 +1225,7 @@ fn star_in_rail_and_open_favorites<'a>(
 
 #[test]
 fn a_model_is_selected_under_the_account_it_was_picked_on() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use agent::ProviderKind;
 
     let mut env = two_accounts(cx, "account-selection");
@@ -1297,7 +1288,7 @@ fn a_model_is_selected_under_the_account_it_was_picked_on() {
 
 #[test]
 fn a_favorite_under_the_second_account_stars_only_that_row() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let mut env = two_accounts(cx, "account-favorites");
     let (_, cx) = star_in_rail_and_open_favorites(
         &mut env,
@@ -1326,7 +1317,7 @@ fn a_favorite_under_the_second_account_stars_only_that_row() {
 
 #[test]
 fn an_acp_model_can_be_starred_and_picked_from_favorites() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use agent::ProviderKind;
 
     let mut env = draft_host(cx, "acp-favorites", |disk, models, settings| {
@@ -1444,7 +1435,7 @@ fn an_acp_model_can_be_starred_and_picked_from_favorites() {
 
 #[test]
 fn the_phone_queue_buttons_release_height_sends_steer_queue_or_nothing() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use fuju::Touch;
 
     let (host, mut status) = attach(cx);
@@ -1515,7 +1506,7 @@ fn the_phone_queue_buttons_release_height_sends_steer_queue_or_nothing() {
                 cx,
                 1,
                 Touch::Move,
-                fuju::Point::new(center.x, button.top() - 1.),
+                fuju::Point::new(center.x, button.y - 1.),
             );
         }
         if gesture != "tap" {
@@ -1526,8 +1517,8 @@ fn the_phone_queue_buttons_release_height_sends_steer_queue_or_nothing() {
                 .bounds("steer-gesture-queue")
                 .expect("holding reveals the lower Queue button");
             lift = match gesture {
-                "hold-sideways" => fuju::Point::new(center.x - 120., lower.top() - 4.),
-                "steer-sideways" => fuju::Point::new(center.x - 120., upper.top() - 40.),
+                "hold-sideways" => fuju::Point::new(center.x - 120., lower.y - 4.),
+                "steer-sideways" => fuju::Point::new(center.x - 120., upper.y - 40.),
                 "slide" | "hold-slide" => upper.center(),
                 _ => lift,
             };
@@ -1553,7 +1544,7 @@ fn the_phone_queue_buttons_release_height_sends_steer_queue_or_nothing() {
                 cx,
                 1,
                 Touch::Move,
-                fuju::Point::new(button.center().x, button.top() - 1.),
+                fuju::Point::new(button.center().x, button.y - 1.),
             );
             let upper = cx.bounds("steer-gesture-steer").unwrap();
             touch(cx, 1, Touch::Move, upper.center());
@@ -1583,7 +1574,7 @@ fn the_phone_queue_buttons_release_height_sends_steer_queue_or_nothing() {
 
 #[test]
 fn a_goal_wraps_after_a_long_thread_link_and_folds_to_one_row() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     status.draft = false;
     status.goal = Some(agent::Goal {
@@ -1597,7 +1588,7 @@ fn a_goal_wraps_after_a_long_thread_link_and_folds_to_one_row() {
     });
     let (_composer, cx) = composer_on(&host, status.clone(), cx);
     crate::test_frames::resize(cx, 420., 800.);
-    let height = |cx: &mut Driver| cx.bounds("composer-panels").unwrap().size.height;
+    let height = |cx: &mut Driver| cx.bounds("composer-panels").unwrap().height;
     let before = height(cx);
 
     status.goal.as_mut().unwrap().objective.push_str(
@@ -1627,7 +1618,7 @@ fn a_goal_wraps_after_a_long_thread_link_and_folds_to_one_row() {
 
 #[test]
 fn an_unanswered_stop_offers_force_terminate_behind_a_confirmation() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     let session_id = Some(status.session_id.clone());
     status.preparing_turn = true;
@@ -1658,7 +1649,7 @@ fn an_unanswered_stop_offers_force_terminate_behind_a_confirmation() {
 
 #[test]
 fn a_chosen_option_is_the_answer_whatever_the_custom_field_holds() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     let option = |label: &str| agent::UserInputOption {
         label: label.into(),
@@ -1695,7 +1686,7 @@ fn a_chosen_option_is_the_answer_whatever_the_custom_field_holds() {
 
 #[test]
 fn an_optional_question_is_submitted_empty() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     let question = |id: &str, optional| UserInputQuestion {
         id: id.into(),
@@ -1737,7 +1728,7 @@ fn an_optional_question_is_submitted_empty() {
 
 #[test]
 fn queue_edit_waits_for_host_removal_and_in_flight_actions_are_disabled() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     let session_id = status.session_id.clone();
     status.queued_messages = vec![queued(
@@ -1828,7 +1819,7 @@ fn queue_edit_waits_for_host_removal_and_in_flight_actions_are_disabled() {
 
 #[test]
 fn dragging_a_queued_row_moves_it_in_the_host_queue() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     let session_id = Some(status.session_id.clone());
     status.queued_messages = (1..=3)
@@ -1859,7 +1850,7 @@ fn dragging_a_queued_row_moves_it_in_the_host_queue() {
     };
 
     let first = cx.bounds("queued-row-1").unwrap();
-    drag(cx, 3, fuju::Point::new(first.center().x, first.top() + 2.));
+    drag(cx, 3, fuju::Point::new(first.center().x, first.y + 2.));
     assert_eq!(moves(), [(3, Some(1))]);
 
     let last = cx.bounds("queued-row-3").unwrap();
@@ -1873,7 +1864,7 @@ fn dragging_a_queued_row_moves_it_in_the_host_queue() {
 
 #[test]
 fn an_at_thread_is_written_into_the_message_as_a_link() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     let session_id = status.session_id.clone();
     status.control = Some(tcode_protocol::ControlStatus {
@@ -1902,7 +1893,7 @@ fn an_at_thread_is_written_into_the_message_as_a_link() {
 
 #[test]
 fn settled_threads_a_title_names_are_offered_only_after_their_last_row_is_opened() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     let session_id = status.session_id.clone();
     status.control = Some(tcode_protocol::ControlStatus {
@@ -1970,7 +1961,7 @@ fn settled_threads_a_title_names_are_offered_only_after_their_last_row_is_opened
 
 #[test]
 fn an_at_agent_mention_inserts_an_agent_link_without_changing_the_threads_model() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     let session_id = status.session_id.clone();
     status.provider = ProviderKind::ClaudeCode;
@@ -2046,7 +2037,7 @@ fn an_at_agent_mention_inserts_an_agent_link_without_changing_the_threads_model(
 
 #[test]
 fn at_agent_mentions_respect_control_scope_and_collaborations() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_core::collaboration::{Collaboration, CollaborationMember, ModelRef};
     use tcode_core::control::{AgentGrant, AgentScope, ModelGrant};
 
@@ -2172,7 +2163,7 @@ fn at_agent_mentions_respect_control_scope_and_collaborations() {
 
 #[test]
 fn a_dual_thread_may_mention_any_agent_and_leaves_effort_to_its_scheme() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_protocol::{DualSeat, DualStatus};
 
     let (host, mut status) = attach(cx);
@@ -2240,7 +2231,7 @@ fn a_dual_thread_may_mention_any_agent_and_leaves_effort_to_its_scheme() {
 
 #[test]
 fn a_mention_is_one_chip_the_caret_steps_over_and_one_backspace_takes() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     let session_id = status.session_id.clone();
     status.control = Some(tcode_protocol::ControlStatus {
@@ -2306,7 +2297,7 @@ fn a_mention_is_one_chip_the_caret_steps_over_and_one_backspace_takes() {
 
 #[test]
 fn an_at_project_is_written_as_a_project_link() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     let session_id = status.session_id.clone();
     status.control = Some(tcode_protocol::ControlStatus {
@@ -2334,7 +2325,7 @@ fn an_at_project_is_written_as_a_project_link() {
 
 #[test]
 fn an_at_collaboration_is_written_as_the_preset_for_the_agent_to_dispatch() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_core::collaboration::{Collaboration, CollaborationMember, ModelRef};
 
     let (host, mut status) = attach(cx);
@@ -2385,7 +2376,7 @@ fn an_at_collaboration_is_written_as_the_preset_for_the_agent_to_dispatch() {
 
 #[test]
 fn draft_composer_follows_host_edits_across_live_cached_and_committed_states() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let mut env = two_accounts(cx, "draft-sync");
     let draft_id = env.session_id.clone();
     let store = env.live.store.clone();
@@ -2479,7 +2470,7 @@ fn draft_composer_follows_host_edits_across_live_cached_and_committed_states() {
 
 #[test]
 fn draft_composer_ignores_stale_host_echoes_while_typing() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     status.draft = true;
     let session_id = status.session_id.clone();
@@ -2523,8 +2514,7 @@ fn draft_composer_ignores_stale_host_echoes_while_typing() {
     cx.type_text("ello");
     assert!(take_draft_saves().is_empty());
 
-    cx.background_executor
-        .advance_clock(DRAFT_SAVE_PAUSE + Duration::from_millis(50));
+    cx.advance(DRAFT_SAVE_PAUSE + Duration::from_millis(50));
     cx.flush();
     let second = take_save_ids();
     assert_eq!(second.len(), 1);

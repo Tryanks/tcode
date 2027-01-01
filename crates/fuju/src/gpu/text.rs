@@ -11,14 +11,12 @@ use crate::{
     text::RunKey,
 };
 use cosmic_text::{CacheKey, CacheKeyFlags, LayoutGlyph, SwashCache, SwashContent};
-use std::collections::HashMap;
 use swash::scale::Source;
 
 pub(super) struct Shaper {
     fonts: PortableFonts,
     swash: SwashCache,
-    runs: HashMap<RunKey, Vec<LayoutGlyph>>,
-    count: usize,
+    runs: crate::instances::runs::Runs<LayoutGlyph>,
 }
 
 impl Shaper {
@@ -26,15 +24,7 @@ impl Shaper {
         Self {
             fonts,
             swash: SwashCache::new(),
-            runs: HashMap::new(),
-            count: 0,
-        }
-    }
-
-    pub fn begin(&mut self) {
-        if self.runs.len() > 4096 || self.count > 128 * 1024 {
-            self.runs.clear();
-            self.count = 0;
+            runs: Default::default(),
         }
     }
 
@@ -56,14 +46,11 @@ impl Shaper {
         else {
             unreachable!()
         };
-        let glyphs = self.runs.entry(RunKey::new(text, font)).or_insert_with(|| {
-            let run = self
-                .fonts
+        let glyphs = self.runs.shape(RunKey::new(text, font), || {
+            self.fonts
                 .buffer(text, font, 1.)
                 .and_then(|buf| buf.layout_runs().next().map(|run| run.glyphs.to_vec()))
-                .unwrap_or_default();
-            self.count += run.len();
-            run
+                .unwrap_or_default()
         });
         let visible = pen_range(draw, origin.x, font.size);
         let (clip, scale, offset) = glyph_space(list, clip);

@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_frames::{Driver, TestPage};
+use crate::test_frames::Driver;
 use fuju::{Modifiers, Point, TextSelection};
 use std::{cell::Cell, rc::Rc};
 
@@ -12,10 +12,10 @@ impl Component for Form {
 }
 
 fn mount<'a>(
-    cx: &'a mut TestPage,
+    cx: &'a mut Driver,
     value: &str,
 ) -> (Model<Form>, Model<TextareaState>, &'a mut Driver) {
-    cx.update(crate::test_client::init);
+    cx.with_client(crate::test_client::init);
     let (form, driver) = cx.mount(|window, cx| {
         Form(
             cx.model(|cx| TextareaState::new(window, cx).default_value(value)),
@@ -31,7 +31,7 @@ fn mount<'a>(
 
 #[test]
 fn native_selection_replaces_the_word_after_an_emoji() {
-    let cx = &mut TestPage::new();
+    let cx = &mut Driver::new();
     let (_form, input, cx) = mount(cx, "😀 exmple here");
     let display = cx.text_input().unwrap();
     assert_eq!(display.text.encode_utf16().count(), 14);
@@ -52,7 +52,7 @@ fn native_selection_replaces_the_word_after_an_emoji() {
 #[test]
 fn blur_and_disable_commit_marked_text_at_the_native_selection() {
     for disabled in [false, true] {
-        let cx = &mut TestPage::new();
+        let cx = &mut Driver::new();
         let (field, input, cx) = mount(cx, "");
         let committed = Rc::new(Cell::new(0));
         let observed = committed.clone();
@@ -97,7 +97,7 @@ fn blur_and_disable_commit_marked_text_at_the_native_selection() {
 
 #[test]
 fn tapping_inside_preedit_draws_the_caret_where_the_tap_put_it() {
-    let cx = &mut TestPage::new();
+    let cx = &mut Driver::new();
     let (_form, input, cx) = mount(cx, "");
     cx.event(Event::Preedit {
         text: "nihao".into(),

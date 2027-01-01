@@ -97,7 +97,7 @@ mod apple {
 }
 
 pub(super) struct Page {
-    pub(super) engine: WebView,
+    pub(super) engine: Rc<WebView>,
     #[cfg(target_os = "linux")]
     pub(super) host: super::linux::Host,
     ready: Arc<AtomicBool>,
@@ -166,7 +166,7 @@ impl Page {
                 });
         }
         if let Some(configure) = &req.configure {
-            builder = configure(builder);
+            builder = configure(builder)?;
         }
         builder = match source {
             Source::Url(url) => builder.with_url(url.as_ref()),
@@ -177,7 +177,7 @@ impl Page {
         #[cfg(not(target_os = "linux"))]
         let engine = builder.build_as_child(window).map_err(|e| e.to_string())?;
         Ok(Self {
-            engine,
+            engine: Rc::new(engine),
             #[cfg(target_os = "linux")]
             host,
             ready,

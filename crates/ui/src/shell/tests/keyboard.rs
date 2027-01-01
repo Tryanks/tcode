@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn navigation_dismisses_mobile_keyboards_but_preserves_explicit_editing_focus() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     as_mobile(cx);
@@ -61,9 +61,9 @@ fn navigation_dismisses_mobile_keyboards_but_preserves_explicit_editing_focus() 
 
 #[test]
 fn keyboard_cover_changes_keep_editor_focus_until_explicit_dismissal() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
-    cx.update(crate::test_client::init);
+    cx.with_client(crate::test_client::init);
     as_mobile(cx);
     let (shell, host, _, cx) =
         mount_restored_at_width(cx, &["hosts", "threads", "thread"], true, 393., "plan");
@@ -88,7 +88,7 @@ fn keyboard_cover_changes_keep_editor_focus_until_explicit_dismissal() {
     draw(cx);
     cx.type_text("keyboard draft");
     let card = bounds("composer-card", cx);
-    tap(fuju::Point::new(card.center().x, card.top() - 40.), cx);
+    tap(fuju::Point::new(card.center().x, card.y - 40.), cx);
     cx.type_text(" and more");
     let _ = sent(&host);
     tap(card.center(), cx);
@@ -103,9 +103,9 @@ fn keyboard_cover_changes_keep_editor_focus_until_explicit_dismissal() {
 
 #[test]
 fn a_subagent_thread_composer_is_its_settings_read_only() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
-    cx.update(crate::test_client::init);
+    cx.with_client(crate::test_client::init);
     let (shell, host, _, cx) =
         mount_restored_at_width(cx, &["hosts", "threads", "thread"], true, 1200., "plan");
     restore_index(&shell, &host, true, cx);
@@ -204,7 +204,7 @@ fn a_subagent_thread_composer_is_its_settings_read_only() {
 
 #[test]
 fn software_keyboard_restored_terminal_does_not_raise_keyboard() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     as_mobile(cx);
     let (shell, host, _, cx) = mount_restored_at_width(
@@ -241,10 +241,10 @@ fn software_keyboard_restored_terminal_does_not_raise_keyboard() {
 
 #[test]
 fn timeline_selection_copies_without_focusing_the_composer() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount(cx);
-    cx.update(|w, _| w.activate_window());
+    cx.set_active(true);
     let session = "thread-1";
     let cwd = std::path::Path::new("/tmp/tcode-selection");
     let records = vec![
@@ -269,7 +269,7 @@ fn timeline_selection_copies_without_focusing_the_composer() {
     await_loaded(&shell, session, cx);
     resize(cx, 1200.);
     let text = bounds("markdown-block-0", cx);
-    let at = |dx: f32| fuju::Point::new(text.left() + dx, text.center().y);
+    let at = |dx: f32| fuju::Point::new(text.x + dx, text.center().y);
     let none = fuju::Modifiers::default();
     let select = |from: fuju::Point, to: fuju::Point, cx: &mut Driver| {
         cx.press(from, PointerButton::Primary, none);
@@ -282,7 +282,7 @@ fn timeline_selection_copies_without_focusing_the_composer() {
         draw(cx);
         keys("secondary-c", cx);
         draw(cx);
-        cx.read_from_clipboard().and_then(|i| i.text())
+        cx.clipboard_text()
     };
 
     assert_eq!(
@@ -305,7 +305,7 @@ fn timeline_selection_copies_without_focusing_the_composer() {
 
 #[test]
 fn a_passage_selected_in_the_transcript_stays_selected_when_a_recording_is_discarded() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let recorder = Rc::new(crate::test_client::Recorder::default());
@@ -316,7 +316,7 @@ fn a_passage_selected_in_the_transcript_stays_selected_when_a_recording_is_disca
     };
     let (shell, host, cx) = mount_with(cx, Some(Rc::new(client)));
     cx.update(|w, cx| {
-        w.activate_window();
+        cx.activate();
         crate::device::DevicePreferences::set_send_recordings(true, cx);
     });
     let session = "thread-1";
@@ -355,7 +355,7 @@ fn a_passage_selected_in_the_transcript_stays_selected_when_a_recording_is_disca
     await_loaded(&shell, session, cx);
     resize(cx, 1200.);
     let text = bounds("markdown-block-0", cx);
-    let at = |dx: f32| fuju::Point::new(text.left() + dx, text.center().y);
+    let at = |dx: f32| fuju::Point::new(text.x + dx, text.center().y);
     let none = fuju::Modifiers::default();
     cx.press(at(1.), PointerButton::Primary, none);
     draw(cx);
@@ -391,11 +391,11 @@ fn a_passage_selected_in_the_transcript_stays_selected_when_a_recording_is_disca
 
 #[test]
 fn a_drag_in_the_transcript_selects_under_the_pointer_while_a_reply_streams() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount(cx);
     cx.update(|w, cx| {
-        w.activate_window();
+        cx.activate();
         cx.set_reduce_motion(true);
     });
     let session = "thread-1";
@@ -440,17 +440,17 @@ fn a_drag_in_the_transcript_selects_under_the_pointer_while_a_reply_streams() {
     ]);
     store_of(&shell, cx).update(cx, |s, cx| s.show_thread(session.into(), cx));
     await_loaded(&shell, session, cx);
-    cx.resize(size(1200., 680.));
+    cx.resize(fuju::Size::new(1200., 680.));
     draw(cx);
     let text = bounds("markdown-block-1", cx);
-    let line = text.top() + 8.;
+    let line = text.y + 8.;
     let none = fuju::Modifiers::default();
     let (from, to) = (
-        fuju::Point::new(text.left() + 2., line),
-        fuju::Point::new(text.left() + 70., line),
+        fuju::Point::new(text.x + 2., line),
+        fuju::Point::new(text.x + 70., line),
     );
     let copy = |cx: &mut Driver| {
-        cx.copy_text(String::new());
+        cx.set_clipboard(String::new());
         keys(
             if cfg!(target_os = "macos") {
                 "cmd-c"
@@ -460,9 +460,7 @@ fn a_drag_in_the_transcript_selects_under_the_pointer_while_a_reply_streams() {
             cx,
         );
         draw(cx);
-        cx.read_from_clipboard()
-            .and_then(|i| i.text())
-            .filter(|t| !t.is_empty())
+        cx.clipboard_text().filter(|t| !t.is_empty())
     };
     cx.press(from, PointerButton::Primary, none);
     draw(cx);
@@ -494,7 +492,7 @@ fn a_drag_in_the_transcript_selects_under_the_pointer_while_a_reply_streams() {
 
 #[test]
 fn a_focused_control_keeps_the_keyboard_through_a_zoom_and_a_compact_flip() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     reduce_motion(cx);
@@ -506,8 +504,7 @@ fn a_focused_control_keeps_the_keyboard_through_a_zoom_and_a_compact_flip() {
     keys("secondary-alt-left", cx);
     settle(cx);
     let _ = sent(&host);
-    cx.update(|w, cx| w.focus_prev(cx));
-    keys("shift", cx);
+    keys("shift-tab", cx);
     settle(cx);
     let focused = cx
         .update(|w, cx| w.focused(cx))
@@ -531,7 +528,7 @@ fn a_focused_control_keeps_the_keyboard_through_a_zoom_and_a_compact_flip() {
     still("back in its slot", cx);
 
     as_mobile(cx);
-    cx.resize(size(899., 800.));
+    cx.resize(fuju::Size::new(899., 800.));
     settle(cx);
     shell.read_with(cx, |s, cx| assert!(s.compact(cx)));
     still("compact", cx);
@@ -539,12 +536,12 @@ fn a_focused_control_keeps_the_keyboard_through_a_zoom_and_a_compact_flip() {
 
 #[test]
 fn a_question_answer_field_stays_above_the_keyboard() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (_shell, host, cx) = mount_panes(cx);
     as_mobile(cx);
     reduce_motion(cx);
-    cx.resize(size(393., 852.));
+    cx.resize(fuju::Size::new(393., 852.));
     let mut status = session_status("thread-1", std::path::Path::new(PANES_CWD));
     status.activity.working = true;
     status.activity.turn_running = true;
@@ -591,11 +588,11 @@ fn a_question_answer_field_stays_above_the_keyboard() {
         bounds("composer-card", cx),
     );
     assert!(
-        panels.top() >= shown.top() && card.bottom() <= shown.bottom(),
+        panels.y >= shown.y && card.bottom() <= shown.bottom(),
         "the composer is drawn in what the keyboard leaves: {panels:?} and {card:?} in {shown:?}"
     );
     assert!(
-        field.top() >= panels.top() && field.bottom() <= panels.bottom(),
+        field.y >= panels.y && field.bottom() <= panels.bottom(),
         "the answer field is in view in its panels: {field:?} in {panels:?}"
     );
     cx.type_text("one\ntwo\nthree");
@@ -605,21 +602,21 @@ fn a_question_answer_field_stays_above_the_keyboard() {
         bounds("composer-panels", cx),
     );
     assert!(
-        grown.size.height > field.size.height,
+        grown.height > field.height,
         "the field shows every line of the answer: {grown:?} after {field:?}"
     );
     assert!(
-        grown.top() >= panels.top() && grown.bottom() <= panels.bottom(),
+        grown.y >= panels.y && grown.bottom() <= panels.bottom(),
         "the grown field is still in view in its panels: {grown:?} in {panels:?}"
     );
 }
 
 #[test]
 fn the_first_tap_after_a_flick_over_the_composer_sends() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use fuju::Touch::{End, Move, Start};
     let _g = locale();
-    cx.update(crate::test_client::init);
+    cx.with_client(crate::test_client::init);
     as_mobile(cx);
     let (shell, host, _, cx) =
         mount_restored_at_width(cx, &["hosts", "threads", "thread"], true, 393., "plan");
@@ -636,7 +633,7 @@ fn the_first_tap_after_a_flick_over_the_composer_sends() {
     settle(cx);
     let _ = sent(&host);
     let card = bounds("composer-card", cx);
-    let (x, y) = (card.center().x, card.top() + 24.);
+    let (x, y) = (card.center().x, card.y + 24.);
     touch_drag(
         cx,
         1,
@@ -648,7 +645,7 @@ fn the_first_tap_after_a_flick_over_the_composer_sends() {
             (End, x, y + 60., 0),
         ],
     );
-    cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.frame();
     draw(cx);
     let send = bounds("send-message", cx).center();
     crate::test_frames::tap(cx, 2, send);
@@ -662,9 +659,9 @@ fn phone_with_an_effort_sheet<'a>(
     turn_running: bool,
     draft: &str,
     fast_mode: bool,
-    cx: &'a mut TestPage,
+    cx: &'a mut Driver,
 ) -> (MountedShell, &'a mut Driver) {
-    cx.update(crate::test_client::init);
+    cx.with_client(crate::test_client::init);
     as_mobile(cx);
     let (shell, host, _, cx) =
         mount_restored_at_width(cx, &["hosts", "threads", "thread"], true, 393., "plan");
@@ -737,12 +734,12 @@ fn commands_after_tapping_fast_mode(host: &MountedShell, cx: &mut Driver) -> Vec
 
 #[test]
 fn a_tap_on_a_sheet_over_the_queue_button_is_the_sheets() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (host, cx) = phone_with_an_effort_sheet(true, "not yet", true, cx);
     let (bolt, queue) = (bounds("traits-fast-mode", cx), bounds("steer-turn", cx));
     assert!(
-        queue.contains(&bolt.center()),
+        queue.contains(bolt.center()),
         "the sheet's button lies over the composer's: {bolt:?} over {queue:?}"
     );
     assert_eq!(commands_after_tapping_fast_mode(&host, cx), ["fast=true"]);
@@ -750,12 +747,12 @@ fn a_tap_on_a_sheet_over_the_queue_button_is_the_sheets() {
 
 #[test]
 fn the_first_tap_after_a_flick_over_a_sheet_reaches_its_button() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use fuju::Touch::{End, Move, Start};
     let _g = locale();
     let (host, cx) = phone_with_an_effort_sheet(false, "", true, cx);
     let sheet = bounds("touch-picker-sheet", cx);
-    let (x, top) = (sheet.center().x, sheet.top());
+    let (x, top) = (sheet.center().x, sheet.y);
     for (y, dx, dy) in [
         (top + 30., 0., 20.),
         (top + 30., -20., 0.),
@@ -772,7 +769,7 @@ fn the_first_tap_after_a_flick_over_a_sheet_reaches_its_button() {
                 (End, x + dx * 3., y + dy * 3., 0),
             ],
         );
-        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.frame();
         draw(cx);
         assert_eq!(commands_after_tapping_fast_mode(&host, cx), ["fast=true"]);
     }
@@ -780,7 +777,7 @@ fn the_first_tap_after_a_flick_over_a_sheet_reaches_its_button() {
 
 #[test]
 fn tapping_fast_mode_on_a_model_without_it_says_why_and_then_goes() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (host, cx) = phone_with_an_effort_sheet(false, "", false, cx);
     let sheet = bounds("touch-picker-sheet", cx);
@@ -798,7 +795,7 @@ fn tapping_fast_mode_on_a_model_without_it_says_why_and_then_goes() {
     crate::test_frames::tap(cx, 3, bolt);
     settle(cx);
     assert!(said(cx));
-    crate::test_frames::touch(cx, 4, fuju::Touch::Start, sheet.origin);
+    crate::test_frames::touch(cx, 4, fuju::Touch::Start, sheet.origin());
     settle(cx);
     assert!(!said(cx));
 }

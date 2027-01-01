@@ -483,7 +483,7 @@ pub(crate) mod tests {
         Component, Container as _, Decorate as _, Interactive as _, IntoWidget, block,
     };
     use crate::session::{Model, ModelCx, Surface};
-    use crate::test_frames::{Driver, TestPage};
+    use crate::test_frames::Driver;
     use fuju::{Modifiers, Rect};
 
     pub(super) struct Host {
@@ -502,8 +502,8 @@ pub(crate) mod tests {
         }
     }
 
-    pub(super) fn show<'a>(html: &str, cx: &'a mut TestPage) -> (Model<Host>, &'a mut Driver) {
-        cx.update(crate::test_client::init);
+    pub(super) fn show<'a>(html: &str, cx: &'a mut Driver) -> (Model<Host>, &'a mut Driver) {
+        cx.with_client(crate::test_client::init);
         let (host, cx) = cx.mount(|_, cx| Host {
             state: cx.model(|_| HtmlState::new(html)),
             width: 640.0,
@@ -513,7 +513,7 @@ pub(crate) mod tests {
         (host, cx)
     }
 
-    fn drawn(html: &str, cx: &mut TestPage) -> Rect {
+    fn drawn(html: &str, cx: &mut Driver) -> Rect {
         let (_, cx) = show(html, cx);
         cx.bounds("visual").expect("the visual is laid out")
     }
@@ -524,18 +524,18 @@ pub(crate) mod tests {
 
     #[test]
     fn a_full_width_rule_and_a_second_column_caption_leave_the_next_row_intact() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let html = r#"<div style="display:grid;grid-template-columns:max-content 1fr">
             <div style="grid-column:1/-1;height:1px"></div>
             <div style="grid-column:2;height:20px"></div>
             <div style="height:30px"></div><div style="height:30px"></div>
         </div>"#;
-        assert_eq!(drawn(html, cx).size.height, 51.0);
+        assert_eq!(drawn(html, cx).height, 51.0);
     }
 
     #[test]
     fn type_and_spacing_follow_the_same_page_from_desktop_to_phone() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let html = r#"<style>
             .proof {container-type:inline-size}
             .word {font:600 clamp(28px, 10cqw, 52px)/1 var(--font-sans);height:1em}
@@ -548,22 +548,22 @@ pub(crate) mod tests {
                 cx.changed();
             });
             cx.flush();
-            assert_eq!(cx.bounds("visual").unwrap().size.height, height);
+            assert_eq!(cx.bounds("visual").unwrap().height, height);
         }
     }
 
     #[test]
     fn a_fluid_svg_stops_growing_at_its_max_width() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let html = r#"<svg style="display:block;width:100%;max-width:160px" viewBox="0 0 200 100">
             <rect width="200" height="100"/>
         </svg>"#;
-        assert_eq!(drawn(html, cx).size.height, 80.0);
+        assert_eq!(drawn(html, cx).height, 80.0);
     }
 
     #[test]
     fn a_centered_axis_label_is_clickable_where_it_is_painted() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let html = r#"<div style="position:relative;height:64px">
             <span style="position:absolute;left:50%;top:24px;width:80px;transform:translateX(-50%)">
                 <a href="https://example.com" style="display:block;height:20px">Label</a>
@@ -580,39 +580,38 @@ pub(crate) mod tests {
 
     #[test]
     fn each_time_slot_paints_a_guide_through_its_centre() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let html = r#"<div style="height:40px;width:300px;--line:color-mix(in srgb,currentColor 14%,transparent);
             background:linear-gradient(to right,transparent calc(50% - 1px),var(--line) calc(50% - 1px),
                 var(--line) calc(50% + 1px),transparent calc(50% + 1px)) 0 0/20% 100% repeat-x"></div>"#;
         let (_, cx) = show(html, cx);
-        let origin = cx.bounds("visual").unwrap().origin;
-        cx.update(|window, _| {
-            let scale = window.scale_factor();
-            let mut guides = window
-                .painted_quads()
-                .into_iter()
-                .map(|quad| quad.bounds)
-                .filter(|bounds| {
-                    bounds.width == 2.0_f32.scale(scale) && bounds.height == 40.0_f32.scale(scale)
-                })
-                .map(|bounds| ((bounds.center().x - origin.scale(scale).x) / scale).round() as i32)
-                .collect::<Vec<_>>();
-            guides.sort_unstable();
-            assert_eq!(guides, [30, 90, 150, 210, 270]);
-        });
+        let origin = cx.bounds("visual").unwrap().origin();
+        let mut guides = cx
+            .scene()
+            .items
+            .into_iter()
+            .filter_map(|item| match item.paint {
+                fuju::Paint::Panel { rect, .. } => Some(item.transform.bounds(rect)),
+                _ => None,
+            })
+            .filter(|r| r.width == 2. && r.height == 40.)
+            .map(|r| (r.center().x - origin.x).round() as i32)
+            .collect::<Vec<_>>();
+        guides.sort_unstable();
+        assert_eq!(guides, [30, 90, 150, 210, 270]);
     }
 
     #[test]
     fn numbered_preformatted_lines_only_break_at_newlines() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let html = r#"<pre style="width:100px;padding:0;margin:0;line-height:20px"><i style="display:inline-block;width:30px">1</i><span style="color:red">let</span> value = a_long_name;
 <i style="display:inline-block;width:30px">2</i>next()</pre>"#;
-        assert_eq!(drawn(html, cx).size.height, 40.);
+        assert_eq!(drawn(html, cx).height, 40.);
     }
 
     #[test]
     fn hostile_input_is_drawn() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let fan_out: String = (0..16)
             .map(|n| format!("--v{n}:{};", format!("var(--v{})", n + 1).repeat(4)))
             .collect();
@@ -724,7 +723,7 @@ pub(crate) mod tests {
             ),
         ];
         for (case, html) in cases {
-            let mut cx = crate::test_frames::TestPage::new();
+            let mut cx = crate::test_frames::Driver::new();
             let bounds = drawn(&html, &mut cx);
             assert!(bounds.height > 0.0, "{case}: nothing is drawn");
         }
@@ -732,7 +731,7 @@ pub(crate) mod tests {
 
     #[test]
     fn what_a_page_would_run_or_embed_is_not_drawn() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let inert = [
             "<script>document.write('<p>written</p>')</script>",
             "<script>never closed <p>text</p>",
@@ -746,16 +745,16 @@ pub(crate) mod tests {
             "<img src=\"file:///etc/hosts\">",
         ];
         for html in inert {
-            let mut cx = crate::test_frames::TestPage::new();
+            let mut cx = crate::test_frames::Driver::new();
             let bounds = drawn(html, &mut cx);
             assert_eq!(bounds.height, 0.0, "{html} draws something");
         }
-        assert!(drawn("<p>text</p>", cx).size.height > 0.0);
+        assert!(drawn("<p>text</p>", cx).height > 0.0);
     }
 
     #[test]
     fn a_link_opens_only_a_web_or_mail_address() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let refused = [
             "file:///etc/hosts",
             "/etc/hosts",
@@ -764,21 +763,21 @@ pub(crate) mod tests {
             "vscode://file/etc/hosts",
         ];
         for href in refused {
-            let mut cx = crate::test_frames::TestPage::new();
+            let mut cx = crate::test_frames::Driver::new();
             let (_, cx) = show(&format!(r#"<a href="{href}">link</a>"#), &mut cx);
-            let link = cx.bounds("visual").unwrap().origin + fuju::Point::new(4.0, 4.0);
+            let link = cx.bounds("visual").unwrap().origin() + fuju::Point::new(4.0, 4.0);
             cx.click_at(link, Modifiers::default());
             assert_eq!(cx.opened_url(), None, "{href} opened");
         }
         let (_, cx) = show(r#"<a href="https://example.com/a">link</a>"#, cx);
-        let link = cx.bounds("visual").unwrap().origin + fuju::Point::new(4.0, 4.0);
+        let link = cx.bounds("visual").unwrap().origin() + fuju::Point::new(4.0, 4.0);
         cx.click_at(link, Modifiers::default());
         assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/a"));
     }
 
     #[test]
     fn a_visual_cut_at_a_limit_says_so() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let cases = [
             ("<p>x</p>".repeat(5_000), "html-left-out-nodes"),
             (nested("<div>", 100, "x", "</div>"), "html-left-out-depth"),
@@ -792,7 +791,7 @@ pub(crate) mod tests {
             ),
         ];
         for (html, note) in cases {
-            let mut cx = crate::test_frames::TestPage::new();
+            let mut cx = crate::test_frames::Driver::new();
             let (_, cx) = show(&html, &mut cx);
             assert!(cx.bounds(note).is_some(), "{note} is not shown");
         }

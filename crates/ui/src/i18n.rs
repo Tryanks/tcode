@@ -342,50 +342,18 @@ mod tests {
     }
 
     #[test]
-    fn a_language_font_is_fetched_once_when_its_language_shows() {
-        let cx = &mut crate::test_frames::TestPage::new();
+    fn switching_language_changes_the_font_order_for_shared_ideographs() {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-        let fetched = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let client = crate::store::images::Download(std::rc::Rc::new({
-            let fetched = fetched.clone();
-            move |url| {
-                fetched.lock().unwrap().push(url);
-                Box::pin(async move { Ok(b"font".to_vec()) })
-            }
-        }));
-        cx.update(|cx| {
-            cx.set_global(client);
-            crate::test_client::init(cx);
-            set_locale_fonts(
-                vec![(LANGUAGE_JAPANESE, "https://host/ja.otf".to_owned())],
-                cx,
-            );
-        });
-        struct Empty;
-        impl crate::scene::Component for Empty {
-            fn view(
-                &mut self,
-                _: &mut crate::session::Surface,
-                _: &mut crate::session::ModelCx<Self>,
-            ) -> impl crate::scene::IntoWidget {
-                crate::scene::block()
-            }
-        }
-        let (_, cx) = cx.mount(|window, cx| {
-            let view = cx.model(|_| Empty);
-            crate::overlay::Root::new(view, window, cx)
-        });
-        let frame = |locale: &str, cx: &mut crate::test_frames::Driver| {
-            set_locale(locale);
-            crate::test_frames::draw(cx);
-            cx.flush();
-            fetched.lock().unwrap().len()
+        let families = |language| {
+            set_locale(language);
+            cjk_font_fallbacks()
         };
-        assert_eq!(frame(LANGUAGE_ENGLISH, cx), 0);
-        assert_eq!(frame(LANGUAGE_SIMPLIFIED_CHINESE, cx), 0);
-        assert_eq!(frame(LANGUAGE_JAPANESE, cx), 1);
-        assert_eq!(frame(LANGUAGE_ENGLISH, cx), 1);
-        assert_eq!(frame(LANGUAGE_JAPANESE, cx), 1);
+        let japanese = families(LANGUAGE_JAPANESE);
+        let chinese = families(LANGUAGE_SIMPLIFIED_CHINESE);
+        assert_eq!(&*japanese[0], cjk_families::JAPANESE[0]);
+        assert_eq!(&*chinese[0], cjk_families::CHINESE[0]);
+        assert_ne!(japanese, chinese);
+        assert_eq!(families(LANGUAGE_JAPANESE), japanese);
     }
 
     #[test]

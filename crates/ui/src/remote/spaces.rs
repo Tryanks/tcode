@@ -53,19 +53,23 @@ pub(crate) struct Spaces {
     projects_from: Option<(ModelId, Subscription)>,
     #[cfg(feature = "remote-hosting")]
     local_store: Option<WeakModel<WorkspaceStore>>,
+    #[cfg(feature = "remote-hosting")]
+    _events: Option<smol::Task<()>>,
     _follow: Option<Subscription>,
 }
 
 impl Spaces {
     fn new(host: SpacesHost, cx: &mut ModelCx<Self>) -> Self {
+        #[cfg(feature = "remote-hosting")]
+        let mut local_events = None;
         let (follow, state) = match &host {
             #[cfg(feature = "remote-hosting")]
             SpacesHost::Local => {
-                let follow = cx
+                local_events = cx
                     .try_global::<RemoteController>()
                     .and_then(RemoteController::hosting_events)
                     .map(|events| {
-                        let task = cx.spawn(async move |this, cx| {
+                        cx.spawn(async move |this, cx| {
                             while events.recv().await.is_ok() {
                                 if this.update(cx, |spaces, cx| spaces.refresh(cx)).is_err() {
                                     return;
@@ -83,10 +87,9 @@ impl Spaces {
                                     registry.local = None;
                                 }
                             });
-                        });
-                        Subscription::new(move || drop(task))
+                        })
                     });
-                (follow, local_hosting(HostingAction::State, cx).ok())
+                (None, local_hosting(HostingAction::State, cx).ok())
             }
             SpacesHost::Remote(store) => (
                 store.upgrade().map(|store| {
@@ -110,6 +113,8 @@ impl Spaces {
             projects_from: None,
             #[cfg(feature = "remote-hosting")]
             local_store: None,
+            #[cfg(feature = "remote-hosting")]
+            _events: local_events,
             _follow: follow,
         }
     }
@@ -2146,7 +2151,7 @@ mod section {
 mod tests {
     use super::*;
     use crate::scene::Component;
-    use crate::test_frames::{Driver, TestPage};
+    use crate::test_frames::Driver;
     use tcode_traverse::DeviceIdentity;
 
     struct Probe(Model<SpacesSection>);
@@ -2168,23 +2173,23 @@ mod tests {
 
     #[test]
     fn a_late_hosting_event_leaves_a_change_made_since() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
-        cx;
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
+
         let root = crate::store::tests::scratch_root("spaces-late-event");
         let (controller, _mux, _link, _rx, _tx) =
             crate::test_client::remote_controller(&root, Some("Studio"));
-        let spaces = cx.update(|cx| {
+        let spaces = cx.with_client(|cx| {
             cx.set_global(controller);
             local(cx).expect("hosting")
         });
-        let events = cx.update(|cx| {
+        let events = cx.with_client(|cx| {
             cx.global::<crate::remote::RemoteController>()
                 .hosting_events()
                 .unwrap()
         });
-        let set_open = |open: bool, cx: &mut TestPage| {
-            cx.update(|cx| {
+        let set_open = |open: bool, cx: &mut Driver| {
+            cx.with_client(|cx| {
                 cx.global::<crate::remote::RemoteController>()
                     .hosting(HostingAction::SetAccess(tcode_protocol::MachineRoles {
                         invisible: !open,
@@ -2201,7 +2206,7 @@ mod tests {
         cx.flush();
         let roles = spaces.read_with(cx, |spaces, _| spaces.roles());
         assert!(roles.is_some_and(|roles| roles.invisible));
-        cx.update(|cx| {
+        cx.with_client(|cx| {
             cx.update_global::<crate::remote::RemoteController, _>(|controller, _| {
                 controller.stop_hosting()
             })
@@ -2211,11 +2216,11 @@ mod tests {
 
     #[test]
     fn removing_a_member_regenerates_the_link_by_default() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
         crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-        cx.update(crate::test_client::init);
-        cx;
+        cx.with_client(crate::test_client::init);
+
         let root = crate::store::tests::scratch_root("spaces-remove");
         let member_dir = root.join("member");
         std::fs::create_dir_all(&member_dir).unwrap();
@@ -2244,7 +2249,7 @@ mod tests {
         tcode_traverse::pair_blocking(&invite, Some(std::net::Ipv4Addr::LOCALHOST.into()), &device)
             .unwrap();
         let member_id = device.endpoint_id().to_string();
-        cx.update(|cx| cx.set_global(controller));
+        cx.with_client(|cx| cx.set_global(controller));
         let (_, cx) = cx.mount(|window, cx| {
             let store = cx.model(|cx| {
                 WorkspaceStore::new_attached(
@@ -2266,7 +2271,7 @@ mod tests {
         click(format!("member-remove-{member_id}"), cx);
         click("spaces-remove-ok".into(), cx);
 
-        let (devices, link) = cx.read(|cx| {
+        let (devices, link) = cx.with_client(|cx| {
             let controller = cx.global::<crate::remote::RemoteController>();
             (
                 controller.devices(),

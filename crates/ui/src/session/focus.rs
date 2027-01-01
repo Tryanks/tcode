@@ -55,6 +55,12 @@ impl PartialEq for Focus {
     }
 }
 impl Eq for Focus {}
+impl PartialEq for WeakFocus {
+    fn eq(&self, other: &Self) -> bool {
+        Weak::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for WeakFocus {}
 impl PartialEq<WeakFocus> for Focus {
     fn eq(&self, other: &WeakFocus) -> bool {
         std::ptr::eq(Rc::as_ptr(&self.0), other.0.as_ptr())

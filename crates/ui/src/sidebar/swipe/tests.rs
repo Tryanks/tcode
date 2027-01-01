@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::test_frames::{Driver, TestPage};
+use crate::test_frames::Driver;
 use agent::test_support::ev;
 use fuju::{Point, Rect, Touch};
 use tcode_core::project::Project;
@@ -18,7 +18,7 @@ struct Phone {
     provider: Option<crate::chat::tests::ScriptedHandles>,
 }
 
-fn phone<'a>(cx: &'a mut TestPage, name: &str, threads: usize) -> (Phone, &'a mut Driver) {
+fn phone<'a>(cx: &'a mut Driver, name: &str, threads: usize) -> (Phone, &'a mut Driver) {
     let scripts = tcode_runtime::app::Scripts::default();
     let live = LiveHost::with_services(
         cx,
@@ -156,7 +156,7 @@ impl Phone {
 
 fn frame(cx: &mut Driver) -> bool {
     cx.advance(FRAME);
-    let asked = cx.update(|window, cx| window.simulate_next_frame(cx)) > 0;
+    let asked = cx.frame();
     draw(cx);
     asked
 }
@@ -176,7 +176,7 @@ impl Finger {
     fn stroke(&mut self, cx: &mut Driver, dx: f32, steps: usize, every: Duration) {
         for _ in 0..steps {
             cx.advance(every);
-            self.at += fuju::Point::new(dx, 0.);
+            self.at.x += dx;
             touch(cx, self.id, Touch::Move, self.at);
             draw(cx);
         }
@@ -198,7 +198,7 @@ fn swipe_away(cx: &mut Driver, phone: &Phone, index: usize) {
 
 #[test]
 fn a_row_does_what_its_thread_lets_it_when_the_finger_lifts() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (mut phone, cx) = phone(cx, "swipe-turns", 3);
     let rest = phone.row(cx, 0);
     phone.open_first(cx);
@@ -228,7 +228,7 @@ fn a_row_does_what_its_thread_lets_it_when_the_finger_lifts() {
 
 #[test]
 fn a_refused_settle_returns_the_row_and_leaves_the_thread_active() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (mut phone, cx) = phone(cx, "swipe-refused", 3);
     phone.open_first(cx);
     let _ = phone.scripts.script(agent::ProviderKind::ClaudeCode);
@@ -249,10 +249,10 @@ fn a_refused_settle_returns_the_row_and_leaves_the_thread_active() {
 
 #[test]
 fn a_sideways_pan_no_row_takes_does_not_swallow_the_next_tap() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (phone, cx) = phone(cx, "swipe-idle", 3);
     let rest = phone.row(cx, 0);
-    let mut inward = Finger::down(cx, 1, fuju::Point::new(rest.left() + 12., rest.center().y));
+    let mut inward = Finger::down(cx, 1, fuju::Point::new(rest.x + 12., rest.center().y));
     inward.stroke(cx, 16., 6, Duration::from_millis(8));
     inward.lift(cx);
     frame(cx);
@@ -271,7 +271,7 @@ fn a_sideways_pan_no_row_takes_does_not_swallow_the_next_tap() {
 
 #[test]
 fn a_settled_row_swipes_back_to_active() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (mut phone, cx) = phone(cx, "swipe-unsettle", 4);
     let link = phone.live.driver.link.clone();
     phone
@@ -312,7 +312,7 @@ fn a_settled_row_swipes_back_to_active() {
 
 #[test]
 fn a_swiped_row_settles_and_the_next_tap_still_opens() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (mut phone, cx) = phone(cx, "swipe-tap", 3);
     let at = phone.row(cx, 0).center();
     let mut finger = Finger::down(cx, 1, at);

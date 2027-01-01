@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 
-use crate::test_frames::{Driver, TestPage};
+use crate::test_frames::Driver;
 use tcode_protocol::{
     ClientPayload, Command, GroupDeviceAccess, GroupInfo, GroupMachineInfo, HostingState,
     MoveBlocker, ProjectMovePreview, Query, QueryResponse, ServerEvent, Topic,
@@ -98,7 +98,7 @@ fn preview(blockers: Vec<MoveBlocker>) -> ProjectMovePreview {
     }
 }
 
-fn holder_window(cx: &mut TestPage) -> (Model<WorkspaceStore>, Holder, &mut Driver) {
+fn holder_window(cx: &mut Driver) -> (Model<WorkspaceStore>, Holder, &mut Driver) {
     let host = ScriptedHost::manual(
         WorkspaceAttachment::Remote {
             host_id: "home".into(),
@@ -107,7 +107,7 @@ fn holder_window(cx: &mut TestPage) -> (Model<WorkspaceStore>, Holder, &mut Driv
         cx,
     );
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    cx.update(|cx| {
+    cx.with_client(|cx| {
         crate::shortcut::init(cx);
         cx.set_reduce_motion(true);
     });
@@ -127,7 +127,7 @@ fn holder_window(cx: &mut TestPage) -> (Model<WorkspaceStore>, Holder, &mut Driv
 
 #[test]
 fn a_move_is_sent_to_the_holder_with_the_place_typed_and_the_box_as_left() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (store, holder, cx) = holder_window(cx);
     cx.update(|window, cx| open(store.clone(), "app".into(), window, cx));
     draw_settled(cx);
@@ -227,7 +227,7 @@ fn a_move_is_sent_to_the_holder_with_the_place_typed_and_the_box_as_left() {
 
 #[test]
 fn a_move_is_cancelled_only_by_confirming_the_question_in_its_view() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (store, holder, cx) = holder_window(cx);
     holder.host.push(
         Topic::ProjectMoves,
@@ -271,7 +271,7 @@ fn a_move_is_cancelled_only_by_confirming_the_question_in_its_view() {
 
 #[test]
 fn the_move_is_offered_when_the_only_other_machine_refuses_moves() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (store, holder, cx) = holder_window(cx);
     let group = |other: GroupMachineInfo| {
         ServerEvent::HostingReplaced(Box::new(HostingState {

@@ -213,7 +213,7 @@ impl Session {
             ended: false,
             app,
             dom,
-            mirror: Mirror::default(),
+            mirror: Mirror::new(features),
             requested: false,
             cursor: Cursor::Default,
             delayed: None,
@@ -334,6 +334,7 @@ impl Session {
             }
             Input::Refused => {
                 self.dom.reset = true;
+                self.mirror.reset();
                 self.request();
             }
             Input::Sync(serial) => {

@@ -1,4 +1,4 @@
-use crate::test_frames::{Driver, TestPage};
+use crate::test_frames::Driver;
 use agent::{PluginInstallation, PluginSource};
 use tcode_core::settings::{ProviderProfile, ProviderSettings, Settings, SettingsPatch};
 use tcode_protocol::{
@@ -182,7 +182,7 @@ fn catalogs() -> Vec<ProviderPluginCatalog> {
     ]
 }
 
-fn studio(settings: Settings, providers: ServerEvent, cx: &mut TestPage) -> ScriptedHost {
+fn studio(settings: Settings, providers: ServerEvent, cx: &mut Driver) -> ScriptedHost {
     let host = ScriptedHost::remote("studio", "Studio", cx);
     host.push(Topic::Settings, ServerEvent::SettingsSnapshot(settings));
     host.seed_index(
@@ -196,7 +196,7 @@ fn studio(settings: Settings, providers: ServerEvent, cx: &mut TestPage) -> Scri
 fn open_plugins(
     settings: Settings,
     catalogs: Vec<ProviderPluginCatalog>,
-    cx: &mut TestPage,
+    cx: &mut Driver,
 ) -> (ScriptedHost, &mut Driver) {
     let (host, _, cx) = open_settings("plugins", settings, providers(catalogs), cx);
     (host, cx)
@@ -206,7 +206,7 @@ fn open_settings<'a>(
     section: &'static str,
     settings: Settings,
     providers: ServerEvent,
-    cx: &'a mut TestPage,
+    cx: &'a mut Driver,
 ) -> (ScriptedHost, Model<SettingsPage>, &'a mut Driver) {
     let host = studio(settings, providers, cx);
     let window_state = cx.model(|_| WindowState::default());
@@ -266,7 +266,7 @@ fn click(selector: &'static str, cx: &mut Driver) {
 
 #[test]
 fn each_account_has_its_column_and_the_project_one_switch() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, cx) = open_plugins(settings(), catalogs(), cx);
     let listed: Vec<(String, Option<PathBuf>)> = take_commands(&host, cx)
         .into_iter()
@@ -340,7 +340,7 @@ fn each_account_has_its_column_and_the_project_one_switch() {
 
 #[test]
 fn an_install_runs_only_for_the_accounts_ticked() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, cx) = open_plugins(settings(), catalogs(), cx);
     take_commands(&host, cx);
     click("plugins-browse", cx);
@@ -423,7 +423,7 @@ fn answer_browse(host: &ScriptedHost, id: u64, matched: u32, cx: &mut Driver) {
 
 #[test]
 fn browsing_asks_the_host_for_more_and_for_each_marketplace() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, cx) = open_plugins(settings(), catalogs(), cx);
     let asked = |host: &ScriptedHost, cx: &mut Driver| {
         let (id, query) = browsed(host, cx);
@@ -471,7 +471,7 @@ fn browsing_asks_the_host_for_more_and_for_each_marketplace() {
 
 #[test]
 fn destructive_challenge_lists_uninstalls_and_accept_answers_it() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let mut pending = catalogs();
     pending[0].challenges.push(PluginChallenge {
         op_id: RuntimeOperationId(7),
@@ -505,7 +505,7 @@ fn destructive_challenge_lists_uninstalls_and_accept_answers_it() {
 
 #[test]
 fn an_older_host_keeps_the_visualize_row_in_control() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, page, cx) = open_settings("control", settings(), providers(catalogs()), cx);
     click("visualize-enabled", cx);
     assert_eq!(patches(&host, cx), [SettingsPatch::VisualizeEnabled(false)]);
@@ -522,7 +522,7 @@ fn an_older_host_keeps_the_visualize_row_in_control() {
 
 #[test]
 fn listing_plugins_moves_visualize_from_control_to_the_default_tcode_tab() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (_host, page, cx) = open_settings(
         "plugins",
         settings(),
@@ -545,7 +545,7 @@ fn listing_plugins_moves_visualize_from_control_to_the_default_tcode_tab() {
 
 #[test]
 fn the_tcode_row_opens_its_page() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let host = studio(settings(), listing(&[("terminal", true)]), cx);
     let store = host.store.clone();
     let window_state = cx.model(|_| WindowState::default().with_compact(true));
@@ -563,7 +563,7 @@ fn the_tcode_row_opens_its_page() {
 
 #[test]
 fn a_plugin_switch_sends_its_patch() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, _, cx) = open_settings(
         "plugins",
         settings(),
@@ -600,7 +600,7 @@ fn a_plugin_switch_sends_its_patch() {
 
 #[test]
 fn a_plugin_this_client_does_not_know_can_still_be_switched() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, _, cx) = open_settings("plugins", settings(), listing(&[("later", true)]), cx);
     click("tcode-plugin-later", cx);
     assert_eq!(patches(&host, cx), [switched("later", Some(false))]);
@@ -608,7 +608,7 @@ fn a_plugin_this_client_does_not_know_can_still_be_switched() {
 
 #[test]
 fn the_terminal_row_says_when_it_follows_control() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, _, cx) = open_settings(
         "plugins",
         settings(),

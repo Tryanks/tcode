@@ -198,7 +198,7 @@ pub(crate) fn menu(
         }
         let conversation = conversation.as_ref();
         let detail = detail(&target, conversation, cx);
-        let menu = match detail == label.as_ref() {
+        let menu = match detail == label.as_str() {
             true => menu,
             false => menu.label(detail),
         };

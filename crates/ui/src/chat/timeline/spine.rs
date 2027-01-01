@@ -503,7 +503,7 @@ impl Component for SpineView {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_frames::TestPage;
+    use crate::test_frames::Driver;
     use fuju::Modifiers;
 
     use agent::test_support::{ev, item};
@@ -515,7 +515,7 @@ mod tests {
 
     #[test]
     fn the_turns_a_message_was_handed_through_are_told_by_its_mark() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let _locale = crate::settings::TestLocaleGuard::acquire();
         let turn = |id: &str, text: &str| {
             vec![
@@ -555,7 +555,7 @@ mod tests {
 
     #[test]
     fn a_press_on_the_mark_of_a_turn_above_the_held_window_goes_to_it() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let mut thread = ScriptedThread::new(cx, qa_turns(20, 8), 4 * 16, false);
         let store = thread.store.clone();
         let (view, cx) = thread.open(cx);

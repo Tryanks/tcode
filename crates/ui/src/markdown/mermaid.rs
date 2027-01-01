@@ -784,7 +784,7 @@ mod tests {
 
     use crate::scene::{Component, IntoWidget, block};
     use crate::session::{Model, ModelCx, Surface};
-    use crate::test_frames::{Driver, TestPage};
+    use crate::test_frames::Driver;
 
     use super::*;
     use crate::markdown::MarkdownView;
@@ -813,10 +813,10 @@ mod tests {
     fn open<'a>(
         text: &str,
         streaming: bool,
-        cx: &'a mut TestPage,
+        cx: &'a mut Driver,
     ) -> (Model<MarkdownState>, &'a mut Driver) {
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::markdown::init);
         let text = text.to_string();
         let (root, cx) = cx.mount(|_, cx| Root {
             markdown: cx.model(|cx| {
@@ -866,7 +866,7 @@ mod tests {
 
     #[test]
     fn a_statement_still_being_written_leaves_the_diagram_shown() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (markdown, cx) = open("", true, cx);
         push(
             &markdown,
@@ -900,8 +900,8 @@ mod tests {
 
     #[test]
     fn the_whole_source_is_drawn_when_the_fence_closes_or_the_reply_ends() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(|cx| cx.set_reduce_motion(true));
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(|cx| cx.set_reduce_motion(true));
         let statements = "flowchart TD\n    A --> B\n    B --> C\n";
         let partial = "    C --> D[Archive";
 
@@ -941,7 +941,7 @@ mod tests {
 
     #[test]
     fn a_source_that_never_parses_shows_its_message_only_once_complete() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (markdown, cx) = open("", true, cx);
         push(&markdown, "```mermaid\nnot a diagram\n", cx);
         frames(30, cx);
@@ -962,7 +962,7 @@ mod tests {
 
     #[test]
     fn a_final_source_that_fails_after_a_diagram_shows_its_code() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (markdown, cx) = open("", true, cx);
         push(&markdown, "```mermaid\nflowchart TD\n    A --> B\n", cx);
         frames(30, cx);
@@ -979,7 +979,7 @@ mod tests {
 
     #[test]
     fn the_reader_switches_a_diagram_to_its_source_and_back() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (_, cx) = open(&format!("```mermaid\n{FLOWCHART}```\n"), false, cx);
         let toggle = cx
             .bounds("markdown-mermaid-toggle-root-0")

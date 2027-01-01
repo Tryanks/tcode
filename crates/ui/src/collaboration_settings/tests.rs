@@ -1,14 +1,14 @@
 use super::*;
 use crate::settings_page::SettingsPage;
 use crate::test_client::{ScriptedHost, add_root_view};
-use crate::test_frames::{Driver, TestPage};
+use crate::test_frames::Driver;
 use crate::test_frames::{click, draw_settled, resize};
 use agent::{ModelSpec, OptionDescriptor, OptionRole, ProviderKind, SelectOption};
 use tcode_protocol::{
     Command, ProvidersStatus, Query, QueryResponse, ServerEvent, SettingsPatch, Topic,
 };
 
-fn host_with_models(cx: &mut TestPage) -> ScriptedHost {
+fn host_with_models(cx: &mut Driver) -> ScriptedHost {
     let host = ScriptedHost::local(cx);
     let model = |id: &str| ModelSpec {
         id: id.into(),
@@ -46,7 +46,7 @@ fn host_with_models(cx: &mut TestPage) -> ScriptedHost {
 fn open_settings<'a>(
     host: &ScriptedHost,
     templates: &Templates,
-    cx: &'a mut TestPage,
+    cx: &'a mut Driver,
 ) -> &'a mut Driver {
     cx.flush();
     let store = host.store.clone();
@@ -100,7 +100,7 @@ fn seed_team(host: &ScriptedHost) {
 
 #[test]
 fn team_templates_are_opt_in_and_suggest_assignments_for_the_chosen_models() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let host = host_with_models(cx);
     let mut templates = Templates::bundled();
     templates.plans.push(PlanTemplate {
@@ -175,7 +175,7 @@ fn team_templates_are_opt_in_and_suggest_assignments_for_the_chosen_models() {
 
 #[test]
 fn a_scheme_made_dual_keeps_both_kinds_while_open_and_saves_two_models() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let host = host_with_models(cx);
     seed_team(&host);
     let cx = open_settings(&host, &Templates::bundled(), cx);
@@ -214,7 +214,7 @@ fn a_scheme_made_dual_keeps_both_kinds_while_open_and_saves_two_models() {
 
 #[test]
 fn an_edit_left_unsaved_is_still_there_to_save_after_leaving_the_plan() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let host = host_with_models(cx);
     seed_team(&host);
     let cx = open_settings(&host, &Templates::bundled(), cx);
@@ -235,7 +235,7 @@ fn an_edit_left_unsaved_is_still_there_to_save_after_leaving_the_plan() {
 
 #[test]
 fn starting_a_thread_from_a_plan_opens_a_draft_that_uses_it() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let host = host_with_models(cx);
     seed_team(&host);
     let cx = open_settings(&host, &Templates::bundled(), cx);

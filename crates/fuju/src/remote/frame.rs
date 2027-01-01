@@ -12,7 +12,9 @@ use crate::{
 use std::{collections::HashMap, fmt::Write, ops::Range};
 
 const ROOT: i32 = 1;
-type Key = (NodeId, u32);
+// Fields have a slot of their own. A changing number of background
+// draws must never replace a live input's DOM parent.
+type Key = (NodeId, Option<u32>);
 
 #[derive(PartialEq)]
 enum Content {
@@ -34,8 +36,14 @@ struct Slot {
     content: Content,
 }
 
+#[derive(Default, Copy, Clone, PartialEq)]
+struct Placement {
+    origin: Point,
+    clip: Option<Rect>,
+}
 struct Record {
     id: i32,
+    place: Placement,
     ops: Range<usize>,
 }
 
@@ -50,7 +58,7 @@ pub(super) struct Dom {
     next_id: i32,
     clear: Color,
     slots: HashMap<Key, Slot>,
-    order: Vec<i32>,
+    order: Vec<(i32, Placement)>,
     counts: HashMap<NodeId, u32>,
     records: Vec<Record>,
     // A retained Arc in the slot protects the address until this frame ends.
@@ -84,7 +92,20 @@ impl PaintTarget for Dom {
             Paint::Image { .. } | Paint::ImageRegion { .. } => return,
             _ => 0,
         };
-        self.record(d.node, Content::Item(d.clone()), bitmap);
+        // A scroller changes placement without changing its children's
+        // local paint. Keep the rectangular viewport outside those nodes.
+        // A layer or a transformed clip still needs window coordinates.
+        let mut item = d.clone();
+        let mut place = Placement::default();
+        let t = d.transform;
+        if d.clips.is_empty() && d.opacity == 1. && t == Affine::translate(t.tx, t.ty) {
+            place.origin = Point::new(t.tx, t.ty);
+            place.clip = (d.clip != Rect::from(self.size)).then_some(d.clip);
+            item.origin = Point::ZERO;
+            item.transform = Affine::IDENTITY;
+            item.clip = self.size.into();
+        }
+        self.record(d.node, Content::Item(item), place, bitmap);
     }
     fn field(&mut self, id: NodeId, f: &Field) {
         let wire_id = self
@@ -110,6 +131,7 @@ impl PaintTarget for Dom {
                 opacity: f.opacity,
                 placeholder,
             },
+            Placement::default(),
             0,
         );
     }
@@ -141,28 +163,44 @@ impl PaintTarget for Dom {
                 .order
                 .iter()
                 .copied()
-                .eq(self.records.iter().map(|r| r.id));
+                .eq(self.records.iter().map(|r| (r.id, r.place)));
         if stable && self.encoder.ops.0.is_empty() {
-            retained(&mut ops, 5, ROOT);
+            retained(&mut ops, 5, ROOT, Point::ZERO);
         } else {
             // KEEP_NODE only accepts updates to previously painted children,
             // not retain instructions. Reordering requires a new parent.
             if stable {
-                retained(&mut ops, 24, ROOT)
+                retained(&mut ops, 24, ROOT, Point::ZERO)
             } else {
-                begin_node(&mut ops, ROOT, self.size)
+                begin_node(&mut ops, ROOT, Point::ZERO, self.size)
             }
+            let mut clip = None;
             for r in &self.records {
+                // In a kept root the client looks up a changed child by id.
+                // Its existing parent and position already match.
+                if !stable && r.place.clip != clip {
+                    if clip.is_some() {
+                        ops.byte(11);
+                    }
+                    clip = r.place.clip;
+                    if let Some(rect) = clip {
+                        push_clip(&mut ops, rect);
+                    }
+                }
                 if !r.ops.is_empty() {
                     ops.0.extend_from_slice(&self.encoder.ops.0[r.ops.clone()]);
                 } else if !stable {
-                    retained(&mut ops, 5, r.id);
+                    retained(&mut ops, 5, r.id, r.place.origin);
                 }
+            }
+            if clip.is_some() {
+                ops.byte(11);
             }
             ops.byte(4);
         }
         self.order.clear();
-        self.order.extend(self.records.iter().map(|r| r.id));
+        self.order
+            .extend(self.records.iter().map(|r| (r.id, r.place)));
         self.previous = Some(self.size);
         self.reset = false;
         let mut msg = Bytes(vec![5, 0, 0, 0]);
@@ -184,24 +222,33 @@ impl PaintTarget for Dom {
     }
 }
 
-fn begin_node(ops: &mut Bytes, id: i32, size: Size) {
+fn begin_node(ops: &mut Bytes, id: i32, origin: Point, size: Size) {
     ops.byte(3);
     ops.int(id);
-    ops.rect(size.into());
+    ops.rect(Rect::from(size).offset(origin));
     ops.int(0);
     ops.int(0); // no test id
 }
-fn retained(ops: &mut Bytes, tag: u8, id: i32) {
+fn retained(ops: &mut Bytes, tag: u8, id: i32, origin: Point) {
     ops.byte(tag);
     ops.int(id);
-    ops.floats([0., 0.]);
+    ops.floats([origin.x, origin.y]);
+}
+
+fn push_clip(ops: &mut Bytes, r: Rect) {
+    ops.byte(10);
+    ops.rect(r);
+    ops.floats([0.; 4]);
 }
 
 impl Dom {
-    fn record(&mut self, node: NodeId, content: Content, bitmap: i32) {
-        let count = self.counts.entry(node).or_default();
-        let key = (node, *count);
-        *count += 1;
+    fn record(&mut self, node: NodeId, content: Content, place: Placement, bitmap: i32) {
+        let occurrence = matches!(content, Content::Item(_)).then(|| {
+            let count = self.counts.entry(node).or_default();
+            *count += 1;
+            *count
+        });
+        let key = (node, occurrence);
         let start = self.encoder.ops.0.len();
         let slot = match self.slots.get_mut(&key) {
             Some(slot)
@@ -210,6 +257,7 @@ impl Dom {
                 slot.used = true;
                 self.records.push(Record {
                     id: slot.id,
+                    place,
                     ops: start..start,
                 });
                 return;
@@ -228,10 +276,10 @@ impl Dom {
                 })
             }
         };
-        begin_node(&mut self.encoder.ops, slot.id, self.size);
+        begin_node(&mut self.encoder.ops, slot.id, place.origin, self.size);
         match &slot.content {
             Content::Item(d) => self.encoder.draw_in(
-                self.size,
+                Some(self.size),
                 d.clip,
                 &d.clips,
                 d.opacity,
@@ -248,9 +296,11 @@ impl Dom {
                 placeholder,
             } => self
                 .encoder
-                .draw_in(self.size, *clip, clips, *opacity, *t, |encoder| {
+                .draw_in(None, *clip, clips, *opacity, *t, |encoder| {
+                    // Reserve the placeholder slot even as the input becomes
+                    // empty or starts composing. Moving the field blurs it.
+                    push_clip(&mut encoder.ops, *r);
                     if let Some((s, font, c, baseline)) = placeholder {
-                        encoder.clip(*r);
                         encoder.text(
                             Point::new(r.x, r.y + baseline),
                             s,
@@ -258,8 +308,8 @@ impl Dom {
                             Color { a: c.a / 2, ..*c },
                             0.,
                         );
-                        encoder.ops.byte(11);
                     }
+                    encoder.ops.byte(11);
                     encoder.ops.byte(22);
                     encoder.ops.int(*field);
                     encoder.ops.rect(*r);
@@ -268,6 +318,7 @@ impl Dom {
         self.encoder.ops.byte(4);
         self.records.push(Record {
             id: slot.id,
+            place,
             ops: start..self.encoder.ops.0.len(),
         });
     }
@@ -321,11 +372,6 @@ impl Encoder {
         self.ops.int(start as i32);
         self.ops.int((self.strings.len() - start) as i32);
     }
-    fn clip(&mut self, r: Rect) {
-        self.ops.byte(10);
-        self.ops.rect(r);
-        self.ops.floats([0.; 4]);
-    }
     fn push_shapes(&mut self, clips: &[ClipShape]) {
         for constraint in clips {
             let t = constraint.transform;
@@ -350,7 +396,7 @@ impl Encoder {
     }
     fn draw_in(
         &mut self,
-        size: Size,
+        viewport: Option<Size>,
         clip: Rect,
         shapes: &[ClipShape],
         opacity: f32,
@@ -363,26 +409,29 @@ impl Encoder {
         // Give the opacity layer the actual viewport before applying any
         // transforms. In a clipped scroller WebKit can cull a zero-sized
         // layer even when its transformed descendants are in view.
-        let pop = if opacity < 1. {
+        // A field (no viewport shortcut) must keep its wrappers even at
+        // opacity one and identity, so neither animation nor scroll reparents it.
+        let pop = if viewport.is_none() || opacity < 1. {
             self.ops.byte(12);
             self.ops.byte(1); // hasBounds
             self.ops.float(opacity);
             self.ops.rect(clip);
             self.ops.floats([0.; 4]);
             Some(13)
-        } else if clip != Rect::from(size) {
-            self.clip(clip);
+        } else if Some(clip) != viewport.map(Rect::from) {
+            push_clip(&mut self.ops, clip);
             Some(11)
         } else {
             None
         };
         self.push_shapes(shapes);
-        if t != Affine::IDENTITY {
+        let transformed = viewport.is_none() || t != Affine::IDENTITY;
+        if transformed {
             self.ops.byte(14);
             self.ops.floats([t.a, t.b, t.c, t.d, t.tx, t.ty]);
         }
         draw(self);
-        if t != Affine::IDENTITY {
+        if transformed {
             self.ops.byte(15)
         }
         self.pop_shapes(shapes);

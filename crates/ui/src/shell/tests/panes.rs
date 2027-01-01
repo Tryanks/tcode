@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn dropping_threads_into_a_composer_preserves_the_draft_and_edits_inline() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     for draft in [false, true] {
         let (shell, host, cx) = mount_panes(cx);
@@ -48,13 +48,13 @@ fn dropping_threads_into_a_composer_preserves_the_draft_and_edits_inline() {
         cx.type_text("see after");
         settle(cx);
         let card = bounds("composer-card", cx);
-        let start = fuju::Point::new(card.left() + 16., card.top() + 24.);
+        let start = fuju::Point::new(card.x + 16., card.y + 24.);
         drag_row("sidebar-thread-thread-2", start, cx);
         assert!(bound("drag-ghost-thread-thread-2", cx));
         assert!(!bound("pane-drop-indicator", cx));
         cx.release(start, PointerButton::Primary, Default::default());
         settle(cx);
-        assert!(card.contains(&bounds("composer-mention", cx).center()));
+        assert!(card.contains(bounds("composer-mention", cx).center()));
         keys("backspace backspace", cx);
         settle(cx);
         assert!(!bound("composer-mention", cx));
@@ -106,7 +106,7 @@ fn dropping_threads_into_a_composer_preserves_the_draft_and_edits_inline() {
 
 #[test]
 fn a_thread_dropped_on_an_agents_composer_is_mentioned_to_the_agent() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     for width in [2000., 1000.] {
         let (shell, host, cx) = mount_lead_with_agent(cx);
@@ -140,7 +140,7 @@ fn a_thread_dropped_on_an_agents_composer_is_mentioned_to_the_agent() {
 
 #[test]
 fn a_zoomed_composer_accepts_thread_mentions() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     serve_mention_composer(&host, "thread-1", false);
@@ -160,7 +160,7 @@ fn a_zoomed_composer_accepts_thread_mentions() {
 
 #[test]
 fn a_thread_dropped_on_a_pane_opens_beside_or_replaces_it() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     for beside in [true, false] {
         let (shell, host, cx) = mount_panes(cx);
@@ -204,7 +204,7 @@ fn a_thread_dropped_on_a_pane_opens_beside_or_replaces_it() {
 
 #[test]
 fn a_subagent_card_opens_its_thread_beside_its_lead() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = locale();
     let (shell, host, cx) = mount_panes(cx);
     cx.keys("secondary-2");
@@ -283,7 +283,7 @@ fn a_subagent_card_opens_its_thread_beside_its_lead() {
 
 #[test]
 fn an_agent_of_an_agent_goes_back_to_it_beside_the_lead() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let (_, ServerEvent::IndexSnapshot(mut index)) = lead_with_agent_index("thread-1") else {
@@ -355,7 +355,7 @@ fn an_agent_of_an_agent_goes_back_to_it_beside_the_lead() {
 
 #[test]
 fn an_agent_in_a_compact_window_takes_its_leads_place() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_lead_with_agent(cx);
     as_mobile(cx);
@@ -412,7 +412,7 @@ fn an_agent_in_a_compact_window_takes_its_leads_place() {
 
 #[test]
 fn a_layout_fills_its_panes_from_the_focused_one() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     choose_from_palette(&shell, &PaneLayout::Columns.label(), cx);
@@ -452,7 +452,7 @@ fn a_layout_fills_its_panes_from_the_focused_one() {
 
 #[test]
 fn a_pane_menu_row_hands_the_keyboard_to_the_composer() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     open_beside_from_list(&shell, &host, "sidebar-thread-thread-2", "thread-2", cx);
@@ -475,7 +475,7 @@ fn a_pane_menu_row_hands_the_keyboard_to_the_composer() {
 
 #[test]
 fn spreading_agents_leaves_settled_ones_and_a_runs_agents_out() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let (_, ServerEvent::IndexSnapshot(mut index)) = panes_index(&[]) else {
@@ -514,7 +514,7 @@ fn spreading_agents_leaves_settled_ones_and_a_runs_agents_out() {
 
 #[test]
 fn tabbing_in_a_zoomed_pane_never_reaches_the_panes_it_covers() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, _host, cx) = mount_panes(cx);
     keys("secondary-d", cx);
@@ -557,7 +557,7 @@ fn tabbing_in_a_zoomed_pane_never_reaches_the_panes_it_covers() {
 
 #[test]
 fn splitting_a_thread_shows_and_drops_its_draft() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
@@ -603,7 +603,7 @@ fn splitting_a_thread_shows_and_drops_its_draft() {
 
 #[test]
 fn splitting_a_draft_leaves_the_new_pane_waiting_and_closes() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     serve_status(&host, "thread-1", true);
@@ -657,7 +657,7 @@ fn splitting_a_draft_leaves_the_new_pane_waiting_and_closes() {
 
 #[test]
 fn closing_other_panes_leaves_the_focused_one() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     open_beside_from_list(&shell, &host, "sidebar-thread-thread-2", "thread-2", cx);
@@ -691,7 +691,7 @@ fn closing_other_panes_leaves_the_focused_one() {
 
 #[test]
 fn a_click_on_a_loading_or_catching_up_pane_gives_it_the_keyboard() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     for catching_up in [true, false] {
         let (shell, host, cx) = mount_panes(cx);
@@ -743,7 +743,7 @@ fn a_click_on_a_loading_or_catching_up_pane_gives_it_the_keyboard() {
 #[cfg(not(target_os = "windows"))]
 #[test]
 fn each_pane_has_a_drawer_of_its_own() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
@@ -771,14 +771,11 @@ fn each_pane_has_a_drawer_of_its_own() {
     settle(cx);
     let panes = pane_bounds(&shell, cx);
     let inside = |pane: fuju::Rect, b: fuju::Rect| {
-        pane.left() <= b.left()
-            && b.right() <= pane.right()
-            && pane.top() <= b.top()
-            && b.bottom() <= pane.bottom()
+        pane.x <= b.x && b.right() <= pane.right() && pane.y <= b.y && b.bottom() <= pane.bottom()
     };
 
     let agents = bounds("agents-panel", cx);
-    assert!(panes[1].contains(&agents.center()));
+    assert!(panes[1].contains(agents.center()));
     tap_settle(agents.center(), cx);
     assert_eq!(panel_of(&store, "thread-2", cx), Some(RightTab::Agents));
     assert_eq!(panel_of(&store, "thread-1", cx), None);
@@ -792,7 +789,7 @@ fn each_pane_has_a_drawer_of_its_own() {
     assert_eq!(keyboard_pane(&shell, cx), Some(0), "still where it was");
 
     let right_diff = bounds("diff-panel", cx);
-    assert!(panes[1].contains(&right_diff.center()));
+    assert!(panes[1].contains(right_diff.center()));
     let left_diff = fuju::Point::new(
         panes[0].right() - (panes[1].right() - right_diff.center().x),
         right_diff.center().y,
@@ -806,7 +803,7 @@ fn each_pane_has_a_drawer_of_its_own() {
     assert_eq!(panel_of(&store, "thread-2", cx), None);
 
     let plan = bounds("plan-panel", cx);
-    assert!(panes[1].contains(&plan.center()));
+    assert!(panes[1].contains(plan.center()));
     cx.move_to(plan.center(), Default::default());
     draw(cx);
     tap_settle(plan.center(), cx);
@@ -832,7 +829,7 @@ fn each_pane_has_a_drawer_of_its_own() {
 
 #[test]
 fn a_width_dragged_in_one_drawer_is_every_drawers() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
@@ -844,16 +841,16 @@ fn a_width_dragged_in_one_drawer_is_every_drawers() {
         bounds("right-panel", cx)
     };
     let first = open("thread-1", cx);
-    let from = fuju::Point::new(first.left(), 400.);
+    let from = fuju::Point::new(first.x, 400.);
     drag_point(from, from + fuju::Point::new(60., 0.), true, cx);
     settle(cx);
-    let chosen = bounds("right-panel", cx).size.width;
-    assert!(chosen < first.size.width, "the edge shrinks the panel");
+    let chosen = bounds("right-panel", cx).width;
+    assert!(chosen < first.width, "the edge shrinks the panel");
 
     store.update(cx, |s, cx| s.close_right_panel_for(Some("thread-1"), cx));
     settle(cx);
     assert_eq!(
-        open("thread-2", cx).size.width,
+        open("thread-2", cx).width,
         chosen,
         "the other pane's drawer"
     );
@@ -861,7 +858,7 @@ fn a_width_dragged_in_one_drawer_is_every_drawers() {
 
 #[test]
 fn a_changed_file_opens_the_diff_of_the_thread_of_its_own_pane() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
@@ -876,7 +873,7 @@ fn a_changed_file_opens_the_diff_of_the_thread_of_its_own_pane() {
     );
     settle(cx);
     let row = bounds("changed-file-row-file-src/lib.rs", cx);
-    assert!(pane_bounds(&shell, cx)[1].contains(&row.center()));
+    assert!(pane_bounds(&shell, cx)[1].contains(row.center()));
     cx.move_to(row.center(), Default::default());
     draw(cx);
     click_point(row.center(), cx);
@@ -896,7 +893,7 @@ fn a_changed_file_opens_the_diff_of_the_thread_of_its_own_pane() {
 
 #[test]
 fn the_way_back_to_a_lead_stays_in_its_own_pane() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
@@ -936,7 +933,7 @@ fn the_way_back_to_a_lead_stays_in_its_own_pane() {
 
 #[test]
 fn swapping_and_moving_panes_updates_order_and_focus() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     open_beside_from_list(&shell, &host, "sidebar-thread-thread-2", "thread-2", cx);
@@ -982,7 +979,7 @@ fn swapping_and_moving_panes_updates_order_and_focus() {
 
 #[test]
 fn pane_keys_in_a_terminal_leave_the_panes_alone() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, _host, cx) = mount_panes(cx);
     store_of(&shell, cx).update(cx, |s, cx| {
@@ -1000,14 +997,7 @@ fn pane_keys_in_a_terminal_leave_the_panes_alone() {
     });
     cx.update(|w, cx| w.focus(&terminal, cx));
     draw(cx);
-    cx.update(|w, _| {
-        assert!(
-            w.context_stack()
-                .iter()
-                .any(|c| c.contains(crate::terminal_drawer::CONTEXT)),
-            "the terminal has the keyboard"
-        )
-    });
+    cx.update(|w, _| assert!(terminal.is_focused(w), "the terminal has the keyboard"));
 
     keys("secondary-alt-2 secondary-d", cx);
     settle(cx);
@@ -1017,7 +1007,7 @@ fn pane_keys_in_a_terminal_leave_the_panes_alone() {
 
 #[test]
 fn a_split_without_room_is_refused() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     resize(cx, 1200.);
@@ -1065,7 +1055,7 @@ fn a_split_without_room_is_refused() {
 
 #[test]
 fn an_archived_agent_or_background_thread_closes_its_pane() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     {
         let (shell, host, cx) = mount_panes(cx);
@@ -1129,7 +1119,7 @@ fn an_archived_agent_or_background_thread_closes_its_pane() {
 
 #[test]
 fn closing_a_pane_focuses_its_neighbours_thread() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     assert!(!bound("pane-close", cx), "a lone pane");
@@ -1189,7 +1179,7 @@ fn closing_a_pane_focuses_its_neighbours_thread() {
 
 #[test]
 fn a_press_anywhere_in_a_pane_makes_it_current() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_lead_with_agent(cx);
     let (_, ServerEvent::IndexSnapshot(mut index)) = lead_with_agent_index("thread-1") else {
@@ -1224,7 +1214,7 @@ fn a_press_anywhere_in_a_pane_makes_it_current() {
 
     let toggle = bounds("toggle-sidebar", cx);
     assert!(
-        panes[1].contains(&toggle.center()),
+        panes[1].contains(toggle.center()),
         "{toggle:?} in {panes:?}"
     );
     press_only(toggle.center(), cx);
@@ -1295,7 +1285,7 @@ fn a_press_anywhere_in_a_pane_makes_it_current() {
 
 #[test]
 fn a_restored_thread_takes_the_keyboard_once_loaded() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, _, cx) =
         mount_restored_at_width(cx, &["hosts", "threads", "thread"], true, 1024., "plan");
@@ -1319,7 +1309,7 @@ fn a_restored_thread_takes_the_keyboard_once_loaded() {
 
 #[test]
 fn an_unasked_thread_takes_only_a_keyboard_nothing_holds() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
@@ -1356,7 +1346,7 @@ fn an_unasked_thread_takes_only_a_keyboard_nothing_holds() {
 
 #[test]
 fn closing_the_palette_or_a_dialog_returns_the_keyboard() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let state = shell.read_with(cx, |s, _| s.window_state());
@@ -1378,7 +1368,7 @@ fn closing_the_palette_or_a_dialog_returns_the_keyboard() {
 
 #[test]
 fn a_shown_thread_lands_by_the_placement_order() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
@@ -1426,7 +1416,7 @@ fn a_shown_thread_lands_by_the_placement_order() {
 
 #[test]
 fn choosing_an_agent_shown_beside_its_lead_selects_its_card() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_lead_with_agent(cx);
     let store = store_of(&shell, cx);
@@ -1449,7 +1439,7 @@ fn choosing_an_agent_shown_beside_its_lead_selects_its_card() {
 
 #[test]
 fn dropped_files_from_client_host_route_to_the_pane_under_the_pointer() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_client::host::{DroppedFiles, PickedEntry, PickedFile};
     use tcode_protocol::Query;
 

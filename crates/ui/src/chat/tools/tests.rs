@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::session::Model;
-use crate::test_frames::{Driver, TestPage};
+use crate::test_frames::Driver;
 use agent::test_support::{ev, item};
 use fuju::Modifiers;
 use tcode_core::session::TimelineEntry;
@@ -20,12 +20,12 @@ struct ToolThread {
 }
 
 impl ToolThread {
-    fn open<'a>(cx: &'a mut TestPage, log: &str) -> (Self, &'a mut Driver) {
+    fn open<'a>(cx: &'a mut Driver, log: &str) -> (Self, &'a mut Driver) {
         use tcode_core::project::SessionMeta;
         use tcode_services::store::Mutation;
 
-        cx.update(crate::markdown::init);
-        cx.update(|cx| cx.set_reduce_motion(true));
+        cx.with_client(crate::markdown::init);
+        cx.with_client(|cx| cx.set_reduce_motion(true));
         let scripts = tcode_runtime::app::Scripts::default();
         let services = tcode_runtime::pipe::HostServices {
             provider_launcher: scripts.launcher(),
@@ -188,7 +188,7 @@ fn shell_log(id: &str, lines: usize) -> String {
 }
 
 fn copied_between(from_bounds: fuju::Rect, to_bounds: fuju::Rect, cx: &mut Driver) -> String {
-    let from = from_bounds.origin + fuju::Point::new(1., 1.);
+    let from = from_bounds.origin() + fuju::Point::new(1., 1.);
     let to = to_bounds.bottom_right() - fuju::Point::new(1., 1.);
     cx.press(
         from,
@@ -231,7 +231,7 @@ fn turn_events(prompt: &str, body: impl IntoIterator<Item = agent::AgentEvent>) 
 
 #[test]
 fn a_call_whose_work_goes_on_in_the_background_says_so_until_it_ends() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::store::SubThreadState;
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let (waited, ag, command, ended) = (
@@ -288,7 +288,7 @@ fn a_call_whose_work_goes_on_in_the_background_says_so_until_it_ends() {
 
 #[test]
 fn a_shortened_output_loads_whole_when_asked() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let output = format!(
         "header{}\n{}",
@@ -322,7 +322,7 @@ fn a_shortened_output_loads_whole_when_asked() {
 
 #[test]
 fn a_long_command_shows_its_last_lines() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     assert!(numbered(300).len() > tcode_protocol::OUTPUT_PREVIEW_BYTES);
     let (mut thread, cx) = ToolThread::open(cx, &shell_log("count", 300));
@@ -345,7 +345,7 @@ fn a_long_command_shows_its_last_lines() {
 
 #[test]
 fn a_shortened_commands_output_is_copied_and_saved_whole() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let lines = 25_000;
     let (mut thread, cx) = ToolThread::open(cx, &shell_log("long", lines));
@@ -379,9 +379,9 @@ fn a_shortened_commands_output_is_copied_and_saved_whole() {
     thread
         .live
         .driver
-        .settle_until(cx, "the save panel", |cx| cx.did_prompt_for_new_path());
+        .settle_until(cx, "the save panel", |cx| cx.saving());
     let destination = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-    cx.simulate_new_path_selection(|_| Some(destination.clone()));
+    cx.choose_destination(destination.clone());
     thread
         .live
         .driver
@@ -394,7 +394,7 @@ fn a_shortened_commands_output_is_copied_and_saved_whole() {
 
 #[test]
 fn a_selection_runs_from_a_reply_through_a_visualization() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let html = "<p>Build <a href=\"https://example.com\">status</a> <b>green</b></p>\
                 <table><tr><th>Step</th><th>Took</th></tr>\
                 <tr><td>Compile</td><td>41 s</td></tr></table>";
@@ -423,7 +423,7 @@ fn a_selection_runs_from_a_reply_through_a_visualization() {
 
 #[test]
 fn computer_and_preview_calls_keep_separate_windows_and_screenshots() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let (thread, cx) = ToolThread::open(cx, include_str!("fixtures/run.jsonl"));
     let observe = "toolu_010000000000000000000041:toolu_010000000000000000000042";
@@ -453,7 +453,7 @@ fn computer_and_preview_calls_keep_separate_windows_and_screenshots() {
 
 #[test]
 fn a_failed_desktop_step_shows_its_message_on_its_own_row() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let output = [
         r#"{"outcome":"didnt","state_id":"S2","steps":[{"delivery":"ax","outcome":"worked"},"#,
@@ -480,7 +480,7 @@ fn a_failed_desktop_step_shows_its_message_on_its_own_row() {
     click(cx, "activity-row-act");
     let [worked, failed, not_run] = [0, 1, 2].map(|step| {
         let selector = format!("tool-step-act-{step}").leak();
-        cx.bounds(selector).expect("a step").size.height
+        cx.bounds(selector).expect("a step").height
     });
     assert!(failed > worked && failed > not_run);
     thread.shutdown(cx);

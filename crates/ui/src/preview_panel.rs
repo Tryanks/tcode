@@ -674,8 +674,6 @@ impl Component for PreviewPanel {
             ..self.render_port_row(window, cx),
             body
         );
-        #[cfg(all(preview_backend, not(target_os = "android")))]
-        let panel = panel.child(self.yield_to_resize_handles(active.as_deref(), cx));
         panel
     }
 }
@@ -797,8 +795,11 @@ mod ios;
 #[cfg(all(preview_backend, target_os = "windows"))]
 mod webview2;
 
-#[cfg(all(preview_backend, target_os = "linux"))]
-mod wayland;
+#[cfg(all(
+    preview_backend,
+    not(any(target_os = "windows", target_os = "android"))
+))]
+pub(crate) mod document;
 
 #[cfg(all(
     preview_backend,

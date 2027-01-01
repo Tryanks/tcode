@@ -735,9 +735,9 @@ mod tests {
     use super::RasterState;
     use crate::html::tests::show;
 
-    use crate::test_frames::TestPage;
+    use crate::test_frames::Driver;
 
-    fn pixels(html: &str, cx: &mut TestPage) -> Vec<u8> {
+    fn pixels(html: &str, cx: &mut Driver) -> Vec<u8> {
         let (host, cx) = show(html, cx);
         let state = host.read_with(cx, |host, _| host.state.clone());
         let source = state.read_with(cx, |state, _| {
@@ -756,7 +756,7 @@ mod tests {
 
     #[test]
     fn an_svg_draws_what_another_defines() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let red = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
         let gradient =
             r##"<linearGradient id="red"><stop stop-color="#ff0000"/></linearGradient>"##;
@@ -783,7 +783,7 @@ mod tests {
                 <svg width="0" height="0" style="position:absolute">{defined}</svg>
                 <svg width="8" height="8">{drawn}</svg>"##
             );
-            let pixels = pixels(&html, &mut crate::test_frames::TestPage::new());
+            let pixels = pixels(&html, &mut crate::test_frames::Driver::new());
             assert!(
                 pixels.chunks(4).all(|pixel| pixel == [0, 0, 255, 255]),
                 "{html}: {pixels:?}"
@@ -793,7 +793,7 @@ mod tests {
 
     #[test]
     fn svg_series_inherit_their_own_colour_from_page_rules() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let html = r##"<style>#plot .first{color:#fff} #plot .second{color:#000}</style>
             <div id="plot"><svg width="8" height="8">
                 <g class="first" fill="currentColor"><rect width="8" height="4"/></g>
@@ -806,7 +806,7 @@ mod tests {
 
     #[test]
     fn an_svg_is_painted_in_a_colour_css_mixes() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let html = r##"<svg width="8" height="8"><rect width="8" height="8"
             fill="color-mix(in srgb, #ffffff 50%, transparent)"/></svg>"##;
         let drawn = pixels(html, cx);
@@ -820,7 +820,7 @@ mod tests {
 
     #[test]
     fn an_svg_draws_no_file_it_names() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let mut png = std::io::Cursor::new(Vec::new());
         image::RgbaImage::from_pixel(8, 8, image::Rgba([255, 0, 0, 255]))
             .write_to(&mut png, image::ImageFormat::Png)
@@ -850,7 +850,7 @@ mod tests {
         ];
         let blank = |pixels: &[u8]| pixels.iter().all(|byte| *byte == 0);
         for html in named {
-            let mut cx = crate::test_frames::TestPage::new();
+            let mut cx = crate::test_frames::Driver::new();
             let (host, vcx) = show(&html, &mut cx);
             let state = host.read_with(vcx, |host, _| host.state.clone());
             let failed = state.read_with(vcx, |state, _| {
@@ -861,7 +861,7 @@ mod tests {
                 )
             });
             assert!(
-                failed || blank(&pixels(&html, &mut crate::test_frames::TestPage::new())),
+                failed || blank(&pixels(&html, &mut crate::test_frames::Driver::new())),
                 "{html} drew the file"
             );
         }

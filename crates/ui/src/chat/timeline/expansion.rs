@@ -349,13 +349,13 @@ impl TimelineView {
 mod tests {
     use super::*;
     use crate::chat::tests::*;
-    use crate::test_frames::{Driver, TestPage};
+    use crate::test_frames::Driver;
     use crate::test_frames::{draw_settled, resize};
     use agent::test_support::ev;
 
-    fn open_pair(cx: &mut TestPage) -> (TwoThreads, Model<ChatView>, &mut Driver) {
+    fn open_pair(cx: &mut Driver) -> (TwoThreads, Model<ChatView>, &mut Driver) {
         let threads = seed_two_threads(cx, Timeline::default(), Timeline::default());
-        cx.update(|cx| cx.set_reduce_motion(true));
+        cx.with_client(|cx| cx.set_reduce_motion(true));
         let window_state = cx.model(|_| WindowState::default());
         let (store, first) = (threads.store.clone(), threads.first.clone());
         let (view, cx) = add_chat_window(cx, |window, cx| {
@@ -428,7 +428,7 @@ mod tests {
 
     #[test]
     fn an_edit_before_its_diff_leaves_the_latest_open() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         use agent::{FileChange, FileChangeKind, ItemStatus};
 
         let (mut threads, _view, cx) = open_pair(cx);
@@ -483,7 +483,7 @@ mod tests {
 
     #[test]
     fn a_pending_collapse_stays_with_its_thread() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (mut threads, view, cx) = open_pair(cx);
         let (first, second) = (threads.first.clone(), threads.second.clone());
 

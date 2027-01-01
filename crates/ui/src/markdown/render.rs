@@ -12,7 +12,7 @@ use crate::highlight;
 use super::{
     fitted_image::FittedImage,
     inline::{Inline, InlineState},
-    inline_flow::{InlineCodeStyle, InlineFlow, InlineFlowItem, TextRun, image_with_actions},
+    inline_flow::{InlineFlow, InlineFlowItem, TextRun, image_with_actions},
     mermaid,
     nodes::{BlockNode, CodeBlock, ColumnAlign, HeldHighlights, Paragraph, Table, TextMark},
     selection::RunOrigin,
@@ -683,7 +683,7 @@ fn marks_for_node(
     offset: usize,
     cx: &mut ClientUi,
 ) -> MarkRuns {
-    let links = Vec::new();
+    let mut links = Vec::new();
     let mut highlights = Vec::new();
     let mut fonts = Vec::new();
     for (range, mark) in marks {
@@ -702,7 +702,8 @@ fn marks_for_node(
             highlight.background = Some(cx.theme().muted);
             fonts.push((range.clone(), cx.theme().mono_font_family.clone()));
         }
-        if let Some(_link) = mark.link.clone() {
+        if let Some(link) = mark.link.clone() {
+            links.push((range.clone(), link));
             highlight.color = Some(cx.theme().link);
             highlight.underline = true;
         }
@@ -712,84 +713,13 @@ fn marks_for_node(
 }
 
 fn inline_flow_items(paragraph: &Paragraph, id: &str, cx: &mut ClientUi) -> Vec<InlineFlowItem> {
-    struct TextAcc {
-        items: Vec<InlineFlowItem>,
-        text: String,
-        links: LinkRuns,
-        highlights: HighlightRuns,
-        state: Option<Arc<std::sync::Mutex<InlineState>>>,
-        base: usize,
-        fallback: Arc<std::sync::Mutex<InlineState>>,
-    }
-    impl TextAcc {
-        fn flush(&mut self) {
-            if self.text.is_empty() {
-                return;
-            }
-            let state = self.state.take().unwrap_or_else(|| self.fallback.clone());
-            state.lock().unwrap().set_text(self.text.clone().into());
-            self.items.push(InlineFlowItem::Text {
-                state,
-                base: self.base,
-                run: TextRun {
-                    text: std::mem::take(&mut self.text).into(),
-                    links: std::mem::take(&mut self.links),
-                    highlights: std::mem::take(&mut self.highlights),
-                    code_style: None,
-                },
-            });
-        }
-        fn push_run(
-            &mut self,
-            start: usize,
-            slice: &str,
-            marks: &[(Range<usize>, TextMark)],
-            state: impl FnOnce() -> Arc<std::sync::Mutex<InlineState>>,
-            cx: &mut ClientUi,
-        ) {
-            if self.text.is_empty() {
-                self.state = Some(state());
-                self.base = start;
-            }
-            let offset = self.text.len();
-            self.text.push_str(slice);
-            let (node_links, node_highlights, _) = marks_for_node(marks, offset, cx);
-            extend_links(&mut self.links, node_links);
-            self.highlights =
-                crate::scene::overlay_runs(std::mem::take(&mut self.highlights), node_highlights)
-                    .collect();
-        }
-    }
-    let code_run = |text: SmolStr, marks: &[(Range<usize>, TextMark)], cx: &mut ClientUi| {
-        let (links, highlights, _) = marks_for_node(marks, 0, cx);
-        TextRun {
-            text,
-            links,
-            highlights: crate::scene::overlay_runs(std::iter::empty(), highlights).collect(),
-            code_style: Some(InlineCodeStyle {
-                font_family: cx.theme().mono_font_family.clone(),
-                font_size: cx.theme().tokens.typography.mono_md.size,
-                background: cx.theme().muted,
-                radius: crate::material::radius_chip(cx),
-            }),
-        }
-    };
-    let mut acc = TextAcc {
-        items: Vec::new(),
-        text: String::new(),
-        links: Vec::new(),
-        highlights: Vec::new(),
-        state: None,
-        base: 0,
-        fallback: paragraph.state.clone(),
-    };
+    let mut items = Vec::new();
     let mut child_end = 0;
     for (ix, child) in paragraph.children.iter().enumerate() {
         let child_start = child_end;
         child_end += child.rendered_text().len();
         if let Some(math) = &child.math {
-            acc.flush();
-            acc.items.push(InlineFlowItem::Math {
+            items.push(InlineFlowItem::Math {
                 math: math.clone(),
                 state: child.state.clone(),
                 base: child_start,
@@ -798,96 +728,53 @@ fn inline_flow_items(paragraph: &Paragraph, id: &str, cx: &mut ClientUi) -> Vec<
             continue;
         }
         if let Some(directive) = &child.directive {
-            acc.flush();
-            acc.items.push(InlineFlowItem::Directive(directive.clone()));
+            items.push(InlineFlowItem::Directive(directive.clone()));
             continue;
         }
         if let Some((url, label)) = super::link_target::mention_for_node(child) {
-            acc.flush();
-            acc.items.push(InlineFlowItem::Mention {
+            items.push(InlineFlowItem::Mention {
                 url: url.into(),
                 label: label.into(),
             });
             continue;
         }
         if let Some(quote) = super::link_target::quote_for_node(child) {
-            acc.flush();
-            acc.items.push(InlineFlowItem::Quote {
+            items.push(InlineFlowItem::Quote {
                 source: quote.source,
                 text: quote.text.into(),
             });
             continue;
         }
         if let Some(link) = super::image_link::for_node(child) {
-            acc.flush();
-            acc.items.push(InlineFlowItem::ImageLink {
+            items.push(InlineFlowItem::ImageLink {
                 url: link.url.clone(),
                 label: child.text.clone(),
             });
             continue;
         }
         if let Some(image) = &child.image {
-            acc.flush();
-            acc.items.push(InlineFlowItem::Image {
+            items.push(InlineFlowItem::Image {
                 url: image.url.clone(),
                 link: image.link.clone(),
                 title: image.title(),
             });
             continue;
         }
-        if child.marks.iter().any(|(_, mark)| mark.code) {
-            if child.marks.len() == 1
-                && child.marks[0].0 == (0..child.text.len())
-                && child.marks[0].1.code
-            {
-                acc.flush();
-                child.state.lock().unwrap().set_text(child.text.clone());
-                acc.items.push(InlineFlowItem::Text {
-                    state: child.state.clone(),
-                    base: child_start,
-                    run: code_run(child.text.clone(), &child.marks, cx),
-                });
-                continue;
-            }
-            let len = child.text.len();
-            for (range, mark) in &child.marks {
-                let start = child.text.floor_char_boundary(range.start.min(len));
-                let end = child.text.ceil_char_boundary(range.end.min(len));
-                if start >= end {
-                    continue;
-                }
-                let slice = &child.text[start..end];
-                let slice_marks = [(0..slice.len(), mark.clone())];
-                if mark.code {
-                    acc.flush();
-                    let shared: SmolStr = slice.to_string().into();
-                    acc.items.push(InlineFlowItem::Text {
-                        state: InlineState::shared(shared.clone()),
-                        base: child_start + start,
-                        run: code_run(shared, &slice_marks, cx),
-                    });
-                } else {
-                    acc.push_run(
-                        child_start + start,
-                        slice,
-                        &slice_marks,
-                        || InlineState::shared(SmolStr::default()),
-                        cx,
-                    );
-                }
-            }
-            continue;
+        if !child.text.is_empty() {
+            let (links, highlights, fonts) = marks_for_node(&child.marks, 0, cx);
+            items.push(InlineFlowItem::Text {
+                base: child_start,
+                run: TextRun {
+                    text: child.text.clone(),
+                    links,
+                    highlights: crate::scene::overlay_runs(std::iter::empty(), highlights)
+                        .collect(),
+                    fonts,
+                },
+            });
         }
-        acc.push_run(
-            child_start,
-            &child.text,
-            &child.marks,
-            || child.state.clone(),
-            cx,
-        );
     }
-    acc.flush();
-    acc.items
+    items
 }
 
 fn span_id(path: &str, span: &Range<usize>) -> SmolStr {

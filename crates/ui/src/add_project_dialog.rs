@@ -1450,7 +1450,7 @@ fn tool_counts(threads: &[ExternalThread]) -> String {
 mod tests {
     use std::cell::RefCell;
 
-    use crate::test_frames::{Driver, TestPage};
+    use crate::test_frames::Driver;
     use tcode_protocol::{ClientPayload, Command, Query, QueryResponse, ServerEvent, Topic};
     use tcode_runtime::pipe::HostServices;
     use tcode_services::user_files::UserDirectories;
@@ -1468,9 +1468,9 @@ mod tests {
     const HOME: &str = "/host/home";
 
     impl Host {
-        fn open(cx: &mut TestPage) -> (Self, &mut Driver) {
+        fn open(cx: &mut Driver) -> (Self, &mut Driver) {
             let scripted = ScriptedHost::manual(WorkspaceAttachment::Local, cx);
-            cx.update(|cx| {
+            cx.with_client(|cx| {
                 crate::shortcut::init(cx);
                 init(cx);
                 cx.set_reduce_motion(true);
@@ -1617,7 +1617,7 @@ mod tests {
 
     #[test]
     fn a_listing_on_its_way_offers_no_folder_of_the_last_one() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (host, cx) = Host::open(cx);
         host.list_home(&["Applications", "src"], cx);
         assert!(shown(cx, "add-project-folder-Applications"));
@@ -1635,7 +1635,7 @@ mod tests {
 
     #[test]
     fn a_typed_path_opens_where_the_host_put_the_project() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (host, cx) = Host::open(cx);
         host.list_home(&["src"], cx);
         type_text(cx, "~/src/app");
@@ -1695,7 +1695,7 @@ mod tests {
 
     #[test]
     fn a_git_address_is_cloned_into_the_folder_chosen_below_it() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (host, cx) = Host::open(cx);
         host.list_home(&["work"], cx);
         type_text(cx, "git@github.com:team/app.git");
@@ -1746,7 +1746,7 @@ mod tests {
 
     #[test]
     fn a_failed_clone_opens_with_its_address_ready_to_try_again() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (host, cx) = Host::open(cx);
         press(cx, "escape");
         let failed = app_clone(ProjectCloneState::Failed {
@@ -1778,7 +1778,7 @@ mod tests {
 
     #[test]
     fn the_secondary_enter_adds_the_folder_a_name_finds() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (host, cx) = Host::open(cx);
         host.list_home(&[], cx);
         type_text(cx, "~/SRC");
@@ -1798,7 +1798,7 @@ mod tests {
 
     #[test]
     fn the_chosen_row_stays_chosen_when_rows_arrive_above_it() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (host, cx) = Host::open(cx);
         host.list_home(&["alpha", "beta"], cx);
         press(cx, "down down");
@@ -1811,7 +1811,7 @@ mod tests {
 
     #[test]
     fn a_double_click_goes_into_one_folder() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (host, cx) = Host::open(cx);
         host.list_home(&["alpha"], cx);
         let position = cx
@@ -1819,19 +1819,7 @@ mod tests {
             .expect("the folder row")
             .center();
         let click = |cx: &mut Driver, click_count| {
-            cx.event(crate::scene::Pointer {
-                button: crate::scene::PointerButton::Primary,
-                position,
-                modifiers: Default::default(),
-                click_count,
-                first_mouse: false,
-            });
-            cx.event(crate::scene::Pointer {
-                button: crate::scene::PointerButton::Primary,
-                position,
-                modifiers: Default::default(),
-                click_count,
-            });
+            cx.click_count(position, click_count);
             draw_settled(cx);
         };
         click(cx, 1);
@@ -1847,7 +1835,7 @@ mod tests {
 
     #[test]
     fn tab_completes_a_typed_name_and_otherwise_moves_on() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (host, cx) = Host::open(cx);
         host.list_home(&["alpha"], cx);
         type_text(cx, "~/al");
@@ -1870,7 +1858,7 @@ mod tests {
 
     #[test]
     fn a_failed_listing_does_not_outlive_its_directory() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (host, cx) = Host::open(cx);
         host.list_home(&[], cx);
         type_text(cx, "/nowhere/x");
@@ -1890,8 +1878,8 @@ mod tests {
 
     #[test]
     fn a_remote_project_root_is_judged_by_the_host() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(|cx| {
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(|cx| {
             crate::test_client::init(cx);
             crate::shortcut::init(cx);
             init(cx);

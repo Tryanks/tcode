@@ -469,3 +469,168 @@ fn a_background_page_can_process_inbox_work_and_close_without_a_frame() {
     assert!(session.is_closed());
     assert_eq!(session.take_messages().last().unwrap()[0], 11);
 }
+
+#[test]
+fn scrolling_moves_retained_runs_under_their_shared_clip_without_sending_text_again() {
+    let mut dom = Dom::default();
+    dom.size = Size::new(420., 260.);
+    let mut lines = (0..4)
+        .map(|i| {
+            let y = 49. + (i as f32) * 27.;
+            Draw {
+                node: NodeId::default(),
+                origin: Point::new(12., y),
+                transform: Affine::translate(12., y),
+                clip: Rect::new(3., 29., 384., 167.),
+                clips: Default::default(),
+                opacity: 1.,
+                paint: Paint::Text {
+                    origin: Point::ZERO,
+                    font: crate::Font::default(),
+                    text: format!("Row {i}").into(),
+                    width: 28.,
+                    color: Color::BLACK,
+                },
+            }
+        })
+        .collect::<Vec<_>>();
+    let first = paint(&mut dom, &lines);
+    let chars = i32::from_le_bytes(first[0][12..16].try_into().unwrap());
+    for d in &mut lines {
+        d.transform.ty -= 3.25;
+        d.origin.y -= 3.25;
+    }
+    let frame = paint(&mut dom, &lines).pop().unwrap();
+    assert_eq!(&frame[12..16], &[0; 4]); // No UTF-16 payload.
+    assert_eq!(frame[21], 3);
+    assert_eq!(frame[50], 10); // one clip outside all four nodes
+    for (i, d) in lines.iter().enumerate() {
+        let start = 83 + i * 13;
+        assert_eq!(frame[start], 5);
+        assert_eq!(&frame[start + 9..start + 13], &d.origin.y.to_le_bytes());
+    }
+    assert_eq!(&frame[135..137], &[11, 4]); // PopClip, EndNode
+    lines[1].paint = lines[0].paint.clone();
+    let changed = paint(&mut dom, &lines).pop().unwrap();
+    assert_eq!(changed[21], 24);
+    assert_eq!(
+        i32::from_le_bytes(changed[12..16].try_into().unwrap()),
+        chars / 4
+    );
+}
+
+#[test]
+fn a_focused_field_remains_attached_and_clipped_when_scrolled_out_during_composition() {
+    let mut page = Session::accept(
+        &handshake(),
+        "Notes",
+        |ui| {
+            ui.scroll(|ui| {
+                let draft = ui.state("Draft".to_string());
+                ui.text_field(draft)
+                    .background(Color::WHITE)
+                    .size(160., 32.)
+                    .test_id("edit");
+                ui.column(|_| {}).height(500.);
+            })
+            .size(180., 106.)
+            .test_id("log");
+        },
+        || {},
+    )
+    .unwrap();
+    let edit = page.app.find("edit").unwrap();
+    let scroller = page.app.find("log").unwrap();
+    page.app.focus(Some(edit));
+    page.present();
+    let input = page.dom.fields.id(edit).unwrap();
+    page.take_messages();
+    page.app.scroll_to(scroller, Point::new(0., 157.25));
+    page.present();
+    assert!(page.app.field(edit).unwrap().clip.is_empty());
+    assert_eq!(page.dom.fields.id(edit), Some(input));
+    page.app.scroll_to(scroller, Point::ZERO);
+    page.present();
+    assert_eq!(page.dom.fields.id(edit), Some(input));
+    assert!(!page.take_messages().iter().any(|m| m[0] == 25));
+    // Once blurred, an offscreen native field can be released again.
+    page.app.focus(None);
+    page.app.scroll_to(scroller, Point::new(0., 157.25));
+    page.present();
+    assert_eq!(page.dom.fields.id(edit), None);
+}
+
+#[test]
+fn the_accessibility_mirror_moves_in_place_only_after_client_opt_in() {
+    fn tree(page: &mut Session) -> (u8, serde_json::Value) {
+        page.present();
+        let m = page
+            .take_messages()
+            .into_iter()
+            .find(|m| matches!(m[0], 34 | 130))
+            .unwrap();
+        let units = m[13..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes)
+            .collect::<Vec<_>>();
+        (
+            m[0],
+            serde_json::from_str(&String::from_utf16(&units).unwrap()).unwrap(),
+        )
+    }
+    for patches in [false, true] {
+        let mut hello = handshake();
+        if patches {
+            hello[6] = 1;
+        }
+        let mut flags = None;
+        let mut page = Session::accept(
+            &hello,
+            "Log",
+            |ui| {
+                let show = ui.state(true);
+                flags = Some(show);
+                ui.scroll(|ui| {
+                    ui.show(show, |ui| {
+                        ui.text("First row").size(200., 22.);
+                    });
+                    for i in 0..20 {
+                        ui.text(format!("Row {i}")).size(200., 22.);
+                    }
+                })
+                .size(240., 99.)
+                .test_id("list");
+            },
+            || {},
+        )
+        .unwrap();
+        page.app.set_text_system(crate::TestFonts);
+        assert_eq!(tree(&mut page).0, 34);
+        let id = page.app.find("list").unwrap();
+        page.app.scroll_to(id, Point::new(0., 3.25));
+        let (tag, moved) = tree(&mut page);
+        if !patches {
+            assert_eq!(tag, 34);
+            assert!(moved.to_string().contains("First row"));
+            continue;
+        }
+        assert_eq!(tag, 130);
+        assert_eq!(moved["shift"].as_array().unwrap().len(), 1);
+        assert!(!moved.to_string().contains("Row 19"));
+        let show = flags.unwrap();
+        page.app.update(|cx| show.set(cx, false));
+        let (_, removed) = tree(&mut page);
+        assert!(!removed["remove"].as_array().unwrap().is_empty());
+        let old = removed["remove"].clone();
+        page.app.update(|cx| show.set(cx, true));
+        let (_, added) = tree(&mut page);
+        assert!(added["set"].to_string().contains("First row"));
+        assert!(!added["order"].as_array().unwrap().is_empty());
+        assert!(!added.to_string().contains(old[0].as_str().unwrap()));
+        page.receive(&[3, 1, 0, 0, 0]).unwrap();
+        assert_eq!(tree(&mut page).0, 34);
+    }
+}

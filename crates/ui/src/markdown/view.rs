@@ -326,18 +326,16 @@ mod tests {
 
     use crate::scene::{Component, IntoWidget, PointerButton, RowList, block};
     use crate::session::{Model, ModelCx, Surface};
-    use crate::test_frames::{Driver, TestPage};
+    use crate::test_frames::Driver;
     use fuju::Modifiers;
 
     use super::*;
     use crate::markdown::selection::SelectionDocument;
 
     fn copied(cx: &mut Driver) -> String {
-        cx.copy_text(String::new());
+        cx.set_clipboard(String::new());
         cx.dispatch_action(crate::widgets::input::Copy);
-        cx.read_from_clipboard()
-            .and_then(|item| item.text())
-            .unwrap_or_default()
+        cx.clipboard_text().unwrap_or_default()
     }
 
     fn selected_in(markdown: &Model<MarkdownState>, cx: &mut Driver) -> String {
@@ -480,7 +478,7 @@ mod tests {
     }
 
     fn draw_win(cx: &mut Driver) {
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        crate::test_frames::draw(cx);
     }
 
     fn drag_select(cx: &mut Driver, start: fuju::Point, end: fuju::Point) {
@@ -499,7 +497,7 @@ mod tests {
 
     #[test]
     fn math_render_source_switch_and_streaming_fallback() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (root, cx) = open_timeline_row("```latex\n1+2=3\n```", cx);
         assert!(cx.bounds("markdown-math-root-0").is_some());
         assert!(cx.bounds("markdown-code-line-0").is_none());
@@ -510,8 +508,8 @@ mod tests {
         assert_eq!(
             copy_after_drag(
                 cx,
-                fuju::Point::new(first.left(), first.center().y),
-                fuju::Point::new(end.left(), end.center().y)
+                fuju::Point::new(first.x, first.center().y),
+                fuju::Point::new(end.x, end.center().y)
             ),
             "1+2"
         );
@@ -546,7 +544,7 @@ mod tests {
         assert_eq!(
             copy_after_drag(
                 cx,
-                fuju::Point::new(first.left(), first.center().y),
+                fuju::Point::new(first.x, first.center().y),
                 fuju::Point::new(380., first.center().y)
             ),
             "1+2=3 after"
@@ -555,7 +553,7 @@ mod tests {
 
     #[test]
     fn code_block_copy_button_copies_the_whole_fence() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let lines = (0..100).map(|ix| format!("line {ix}")).collect::<Vec<_>>();
         let source = format!("```text\n{}\n```", lines.join("\n"));
         let (_, cx) = open_timeline_row(&source, cx);
@@ -568,10 +566,10 @@ mod tests {
 
     fn open_timeline_row<'a>(
         source: &str,
-        cx: &'a mut TestPage,
+        cx: &'a mut Driver,
     ) -> (Model<OuterListRoot>, &'a mut Driver) {
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::markdown::init);
         let source = source.to_string();
         let (view, cx) = cx.mount(|_, cx| OuterListRoot::new(&source, cx));
         cx.resize(fuju::Size::new(393., 852.));
@@ -589,16 +587,11 @@ mod tests {
         draw_win(cx);
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn mixed_inline_text_wraps_with_the_width_of_the_rendered_glyphs() {
-        let mut app = TestPage::build_with_text_system(
-            gpui::TestDispatcher::new(0),
-            None,
-            gpui_platform::current_platform(true).text_system(),
-        );
-        app.update(crate::test_client::init);
-        app.update(crate::markdown::init);
+        let mut app = Driver::with_fonts(fuju::PortableFonts::default());
+        app.with_client(crate::test_client::init);
+        app.with_client(crate::markdown::init);
         let source = "[@GPT-5.4](tcode-agent://codex/gpt-5.4) **Shell Integration 与终端图形渲染、`ROW_DATA_CELLS_RAW` 原生 API 的边界**";
         struct Message(Model<MarkdownState>);
         impl Component for Message {
@@ -612,7 +605,7 @@ mod tests {
         }
         let (view, cx) = app.mount(|_, cx| Message(cx.model(|cx| MarkdownState::new(source, cx))));
         for (width, scale) in [(320., 2.), (128., 1.), (96., 1.25)] {
-            cx.simulate_scale_factor_change(scale);
+            cx.set_scale(scale);
             cx.resize(fuju::Size::new(width, 852.));
             cx.flush();
             draw_win(cx);
@@ -620,29 +613,34 @@ mod tests {
                 let state = view.0.read(cx);
                 let runs = state.runs.borrow();
                 assert_eq!(
-                    runs.iter().map(|run| run.text.as_ref()).collect::<String>(),
+                    runs.iter().map(|run| run.text.as_str()).collect::<String>(),
                     " Shell Integration 与终端图形渲染、ROW_DATA_CELLS_RAW 原生 API 的边界"
                 );
                 assert!(runs.iter().any(|run| run.text.contains("Shell")));
                 for run in runs.iter() {
-                    let end = run.layout.position_for_index(run.text.len()).unwrap();
-                    assert!(
-                        end.x <= state.bounds.right(),
-                        "{:?} ends at {end:?} outside {:?}",
-                        run.text,
-                        state.bounds
-                    );
+                    for rect in run
+                        .layout
+                        .text()
+                        .unwrap()
+                        .selection(run.at..run.at + run.text.len())
+                    {
+                        assert!(
+                            rect.right() <= state.bounds.right(),
+                            "{:?} ends at {rect:?} outside {:?}",
+                            run.text,
+                            state.bounds
+                        );
+                    }
                 }
             });
         }
-        app.quit();
     }
 
     #[test]
     fn a_message_is_as_tall_as_its_blocks_on_a_display_of_another_scale() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::markdown::init);
         let source = format!(
             "Ask [@GPT](tcode-agent://codex/gpt-5.4)\n\n| Row |\n| --- |\n{}\nEnd.",
             "| text |\n".repeat(20)
@@ -658,7 +656,7 @@ mod tests {
         let message = message.unwrap();
         cx.resize(fuju::Size::new(500., 2000.));
         for scale in [2., 1., 1.25] {
-            cx.simulate_scale_factor_change(scale);
+            cx.set_scale(scale);
             cx.flush();
             draw_win(cx);
             let last = cx.bounds("markdown-block-2").unwrap();
@@ -673,7 +671,7 @@ mod tests {
 
     #[test]
     fn a_wrapped_inline_code_link_keeps_its_text_and_target() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let code = "project/module/terminal/renderer/very_long_filename_with_a_suffix.rs";
         let source = format!("[diagram](image.png) [`{code}`](https://example.com) end");
         let (view, cx) = open_timeline_row(&source, cx);
@@ -685,10 +683,24 @@ mod tests {
                 .find(|run| run.text.starts_with("project"))
                 .unwrap();
             let last = runs.iter().find(|run| run.text.ends_with(".rs")).unwrap();
-            let start = fuju::Point::new(first.bounds.left(), first.bounds.center().y);
-            let end = fuju::Point::new(last.bounds.right(), last.bounds.center().y);
+            let first = first
+                .layout
+                .text()
+                .unwrap()
+                .selection(first.at..first.at + first.text.len())
+                .next()
+                .unwrap();
+            let last = last
+                .layout
+                .text()
+                .unwrap()
+                .selection(last.at..last.at + last.text.len())
+                .last()
+                .unwrap();
+            let start = fuju::Point::new(first.x, first.center().y);
+            let end = fuju::Point::new(last.right(), last.center().y);
             assert!(end.y > start.y && end.x <= state.bounds.right());
-            (start, end, last.bounds.center())
+            (start, end, last.center())
         });
         assert_eq!(copy_after_drag(cx, start, end), code);
         cx.click_at(click, Modifiers::default());
@@ -697,9 +709,9 @@ mod tests {
 
     #[test]
     fn cross_view_drag_copies_in_document_order() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::markdown::init);
         let (_, cx) = cx.mount(|_, cx| CrossViewRoot::new(cx));
         cx.flush();
         draw_win(cx);
@@ -711,9 +723,9 @@ mod tests {
 
     #[test]
     fn drag_across_mixed_blocks_copies_every_block_kind() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::markdown::init);
         for (source, expected) in [
             ("Alpha beta\n\nGamma delta", "Alpha beta\nGamma delta"),
             (
@@ -724,41 +736,26 @@ mod tests {
             let (view, cx) = cx.mount(|_, cx| MultiBlockRoot::with_text(source, cx));
             cx.flush();
             draw_win(cx);
-            let (start, end) = view.read_with(cx, |root, cx| {
-                let state = root.markdown.read(cx);
-                let first = state.list_state.bounds_for_item(0).unwrap();
-                let last = state
-                    .list_state
-                    .bounds_for_item(state.list_state.len() - 1)
-                    .unwrap();
-                (
-                    fuju::Point::new(1., first.center().y),
-                    fuju::Point::new(300., last.center().y),
-                )
-            });
+            let last = view.read_with(cx, |root, cx| root.markdown.read(cx).items.len() - 1);
+            let first = cx.bounds("markdown-block-0").unwrap();
+            let last = cx.bounds(&format!("markdown-block-{last}")).unwrap();
+            let start = fuju::Point::new(1., first.center().y);
+            let end = fuju::Point::new(300., last.center().y);
             assert_eq!(copy_after_drag(cx, start, end), expected, "{source:?}");
         }
     }
 
     #[test]
     fn link_click_survives_pixel_jitter_but_not_a_drag() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
-        let (view, cx) = cx.mount(|_, cx| RightClickRoot::new(cx));
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::markdown::init);
+        let (_, cx) = cx.mount(|_, cx| RightClickRoot::new(cx));
         let cx: &mut Driver = cx;
         cx.flush();
         draw_win(cx);
 
-        let link_pos = view.read_with(cx, |root, cx| {
-            let link = root
-                .markdown
-                .read(cx)
-                .list_state
-                .bounds_for_item(1)
-                .unwrap();
-            fuju::Point::new(5., link.center().y)
-        });
+        let link_pos = fuju::Point::new(5., cx.bounds("markdown-block-1").unwrap().center().y);
 
         let far = fuju::Point::new(link_pos.x + 60., link_pos.y);
         cx.press(link_pos, PointerButton::Primary, Modifiers::default());
@@ -773,7 +770,7 @@ mod tests {
         assert_eq!(cx.opened_url().as_deref(), Some("https://example.com"));
     }
 
-    fn right_click_window(cx: &mut TestPage) -> (Model<RightClickRoot>, &mut Driver) {
+    fn right_click_window(cx: &mut Driver) -> (Model<RightClickRoot>, &mut Driver) {
         let view = Rc::new(std::cell::OnceCell::new());
         let (_, cx) = cx.mount({
             let view = view.clone();
@@ -788,23 +785,15 @@ mod tests {
 
     #[test]
     fn link_context_menu_action_opens_the_url() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
-        cx.update(crate::widgets::menu::init);
-        let (view, cx) = right_click_window(cx);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::markdown::init);
+        cx.with_client(crate::widgets::menu::init);
+        let (_, cx) = right_click_window(cx);
         cx.flush();
         draw_win(cx);
 
-        let link_pos = view.read_with(cx, |root, cx| {
-            let link = root
-                .markdown
-                .read(cx)
-                .list_state
-                .bounds_for_item(1)
-                .unwrap();
-            fuju::Point::new(5., link.center().y)
-        });
+        let link_pos = fuju::Point::new(5., cx.bounds("markdown-block-1").unwrap().center().y);
         right_click_menu(cx, link_pos);
 
         cx.keys("down down enter");
@@ -814,23 +803,16 @@ mod tests {
 
     #[test]
     fn right_click_on_text_opens_the_selection_menu_and_is_swallowed() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
-        cx.update(crate::widgets::menu::init);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::markdown::init);
+        cx.with_client(crate::widgets::menu::init);
         let (view, cx) = right_click_window(cx);
         cx.flush();
         draw_win(cx);
 
-        let (text_pos, link_pos) = view.read_with(cx, |root, cx| {
-            let state = root.markdown.read(cx);
-            let text = state.list_state.bounds_for_item(0).unwrap();
-            let link = state.list_state.bounds_for_item(1).unwrap();
-            (
-                fuju::Point::new(5., text.center().y),
-                fuju::Point::new(5., link.center().y),
-            )
-        });
+        let text_pos = fuju::Point::new(5., cx.bounds("markdown-block-0").unwrap().center().y);
+        let link_pos = fuju::Point::new(5., cx.bounds("markdown-block-1").unwrap().center().y);
 
         cx.press(text_pos, PointerButton::Secondary, Modifiers::default());
         cx.release(text_pos, PointerButton::Secondary, Modifiers::default());
@@ -857,12 +839,7 @@ mod tests {
         draw_win(cx);
         cx.keys("down enter");
         cx.flush();
-        assert_eq!(
-            cx.read_from_clipboard()
-                .and_then(|item| item.text())
-                .as_deref(),
-            Some("Alpha beta\nclick")
-        );
+        assert_eq!(cx.clipboard_text().as_deref(), Some("Alpha beta\nclick"));
 
         cx.press(link_pos, PointerButton::Secondary, Modifiers::default());
         cx.release(link_pos, PointerButton::Secondary, Modifiers::default());
@@ -879,10 +856,10 @@ mod tests {
 
     #[test]
     fn copy_from_the_menu_of_a_right_click_on_the_selection_copies_it() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
-        cx.update(crate::widgets::menu::init);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::markdown::init);
+        cx.with_client(crate::widgets::menu::init);
         let (view, cx) = right_click_window(cx);
         view.update(cx, |root, cx| {
             root.markdown.update(cx, |md, cx| {
@@ -893,30 +870,25 @@ mod tests {
         draw_win(cx);
         let line = cx.bounds("markdown-code-line-0").unwrap();
         let (start, end) = (
-            fuju::Point::new(line.left() + 1., line.center().y),
+            fuju::Point::new(line.x + 1., line.center().y),
             fuju::Point::new(line.right() - 1., line.center().y),
         );
         assert_eq!(copy_after_drag(cx, start, end), "first line");
 
-        let inside = fuju::Point::new(line.left() + 20., line.center().y);
+        let inside = fuju::Point::new(line.x + 20., line.center().y);
         right_click_menu(cx, inside);
         let copy = cx.bounds("menu-item-0").expect("menu opens").center();
         cx.click_at(copy, Modifiers::default());
         cx.flush();
-        assert_eq!(
-            cx.read_from_clipboard()
-                .and_then(|item| item.text())
-                .as_deref(),
-            Some("first line")
-        );
+        assert_eq!(cx.clipboard_text().as_deref(), Some("first line"));
     }
 
     #[test]
     fn a_long_press_saves_an_image_to_the_phones_photos() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (photos, saved) = async_channel::unbounded();
-        cx.update(crate::test_client::init);
-        cx.update(|cx| {
+        cx.with_client(crate::test_client::init);
+        cx.with_client(|cx| {
             crate::test_client::attach(
                 Rc::new(crate::test_client::TestHost {
                     photos: Some(photos),
@@ -926,9 +898,9 @@ mod tests {
                 cx,
             )
         });
-        cx.update(crate::markdown::init);
-        cx.update(crate::widgets::menu::init);
-        cx.update(crate::window_seam::force_mobile_layout);
+        cx.with_client(crate::markdown::init);
+        cx.with_client(crate::widgets::menu::init);
+        cx.with_client(crate::window_seam::force_mobile_layout);
         let mut gif = std::io::Cursor::new(Vec::new());
         image::RgbImage::new(200, 100)
             .write_to(&mut gif, image::ImageFormat::Gif)
@@ -977,10 +949,10 @@ mod tests {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     #[test]
     fn an_image_is_copied_as_a_png_whatever_it_was() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
-        cx.update(crate::widgets::menu::init);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::markdown::init);
+        cx.with_client(crate::widgets::menu::init);
         let mut gif = std::io::Cursor::new(Vec::new());
         image::RgbImage::new(200, 100)
             .write_to(&mut gif, image::ImageFormat::Gif)
@@ -1023,12 +995,12 @@ mod tests {
 
     #[test]
     fn a_long_press_on_a_code_blocks_copy_button_saves_the_code() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
-        let (scratch, kept) = cx.update(crate::test_client::PhoneFiles::attach);
-        cx.update(crate::markdown::init);
-        cx.update(crate::widgets::menu::init);
-        cx.update(crate::window_seam::force_mobile_layout);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
+        let (scratch, kept) = cx.with_client(crate::test_client::PhoneFiles::attach);
+        cx.with_client(crate::markdown::init);
+        cx.with_client(crate::widgets::menu::init);
+        cx.with_client(crate::window_seam::force_mobile_layout);
         let (view, cx) = right_click_window(cx);
         crate::test_frames::resize_phone(cx);
         view.update(cx, |root, cx| {
@@ -1049,10 +1021,10 @@ mod tests {
 
     #[test]
     fn inline_formula_menu_copies_latex_and_switches_to_source() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
-        cx.update(crate::widgets::menu::init);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::markdown::init);
+        cx.with_client(crate::widgets::menu::init);
         let (view, cx) = right_click_window(cx);
         view.update(cx, |root, cx| {
             root.markdown
@@ -1069,12 +1041,7 @@ mod tests {
         };
 
         menu("down down enter", cx);
-        assert_eq!(
-            cx.read_from_clipboard()
-                .and_then(|item| item.text())
-                .as_deref(),
-            Some("x^2")
-        );
+        assert_eq!(cx.clipboard_text().as_deref(), Some("x^2"));
         menu("down down down enter", cx);
         assert!(cx.bounds("math-glyph-0").is_none());
         menu("down down down enter", cx);

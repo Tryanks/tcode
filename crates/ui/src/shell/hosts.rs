@@ -816,7 +816,7 @@ impl AppShell {
         #[cfg(preview_backend)]
         let preview_pump = {
             let requests = store.read(cx).remote_preview_requests();
-            let preview = preview.clone();
+            let preview = preview.downgrade();
             let store = store.downgrade();
             cx.spawn_in(window, async move |_, cx| {
                 let waiting =

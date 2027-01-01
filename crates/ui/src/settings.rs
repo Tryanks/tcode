@@ -35,16 +35,16 @@ pub(crate) fn assert_follows_language_switch(
     cx.update(|window, cx| {
         apply_locale(Some(LANGUAGE_SIMPLIFIED_CHINESE));
         window.refresh();
-        window.draw(cx).clear(cx);
     });
+    crate::test_frames::draw(cx);
     let chinese = crate::tr!(key).into_owned();
     assert_eq!(shown(cx), chinese, "{key} before the switch");
 
     cx.update(|window, cx| {
         apply_locale(Some(LANGUAGE_ENGLISH));
         window.refresh();
-        window.draw(cx).clear(cx);
     });
+    crate::test_frames::draw(cx);
     let english = crate::tr!(key).into_owned();
     assert_ne!(english, chinese, "{key} has its own Chinese text");
     assert_eq!(shown(cx), english, "{key} after the switch");

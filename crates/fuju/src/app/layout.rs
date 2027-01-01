@@ -102,12 +102,19 @@ impl Node {
             revision.painted = band;
         }
     }
-    pub(super) fn rebuild(&mut self, fonts: &dyn TextSystem, focused: bool, native: bool) {
+    pub(super) fn rebuild(
+        &mut self,
+        fonts: &dyn TextSystem,
+        widths: &mut crate::text::CanvasWidths,
+        focused: bool,
+        native: bool,
+    ) {
         self.redraw = false;
         self.cache.clear();
         let rect = Rect::from(self.local_size);
         let mut c = Canvas {
             fonts,
+            widths,
             font: &self.inherited_font,
             color: self.inherited_color,
             size: self.local_size,

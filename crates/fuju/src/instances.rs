@@ -501,6 +501,7 @@ impl Instances {
 }
 
 pub(crate) mod atlas;
+pub(crate) mod runs;
 
 #[cfg(test)]
 mod tests {

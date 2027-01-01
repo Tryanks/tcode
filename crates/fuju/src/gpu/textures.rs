@@ -126,7 +126,6 @@ impl Textures {
             pipelines,
             sampler: &self.sampler,
         };
-        self.shaper.begin();
         self.atlas.encode(
             &pages,
             instances,

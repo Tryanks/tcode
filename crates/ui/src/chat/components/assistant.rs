@@ -437,13 +437,13 @@ mod tests {
     use crate::chat::model::plain_text_as_markdown;
     use crate::markdown::MarkdownState;
     use crate::session::Model;
-    use crate::test_frames::TestPage;
+    use crate::test_frames::Driver;
 
-    fn rendered(state: &Model<MarkdownState>, cx: &mut TestPage) -> String {
+    fn rendered(state: &Model<MarkdownState>, cx: &mut Driver) -> String {
         state.read_with(cx, |state, _| state.rendered_text())
     }
 
-    fn rendered_links(state: &Model<MarkdownState>, cx: &mut TestPage) -> Vec<(String, String)> {
+    fn rendered_links(state: &Model<MarkdownState>, cx: &mut Driver) -> Vec<(String, String)> {
         use crate::markdown::nodes::BlockNode;
         fn collect(block: &BlockNode, out: &mut Vec<(String, String)>) {
             match block {
@@ -483,9 +483,9 @@ mod tests {
 
     #[test]
     fn plain_text_markdown_escapes_inline_and_block_syntax() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::markdown::init);
         let cases = [
             "*not italic* _nor this_ **nor bold**",
             "# not a heading",
@@ -515,7 +515,7 @@ mod tests {
             ]);
         for (input, expected) in cases {
             let markdown = plain_text_as_markdown(input);
-            let state = cx.update(|cx| cx.model(|cx| MarkdownState::new(&markdown, cx)));
+            let state = cx.with_client(|cx| cx.model(|cx| MarkdownState::new(&markdown, cx)));
             assert_eq!(rendered(&state, cx), expected, "input: {input:?}");
             assert!(
                 rendered_links(&state, cx).is_empty(),
@@ -526,10 +526,10 @@ mod tests {
 
     #[test]
     fn plain_text_markdown_renders_composer_mentions_as_hyperlinks() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         use tcode_core::mention::{AgentTarget, MentionRef, link};
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::markdown::init);
 
         let dir = link(".agents", &MentionRef::DecodedPath(".agents".into()));
         let file = link(
@@ -558,7 +558,7 @@ mod tests {
         let input = format!("{dir}\n{thread}\n{agent}\n看{file} and [prefix {special}\n!{file}");
 
         let markdown = plain_text_as_markdown(&input);
-        let state = cx.update(|cx| cx.model(|cx| MarkdownState::new(&markdown, cx)));
+        let state = cx.with_client(|cx| cx.model(|cx| MarkdownState::new(&markdown, cx)));
         assert_eq!(
             rendered(&state, cx),
             "@.agents\n@Fix *panic* in [PR #1]\n@gpt-5.4:codex\n看@annotations.rs and [prefix @*[a_b]*.md\n!@annotations.rs\n"
@@ -590,10 +590,10 @@ mod tests {
 
     #[test]
     fn a_message_shows_its_latest_text_across_append_rewrite_shrink_and_clear() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
-        let mut md = cx.update(|cx| MdState::new("", cx));
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::markdown::init);
+        let mut md = cx.with_client(|cx| MdState::new("", cx));
         for (text, expected) in [
             ("", ""),
             ("Seed", "Seed\n"),
@@ -605,21 +605,21 @@ mod tests {
             ("new **value**", "new value\n"),
             ("", ""),
         ] {
-            cx.update(|cx| md.sync(text.into(), cx));
+            cx.with_client(|cx| md.sync(text.into(), cx));
             assert_eq!(rendered(&md.state, cx), expected);
         }
     }
 
     #[test]
     fn a_marker_still_arriving_is_not_shown_until_it_is_whole_or_the_message_ends() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::markdown::init);
         let whole = "Here: :codex-file-citation{path=\"/out/a.pdf\"} done";
-        let mut md = cx.update(|cx| MdState::new("", cx));
-        cx.update(|cx| md.set_streaming(true, cx));
+        let mut md = cx.with_client(|cx| MdState::new("", cx));
+        cx.with_client(|cx| md.set_streaming(true, cx));
         for end in 1..=whole.len() {
-            cx.update(|cx| md.sync(whole[..end].into(), cx));
+            cx.with_client(|cx| md.sync(whole[..end].into(), cx));
             let shown = rendered(&md.state, cx);
             assert!(
                 "Here: a.pdf done".starts_with(shown.trim_end()),
@@ -630,13 +630,13 @@ mod tests {
         assert_eq!(rendered(&md.state, cx), "Here: a.pdf done\n");
 
         let cut = "Here: :codex-file-citation{path=\"/out";
-        let mut md = cx.update(|cx| MdState::new("", cx));
-        cx.update(|cx| {
+        let mut md = cx.with_client(|cx| MdState::new("", cx));
+        cx.with_client(|cx| {
             md.set_streaming(true, cx);
             md.sync(cut.into(), cx);
         });
         assert_eq!(rendered(&md.state, cx), "Here:\n");
-        cx.update(|cx| md.set_streaming(false, cx));
+        cx.with_client(|cx| md.set_streaming(false, cx));
         assert_eq!(rendered(&md.state, cx), format!("{cut}\n"));
     }
 }

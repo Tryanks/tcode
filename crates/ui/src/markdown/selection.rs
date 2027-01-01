@@ -1066,7 +1066,7 @@ mod tests {
 
     use crate::scene::Component;
     use crate::session::ModelCx;
-    use crate::test_frames::{Driver, TestPage};
+    use crate::test_frames::Driver;
 
     use super::*;
     use crate::{
@@ -1113,11 +1113,11 @@ mod tests {
 
     fn open_body<'a>(
         text: &str,
-        cx: &'a mut TestPage,
+        cx: &'a mut Driver,
     ) -> (Model<Body>, Model<MarkdownState>, &'a mut Driver) {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::markdown::init);
         let text = text.to_string();
         let body = Rc::new(OnceCell::new());
         let (_, cx) = cx.mount({
@@ -1136,7 +1136,7 @@ mod tests {
 
     #[test]
     fn long_press_on_a_message_offers_copy_and_select_all_past_the_viewport() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let paragraphs = (0..40)
             .map(|ix| format!("Paragraph {ix} of the message."))
             .collect::<Vec<_>>();
@@ -1182,10 +1182,10 @@ mod tests {
 
     #[test]
     fn one_touch_selection_at_a_time_between_a_message_and_the_composer() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::markdown::init);
         let page = Rc::new(OnceCell::new());
         let (_, cx) = cx.mount({
             let page = page.clone();
@@ -1228,7 +1228,7 @@ mod tests {
 
     #[test]
     fn long_press_on_a_link_offers_its_menu_on_a_phone() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (_, markdown, cx) = open_body("Alpha beta\n\n[click](https://example.com)", cx);
         cx.update(|_, cx| {
             crate::window_seam::force_mobile_layout(cx);
@@ -1236,16 +1236,8 @@ mod tests {
         });
         cx.resize(fuju::Size::new(360., 640.));
         draw(cx);
-        let (text, link) = cx.update(|_, cx| {
-            let state = markdown.read(cx);
-            let text = state.list_state.bounds_for_item(0).unwrap();
-            let link = state.list_state.bounds_for_item(1).unwrap();
-            (
-                fuju::Point::new(5., text.center().y),
-                fuju::Point::new(5., link.center().y),
-            )
-        });
-
+        let text = fuju::Point::new(5., cx.bounds("markdown-block-0").unwrap().center().y);
+        let link = fuju::Point::new(5., cx.bounds("markdown-block-1").unwrap().center().y);
         long_press(cx, link);
         assert_eq!(selected(&markdown, cx), "");
         tap(cx, "menu-item-0");

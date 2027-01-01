@@ -3,20 +3,41 @@ use super::{
     fields::Fields,
     wire::{Bytes, WINDOW},
 };
-use crate::{AccessAction, App, LiveRegion, NodeId, Orientation, Role, SemanticNode, Size, Toggle};
+use crate::{
+    AccessAction, App, LiveRegion, Orientation, Point, Rect, Role, SemanticNode, Size, Toggle,
+};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-#[derive(Default)]
+// The v5 baseline is always a complete tree. Only a client that requests
+// subsequent patches in Hello can receive message 130.
+const PATCHES: i32 = 1 << 24;
+
 pub(super) struct Mirror {
-    previous: Vec<SemanticNode>,
+    previous: Tree,
     title: String,
     size: Option<Size>,
-    ids: HashMap<u64, NodeId>,
-    fields: HashMap<NodeId, i32>,
+    patches: bool,
 }
 
 impl Mirror {
+    pub fn new(features: i32) -> Self {
+        Self {
+            previous: Tree::default(),
+            title: String::new(),
+            size: None,
+            patches: features & PATCHES != 0,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        // A refused paint frame does not discard the v5 mirror. Only
+        // clients using deltas need a new baseline for later patches.
+        if self.patches {
+            self.size = None;
+        }
+    }
+
     pub fn sync(
         &mut self,
         nodes: Vec<SemanticNode>,
@@ -25,51 +46,219 @@ impl Mirror {
         title: &str,
         out: &mut Vec<Bytes>,
     ) {
-        let inputs: HashMap<_, _> = nodes
-            .iter()
-            .filter_map(|n| Some((n.id, fields.id(n.id)?)))
-            .collect();
-        if self.title == title
-            && self.previous == nodes
-            && self.size == Some(size)
-            && self.fields == inputs
-        {
-            return;
-        }
-        title.clone_into(&mut self.title);
-        self.ids.clear();
-        self.ids.extend(nodes.iter().map(|n| (n.id.to_u64(), n.id)));
-        self.fields = inputs;
-        self.size = Some(size);
-        let mut children: HashMap<_, Vec<&SemanticNode>> = HashMap::new();
-        for n in &nodes {
-            let parent = n.parent.filter(|id| self.ids.contains_key(&id.to_u64()));
-            children.entry(parent).or_default().push(n);
-        }
-        let roots = children
-            .get(&None)
-            .into_iter()
-            .flatten()
-            .map(|node| self.element(node, &children, 0., 0.))
-            .collect::<Vec<_>>();
-        let tree = json!({"lo":0,"hi":0,"attrs":{"role":"application","aria-label":title},
-            "bounds":[0,0,size.width,size.height],"children":roots});
-        let mut m = Bytes::message(34, WINDOW);
+        let next = Tree::new(nodes, fields);
+        let reset = self.title != title || self.size != Some(size);
+        let (tag, data) = if !reset && self.patches {
+            let Some(delta) = next.diff(&self.previous) else {
+                return;
+            };
+            (130, delta)
+        } else {
+            if !reset && self.previous == next {
+                return;
+            }
+            title.clone_into(&mut self.title);
+            self.size = Some(size);
+            let roots = next.branches(&next.roots);
+            (
+                34,
+                json!({"lo":0,"hi":0,"attrs":{"role":"application","aria-label":title},
+                "bounds":[0,0,size.width,size.height],"children":roots}),
+            )
+        };
+        let mut m = Bytes::message(tag, WINDOW);
         m.int(fields.seen);
-        m.text(&tree.to_string());
+        m.text(&data.to_string());
         out.push(m);
-        self.previous = nodes;
+        self.previous = next;
+    }
+    pub fn action(&self, app: &mut App, lo: i32, hi: i32, action: i32, value: Option<&[u16]>) {
+        let key = (hi as u32 as u64) << 32 | lo as u32 as u64;
+        let Some(entry) = self.previous.entries.get(&key) else {
+            return;
+        };
+        let action = match action {
+            0 => AccessAction::Click,
+            1 => AccessAction::Focus,
+            2 => {
+                let Some(v) = value
+                    .and_then(|v| String::from_utf16(v).ok())
+                    .and_then(|s| s.parse::<f64>().ok())
+                else {
+                    return;
+                };
+                AccessAction::SetNumber(v)
+            }
+            _ => return,
+        };
+        app.access(entry.data.id, action);
+    }
+}
+
+#[derive(Default, PartialEq)]
+struct Tree {
+    entries: HashMap<u64, Entry>,
+    roots: Vec<u64>,
+}
+
+#[derive(PartialEq)]
+struct Entry {
+    data: SemanticNode,
+    field: Option<i32>,
+    origin: Point,
+    bounds: Rect,
+    children: Vec<u64>,
+}
+
+impl Tree {
+    fn new(nodes: Vec<SemanticNode>, fields: &Fields) -> Self {
+        let mut entries: HashMap<u64, Entry> = HashMap::with_capacity(nodes.len());
+        let mut roots = Vec::new();
+        // Parents precede children. Store relative geometry separately from
+        // the attributes so a scroll doesn't invalidate descendant labels.
+        for mut data in nodes {
+            let id = data.id.to_u64();
+            let field = fields.id(data.id);
+            let origin = data.bounds.origin();
+            let mut bounds = std::mem::take(&mut data.bounds);
+            data.scroll = None;
+            if let Some(parent) = data
+                .parent
+                .take()
+                .and_then(|p| entries.get_mut(&p.to_u64()))
+            {
+                parent.children.push(id);
+                bounds = bounds.offset(Point::ZERO - parent.origin);
+            } else {
+                roots.push(id);
+            }
+            entries.insert(
+                id,
+                Entry {
+                    data,
+                    field,
+                    origin,
+                    bounds,
+                    children: Vec::new(),
+                },
+            );
+        }
+        Self { entries, roots }
     }
 
-    fn element(
-        &self,
-        n: &SemanticNode,
-        children: &HashMap<Option<NodeId>, Vec<&SemanticNode>>,
-        x: f32,
-        y: f32,
-    ) -> Value {
+    fn branches(&self, ids: &[u64]) -> Vec<Value> {
+        ids.iter()
+            .map(|id| {
+                let entry = &self.entries[id];
+                let mut value = entry.element();
+                if !entry.children.is_empty() {
+                    value["children"] = Value::Array(self.branches(&entry.children));
+                }
+                value
+            })
+            .collect()
+    }
+
+    fn diff(&self, previous: &Tree) -> Option<Value> {
+        let mut patch = Patch::default();
+        patch.children(0, &self.roots, &previous.roots, self, previous);
+        for (&id, entry) in &self.entries {
+            let before = previous.entries.get(&id);
+            if before.is_none_or(|last| !entry.same_content(last)) {
+                patch.set.push(entry.element());
+            }
+            let old = before.map_or(&[][..], |item| &item.children[..]);
+            if !old.is_empty() || !entry.children.is_empty() {
+                patch.children(id, &entry.children, old, self, previous);
+            }
+        }
+        for &id in previous.entries.keys() {
+            if !self.entries.contains_key(&id) {
+                patch.remove.push(key(id));
+            }
+        }
+        patch.message()
+    }
+}
+
+// JS numbers cannot represent a full generational id. Match the key of
+// the browser's existing accessibility elements exactly.
+fn key(id: u64) -> String {
+    format!("{}:{}", id >> 32, id as u32)
+}
+
+#[derive(Default)]
+struct Patch {
+    set: Vec<Value>,
+    order: Vec<Value>,
+    remove: Vec<String>,
+    shift: Vec<Value>,
+    bounds: Vec<Value>,
+}
+
+impl Patch {
+    fn children(&mut self, parent: u64, ids: &[u64], old: &[u64], tree: &Tree, previous: &Tree) {
+        if ids != old {
+            self.order.push(json!([
+                key(parent),
+                ids.iter().copied().map(key).collect::<Vec<_>>()
+            ]));
+        } else if ids.len() > 1 {
+            let first = &ids[0];
+            let delta =
+                tree.entries[first].bounds.origin() - previous.entries[first].bounds.origin();
+            // Only coalesce an exactly representable move. A nearby edge
+            // can have a different f32 remainder even in the same list.
+            if delta != Point::ZERO
+                && ids
+                    .iter()
+                    .all(|id| previous.entries[id].bounds.offset(delta) == tree.entries[id].bounds)
+            {
+                self.shift.push(json!([key(parent), delta.x, delta.y]));
+                return;
+            }
+        }
+        for id in ids {
+            let rect = tree.entries[id].bounds;
+            if previous
+                .entries
+                .get(id)
+                .is_some_and(|entry| entry.bounds != rect)
+            {
+                self.bounds
+                    .push(json!([key(*id), rect.x, rect.y, rect.width, rect.height]));
+            }
+        }
+    }
+
+    fn message(self) -> Option<Value> {
+        if self.set.is_empty()
+            && self.order.is_empty()
+            && self.remove.is_empty()
+            && self.shift.is_empty()
+            && self.bounds.is_empty()
+        {
+            return None;
+        }
+        Some(
+            json!({"set":self.set,"order":self.order,"remove":self.remove,
+            "shift":self.shift,"bounds":self.bounds}),
+        )
+    }
+}
+
+impl Entry {
+    fn same_content(&self, last: &Self) -> bool {
+        self.data == last.data
+            && self.field == last.field
+            && (self.data.role != Role::Slider
+                || self.children.is_empty() == last.children.is_empty())
+    }
+
+    fn element(&self) -> Value {
+        let n = &self.data;
         let id = n.id.to_u64();
-        let r = n.bounds;
+        let r = self.bounds;
         let role = match n.role {
             Role::Group => "group",
             Role::Button => "button",
@@ -198,13 +387,13 @@ impl Mirror {
                 attrs[name] = json!("true");
             }
         }
-        let mut node = json!({"lo":id as i32,"hi":(id>>32) as i32,"bounds":[r.x-x,r.y-y,r.width,r.height],
+        let mut node = json!({"lo":id as i32,"hi":(id>>32) as i32,"bounds":[r.x,r.y,r.width,r.height],
             "focus":n.focusable&&!n.disabled,"focused":n.focused,"click":n.clickable&&!n.disabled});
         if let Some(range) = info.range {
             attrs["aria-valuemin"] = json!(range.min.to_string());
             attrs["aria-valuemax"] = json!(range.max.to_string());
             attrs["aria-valuenow"] = json!(range.value.to_string());
-            if n.role == Role::Slider && !children.contains_key(&Some(n.id)) {
+            if n.role == Role::Slider && self.children.is_empty() {
                 node["tag"] = json!("input");
                 node["type"] = json!("range");
                 node["value"] = json!(range.value.to_string());
@@ -221,7 +410,7 @@ impl Mirror {
                 }
             }
         }
-        if let Some(field) = self.fields.get(&n.id) {
+        if let Some(field) = self.field {
             node["field"] = json!(field);
             node["attrs"] = json!({"aria-owns":format!("fuju-field-{field}")});
             node["fieldAttrs"] = attrs;
@@ -231,34 +420,6 @@ impl Mirror {
                 node["text"] = json!(n.name);
             }
         }
-        if let Some(kids) = children.get(&Some(n.id)) {
-            node["children"] = Value::Array(
-                kids.iter()
-                    .map(|k| self.element(k, children, r.x, r.y))
-                    .collect(),
-            );
-        }
         node
-    }
-    pub fn action(&self, app: &mut App, lo: i32, hi: i32, action: i32, value: Option<&[u16]>) {
-        let key = (hi as u32 as u64) << 32 | lo as u32 as u64;
-        let Some(&id) = self.ids.get(&key) else {
-            return;
-        };
-        let action = match action {
-            0 => AccessAction::Click,
-            1 => AccessAction::Focus,
-            2 => {
-                let Some(v) = value
-                    .and_then(|v| String::from_utf16(v).ok())
-                    .and_then(|s| s.parse::<f64>().ok())
-                else {
-                    return;
-                };
-                AccessAction::SetNumber(v)
-            }
-            _ => return,
-        };
-        app.access(id, action);
     }
 }

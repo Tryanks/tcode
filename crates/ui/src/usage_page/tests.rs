@@ -1,11 +1,11 @@
 use super::*;
 use crate::test_client::{ScriptedHost, push_query};
+use crate::test_frames::Driver;
 use crate::test_frames::draw_settled;
-use crate::test_frames::{Driver, TestPage};
 use tcode_core::usage::UsageTokens;
 use tcode_protocol::{ClientPayload, ModelUsage, Query, QueryResponse, decode_client_line};
 
-fn open<'a>(hosts: &[&ScriptedHost], cx: &'a mut TestPage) -> (Model<UsagePage>, &'a mut Driver) {
+fn open<'a>(hosts: &[&ScriptedHost], cx: &'a mut Driver) -> (Model<UsagePage>, &'a mut Driver) {
     let stores: Vec<_> = hosts.iter().map(|host| host.store.clone()).collect();
     let (page, cx) = cx.mount(|_, cx| {
         let window_state = cx.model(|_| WindowState::default());
@@ -69,7 +69,7 @@ fn answer(host: &ScriptedHost, id: u64, report: UsageReport, cx: &mut Driver) {
 
 #[test]
 fn all_time_takes_the_finest_step_that_reaches_every_machines_first_record() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let desk = ScriptedHost::local(cx);
     let laptop = ScriptedHost::remote_at(47, cx);
     let (page, cx) = open(&[&desk, &laptop], cx);
@@ -97,12 +97,12 @@ fn all_time_takes_the_finest_step_that_reaches_every_machines_first_record() {
 
 #[test]
 fn several_machines_are_summed_and_each_keeps_a_line() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let desk = ScriptedHost::local(cx);
     let laptop = ScriptedHost::remote_at(47, cx);
     let boundaries = [0, 10, 20];
     let (desk_report, laptop_report) = (report(&boundaries, 0, 5), report(&boundaries, 1, 7));
-    cx.update(|cx| {
+    cx.with_client(|cx| {
         let (desk_name, laptop_name) = ("Desk".into(), "Laptop".into());
         let parts = [
             report::Part {

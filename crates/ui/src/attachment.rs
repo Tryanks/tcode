@@ -168,7 +168,7 @@ pub fn same_target(left: &AttachmentTarget, right: &AttachmentTarget) -> bool {
 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
-    use crate::test_frames::TestPage;
+    use crate::test_frames::Driver;
     use tcode_protocol::{
         ClientPayload, Command, EventEnvelope, HostMessage, IndexSnapshot, ServerEvent, Topic,
         decode_client_line, encode_line,
@@ -205,10 +205,10 @@ mod tests {
 
     #[test]
     fn closing_an_attachment_finishes_its_pump_without_shutting_down_the_host() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (to_host, outgoing) = async_channel::unbounded();
         let (incoming, from_host) = async_channel::unbounded();
-        let attachment = cx.update(|cx| {
+        let attachment = cx.with_client(|cx| {
             crate::test_client::init(cx);
             let client = cx.global::<ClientAttachment>().host();
             Attachment::open(
@@ -222,7 +222,7 @@ mod tests {
         });
         cx.flush();
 
-        let finished = cx.update(|cx| attachment.close(cx));
+        let finished = cx.with_client(|cx| attachment.close(cx));
         cx.flush();
         assert_eq!(
             finished.try_recv().ok(),

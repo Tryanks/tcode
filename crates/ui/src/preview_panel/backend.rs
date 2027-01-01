@@ -3,13 +3,7 @@ use crate::ui_prelude::*;
 use std::rc::Rc;
 use std::time::Duration;
 
-use fuju::Cursor;
-
 crate::tr_scope!("preview.");
-use crate::scene::{Pointer, PointerButton};
-#[cfg(not(target_os = "android"))]
-use fuju::{Point, Rect};
-use gpui::canvas;
 use tcode_protocol::{PreviewPart, PreviewRequest, PreviewResponse};
 
 use super::events::Evaluation;
@@ -17,13 +11,6 @@ use super::lifecycle::{Availability, BrowserLifecycle};
 use super::{PreviewPanel, ReplyTx, unavailable_message, visible_preview_key};
 
 const EVALUATE_TIMEOUT: Duration = Duration::from_secs(15);
-
-fn resize_drag_active(cx: &ClientUi) -> bool {
-    matches!(
-        cx.active_drag_cursor_style(),
-        Some(Cursor::ResizeColumn | Cursor::ResizeRow)
-    )
-}
 
 #[cfg(not(target_os = "android"))]
 const HANDLE_BAND_REACH: f32 = 5.;
@@ -33,20 +20,10 @@ fn page_margin(cx: &ClientUi) -> f32 {
     cx.theme().tokens.spacing.sm.max(HANDLE_BAND_REACH)
 }
 
-#[cfg(not(target_os = "android"))]
-fn on_page_seam(page: Rect, position: Point, cx: &ClientUi) -> bool {
-    let distance = page.left() - position.x;
-    position.y >= page.top()
-        && position.y <= page.bottom()
-        && distance > 0.
-        && distance <= page_margin(cx) + 1. + HANDLE_BAND_REACH
-}
-
 pub(super) struct Backend {
     lifecycle: crate::session::Model<BrowserLifecycle>,
     _owner: Rc<()>,
     compact_panel_selected: bool,
-    seam_pressed: bool,
 }
 
 impl Backend {
@@ -55,13 +32,13 @@ impl Backend {
         proxy: Result<Option<crate::store::PreviewTarget>, String>,
         cx: &mut ModelCx<PreviewPanel>,
     ) -> Self {
+        cx.default_global::<crate::widgets::split::Resizing>();
         let owner = Rc::new(());
         let lifecycle = cx.model(|_| BrowserLifecycle::new(Rc::downgrade(&owner), store, proxy));
         Self {
             lifecycle,
             _owner: owner,
             compact_panel_selected: false,
-            seam_pressed: false,
         }
     }
 }
@@ -72,7 +49,6 @@ impl Backend {
             lifecycle: self.lifecycle.clone(),
             _owner: self._owner.clone(),
             compact_panel_selected: false,
-            seam_pressed: false,
         }
     }
 }
@@ -202,8 +178,7 @@ impl PreviewPanel {
     }
 
     fn update_visibility(&mut self, allow_show: bool, cx: &mut ModelCx<Self>) {
-        let dragging = resize_drag_active(cx);
-        let yielding = self.backend.seam_pressed || dragging;
+        let dragging = cx.global::<crate::widgets::split::Resizing>().0;
         let active = self.active_key(cx);
         let window_state = self.window_state.read(cx);
         let visible = visible_preview_key(
@@ -212,7 +187,7 @@ impl PreviewPanel {
             window_state.palette_mounted() || window_state.page_dialog.is_some(),
             self.preview_tab_showing(cx)
                 && !self.covered
-                && !yielding
+                && !dragging
                 && (!window_state.compact
                     || (!self.compact_overflow_open
                         && self.backend.compact_panel_selected
@@ -223,63 +198,12 @@ impl PreviewPanel {
         self.lifecycle().update(cx, |lifecycle, cx| {
             if dragging {
                 lifecycle.hide_now(None, cx);
-            } else if yielding {
-                lifecycle.hide_now(active.as_deref(), cx);
             } else if allow_show {
                 lifecycle.show_for(owner, visible.as_deref(), cx);
             } else {
                 lifecycle.hide_except(owner, visible.as_deref(), cx);
             }
         });
-    }
-
-    #[cfg(not(target_os = "android"))]
-    pub(super) fn yield_to_resize_handles(
-        &self,
-        active: Option<&str>,
-        cx: &mut ModelCx<Self>,
-    ) -> impl IntoWidget {
-        let panel = cx.owner().downgrade();
-        let page = active.and_then(|key| self.lifecycle().read(cx).ready_view(key));
-        canvas(
-            |_, _, _| {},
-            move |_, _, window, _| {
-                window.on_mouse_event(clone_move!(panel => move |event: &Pointer, phase, _, cx| {
-                    if !phase.capture() || event.button != PointerButton::Primary {
-                        return;
-                    }
-                    let Some(page) = page.as_ref() else {
-                        return;
-                    };
-                    let page = page.read(cx);
-                    if page.visible() && on_page_seam(page.bounds(), event.position, cx) {
-                        let _ = panel.update(cx, |panel, cx| {
-                            panel.backend.seam_pressed = true;
-                            panel.sync_visibility(cx);
-                        });
-                    }
-                }));
-                window.on_mouse_event(clone_move!(panel => move |_: &Pointer, phase, _, cx| {
-                    if phase.capture() && resize_drag_active(cx) {
-                        let _ = panel.update(cx, |panel, cx| panel.sync_visibility(cx));
-                    }
-                }));
-                window.on_mouse_event(clone_move!(panel => move |_: &Pointer, phase, _, cx| {
-                    if !phase.capture() {
-                        return;
-                    }
-                    let dragging = resize_drag_active(cx);
-                    let _ = panel.update(cx, |panel, cx| {
-                        if dragging || panel.backend.seam_pressed {
-                            panel.backend.seam_pressed = false;
-                            cx.changed();
-                        }
-                    });
-                }));
-            },
-        )
-        .absolute()
-        .size(0.0)
     }
 
     fn ensure_webview(
@@ -521,10 +445,6 @@ impl PreviewPanel {
             _ if placeholder => 0,
             Some(id) => match self.ensure_webview(id, window, cx) {
                 Availability::Ready(view) => {
-                    #[cfg(target_os = "ios")]
-                    let view = super::ios::element(view);
-                    #[cfg(target_os = "linux")]
-                    let view = super::wayland::element(view, cx);
                     #[cfg(not(target_os = "android"))]
                     let margin = page_margin(cx);
                     #[cfg(target_os = "android")]
@@ -553,7 +473,7 @@ impl PreviewPanel {
                             .child(
                                 block()
                                     .fixed()
-                                    .map(|page| match size.size {
+                                    .map_view(|page| match size.size {
                                         Some(size) => page.width(size.width).height(size.height),
                                         None => page.fill(),
                                     })
@@ -565,7 +485,6 @@ impl PreviewPanel {
                     );
                     4
                 }
-                #[cfg(any(target_os = "windows", target_os = "android"))]
                 Availability::Starting => 1,
                 Availability::Unavailable => 2,
             },
@@ -837,7 +756,6 @@ impl PreviewPanel {
     ) -> bool {
         match self.ensure_webview(key, window, cx) {
             Availability::Ready(_) => true,
-            #[cfg(any(target_os = "windows", target_os = "android"))]
             Availability::Starting => {
                 let _ = reply.try_send(Err(super::lifecycle::STARTING_MESSAGE.into()));
                 false
@@ -1050,7 +968,9 @@ impl PageSize {
         kids!(
             block().fill_abs(),
             element,
-            gpui::canvas(move |bounds, _, _| area.set(bounds.size), |_, _, _, _| {}).fill_abs()
+            block()
+                .fill_abs()
+                .on_layout(move |bounds, _, _| area.set(bounds.size()))
         )
     }
 }

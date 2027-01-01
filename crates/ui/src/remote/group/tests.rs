@@ -1,4 +1,4 @@
-use crate::test_frames::{Driver, TestPage};
+use crate::test_frames::Driver;
 use tcode_protocol::{
     GroupDeviceAccess, GroupDeviceInfo, GroupInvitation, Hidden, HostingAction, Inbound,
 };
@@ -7,7 +7,7 @@ use super::*;
 use crate::remote::tests::{PageHost, group_of, home};
 use crate::test_frames::{assert_shown, click, draw_settled};
 
-fn mount<'a>(host: &PageHost, state: HostingState, cx: &'a mut TestPage) -> &'a mut Driver {
+fn mount<'a>(host: &PageHost, state: HostingState, cx: &'a mut Driver) -> &'a mut Driver {
     host.mount(
         |store, cx| cx.model(|cx| GroupSection::new(store, super::super::spaces::for_store, cx)),
         state,
@@ -50,7 +50,7 @@ const REMOVE: usize = 3;
 
 #[test]
 fn removing_a_machine_removes_the_devices_checked_with_it() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let host = PageHost::of_another_machine(cx);
     let cx = mount(
@@ -86,7 +86,7 @@ fn removing_a_machine_removes_the_devices_checked_with_it() {
 
 #[test]
 fn removing_a_machine_does_not_offer_the_acting_machines_own_window() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let host = PageHost::of_another_machine(cx);
     let cx = mount(
@@ -115,7 +115,7 @@ fn removing_a_machine_does_not_offer_the_acting_machines_own_window() {
 
 #[test]
 fn the_group_page_of_a_machine_this_device_lost_says_why_rather_than_hosting_off() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let PageHost(host) = PageHost::of_another_machine(cx);
     host.link
@@ -125,10 +125,10 @@ fn the_group_page_of_a_machine_this_device_lost_says_why_rather_than_hosting_off
         });
     host.poll();
     cx.flush();
-    cx.update(|cx| {
+    cx.with_client(|cx| {
         assert!(super::super::spaces::for_store(&host.store, cx).is_none());
         assert_eq!(
-            super::super::spaces::unavailable_line(&host.store, cx).as_ref(),
+            super::super::spaces::unavailable_line(&host.store, cx).as_str(),
             tr!("remote.failure.closed_hint")
         );
     });
@@ -136,7 +136,7 @@ fn the_group_page_of_a_machine_this_device_lost_says_why_rather_than_hosting_off
 
 #[test]
 fn another_machines_group_page_does_not_call_that_machine_this_one() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let host = PageHost::of_another_machine(cx);
     let cx = mount(
@@ -158,7 +158,7 @@ fn another_machines_group_page_does_not_call_that_machine_this_one() {
 
 #[test]
 fn a_choice_is_made_for_the_selected_group_and_keeps_its_own_values() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let host = PageHost::own_page(cx);
     let custom = MachineRoles {
@@ -207,7 +207,7 @@ fn a_choice_is_made_for_the_selected_group_and_keeps_its_own_values() {
 
 #[test]
 fn a_first_custom_choice_starts_from_an_opened_default() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let host = PageHost::own_page(cx);
     let default = MachineRoles {
@@ -244,7 +244,7 @@ fn a_first_custom_choice_starts_from_an_opened_default() {
 
 #[test]
 fn a_direct_link_is_no_group() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let host = PageHost::own_page(cx);
     let cx = mount(
@@ -261,7 +261,7 @@ fn a_direct_link_is_no_group() {
 
 #[test]
 fn an_invitation_another_member_issued_is_not_revoked_on_this_machine() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let host = PageHost::own_page(cx);
     let state = |by: &str| {
@@ -289,7 +289,7 @@ fn an_invitation_another_member_issued_is_not_revoked_on_this_machine() {
 
 #[test]
 fn a_machine_closed_to_a_group_with_no_open_member_issues_the_invitation_itself() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let host = PageHost::own_page(cx);
     let closed = in_groups(vec![GroupInfo {
@@ -306,7 +306,7 @@ fn a_machine_closed_to_a_group_with_no_open_member_issues_the_invitation_itself(
 
 #[test]
 fn a_machine_that_knows_one_group_is_asked_in_its_own_words() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let host = PageHost::of_another_machine(cx);
     let mut group = group_of("desk", &["home", "studio"]);
@@ -334,7 +334,7 @@ fn a_machine_that_knows_one_group_is_asked_in_its_own_words() {
 
 #[test]
 fn update_all_in_a_group_asks_only_the_machines_that_can_act_on_it() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_protocol::{
         BuildVersion, ClientPayload, ProvidersStatus, Query, ServerEvent, TcodeUpdateStatus, Topic,
         UpdateMode, UpdateWay,

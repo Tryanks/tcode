@@ -95,8 +95,22 @@ impl Inline {
     pub(super) fn push_text(&mut self, origin: RunOrigin, run: super::inline_flow::TextRun) {
         let at = self.text.len();
         self.text.push_str(&run.text);
-        self.links
-            .extend(run.links.into_iter().map(|(r, v)| (shifted(&r, at), v)));
+        self.font_overrides.extend(
+            run.fonts
+                .into_iter()
+                .map(|(range, family)| (shifted(&range, at), family)),
+        );
+        for (range, mark) in run.links {
+            let range = shifted(&range, at);
+            if let Some((prior, link)) = self.links.last_mut()
+                && *link == mark
+                && prior.end == range.start
+            {
+                prior.end = range.end;
+            } else {
+                self.links.push((range, mark));
+            }
+        }
         self.highlights.extend(
             run.highlights
                 .into_iter()

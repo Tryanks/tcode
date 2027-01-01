@@ -132,8 +132,8 @@ mod tests {
 
     #[test]
     fn holding_the_middle_button_scrolls_the_area_under_the_press() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
         let (page, cx) = cx.mount(|window, cx| Page {
             scroll: Scroller::new(),
             field: cx.model(|cx| InputState::new(window, cx)),

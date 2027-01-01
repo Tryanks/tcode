@@ -438,6 +438,8 @@ pub trait PaintTarget {
     fn places_fields(&self) -> bool {
         false
     }
+    /// A focused input can have an empty clip. Keep it attached so the
+    /// platform can finish any ongoing composition while it is offscreen.
     fn field(&mut self, _id: NodeId, _field: &Field) {}
 }
 

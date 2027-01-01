@@ -749,7 +749,7 @@ pub(crate) fn question_custom_box(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_frames::TestPage;
+    use crate::test_frames::Driver;
 
     fn question(id: &str) -> UserInputQuestion {
         UserInputQuestion {
@@ -767,7 +767,7 @@ mod tests {
     }
 
     fn question_card(
-        cx: &mut TestPage,
+        cx: &mut Driver,
         questions: Vec<UserInputQuestion>,
         delivery: agent::UserInputDelivery,
     ) -> impl FnMut(&'static str) -> ((bool, usize), bool, bool) {
@@ -795,17 +795,17 @@ mod tests {
                     .is_some_and(|status| status.pending_user_input.is_some())
             },
         );
-        cx.on_quit(move || drop(provider));
+        cx.keep(provider);
         let (composer, cx) =
             cx.mount(|window, cx| Composer::new(store.clone(), Some(session_id), window, cx));
         cx.resize(fuju::Size::new(800., 600.));
         cx.update(|_, cx| cx.set_reduce_motion(true));
         move |selector: &'static str| {
-            cx.update(|window, cx| window.draw(cx).clear(cx));
+            crate::test_frames::draw(cx);
             if !selector.is_empty() {
                 let bounds = cx.bounds(selector).expect(selector);
                 cx.click_at(bounds.center(), Default::default());
-                cx.update(|window, cx| window.draw(cx).clear(cx));
+                crate::test_frames::draw(cx);
             }
             (
                 composer.read_with(cx, |composer, _| {
@@ -819,7 +819,7 @@ mod tests {
 
     #[test]
     fn async_question_strip_controls() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let mut click = question_card(
             cx,
             vec![question("first"), question("second")],
@@ -836,7 +836,7 @@ mod tests {
 
     #[test]
     fn blocking_question_collapses_but_stays() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let mut click = question_card(
             cx,
             vec![question("first"), question("second")],
@@ -849,7 +849,7 @@ mod tests {
 
     #[test]
     fn multi_select_question_is_confirmed_onward() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let mut click = question_card(
             cx,
             vec![

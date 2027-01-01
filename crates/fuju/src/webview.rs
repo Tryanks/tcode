@@ -21,7 +21,11 @@ mod snapshot;
 use desktop::Page;
 
 #[cfg(not(target_os = "android"))]
-type Configure = Rc<dyn for<'a> Fn(wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a>>;
+type Configure =
+    Rc<dyn for<'a> Fn(wry::WebViewBuilder<'a>) -> Result<wry::WebViewBuilder<'a>, String>>;
+
+#[cfg(not(target_os = "android"))]
+type Opened = Rc<dyn Fn(Result<Rc<wry::WebView>, String>)>;
 
 /// Options applied before the first navigation. A hidden size permits
 /// loading a background page before it has a visible layout rectangle.
@@ -205,6 +209,8 @@ pub(crate) struct Mount {
     options: Rc<WebOptions>,
     #[cfg(not(target_os = "android"))]
     configure: Option<Configure>,
+    #[cfg(not(target_os = "android"))]
+    opened: Option<Opened>,
     #[cfg(target_os = "linux")]
     link: linux::Link,
     listeners: Listeners,
@@ -254,6 +260,8 @@ impl Ui<'_> {
             options: Default::default(),
             #[cfg(not(target_os = "android"))]
             configure: None,
+            #[cfg(not(target_os = "android"))]
+            opened: None,
             #[cfg(target_os = "linux")]
             link,
             listeners: Listeners::default(),
@@ -291,11 +299,29 @@ impl View<'_> {
         self,
         f: impl for<'a> Fn(wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a> + 'static,
     ) -> Self {
+        self.try_configure_webview(move |builder| Ok(f(builder)))
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub fn try_configure_webview(
+        self,
+        f: impl for<'a> Fn(wry::WebViewBuilder<'a>) -> Result<wry::WebViewBuilder<'a>, String> + 'static,
+    ) -> Self {
         self.tree.borrow_mut().nodes[self.id]
             .webview
             .as_mut()
             .expect("expected a web view")
             .configure = Some(Rc::new(f));
+        self
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub fn on_webview_opened(self, f: impl Fn(Result<Rc<wry::WebView>, String>) + 'static) -> Self {
+        self.tree.borrow_mut().nodes[self.id]
+            .webview
+            .as_mut()
+            .expect("expected a web view")
+            .opened = Some(Rc::new(f));
         self
     }
 
@@ -360,6 +386,8 @@ struct Request {
     options: Rc<WebOptions>,
     #[cfg(not(target_os = "android"))]
     configure: Option<Configure>,
+    #[cfg(not(target_os = "android"))]
+    opened: Option<Opened>,
     #[cfg(target_os = "linux")]
     link: linux::Link,
     listeners: Listeners,
@@ -429,6 +457,8 @@ fn requests(app: &App) -> Vec<Request> {
             options: mount.options.clone(),
             #[cfg(not(target_os = "android"))]
             configure: mount.configure.clone(),
+            #[cfg(not(target_os = "android"))]
+            opened: mount.opened.clone(),
             scale: app.scale(),
             listeners: mount.listeners.clone(),
             bounds: visible.then_some(b),
@@ -501,7 +531,7 @@ impl WebViews {
     /// expires at the next synchronization or when the window closes.
     #[cfg(not(target_os = "android"))]
     pub fn engine(&self, id: NodeId) -> Option<&wry::WebView> {
-        self.pages.get(&id).map(|p| &p.engine)
+        self.pages.get(&id).map(|p| &*p.engine)
     }
 
     /// Synchronizes the engines to the last layout, after painting.
@@ -520,6 +550,13 @@ impl WebViews {
                 req.fail_commands(&error);
                 self.pages.remove(&req.id);
                 self.failed.insert(req.id, req.source);
+                #[cfg(not(target_os = "android"))]
+                if let Some(opened) = req.opened.take() {
+                    opened(Err(error.clone()));
+                    if req.listeners.0.is_empty() {
+                        continue;
+                    }
+                }
                 if req.listeners.0.is_empty() {
                     return Err(error);
                 }
@@ -570,6 +607,10 @@ impl WebViews {
                 };
                 #[cfg(not(target_os = "android"))]
                 let page = Page::open(window, bounds, req)?;
+                #[cfg(not(target_os = "android"))]
+                if let Some(opened) = req.opened.take() {
+                    opened(Ok(page.engine.clone()));
+                }
                 entry.insert(page)
             }
         };

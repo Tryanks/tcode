@@ -852,8 +852,8 @@ mod tests {
     };
     use crate::session::{Model, ModelCx, Surface};
     use crate::test_client::ScriptedHost;
+    use crate::test_frames::Driver;
     use crate::test_frames::draw;
-    use crate::test_frames::{Driver, TestPage};
 
     use tcode_protocol::{ProtocolError, PullRequestMedia, PullRequestReadResponse};
 
@@ -865,9 +865,9 @@ mod tests {
         bmp.into_inner()
     }
 
-    fn open_image_host(cx: &mut TestPage) -> (ScriptedHost, ImageHost) {
+    fn open_image_host(cx: &mut Driver) -> (ScriptedHost, ImageHost) {
         let host = ScriptedHost::manual_unseeded(crate::store::WorkspaceAttachment::Local, cx);
-        let image = cx.update(|cx| HostImages::open(host.link.clone(), cx));
+        let image = cx.with_client(|cx| HostImages::open(host.link.clone(), cx));
         (host, image)
     }
 
@@ -982,7 +982,7 @@ mod tests {
 
     #[test]
     fn expired_pull_request_media_is_read_again_with_its_validator() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (host, image) = open_image_host(cx);
         let shelf = Shelf::new(Some(Kind::Media.source(image, 0)));
         let drawn = shelf.drawn.clone();
@@ -1029,7 +1029,7 @@ mod tests {
 
     #[test]
     fn open_hosts_read_their_own_pictures_and_outlast_each_other() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (first, first_img) = open_image_host(cx);
         let (second, second_img) = open_image_host(cx);
         let picture = bmp(4);
@@ -1112,8 +1112,9 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    async fn project_icons_are_read_again_after_a_project_event_or_reconnect(cx: &mut TestPage) {
+    #[test]
+    fn project_icons_are_read_again_after_a_project_event_or_reconnect() {
+        let cx = &mut Driver::new();
         use tcode_core::project::Project;
         use tcode_protocol::{EventEnvelope, ServerEvent, Topic};
 
@@ -1228,7 +1229,7 @@ mod tests {
 
     impl Component for ImageMessage {
         fn view(&mut self, _: &mut Surface, _: &mut ModelCx<Self>) -> impl IntoWidget {
-            block().id("image-message").tab_index(0).width(320.).child(
+            block().id("image-message").width(320.).child(
                 MarkdownView::new(&self.markdown)
                     .image_host(self.host)
                     .base_dir(self.cwd.clone()),
@@ -1238,8 +1239,8 @@ mod tests {
 
     #[test]
     fn markdown_images_draw_host_previews_and_open_host_originals() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::markdown::init);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::markdown::init);
         let (host, image_host) = open_image_host(cx);
         let cwd = std::env::current_dir().unwrap().join("host-only-images");
         let mut message = None;
@@ -1305,18 +1306,12 @@ mod tests {
 
             cx.update(|window, cx| {
                 window.blur(cx);
-                window.focus_next(cx);
             });
             cx.keys("tab");
-            let image_focus = cx.update(|window, cx| {
-                window.draw(cx).clear(cx);
-                window.focused(cx).expect("tab stop")
-            });
+            crate::test_frames::draw(cx);
+            let image_focus = cx.update(|window, cx| window.focused(cx).expect("tab stop"));
             let key = "enter";
             cx.keys(key);
-            cx.event(fuju::KeyInput {
-                keystroke: fuju::KeyInput::parse(key).unwrap(),
-            });
             cx.flush();
             cx.update(|window, _| assert!(!image_focus.is_focused(window), "{key} opens lightbox"));
             let asked = answer_queries(&host, |q| {
@@ -1334,8 +1329,8 @@ mod tests {
             cx.flush();
             cx.update(|window, cx| {
                 window.close_dialog(cx);
-                window.draw(cx).clear(cx);
             });
+            crate::test_frames::draw(cx);
         }
 
         view.update(cx, |v, cx| {

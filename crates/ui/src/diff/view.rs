@@ -1811,7 +1811,7 @@ mod tests {
     use agent::FileChangeKind;
     use tcode_protocol::{ProtocolError, Query, QueryResponse};
 
-    fn test_panel(cx: &mut crate::test_frames::TestPage) -> (ScriptedHost, Model<DiffPanel>) {
+    fn test_panel(cx: &mut crate::test_frames::Driver) -> (ScriptedHost, Model<DiffPanel>) {
         let host = ScriptedHost::unseeded(crate::store::WorkspaceAttachment::Local, cx);
         let ws = cx.model(|_| WindowState::default());
         let panel = cx.model(|cx| DiffPanel::new(host.store.clone(), ws, None, cx));
@@ -1842,7 +1842,7 @@ mod tests {
 
     #[test]
     fn supplied_added_text_and_binary_changes_render_without_fallback_reads() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (host, panel) = test_panel(cx);
         panel.update(cx, |panel, cx| {
             panel.request_rendered_files(
@@ -1901,7 +1901,7 @@ mod tests {
 
     #[test]
     fn an_oversized_fallback_preview_keeps_the_stored_patch() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (host, panel) = test_panel(cx);
         panel.update(cx, |panel, cx| {
             panel.request_rendered_files(

@@ -835,7 +835,7 @@ impl ChatView {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_frames::{Driver, TestPage};
+    use crate::test_frames::Driver;
     use agent::{
         AgentEvent, ItemStatus,
         test_support::{ev, item},
@@ -876,7 +876,7 @@ mod tests {
     }
 
     fn backgrounded(
-        cx: &mut TestPage,
+        cx: &mut Driver,
         tasks: Vec<BackgroundTaskStatus>,
         width: f32,
     ) -> (ScriptedThread, Model<ChatView>, &mut Driver) {
@@ -884,7 +884,7 @@ mod tests {
     }
 
     fn backgrounded_before(
-        cx: &mut TestPage,
+        cx: &mut Driver,
         tasks: Vec<BackgroundTaskStatus>,
         width: f32,
         ran: usize,
@@ -928,7 +928,7 @@ mod tests {
 
     #[test]
     fn the_commands_card_fills_its_height_under_a_taller_row() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         const RAN: usize = 80;
         let (_thread, _chat, cx) = backgrounded_before(
             cx,
@@ -943,7 +943,7 @@ mod tests {
         let stopped = bounds(cx, "rail-command-call_1".into());
         let newest = bounds(cx, format!("rail-command-call_{}", 2 + RAN));
         assert!(
-            stopped.size.height > newest.size.height,
+            stopped.height > newest.height,
             "the row with a stop is the taller: {stopped:?} {newest:?}"
         );
         let more = bounds(cx, "rail-commands-more".into());
@@ -951,16 +951,16 @@ mod tests {
         let inset = cx.update(|_, cx| cx.theme().tokens.spacing.sm);
         let left = card.bottom() - inset - more.bottom();
         assert!(
-            left < newest.size.height,
+            left < newest.height,
             "the card has no room for another command: {left:?} under its count, \
              a row being {:?}",
-            newest.size.height
+            newest.height
         );
     }
 
     #[test]
     fn background_work_is_one_list_whichever_way_it_is_reached() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (thread, _chat, cx) = backgrounded(
             cx,
             vec![
@@ -977,7 +977,7 @@ mod tests {
         let unnamed = row(cx, "rail-command-98413");
         let latest = row(cx, "rail-command-call_3");
         assert!(
-            earlier.top() < latest.top() && unnamed.top() < latest.top(),
+            earlier.y < latest.y && unnamed.y < latest.y,
             "the work in the background comes before the latest turn's commands"
         );
         assert!(
@@ -1033,7 +1033,7 @@ mod tests {
 
     #[test]
     fn a_command_terminal_offers_stop_on_a_harness_that_cannot_stop() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (mut thread, chat, cx) = backgrounded(cx, Vec::new(), 1_400.);
         let watcher = task("98413", None, "cargo watch -x test");
         list_terminal(&mut thread, vec![watcher, host_row()]);
@@ -1074,7 +1074,7 @@ mod tests {
 
     #[test]
     fn a_space_without_terminals_is_offered_no_stop_for_a_command_terminal() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (mut thread, _chat, cx) = backgrounded(cx, Vec::new(), 1_400.);
         let watcher = task("98413", None, "cargo watch -x test");
         let link = thread.host.link.clone();
@@ -1146,7 +1146,7 @@ mod tests {
 
     #[test]
     fn an_unanswered_background_stop_is_counted_from_when_it_was_seen() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let mut stopping = task("98412", Some("call_1"), "npm run dev");
         stopping.stopping_since = Some(1);
         let (_thread, _chat, cx) = backgrounded(cx, vec![stopping], 1_400.);
@@ -1164,7 +1164,7 @@ mod tests {
 
     #[test]
     fn stop_all_stands_for_a_single_piece_and_asks() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (thread, _chat, cx) = backgrounded(
             cx,
             vec![task("98412", Some("call_1"), "npm run dev")],
@@ -1177,7 +1177,7 @@ mod tests {
 
     #[test]
     fn a_running_call_moves_to_the_background_where_the_harness_can() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let events = vec![
             ev::turn_started("t1"),
             user_event("u1", "Build it."),
@@ -1215,7 +1215,7 @@ mod tests {
 
     #[test]
     fn a_scheduled_wake_is_listed_with_nothing_running() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (mut thread, chat, cx) = backgrounded(cx, Vec::new(), 1_400.);
         thread.status.background_control = agent::ProviderKind::ClaudeCode.caps().background;
         thread.status.scheduled_wakes = vec![ScheduledWake {
@@ -1228,9 +1228,8 @@ mod tests {
         }];
         thread.host.seed_status(thread.status.clone());
         draw_settled(cx);
-        let height = |cx: &mut Driver, selector: &'static str| {
-            cx.bounds(selector).expect(selector).size.height
-        };
+        let height =
+            |cx: &mut Driver, selector: &'static str| cx.bounds(selector).expect(selector).height;
         let folded = height(cx, "rail-wake-w1");
         click(cx, "rail-wake-w1");
         assert!(
@@ -1256,7 +1255,7 @@ mod tests {
 
     #[test]
     fn the_output_of_a_background_command_is_read_while_it_is_on_screen() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (mut thread, _chat, cx) = backgrounded(
             cx,
             vec![task("98412", Some("call_1"), "npm run dev")],
@@ -1329,7 +1328,7 @@ mod tests {
 
     #[test]
     fn a_run_from_earlier_history_is_listed_once_and_leads_to_its_card() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (mut live, lead, (_commands, provider)) = live_turn(cx);
         let store = live.store.clone();
         let launch = [

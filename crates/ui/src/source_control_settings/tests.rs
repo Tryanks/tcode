@@ -1,6 +1,6 @@
 use super::*;
 use crate::test_client::ScriptedHost;
-use crate::test_frames::{Driver, TestPage};
+use crate::test_frames::Driver;
 use crate::test_frames::{click, draw_settled};
 use std::collections::BTreeMap;
 use tcode_core::settings::{HostAccount, TokenCheck};
@@ -70,7 +70,7 @@ fn reported() -> tcode_core::settings::Settings {
     settings
 }
 
-fn open_panel(cx: &mut TestPage) -> (ScriptedHost, &mut Driver) {
+fn open_panel(cx: &mut Driver) -> (ScriptedHost, &mut Driver) {
     let host = ScriptedHost::remote("studio", "Studio", cx);
     host.push(Topic::Settings, ServerEvent::SettingsSnapshot(reported()));
     let window_state = cx.model(|_| crate::window_state::WindowState::default());
@@ -92,7 +92,7 @@ fn drawn(cx: &mut Driver, selector: String) -> bool {
 
 #[test]
 fn rows_show_each_platforms_standing_and_one_action() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     let (remote, cx) = open_panel(cx);
@@ -129,7 +129,7 @@ fn rows_show_each_platforms_standing_and_one_action() {
 
 #[test]
 fn connecting_verifies_the_token_before_the_machine_saves_it() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     let (remote, cx) = open_panel(cx);
@@ -204,7 +204,7 @@ fn connecting_verifies_the_token_before_the_machine_saves_it() {
 
 #[test]
 fn managing_chooses_an_account_and_disconnects_after_confirming() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     let (remote, cx) = open_panel(cx);
@@ -250,7 +250,7 @@ fn managing_chooses_an_account_and_disconnects_after_confirming() {
 
 #[test]
 fn adding_a_platform_goes_on_to_connect_it() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     let (remote, cx) = open_panel(cx);

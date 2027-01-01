@@ -12,10 +12,12 @@ use crate::store::Artifact;
 
 const MAX_NAME_BYTES: usize = 200;
 
-pub(crate) const NATIVE_SAVE_PANEL: bool = cfg!(feature = "native-dialogs");
+pub(crate) fn native_panel(cx: &ClientUi) -> bool {
+    cfg!(any(feature = "native-dialogs", test)) && !cx.is_browser()
+}
 
 pub(crate) fn supported(cx: &ClientUi) -> bool {
-    NATIVE_SAVE_PANEL || delivers(cx)
+    native_panel(cx) || delivers(cx)
 }
 
 pub(crate) fn delivers(cx: &ClientUi) -> bool {
@@ -59,6 +61,11 @@ fn downloads() -> PathBuf {
     dirs::download_dir()
         .or_else(dirs::home_dir)
         .unwrap_or_default()
+}
+
+#[cfg(all(test, not(feature = "native-dialogs")))]
+fn downloads() -> PathBuf {
+    std::env::temp_dir()
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -136,10 +143,10 @@ pub(crate) fn save(artifact: Artifact, window: &mut Surface, cx: &mut ClientUi) 
     if let Some(saver) = cx.global::<ClientAttachment>().host().file_saver() {
         return hand_over(artifact, saver, window, cx);
     }
-    #[cfg(feature = "native-dialogs")]
-    {
+    #[cfg(any(feature = "native-dialogs", test))]
+    if native_panel(cx) {
         let name = artifact.suggested_name.clone();
-        to_disk(
+        return to_disk(
             artifact,
             downloads(),
             move |error| tr_s!("errors.save_file", name = name, error = error),
@@ -147,7 +154,6 @@ pub(crate) fn save(artifact: Artifact, window: &mut Surface, cx: &mut ClientUi) 
             cx,
         );
     }
-    #[cfg(not(feature = "native-dialogs"))]
     {
         let delivered = cx.global::<ClientAttachment>().host().deliver_artifact(
             &artifact.suggested_name,
@@ -171,31 +177,28 @@ pub(crate) fn save(artifact: Artifact, window: &mut Surface, cx: &mut ClientUi) 
     }
 }
 
-#[cfg(feature = "native-dialogs")]
+#[cfg(any(feature = "native-dialogs", test))]
 pub(crate) fn to_disk(
     artifact: Artifact,
     directory: PathBuf,
     failed: impl FnOnce(String) -> String + 'static,
-    window: &mut Surface,
+    _window: &mut Surface,
     cx: &mut ClientUi,
 ) {
-    let receiver = cx.prompt_for_new_path(&directory, Some(&artifact.suggested_name));
+    let receiver = cx.pick(crate::session::files::Picker::Save {
+        directory,
+        name: artifact.suggested_name,
+    });
     cx.spawn(async move |cx| {
-        let Ok(chosen) = receiver.await else {
+        let Some(destination) = receiver.recv().await.ok().and_then(|mut files| files.pop()) else {
             return;
         };
-        let outcome = match chosen {
-            Ok(Some(destination)) => {
-                crate::session::background(async move {
-                    std::fs::write(&destination, &artifact.bytes)
-                        .map(|()| destination)
-                        .map_err(|error| error.to_string())
-                })
-                .await
-            }
-            Ok(None) => return,
-            Err(error) => Err(error.to_string()),
-        };
+        let outcome = crate::session::background(async move {
+            std::fs::write(&destination, &artifact.bytes)
+                .map(|()| destination)
+                .map_err(|error| error.to_string())
+        })
+        .await;
         let _ = cx.with_surface(|window, cx| match outcome {
             Ok(destination) => window.push_notification(
                 Notification::success(tr!(
@@ -213,7 +216,7 @@ pub(crate) fn to_disk(
     .detach();
 }
 
-#[cfg(not(feature = "native-dialogs"))]
+#[cfg(not(any(feature = "native-dialogs", test)))]
 pub(crate) fn to_disk(
     _artifact: Artifact,
     _directory: PathBuf,
@@ -243,18 +246,18 @@ impl Drop for Unfinished {
     }
 }
 
-#[cfg(feature = "native-dialogs")]
+#[cfg(any(feature = "native-dialogs", test))]
 async fn choose(name: &str, cx: &mut crate::session::AsyncUi) -> Result<Option<PathBuf>, String> {
-    let chosen = cx
-        .update(|cx| cx.prompt_for_new_path(&downloads(), Some(name)))
-        .await;
-    match chosen {
-        Ok(chosen) => chosen.map_err(|error| error.to_string()),
-        Err(_) => Ok(None),
-    }
+    let answer = cx.update(|cx| {
+        cx.pick(crate::session::files::Picker::Save {
+            directory: downloads(),
+            name: name.to_owned(),
+        })
+    });
+    Ok(answer.recv().await.ok().and_then(|mut paths| paths.pop()))
 }
 
-#[cfg(not(any(feature = "native-dialogs", target_family = "wasm")))]
+#[cfg(not(any(feature = "native-dialogs", test, target_family = "wasm")))]
 async fn choose(_: &str, _: &mut crate::session::AsyncUi) -> Result<Option<PathBuf>, String> {
     Err(crate::i18n::device_failure(
         &tcode_client::host::DeviceFailure::Unsupported,

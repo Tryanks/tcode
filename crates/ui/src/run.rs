@@ -102,7 +102,17 @@ pub fn open_client_window<V: Component>(
             });
         },
     );
+    page.bind_commands(ui);
     root.mount(ui, page);
+    #[cfg(all(
+        preview_backend,
+        not(any(target_os = "windows", target_os = "android"))
+    ))]
+    page.update(|_, cx| {
+        if !cx.is_browser() {
+            crate::preview_panel::document::mount(ui, cx)
+        }
+    });
     view
 }
 

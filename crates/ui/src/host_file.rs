@@ -144,7 +144,7 @@ fn fetch(host: ImageHost, path: &Path, purpose: Purpose, _window: &mut Surface, 
 mod tests {
     use std::sync::Arc;
 
-    use crate::test_frames::TestPage;
+    use crate::test_frames::Driver;
     use tcode_client::original::{
         OpenedOriginal, OriginalFuture, OriginalOpener, OriginalReader, error,
     };
@@ -193,8 +193,8 @@ mod tests {
 
     #[test]
     fn a_download_that_breaks_off_leaves_no_file() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
         let (_, cx) = crate::test_client::open_empty_root(cx);
         let (to_host, _control) = async_channel::unbounded();
         let (_replies, from_host) = async_channel::unbounded();
@@ -206,8 +206,8 @@ mod tests {
         let mut fetch = |path: &str| {
             cx.update(|window, cx| download(host, Path::new(path), window, cx));
             cx.flush();
-            assert!(cx.did_prompt_for_new_path(), "a download asks where to");
-            cx.simulate_new_path_selection(|_| Some(destination.clone()));
+            assert!(cx.saving(), "a download asks where to");
+            cx.choose_destination(destination.clone());
             cx.flush();
             std::fs::read(&destination).ok()
         };
@@ -222,9 +222,9 @@ mod tests {
 
     #[test]
     fn a_phone_is_handed_only_whole_downloads() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
-        let (scratch, kept) = cx.update(crate::test_client::PhoneFiles::attach);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
+        let (scratch, kept) = cx.with_client(crate::test_client::PhoneFiles::attach);
         let (_, cx) = crate::test_client::open_empty_root(cx);
         let (to_host, _control) = async_channel::unbounded();
         let (_replies, from_host) = async_channel::unbounded();

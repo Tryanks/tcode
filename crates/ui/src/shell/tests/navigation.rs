@@ -1,6 +1,6 @@
 use super::*;
 
-fn mount_mobile(cx: &mut TestPage) -> (Model<AppShell>, MountedShell, &mut Driver) {
+fn mount_mobile(cx: &mut Driver) -> (Model<AppShell>, MountedShell, &mut Driver) {
     let (shell, host, cx) = mount(cx);
     as_mobile(cx);
     resize(cx, 393.);
@@ -15,7 +15,7 @@ fn back_consumed(shell: &Model<AppShell>, cx: &mut Driver) -> bool {
 
 #[test]
 fn header_controls_activate_after_pointer_jitter_without_dragging() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount(cx);
     host.send([
@@ -51,10 +51,10 @@ fn header_controls_activate_after_pointer_jitter_without_dragging() {
 
 #[test]
 fn the_compact_palette_opens_from_threads_and_thread_and_back_takes_the_keyboard_first() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, _host, cx) = mount_mobile(cx);
-    cx.resize(size(393., 852.));
+    cx.resize(fuju::Size::new(393., 852.));
     settle(cx);
     let state = shell.read_with(cx, |s, _| s.window_state());
     for selector in ["compact-search", "compact-open-palette"] {
@@ -101,7 +101,7 @@ fn the_compact_palette_opens_from_threads_and_thread_and_back_takes_the_keyboard
 
 #[test]
 fn an_edge_swipe_closes_a_sheet_before_navigating_underneath() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use fuju::Touch::{End, Move, Start};
     let _g = locale();
     let (shell, _host, cx) = mount_mobile(cx);
@@ -135,7 +135,7 @@ fn an_edge_swipe_closes_a_sheet_before_navigating_underneath() {
 
 #[test]
 fn image_viewer_takes_back_before_the_page_underneath() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, _host, cx) = mount_mobile(cx);
     shell.update(cx, |s, cx| s.go(Destination::Thread, cx));
@@ -161,7 +161,7 @@ fn image_viewer_takes_back_before_the_page_underneath() {
 
 #[test]
 fn compact_touch_drag_away_from_edge_preserves_page() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use fuju::Touch::{End, Move, Start};
     let _g = locale();
     let (shell, _host, cx) = mount_mobile(cx);
@@ -210,7 +210,7 @@ fn wait_baseline(
 
 #[test]
 fn the_model_pickers_search_has_the_keyboard_on_a_desktop() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (mut local, cx) = mount_local_host("model-picker-focus", cx, None, |root, disk| {
@@ -291,7 +291,7 @@ fn the_model_pickers_search_has_the_keyboard_on_a_desktop() {
 
 #[test]
 fn thread_shortcuts_follow_list_order_and_leave_model_picker_numbers_alone() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (mut local, cx) = mount_local_host("thread-shortcuts", cx, None, |root, disk| {
         let proj = tcode_core::project::Project::from_root(root.join("project"));
@@ -358,7 +358,7 @@ fn thread_shortcuts_follow_list_order_and_leave_model_picker_numbers_alone() {
     assert_eq!(dest(&shell, cx), Destination::Thread);
     assert_eq!(page_id(&shell, cx).as_deref(), Some("first"));
     let row = bounds("sidebar-thread-second", cx);
-    let settle_at = fuju::Point::new(row.right() - 18., row.top() + 14.);
+    let settle_at = fuju::Point::new(row.right() - 18., row.y + 14.);
     cx.move_to(settle_at, Default::default());
     tap(settle_at, cx);
     local
@@ -406,7 +406,7 @@ fn thread_shortcuts_follow_list_order_and_leave_model_picker_numbers_alone() {
 
 #[test]
 fn a_link_to_a_thread_settled_long_ago_opens_it() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (mut local, cx) = mount_local_host("settled-link", cx, None, |root, disk| {
         let proj = tcode_core::project::Project::from_root(root.join("project"));
@@ -445,7 +445,7 @@ fn a_link_to_a_thread_settled_long_ago_opens_it() {
 
 #[test]
 fn a_tablet_turning_compact_keeps_its_thread_draft_link_and_split_width() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount(cx);
     as_mobile(cx);
@@ -539,7 +539,7 @@ fn a_tablet_turning_compact_keeps_its_thread_draft_link_and_split_width() {
 #[cfg(preview_backend)]
 #[test]
 fn compact_preview_release_and_navigation() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, _, cx) = mount_restored(cx, &["hosts", "threads", "thread"], true);
     let store = store_of(&shell, cx);
@@ -548,7 +548,7 @@ fn compact_preview_release_and_navigation() {
     await_restore_update(&shell, cx, |s, cx| {
         s.preview_key_for("thread-a", cx).is_some()
     });
-    cx.resize(size(393., 852.));
+    cx.resize(fuju::Size::new(393., 852.));
     draw(cx);
     let state = shell.read_with(cx, |s, _| s.window_state());
     let page_pane = shell.read_with(cx, |s, _| s.column.as_ref().unwrap().current_pane.clone());
@@ -595,7 +595,7 @@ fn compact_preview_release_and_navigation() {
 
 #[test]
 fn back_unwinds_overlays_then_the_history_and_stops_at_the_root() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, _host, cx) = mount_mobile(cx);
     show(&shell, "thread-1", cx);
@@ -662,7 +662,7 @@ fn back_unwinds_overlays_then_the_history_and_stops_at_the_root() {
 
 #[test]
 fn the_wide_pair_page_goes_back_to_machines() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, _host, cx) = mount(cx);
     resize(cx, 1024.);
@@ -690,7 +690,7 @@ fn the_wide_pair_page_goes_back_to_machines() {
 
 #[test]
 fn the_hosts_backdrop_blocks_thread_clicks_but_a_thread_request_opens_chat() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let before = history(&shell, cx);
@@ -717,7 +717,7 @@ fn the_hosts_backdrop_blocks_thread_clicks_but_a_thread_request_opens_chat() {
 
 #[test]
 fn wide_settings_keeps_chat_underneath_and_returns_the_keyboard() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     click_settle("sidebar-settings", cx);
@@ -742,7 +742,7 @@ fn wide_settings_keeps_chat_underneath_and_returns_the_keyboard() {
 
 #[test]
 fn a_hosts_visit_keeps_the_link_and_returns_to_the_thread() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_mobile(cx);
     show(&shell, "thread-1", cx);
@@ -777,7 +777,7 @@ fn a_hosts_visit_keeps_the_link_and_returns_to_the_thread() {
 
 #[test]
 fn switching_language_retitles_the_window() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     crate::settings::apply_locale(Some(crate::LANGUAGE_SIMPLIFIED_CHINESE));
     let (shell, host, cx) = mount(cx);
@@ -793,7 +793,7 @@ fn switching_language_retitles_the_window() {
 
 #[test]
 fn a_collapsed_sidebar_stays_available_through_its_interactions() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (_shell, _host, cx) = mount_panes(cx);
     let none = fuju::Modifiers::default();
@@ -816,11 +816,7 @@ fn a_collapsed_sidebar_stays_available_through_its_interactions() {
     settle(cx);
     assert!(overlay(cx).is_some(), "it stays while the pointer is on it");
 
-    cx.event(crate::scene::Wheel {
-        position: shown.center(),
-        delta: gpui::ScrollDelta::Pixels(fuju::Point::new(0., -30.)),
-        ..Default::default()
-    });
+    cx.wheel(shown.center(), fuju::Point::new(0., 30.), None);
     settle(cx);
     assert!(
         overlay(cx).is_some(),
@@ -870,23 +866,23 @@ fn a_collapsed_sidebar_stays_available_through_its_interactions() {
         None,
         "dismissing the menu outside releases the sidebar"
     );
-    cx.event(gpui::FileDropEvent::Entered {
-        position: edge,
-        paths: gpui::ExternalPaths(vec![std::path::PathBuf::from("/tmp/sidebar-drag.txt")].into()),
-    });
+    cx.drag_files(
+        edge,
+        vec![std::path::PathBuf::from("/tmp/sidebar-drag.txt")],
+    );
     settle(cx);
     assert!(
         overlay(cx).is_some(),
         "dragging to the edge opens the sidebar"
     );
-    cx.event(gpui::FileDropEvent::Exited);
+    cx.cancel_drag();
     settle(cx);
     assert_eq!(overlay(cx), None, "leaving the window releases the sidebar");
 }
 
 #[test]
 fn clicking_the_rename_field_keeps_editing_and_leaves_the_shown_thread() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let row = bounds("sidebar-thread-thread-2", cx).center();
@@ -932,7 +928,7 @@ fn cut_off_meta(id: &str, continues_on_restart: bool) -> tcode_core::project::Se
 
 #[test]
 fn a_closed_restore_prompt_returns_only_for_another_cut_off_thread() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (_shell, host, cx) = mount(cx);
     let cut_off = |id: &str| cut_off_meta(id, false);
@@ -964,7 +960,7 @@ fn a_closed_restore_prompt_returns_only_for_another_cut_off_thread() {
 
 #[test]
 fn the_restore_prompt_does_not_offer_a_thread_the_host_promised_to_continue_itself() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (_shell, host, cx) = mount(cx);
     host.send([ev_index(
@@ -988,7 +984,7 @@ fn the_restore_prompt_does_not_offer_a_thread_the_host_promised_to_continue_itse
 
 #[test]
 fn the_phone_home_title_chooses_the_scope_and_opens_the_machines_page() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::scope::{ChoiceKind, ScopeChoice, ScopeView};
     use tcode_client::host::WorkspaceScope;
     let _g = locale();

@@ -1367,7 +1367,7 @@ mod tests {
     use crate::diff::model::{DiffColors, FileDiffInput, build_file};
     use crate::scene::Component;
     use crate::scene::RunStyle;
-    use crate::test_frames::TestPage;
+    use crate::test_frames::Driver;
 
     struct Viewer(
         DiffList,
@@ -1489,8 +1489,8 @@ mod tests {
 
     #[test]
     fn the_row_the_reader_is_at_stays_put_when_a_card_opens_above_or_below() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
         let files = ["a.rs", "b.rs", "c.rs", "d.rs", "e.rs", "f.rs"]
             .into_iter()
             .map(changed_file)
@@ -1517,7 +1517,7 @@ mod tests {
         let reader = |cx: &mut crate::test_frames::Driver| {
             cx.bounds("diff-line-new-c.rs-1")
                 .expect("the reader's row is on screen")
-                .top()
+                .y
         };
         let at = reader(cx);
         for card in [Some(0), Some(2)] {
@@ -1536,9 +1536,9 @@ mod tests {
 
     #[test]
     fn wrapped_split_keeps_columns_visible_and_copies_original_text() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
-        cx.update(crate::shortcut::init);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::shortcut::init);
         for (old, new, ignore_whitespace) in [
             ("let 名 = 1;\n", "let 名\t= 2;\n", false),
             ("let 名 = 1;\n", "let  名\t=1;\n", true),
@@ -1571,7 +1571,7 @@ mod tests {
                 let input = cx.model(|cx| crate::widgets::input::InputState::new(window, cx));
                 Viewer(DiffList::new(vec![file], Vec::new(), cx), input)
             });
-            cx.update(|window, cx| window.draw(cx).clear(cx));
+            crate::test_frames::draw(cx);
             for (selector, source) in [
                 ("diff-line-old-copy.rs-1", old),
                 ("diff-line-new-copy.rs-1", new),
@@ -1588,7 +1588,7 @@ mod tests {
                     Some(source.trim_end_matches('\n').into())
                 );
             }
-            cx.update(|window, cx| window.draw(cx).clear(cx));
+            crate::test_frames::draw(cx);
             let editor = cx
                 .bounds("review-editor")
                 .expect("line-anchored review input");

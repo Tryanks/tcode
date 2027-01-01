@@ -682,7 +682,7 @@ impl RailView {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_frames::{Driver, TestPage};
+    use crate::test_frames::Driver;
     use agent::{Goal, GoalStatus, PlanStep, PlanStepStatus};
     use fuju::Rect;
     use tcode_core::session::Timeline;
@@ -717,7 +717,7 @@ mod tests {
         timeline
     }
 
-    fn short_rail(cx: &mut TestPage, timeline: impl Fn() -> Timeline) -> (TwoThreads, &mut Driver) {
+    fn short_rail(cx: &mut Driver, timeline: impl Fn() -> Timeline) -> (TwoThreads, &mut Driver) {
         let mut threads = seed_two_threads(cx, timeline(), Timeline::default());
         let store = threads.store.clone();
         let window_state = cx.model(|_| WindowState::default());
@@ -737,7 +737,7 @@ mod tests {
 
     #[test]
     fn a_short_rail_lists_the_newest_commands_and_counts_the_rest() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         const COMMANDS: usize = 30;
         let (_threads, cx) = short_rail(cx, || timeline(COMMANDS));
         let newest = (0..COMMANDS)

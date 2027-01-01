@@ -9,7 +9,7 @@ use crate::test_frames::{
 };
 
 use super::*;
-use crate::test_frames::{Driver, TestPage};
+use crate::test_frames::Driver;
 use agent::ProviderKind;
 use std::path::PathBuf;
 use tcode_core::project::Project;
@@ -19,10 +19,10 @@ use tcode_protocol::{
 };
 use tcode_runtime::pipe::HostServices;
 
-fn english_locale(cx: &mut TestPage) -> crate::settings::TestLocaleGuard {
+fn english_locale(cx: &mut Driver) -> crate::settings::TestLocaleGuard {
     let guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.with_client(|cx| cx.set_reduce_motion(true));
     guard
 }
 
@@ -57,7 +57,7 @@ fn pinned_meta(id: &str, project_id: &str, created: u64, key: Option<&str>) -> S
 fn sidebar_root<'a>(
     stores: Vec<Model<WorkspaceStore>>,
     window_state: &Model<WindowState>,
-    cx: &'a mut TestPage,
+    cx: &'a mut Driver,
 ) -> (Model<SessionsSidebar>, &'a mut Driver) {
     let sidebar = cx.model(|cx| SessionsSidebar::new(stores, window_state.clone(), cx));
     let (_, cx) = cx.mount(|window, cx| crate::overlay::Root::new(sidebar.clone(), window, cx));
@@ -118,7 +118,7 @@ fn session(id: &str, parent_id: Option<&str>) -> SessionMeta {
 }
 
 fn scripted_sidebar(
-    cx: &mut TestPage,
+    cx: &mut Driver,
     sessions: Vec<SessionMeta>,
     projects: Vec<Project>,
     summary: IndexSummary,
@@ -185,7 +185,7 @@ fn phone_row(sidebar: &SessionsSidebar, id: &str) -> Rc<CompactThreadRow> {
 
 #[test]
 fn a_phone_row_says_whether_its_thread_was_cut_off_works_runs_background_work_or_waits() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     #[derive(Clone, Copy, PartialEq)]
     enum Doing {
         Turn,
@@ -275,7 +275,7 @@ fn a_phone_row_says_whether_its_thread_was_cut_off_works_runs_background_work_or
 
 #[test]
 fn a_lead_row_names_its_waiting_agent_after_a_whole_verb() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let long = "Implement CSV export for every report ".repeat(12);
     let project = Project::from_root(PathBuf::from("/project"));
     let sessions = [
@@ -369,12 +369,7 @@ fn a_lead_row_names_its_waiting_agent_after_a_whole_verb() {
     assert!(cx.bounds("compact-row-mirror").is_none());
 }
 
-fn remote_host(
-    cx: &mut TestPage,
-    host_id: &str,
-    viewer: bool,
-    threads: &[(&str, u64)],
-) -> LiveHost {
+fn remote_host(cx: &mut Driver, host_id: &str, viewer: bool, threads: &[(&str, u64)]) -> LiveHost {
     LiveHost::remote(cx, host_id, viewer, |disk, root| {
         let project = Project::from_root(root.to_path_buf());
         disk.upsert_project(&project).unwrap();
@@ -390,7 +385,7 @@ fn remote_host(
     })
 }
 
-fn listed(host: &LiveHost, cx: &TestPage) -> Vec<String> {
+fn listed(host: &LiveHost, cx: &Driver) -> Vec<String> {
     host.store.read_with(cx, |store, _| {
         store
             .flat_sessions()
@@ -406,7 +401,7 @@ fn assert_tops(selectors: &[&str], cx: &mut Driver) {
         let top = cx
             .bounds((*sel).to_owned().leak())
             .unwrap_or_else(|| panic!("{sel} is drawn"))
-            .top();
+            .y;
         assert!(prev.is_none_or(|p| p < top), "{selectors:?} out of order");
         prev = Some(top);
     }
@@ -453,7 +448,7 @@ fn assert_row_order(
         let top = cx
             .bounds(format!("{prefix}-{id}").leak())
             .unwrap_or_else(|| panic!("missing visible row {id} (compact={compact})"))
-            .top();
+            .y;
         assert!(
             previous.is_none_or(|prev| top > prev),
             "{id} compact={compact}"
@@ -463,7 +458,7 @@ fn assert_row_order(
 }
 
 fn sidebar_over_two_hosts<'a>(
-    cx: &'a mut TestPage,
+    cx: &'a mut Driver,
     layout: SidebarLayout,
     a: &[(&str, u64)],
     b: &[(&str, u64)],
@@ -475,8 +470,8 @@ fn sidebar_over_two_hosts<'a>(
     LiveHost,
     &'a mut Driver,
 ) {
-    cx.update(crate::test_client::init);
-    cx.update(|cx| DevicePreferences::set_sidebar_layout(layout, cx));
+    cx.with_client(crate::test_client::init);
+    cx.with_client(|cx| DevicePreferences::set_sidebar_layout(layout, cx));
     let (a, b) = (
         remote_host(cx, "host-a", false, a),
         remote_host(cx, "host-b", false, b),
@@ -490,8 +485,8 @@ fn sidebar_over_two_hosts<'a>(
 
 #[test]
 fn canceling_inline_rename_on_the_phone_discards_the_unsaved_title() {
-    let cx = &mut crate::test_frames::TestPage::new();
-    cx.update(crate::window_seam::force_mobile_layout);
+    let cx = &mut crate::test_frames::Driver::new();
+    cx.with_client(crate::window_seam::force_mobile_layout);
     let mut live = LiveHost::new(cx, "sidebar-rename-test", |session_store, root| {
         let project = Project::from_root(root.to_path_buf());
         let mut meta = session("rename-thread", None);
@@ -526,7 +521,7 @@ fn canceling_inline_rename_on_the_phone_discards_the_unsaved_title() {
             .clone();
         (
             input.read(cx).value().to_string(),
-            input.read(cx).text_bounds().unwrap().center(),
+            input.read(cx).caret().unwrap().1.center(),
         )
     });
     assert_eq!(val, "Edited", "Rename starts with the whole title selected");
@@ -558,7 +553,7 @@ fn canceling_inline_rename_on_the_phone_discards_the_unsaved_title() {
 
 #[test]
 fn dismissing_a_phone_rows_menu_keeps_the_selection_and_the_next_tap_opens() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let live = LiveHost::new(cx, "menu-selection", |disk, root| {
         let project = Project::from_root(root.to_path_buf());
         disk.upsert_project(&project).unwrap();
@@ -586,8 +581,8 @@ fn dismissing_a_phone_rows_menu_keeps_the_selection_and_the_next_tap_opens() {
     let menu = cx
         .bounds("tcode-popup-menu")
         .expect("long press opens menu");
-    let outside = fuju::Point::new(b.left() + 12., b.center().y);
-    assert!(!menu.contains(&outside));
+    let outside = fuju::Point::new(b.x + 12., b.center().y);
+    assert!(!menu.contains(outside));
     let selected = store.read_with(cx, |store, _| store.open_threads());
     let destination = navigation.read_with(cx, |state, _| state.destination());
     tap(cx, 2, outside);
@@ -609,13 +604,13 @@ fn dismissing_a_phone_rows_menu_keeps_the_selection_and_the_next_tap_opens() {
     );
 }
 
-fn compact_list_has_project_headers(cx: &mut TestPage, projects: usize, quick_chat: bool) -> bool {
+fn compact_list_has_project_headers(cx: &mut Driver, projects: usize, quick_chat: bool) -> bool {
     use tcode_client::host::ClientHost as _;
-    cx.update(crate::test_client::init);
+    cx.with_client(crate::test_client::init);
     let root = ScratchDir::new(&format!("sidebar-{projects}-project"));
     let device = || tcode_traverse::NativeClientHost::new(root.join("device"), "phone");
     let client: std::rc::Rc<dyn tcode_client::host::ClientHost> = std::rc::Rc::new(device());
-    cx.update(|cx| DevicePreferences::install(client, cx));
+    cx.with_client(|cx| DevicePreferences::install(client, cx));
     let user_directories = tcode_services::user_files::UserDirectories {
         home: None,
         documents: Some(root.join("documents")),
@@ -682,8 +677,8 @@ fn compact_list_has_project_headers(cx: &mut TestPage, projects: usize, quick_ch
     }
     if projects == 2 {
         assert!(
-            cx.bounds("compact-row-thread-1").unwrap().top()
-                < cx.bounds("compact-row-thread-0").unwrap().top(),
+            cx.bounds("compact-row-thread-1").unwrap().y
+                < cx.bounds("compact-row-thread-0").unwrap().y,
             "the later thread leads across projects"
         );
     }
@@ -730,7 +725,7 @@ fn compact_list_has_project_headers(cx: &mut TestPage, projects: usize, quick_ch
 
 #[test]
 fn compact_recent_orders_projects_and_switches_to_persisted_grouped_view() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     assert!(
         !compact_list_has_project_headers(cx, 1, false),
         "a single project needs no header to separate it from anything"
@@ -747,11 +742,11 @@ fn compact_recent_orders_projects_and_switches_to_persisted_grouped_view() {
 
 #[test]
 fn the_share_item_toggles_the_project_in_a_space_on_its_machine() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = english_locale(cx);
     let host = ScriptedHost::remote("studio", "Studio", cx);
     let store = host.store.clone();
-    cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
+    cx.with_client(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
     let project = proj("a", false);
     let thread = thread_meta("thread", &project.id, 1, None);
     host.seed_settings(Default::default());
@@ -855,7 +850,7 @@ fn the_share_item_toggles_the_project_in_a_space_on_its_machine() {
 
 #[test]
 fn a_flat_thread_menu_reaches_its_projects_menu() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = english_locale(cx);
     let mut quick = proj("quick", false);
     quick.quick_chat = true;
@@ -868,7 +863,7 @@ fn a_flat_thread_menu_reaches_its_projects_menu() {
         vec![proj("project", false), quick],
         Default::default(),
     );
-    cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Flat, cx));
+    cx.with_client(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Flat, cx));
     let window_state = cx.model(|_| WindowState::default());
     let (_, cx) = sidebar_root(vec![host.store.clone()], &window_state, cx);
     resize(cx, 900., 900.);
@@ -909,7 +904,7 @@ fn a_flat_thread_menu_reaches_its_projects_menu() {
 
 #[test]
 fn the_grouped_list_keeps_the_readers_place_as_threads_change() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let project = proj("project", false);
     let other = proj("other", false);
     let mut sessions: Vec<_> = (0..60)
@@ -922,7 +917,7 @@ fn the_grouped_list_keeps_the_readers_place_as_threads_change() {
         vec![project.clone(), other.clone()],
         Default::default(),
     );
-    cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
+    cx.with_client(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
     let store = host.store.clone();
     store.update(cx, |store, cx| store.show_alone("virtual-0".into(), cx));
     let window_state = cx.model(|_| WindowState::default());
@@ -992,11 +987,11 @@ struct ShelfHost {
 }
 
 fn new_sidebar_shelf<'a>(
-    cx: &'a mut TestPage,
+    cx: &'a mut Driver,
     sessions: Vec<SessionMeta>,
     projects: Vec<Project>,
     selected: &str,
-    before_seed: impl FnOnce(&Model<WorkspaceStore>, &mut TestPage),
+    before_seed: impl FnOnce(&Model<WorkspaceStore>, &mut Driver),
 ) -> (ShelfHost, &'a mut Driver) {
     let host = ScriptedHost::unseeded(crate::store::WorkspaceAttachment::Local, cx);
     let (index, outside) = crate::store::tests::host_index(sessions, projects, Default::default());
@@ -1029,7 +1024,7 @@ fn new_sidebar_shelf<'a>(
 
 #[test]
 fn settled_shelf_pages_without_expanding_for_selection_and_navigation_matches_rows() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = english_locale(cx);
     let project = proj("sample", false);
     let sessions = (0..8)
@@ -1084,7 +1079,7 @@ fn settled_shelf_pages_without_expanding_for_selection_and_navigation_matches_ro
 
 #[test]
 fn the_threads_list_keeps_its_offset_across_the_shelf_and_selection() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = english_locale(cx);
     let project = proj("sample", false);
     let sessions = (0..40)
@@ -1156,7 +1151,7 @@ fn the_threads_list_keeps_its_offset_across_the_shelf_and_selection() {
 
 #[test]
 fn an_open_shelfs_header_stays_in_reach_until_its_threads_have_passed() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = english_locale(cx);
     let sessions = (0..10)
         .map(|i| thread_meta(&format!("old-{i}"), "first", 500 - i, Some(500 - i)))
@@ -1165,7 +1160,7 @@ fn an_open_shelfs_header_stays_in_reach_until_its_threads_have_passed() {
         .collect();
     let projects = ["first", "second", "third"].map(|id| proj(id, false));
     let (shelf, cx) = new_sidebar_shelf(cx, sessions, projects.to_vec(), "next-0", |_, cx| {
-        cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx))
+        cx.with_client(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx))
     });
     let (window_state, sidebar) = (&shelf.window_state, &shelf.sidebar);
     cx.flush();
@@ -1180,21 +1175,17 @@ fn an_open_shelfs_header_stays_in_reach_until_its_threads_have_passed() {
             }
         });
         let scroll = |cx: &mut Driver, by: f32| {
-            cx.event(crate::scene::Wheel {
-                position: area.center(),
-                delta: gpui::ScrollDelta::Pixels(fuju::Point::new(0., -by)),
-                ..Default::default()
-            });
+            cx.wheel(area.center(), fuju::Point::new(0., by), None);
             draw_settled(cx);
         };
         click(cx, "settled-first");
         scroll(cx, 200.);
         let header = cx.bounds("settled-first").unwrap();
-        assert_eq!(header.top(), area.top(), "compact={compact}");
+        assert_eq!(header.y, area.y, "compact={compact}");
 
         click(cx, "settled-first");
         let header = cx.bounds("settled-first").unwrap();
-        assert!(area.contains(&header.center()), "compact={compact}");
+        assert!(area.contains(header.center()), "compact={compact}");
         let first = if compact {
             "compact-row-old-0"
         } else {
@@ -1212,7 +1203,7 @@ fn an_open_shelfs_header_stays_in_reach_until_its_threads_have_passed() {
 
 #[test]
 fn the_project_view_keeps_a_settled_shelf_per_project() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = english_locale(cx);
     let projects = ["lead", "mixed", "many"].map(|id| proj(id, id == "lead"));
     let mut agent = thread_meta("lead-agent", "lead", 900, None);
@@ -1231,7 +1222,7 @@ fn the_project_view_keeps_a_settled_shelf_per_project() {
     sessions.push(thread_meta("many-settled-0", "many", 41, Some(41)));
     sessions.push(thread_meta("many-settled-1", "many", 40, Some(40)));
     let (shelf, cx) = new_sidebar_shelf(cx, sessions, projects.to_vec(), "mixed-a", |_, cx| {
-        cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx))
+        cx.with_client(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx))
     });
     let (store, window_state, sidebar) = (&shelf.host.store, &shelf.window_state, &shelf.sidebar);
     cx.flush();
@@ -1306,13 +1297,13 @@ fn the_project_view_keeps_a_settled_shelf_per_project() {
             .is_some()
         );
         assert!(cx.bounds("project-header-lead").is_none());
-        let shelf_top = cx.bounds("settled-lead").unwrap().top();
+        let shelf_top = cx.bounds("settled-lead").unwrap().y;
         let pinned = if compact {
             "compact-row-lead-pinned"
         } else {
             "sidebar-thread-lead-pinned"
         };
-        assert!(cx.bounds(pinned).unwrap().top() < shelf_top);
+        assert!(cx.bounds(pinned).unwrap().y < shelf_top);
         assert!(cx.bounds("settled-mixed").is_some());
         let shown = if compact {
             8
@@ -1378,7 +1369,7 @@ fn the_project_view_keeps_a_settled_shelf_per_project() {
 
 #[test]
 fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = english_locale(cx);
     let host = ScriptedHost::manual(crate::store::WorkspaceAttachment::Local, cx);
     let projects = ["alpha", "beta"].map(|id| proj(id, false));
@@ -1480,7 +1471,7 @@ fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen() {
             .unwrap_or_else(|| panic!("the pinned row is drawn; compact={compact}"));
         let viewport = list.viewport();
         assert!(
-            row.top() >= viewport.top() && row.bottom() <= viewport.bottom(),
+            row.y >= viewport.y && row.bottom() <= viewport.bottom(),
             "the pinned row {row:?} lies inside the list {viewport:?}; compact={compact}"
         );
     }
@@ -1505,7 +1496,7 @@ fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen() {
 
 #[test]
 fn pinned_rows_lead_and_a_drag_or_undo_writes_their_keys() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = english_locale(cx);
     let host = ScriptedHost::manual(crate::store::WorkspaceAttachment::Local, cx);
     let mut reopened = thread_meta("reopened", "sample", 10, None);
@@ -1566,11 +1557,7 @@ fn pinned_rows_lead_and_a_drag_or_undo_writes_their_keys() {
 
     let row = |cx: &mut Driver, id: &str| cx.bounds(format!("sidebar-thread-{id}").leak()).unwrap();
     let (from, target) = (row(cx, "fresh").center(), row(cx, "busy"));
-    drag_point(
-        cx,
-        from,
-        fuju::Point::new(target.center().x, target.top() + 4.),
-    );
+    drag_point(cx, from, fuju::Point::new(target.center().x, target.y + 4.));
     assert_eq!(
         sent(cx, &mut driver, 0),
         vec![],
@@ -1578,11 +1565,7 @@ fn pinned_rows_lead_and_a_drag_or_undo_writes_their_keys() {
     );
 
     let (from, target) = (row(cx, "fresh").center(), row(cx, "pin-b"));
-    drag_point(
-        cx,
-        from,
-        fuju::Point::new(target.center().x, target.top() + 4.),
-    );
+    drag_point(cx, from, fuju::Point::new(target.center().x, target.y + 4.));
     let commands = sent(cx, &mut driver, 1);
     let [
         Command::PinSession {
@@ -1677,10 +1660,10 @@ fn pinned_rows_lead_and_a_drag_or_undo_writes_their_keys() {
 
 #[test]
 fn a_machine_that_lets_this_device_only_view_it_starts_no_thread() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = english_locale(cx);
-    cx.update(crate::test_client::init);
-    cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
+    cx.with_client(crate::test_client::init);
+    cx.with_client(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
     let (a, b) = (
         remote_host(cx, "host-a", true, &[("a-thread", 2)]),
         remote_host(cx, "host-b", false, &[("b-thread", 1)]),
@@ -1712,7 +1695,7 @@ fn a_machine_that_lets_this_device_only_view_it_starts_no_thread() {
 
 #[test]
 fn two_hosts_list_their_projects_and_threads_under_their_captions() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = english_locale(cx);
     let (_, window_state, a, b, cx) = sidebar_over_two_hosts(
         cx,
@@ -1779,7 +1762,7 @@ fn two_hosts_list_their_projects_and_threads_under_their_captions() {
     cx.click_at(heading.center(), fuju::Modifiers::default());
     draw_settled(cx);
     let opened = drawn("compact-row-host-a/shared", cx).expect("host A's section opens");
-    assert!(heading.top() < opened.top() && opened.top() < drawn(compact[1], cx).unwrap().top());
+    assert!(heading.y < opened.y && opened.y < drawn(compact[1], cx).unwrap().y);
 
     a.shutdown(cx);
     b.shutdown(cx);
@@ -1787,7 +1770,7 @@ fn two_hosts_list_their_projects_and_threads_under_their_captions() {
 
 #[test]
 fn a_thread_carried_over_another_hosts_row_lands_among_its_own() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     let (_, _, mut a, mut b, cx) = sidebar_over_two_hosts(
@@ -1810,7 +1793,7 @@ fn a_thread_carried_over_another_hosts_row_lands_among_its_own() {
             "host-b/b2",
         ]
         .into_iter()
-        .map(|id| (row(id, cx).top(), id))
+        .map(|id| (row(id, cx).y, id))
         .collect();
         rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
         rows.into_iter().map(|(_, id)| id).collect::<Vec<_>>()
@@ -1867,7 +1850,7 @@ fn a_thread_carried_over_another_hosts_row_lands_among_its_own() {
     drag_point(
         cx,
         from.center(),
-        fuju::Point::new(over.center().x, over.top() + 4.),
+        fuju::Point::new(over.center().x, over.y + 4.),
     );
     let store = a.store.clone();
     a.driver.wait_until(cx, "the move", |cx| {
@@ -1908,11 +1891,11 @@ fn a_thread_carried_over_another_hosts_row_lands_among_its_own() {
 
 #[test]
 fn a_host_going_down_leaves_the_other_hosts_rows_and_scroll() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_client::{ConnectionFailure, ConnectionState};
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.with_client(|cx| cx.set_reduce_motion(true));
     let a: Vec<(String, u64)> = (0..30)
         .map(|index| (format!("a-{index:02}"), 1_000 - 2 * index))
         .collect();
@@ -1961,7 +1944,7 @@ fn a_host_going_down_leaves_the_other_hosts_rows_and_scroll() {
         let top = cx
             .bounds("sidebar-thread-host-a/a-20")
             .expect("a-20 is drawn")
-            .top();
+            .y;
 
         b.driver.link.set_connection_state(state.clone());
         cx.flush();
@@ -1969,7 +1952,7 @@ fn a_host_going_down_leaves_the_other_hosts_rows_and_scroll() {
         let after = keys(cx);
         assert_eq!(host_a(&after), host_a(&before), "{state:?}");
         assert_eq!(
-            cx.bounds("sidebar-thread-host-a/a-20").map(|row| row.top()),
+            cx.bounds("sidebar-thread-host-a/a-20").map(|row| row.y),
             Some(top),
             "{state:?}"
         );
@@ -2063,10 +2046,10 @@ fn group_view(
     }
 }
 
-fn record_requests(cx: &mut TestPage) -> Rc<std::cell::RefCell<Vec<HostRequest>>> {
+fn record_requests(cx: &mut Driver) -> Rc<std::cell::RefCell<Vec<HostRequest>>> {
     let requests = Rc::<std::cell::RefCell<Vec<HostRequest>>>::default();
     let recorded = requests.clone();
-    cx.update(|cx| {
+    cx.with_client(|cx| {
         cx.set_global(crate::remote::ClientAttachment::new(
             Rc::new(crate::test_client::TestHost::default()),
             true,
@@ -2078,7 +2061,7 @@ fn record_requests(cx: &mut TestPage) -> Rc<std::cell::RefCell<Vec<HostRequest>>
 
 #[test]
 fn one_machine_lists_only_its_threads_and_the_others_keep_their_state() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = english_locale(cx);
     let (sidebar, _, a, b, cx) = sidebar_over_two_hosts(
         cx,
@@ -2149,8 +2132,8 @@ fn one_machine_lists_only_its_threads_and_the_others_keep_their_state() {
 
 #[test]
 fn a_waiting_thread_marks_its_machine_while_another_is_listed() {
-    let cx = &mut crate::test_frames::TestPage::new();
-    cx.update(crate::test_client::init);
+    let cx = &mut crate::test_frames::Driver::new();
+    cx.with_client(crate::test_client::init);
     let _locale = english_locale(cx);
     let hosts = ["host-a", "host-b"].map(|id| ScriptedHost::remote(id, id, cx));
     for (host, waiting) in hosts.iter().zip([false, true]) {
@@ -2207,8 +2190,8 @@ fn a_waiting_thread_marks_its_machine_while_another_is_listed() {
 
 #[test]
 fn a_selected_machine_stays_in_sight_when_the_strip_overflows() {
-    let cx = &mut crate::test_frames::TestPage::new();
-    cx.update(crate::test_client::init);
+    let cx = &mut crate::test_frames::Driver::new();
+    cx.with_client(crate::test_client::init);
     let _locale = english_locale(cx);
     let host = ScriptedHost::remote("m0", "m0", cx);
     host.seed_index(vec![], vec![]);
@@ -2232,7 +2215,7 @@ fn a_selected_machine_stays_in_sight_when_the_strip_overflows() {
     let more = cx
         .bounds("sidebar-strip-more")
         .expect("the rest are in a menu");
-    assert!(cell.right() < more.left() && more.right() <= 220.);
+    assert!(cell.right() < more.x && more.right() <= 220.);
     click(cx, "sidebar-strip-more");
     draw_settled(cx);
     click(cx, "menu-item-0");
@@ -2251,10 +2234,7 @@ fn a_selected_machine_stays_in_sight_when_the_strip_overflows() {
     resize_phone(cx);
     draw_settled(cx);
     let last = |cx: &mut Driver| cx.bounds("sidebar-strip-m13").unwrap();
-    assert!(
-        last(cx).left() > 393.,
-        "the last machine starts out of sight"
-    );
+    assert!(last(cx).x > 393., "the last machine starts out of sight");
     show(Some("m13"), cx);
     draw_settled(cx);
     assert!(last(cx).right() < 393.);

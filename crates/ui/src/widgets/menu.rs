@@ -1519,8 +1519,8 @@ impl<T: Interactive + IntoWidget + 'static> Control for DropdownMenuPopover<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_frames::Driver;
     use crate::test_frames::draw_settled;
-    use crate::test_frames::{Driver, TestPage};
 
     fn touch(cx: &mut Driver, phase: fuju::Touch, position: Point) {
         cx.contact(1, phase, position);
@@ -1540,8 +1540,8 @@ mod tests {
     }
     #[test]
     fn named_desktop_dropdown_press_opens_menu() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
         let (_view, cx) = cx.mount(|_, _| AccessibleDropdown);
         crate::test_frames::draw(cx);
         assert!(cx.bounds("tcode-popup-menu").is_none());
@@ -1578,16 +1578,16 @@ mod tests {
 
     #[test]
     fn a_touch_dropdown_delivers_its_action() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
         let (_, cx) = cx.mount(|_, _| MoreMenu);
         cx.resize(fuju::Size::new(393., 852.));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        crate::test_frames::draw(cx);
         let trigger = cx.bounds("more-trigger").unwrap().center();
         touch(cx, fuju::Touch::Start, trigger);
         touch(cx, fuju::Touch::End, trigger);
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        crate::test_frames::draw(cx);
+        crate::test_frames::draw(cx);
         let row = cx.bounds("menu-item-0").expect("menu opens");
         touch(cx, fuju::Touch::Start, row.center());
         touch(cx, fuju::Touch::End, row.center());
@@ -1595,7 +1595,7 @@ mod tests {
         assert!(cx.bounds("tcode-popup-menu").is_none());
         touch(cx, fuju::Touch::Start, trigger);
         touch(cx, fuju::Touch::End, trigger);
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        crate::test_frames::draw(cx);
         let row = cx.bounds("menu-item-1").expect("menu reopens");
         touch(cx, fuju::Touch::Start, row.center());
         touch(cx, fuju::Touch::End, row.center());
@@ -1632,8 +1632,8 @@ mod tests {
 
     #[test]
     fn a_long_press_outside_an_open_menu_only_closes_it() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
         let (_, cx) = cx.mount(|_, _| TwoMenus);
         crate::test_frames::resize_phone(cx);
         let mut opened = |target: &'static str| {
@@ -1674,8 +1674,8 @@ mod tests {
         }
     }
 
-    fn folded(cx: &mut TestPage, touch: bool) -> &mut Driver {
-        cx.update(crate::test_client::init);
+    fn folded(cx: &mut Driver, touch: bool) -> &mut Driver {
+        cx.with_client(crate::test_client::init);
         let (_, cx) = cx.mount(|_, _| Folded { touch });
         cx.resize(fuju::Size::new(800., 600.));
         draw_settled(cx);
@@ -1688,7 +1688,7 @@ mod tests {
 
     fn glide(cx: &mut Driver, to: Point) {
         cx.move_to(to, Default::default());
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        crate::test_frames::draw(cx);
     }
 
     fn rest(cx: &mut Driver) {
@@ -1702,7 +1702,7 @@ mod tests {
 
     #[test]
     fn a_submenu_survives_the_diagonal_toward_it_and_yields_to_a_resting_pointer() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let cx = folded(cx, false);
         let first = cx.bounds("menu-item-0").unwrap();
         let second = cx.bounds("menu-item-1").unwrap();
@@ -1711,10 +1711,7 @@ mod tests {
         let submenu = cx.bounds("menu-item-0-submenu").expect("hover opens");
         assert!(submenu.x >= first.right());
 
-        glide(
-            cx,
-            fuju::Point::new(second.right() - 20., second.top() + 4.),
-        );
+        glide(cx, fuju::Point::new(second.right() - 20., second.y + 4.));
         assert!(cx.bounds("menu-item-0-submenu").is_some());
         let last = cx.bounds("menu-item-0-3").unwrap().center();
         glide(cx, last);
@@ -1733,7 +1730,7 @@ mod tests {
 
     #[test]
     fn the_keyboard_walks_into_and_out_of_a_submenu() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let cx = folded(cx, false);
         cx.keys("down down right");
         draw_settled(cx);
@@ -1750,7 +1747,7 @@ mod tests {
 
     #[test]
     fn a_touch_submenu_takes_the_menus_place_and_goes_back() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let cx = folded(cx, true);
         let tap = |cx: &mut Driver, row: &'static str| {
             let at = cx.bounds(row).expect(row).center();
@@ -1770,7 +1767,7 @@ mod tests {
 
     #[test]
     fn a_group_of_one_stands_unfolded() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let cx = folded(cx, false);
         let only = cx.bounds("menu-item-2").unwrap().center();
         cx.click_at(only, Default::default());

@@ -1,3 +1,4 @@
+use crate::session::{Notification, SystemRequest};
 use crate::{
     scene::{Component, Decorate, IntoWidget, block, stroke},
     session::{Access, ClientUi, Model, ModelCx, Page, Surface, SurfaceAccess},
@@ -6,79 +7,216 @@ use fuju::{
     App, Button, Edges, Event, KeyInput, KeyMatch, Modifiers, Point, PointerKind, Rect, Size,
     Touch, WindowRequest,
 };
-use std::{
-    ops::{Deref, DerefMut},
-    time::Duration,
+use smol_str::SmolStr;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
 };
+use std::{cell::RefCell, rc::Rc, time::Duration};
+
+#[derive(Default)]
+struct System {
+    url: Option<String>,
+    shown: Vec<Notification>,
+    dismissed: Vec<SmolStr>,
+    delivered: std::collections::HashSet<SmolStr>,
+}
+impl System {
+    fn receive(&mut self, request: SystemRequest) {
+        match request {
+            SystemRequest::Url(url) => self.url = Some(url),
+            SystemRequest::Notify(note) => {
+                self.delivered.insert(note.tag.clone());
+                self.shown.push(note);
+            }
+            SystemRequest::Withdraw(tag) => {
+                self.delivered.remove(&tag);
+                self.dismissed.push(tag);
+            }
+            _ => {}
+        }
+    }
+}
 
 const FRAME: Duration = Duration::from_millis(16);
 
-pub(crate) struct TestPage(Driver);
-
+type Root = Option<(crate::session::ModelId, Rc<dyn Fn(&mut fuju::Ui)>)>;
 pub(crate) struct Driver {
+    root: fuju::State<Root>,
     app: App,
     page: Page,
+    awake: Arc<AtomicBool>,
+    system: Rc<RefCell<System>>,
     clipboard: Option<String>,
     clipboard_image: Option<Vec<u8>>,
     title: Option<String>,
+    retained: Vec<Box<dyn std::any::Any>>,
 }
 
-impl TestPage {
+impl Driver {
     pub(crate) fn new() -> Self {
+        Self::with_fonts(fuju::TestFonts)
+    }
+    pub(crate) fn with_fonts(fonts: impl fuju::TextSystem + 'static) -> Self {
         let mut page = None;
-        let mut app = App::new(|ui| page = Some(Page::attach(ui)));
+        let mut app = App::with_text_system(fonts, |ui| page = Some(Page::attach(ui)));
+        let root = app.mount(|ui| {
+            let root = ui.state(None::<(crate::session::ModelId, Rc<dyn Fn(&mut fuju::Ui)>)>);
+            ui.compose(
+                move |rx| root.cloned(rx),
+                |branch, active| {
+                    if let Some((id, build)) = active {
+                        branch.once(id, move |ui| build(ui));
+                    }
+                },
+            );
+            root
+        });
+        let awake = Arc::new(AtomicBool::new(false));
+        let ready = awake.clone();
+        let thread = std::thread::current();
+        app.set_waker(move || {
+            ready.store(true, Ordering::Release);
+            thread.unpark();
+        });
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        app.update_window(|w| w.convention = fuju::EditingConvention::Apple);
         app.advance(Duration::ZERO);
-        Self(Driver {
+        let page = page.unwrap();
+        let system = Rc::new(RefCell::new(System::default()));
+        let log = system.clone();
+        page.update(|_, cx| {
+            cx.on_system_request(move |req| log.borrow_mut().receive(req));
+            cx.set_global(crate::session::files::Prompts::default());
+        });
+        Self {
             app,
-            page: page.unwrap(),
+            root,
+            awake,
+            retained: Vec::new(),
+            page,
+            system,
             clipboard: None,
             clipboard_image: None,
             title: None,
-        })
+        }
+    }
+    pub(crate) fn saving(&self) -> bool {
+        use crate::session::files::{Picker, Prompts};
+        self.inspect(|cx| matches!(&cx.global::<Prompts>().0, Some((Picker::Save { .. }, _))))
+    }
+    pub(crate) fn choose_destination(&mut self, path: std::path::PathBuf) {
+        use crate::session::files::{Picker, Prompts};
+        self.with_client(|cx| {
+            let (Picker::Save { directory, name }, answer) = cx
+                .default_global::<Prompts>()
+                .0
+                .take()
+                .expect("opened file prompt")
+            else {
+                panic!("expected save panel")
+            };
+            assert!(!name.is_empty());
+            answer.try_send(vec![directory.join(path)]).unwrap();
+        });
+        self.flush();
+    }
+    #[cfg(feature = "native-dialogs")]
+    pub(crate) fn choose_attachments(&mut self, paths: Vec<std::path::PathBuf>) {
+        use crate::session::files::{Picker, Prompts};
+        self.with_client(|cx| {
+            let (Picker::Attachments, answer) = cx
+                .default_global::<Prompts>()
+                .0
+                .take()
+                .expect("opened file prompt")
+            else {
+                panic!("expected multiple attachments")
+            };
+            answer.try_send(paths).unwrap();
+        });
+        self.flush();
+    }
+    pub(crate) fn opened_url(&self) -> Option<String> {
+        self.system.borrow().url.clone()
+    }
+    pub(crate) fn shown_system_notifications(&self) -> Vec<Notification> {
+        self.system.borrow().shown.clone()
+    }
+    pub(crate) fn delivered_system_notifications(&self) -> std::collections::HashSet<SmolStr> {
+        self.system.borrow().delivered.clone()
+    }
+    pub(crate) fn dismissed_system_notifications(&self) -> Vec<SmolStr> {
+        self.system.borrow().dismissed.clone()
     }
 
-    pub(crate) fn update<R>(&mut self, f: impl FnOnce(&mut ClientUi) -> R) -> R {
-        self.0.update(|_, cx| f(cx))
+    pub(crate) fn with_client<R>(&mut self, f: impl FnOnce(&mut ClientUi) -> R) -> R {
+        self.update(|_, cx| f(cx))
     }
     pub(crate) fn model<T>(&mut self, build: impl FnOnce(&mut ModelCx<T>) -> T) -> Model<T> {
-        self.update(|cx| cx.model(build))
+        self.update(|_, cx| cx.model(build))
     }
 
     pub(crate) fn mount<T: Component>(
         &mut self,
         build: impl FnOnce(&mut Surface, &mut ModelCx<T>) -> T,
     ) -> (Model<T>, &mut Driver) {
-        let owner = self
-            .0
-            .update(|surface, cx| cx.model(|cx| build(surface, cx)));
-        let driver = &mut self.0;
-        driver.app.mount(|ui| owner.mount(ui, &driver.page));
-        (owner, driver)
+        let owner = self.update(|surface, cx| cx.model(|cx| build(surface, cx)));
+        let page = self.page.clone();
+        self.app.mount(|ui| page.bind_commands(ui));
+        let mounted = owner.clone();
+        self.app.update(|cx| {
+            self.root.update(cx, |slot| {
+                *slot = Some((owner.id(), Rc::new(move |ui| mounted.mount(ui, &page))))
+            })
+        });
+        (owner, self)
+    }
+
+    pub(crate) fn unmount(&mut self) {
+        self.app
+            .update(|cx| self.root.update(cx, |slot| *slot = None));
+        self.flush();
+    }
+
+    pub(crate) fn keep<T: 'static>(&mut self, value: T) {
+        self.retained.push(Box::new(value));
+    }
+    pub(crate) fn set_clipboard(&mut self, text: String) {
+        self.clipboard = Some(text);
+        self.clipboard_image = None;
+    }
+    pub(crate) fn window_title(&self) -> Option<String> {
+        self.title.clone()
+    }
+
+    pub(crate) fn click_count(&mut self, position: Point, count: u8) {
+        let button = Button::Primary;
+        let modifiers = Modifiers::default();
+        self.app.pointer_event(
+            PointerKind::Mouse,
+            count,
+            Event::PointerDown {
+                position,
+                button,
+                modifiers,
+            },
+        );
+        self.flush();
+        self.app.pointer_event(
+            PointerKind::Mouse,
+            count,
+            Event::PointerUp {
+                position,
+                button,
+                modifiers,
+            },
+        );
+        self.flush();
     }
 
     pub(crate) fn empty_window(&mut self) -> &mut Driver {
         self.mount(|_, _| EmptyRoot).1
-    }
-}
-
-impl Deref for TestPage {
-    type Target = Driver;
-    fn deref(&self) -> &Driver {
-        &self.0
-    }
-}
-impl DerefMut for TestPage {
-    fn deref_mut(&mut self) -> &mut Driver {
-        &mut self.0
-    }
-}
-
-impl Access for TestPage {
-    fn inspect<R>(&self, f: impl FnOnce(&ClientUi) -> R) -> R {
-        self.0.inspect(f)
-    }
-    fn change<R>(&mut self, f: impl FnOnce(&mut ClientUi) -> R) -> R {
-        self.update(f)
     }
 }
 
@@ -108,10 +246,12 @@ impl Driver {
     }
 
     pub(crate) fn flush(&mut self) {
-        loop {
+        for pass in 0.. {
+            assert!(pass < 1024, "the UI event queue did not settle");
+            self.awake.store(false, Ordering::Release);
             self.app.flush();
             let requests = self.app.take_window_requests();
-            if requests.is_empty() {
+            if requests.is_empty() && !self.awake.load(Ordering::Acquire) {
                 break;
             }
             for request in requests {
@@ -126,6 +266,7 @@ impl Driver {
                     WindowRequest::ReadClipboard { reply, .. } => {
                         reply.resolve(&mut self.app, self.clipboard.clone());
                     }
+                    WindowRequest::Focus => self.app.update_window(|w| w.focused = true),
                     WindowRequest::Title(title) => self.title = Some(title),
                     WindowRequest::WriteClipboardPng { png, reply } => {
                         self.clipboard = None;
@@ -184,6 +325,38 @@ impl Driver {
         handled
     }
 
+    pub(crate) fn drop_files(&mut self, position: Point, paths: Vec<std::path::PathBuf>) {
+        self.app.drop_files(paths, position);
+        self.flush();
+    }
+    pub(crate) fn drag_files(&mut self, position: Point, paths: Vec<std::path::PathBuf>) {
+        self.app.drag_external(fuju::DragData::new(paths), position);
+        self.flush();
+    }
+    pub(crate) fn cancel_drag(&mut self) {
+        self.app.cancel_drag();
+        self.flush();
+    }
+    pub(crate) fn set_active(&mut self, active: bool) {
+        self.app.update_window(|w| w.focused = active);
+        self.flush();
+    }
+    pub(crate) fn set_scale(&mut self, scale: f32) {
+        self.app.resize(self.app.window_info().size, scale);
+        self.flush();
+    }
+    pub(crate) fn wheel(&mut self, position: Point, delta: Point, phase: Option<Touch>) {
+        self.app
+            .wheel(position, delta, Modifiers::default(), false, phase);
+        self.flush();
+    }
+    pub(crate) fn frame(&mut self) -> bool {
+        let asked = self.page.inspect(|w, _| w.animating());
+        self.advance(FRAME);
+        self.app.scene();
+        self.flush();
+        asked
+    }
     pub(crate) fn press(&mut self, position: Point, button: Button, modifiers: Modifiers) {
         self.app.pointer_event(
             PointerKind::Mouse,
@@ -270,7 +443,11 @@ pub(crate) fn draw(cx: &mut Driver) {
 
 pub(crate) fn draw_settled(cx: &mut Driver) {
     draw(cx);
-    while cx.page.inspect(|window, _| window.animating()) {
+    for frame in 0.. {
+        if !cx.page.inspect(|window, _| window.animating()) {
+            break;
+        }
+        assert!(frame < 600, "the UI did not settle after 600 frames");
         cx.advance(FRAME);
         cx.app.scene();
         cx.flush();

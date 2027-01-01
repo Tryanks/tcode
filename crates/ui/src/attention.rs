@@ -92,7 +92,7 @@ pub(crate) fn open(tag: &str, cx: &mut ClientUi) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_frames::TestPage;
+    use crate::test_frames::Driver;
     use std::collections::HashMap;
     use tcode_core::project::SessionMeta;
     use tcode_protocol::{
@@ -123,7 +123,7 @@ mod tests {
     }
 
     fn away(
-        cx: &mut TestPage,
+        cx: &mut Driver,
     ) -> (
         Model<WorkspaceStore>,
         async_channel::Sender<String>,
@@ -135,7 +135,7 @@ mod tests {
         pump.detach();
         let meta = SessionMeta::new(agent::ProviderKind::Codex, "/work".into(), None);
         let window: &mut crate::test_frames::Driver = cx.empty_window();
-        window.deactivate_window();
+        window.set_active(false);
         window.flush();
         (store, incoming, meta, window)
     }
@@ -156,7 +156,7 @@ mod tests {
 
     #[test]
     fn a_thread_starting_to_wait_while_tcode_is_away_asks_for_attention_once() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (store, incoming, meta, window) = away(cx);
         let mut attention = ApprovalAttention::default();
         let mut show = |waiting, cx: &mut crate::test_frames::Driver| {
@@ -169,15 +169,14 @@ mod tests {
         assert!(show(true, window), "waiting again asks again");
         assert!(!show(false, window));
 
-        window.update(|window, _| window.activate_window());
+        window.set_active(true);
         window.flush();
         assert!(!show(true, window), "the window shows it");
     }
 
     #[test]
     fn a_device_that_turned_notifications_on_is_told_and_a_click_opens_the_thread() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(|cx| cx.set_app_identity("com.tryanks.tcode", "Tcode"));
+        let cx = &mut crate::test_frames::Driver::new();
         let (store, incoming, meta, window) = away(cx);
         let mut attention = ApprovalAttention::default();
         let mut show = |waiting, cx: &mut crate::test_frames::Driver| {
@@ -194,7 +193,7 @@ mod tests {
         show(true, window);
         let shown = window.shown_system_notifications();
         assert_eq!(shown.len(), 1, "a thread still waiting is posted once");
-        assert_eq!(shown[0].title.as_ref(), meta.title);
+        assert_eq!(shown[0].title.as_str(), meta.title);
 
         let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let _opened = window.update({

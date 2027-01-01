@@ -164,7 +164,7 @@ mod tests {
 
     use crate::scene::{Component, Container as _, Interactive as _, IntoWidget, block};
     use crate::session::{Focus, Model, ModelCx, Surface};
-    use crate::test_frames::{Driver, TestPage};
+    use crate::test_frames::Driver;
 
     struct Harness {
         terminal: Focus,
@@ -195,8 +195,8 @@ mod tests {
         }
     }
 
-    fn mount(cx: &mut TestPage) -> (Model<Harness>, &mut Driver) {
-        cx.update(|cx| {
+    fn mount(cx: &mut Driver) -> (Model<Harness>, &mut Driver) {
+        cx.with_client(|cx| {
             crate::test_client::init(cx);
             super::init(cx);
         });
@@ -218,7 +218,7 @@ mod tests {
 
     #[test]
     fn root_focus_traversal_leaves_terminal_its_keys() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (harness, cx) = mount(cx);
         let terminal = harness.read_with(cx, |harness, _| harness.terminal.clone());
         cx.update(|window, cx| terminal.focus(window, cx));

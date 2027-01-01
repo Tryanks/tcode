@@ -1,6 +1,6 @@
 use super::*;
 use crate::chat::tests::*;
-use crate::test_frames::TestPage;
+use crate::test_frames::Driver;
 use crate::test_frames::{click, draw, draw_settled};
 use agent::ItemStatus;
 use std::sync::atomic::Ordering;
@@ -8,7 +8,7 @@ use tcode_core::session::TurnMeta;
 
 #[test]
 fn a_paused_reader_on_the_live_window_stays_put_as_it_folds() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::scene::ListPosition;
     use crate::test_frames::Driver;
     use fuju::Modifiers;
@@ -49,7 +49,7 @@ fn a_paused_reader_on_the_live_window_stays_put_as_it_folds() {
     }
 
     let mut thread = ScriptedThread::new(cx, log_of(&timeline), 0, true);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.with_client(|cx| cx.set_reduce_motion(true));
     let (view, cx) = thread.open(cx);
     let cx: &mut Driver = cx;
     thread.deliver(cx);
@@ -81,8 +81,8 @@ fn a_paused_reader_on_the_live_window_stays_put_as_it_folds() {
     let reading = cx
         .bounds("activity-row-tool-18")
         .expect("the activity under the reader")
-        .top();
-    let top = |cx: &mut Driver| cx.bounds("activity-row-tool-18").map(|bounds| bounds.top());
+        .y;
+    let top = |cx: &mut Driver| cx.bounds("activity-row-tool-18").map(|bounds| bounds.y);
 
     let update = |thread: &mut ScriptedThread, events, cx: &mut Driver| {
         thread.send_window(events);
@@ -128,7 +128,7 @@ fn a_paused_reader_on_the_live_window_stays_put_as_it_folds() {
 
 #[test]
 fn an_anchor_link_opens_its_thread_at_the_anchored_turn() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::test_frames::Driver;
 
     const TURNS: u64 = 12;
@@ -179,7 +179,7 @@ fn an_anchor_link_opens_its_thread_at_the_anchored_turn() {
     };
     let rows = events.len() as u64;
     let (mut live, session_id) = seeded_store(cx, events, false, None, Default::default());
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.with_client(|cx| cx.set_reduce_motion(true));
     let store = live.store.clone();
     let link = live.driver.link.clone();
     let page = live.driver.await_with_events(
@@ -265,7 +265,7 @@ fn an_anchor_link_opens_its_thread_at_the_anchored_turn() {
 
 #[test]
 fn a_streaming_reply_is_followed_until_the_reader_scrolls_up() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::test_frames::Driver;
 
     let user = |turn: usize| {
@@ -315,7 +315,7 @@ fn a_streaming_reply_is_followed_until_the_reader_scrolls_up() {
         }),
     ]);
     let mut thread = ScriptedThread::new(cx, events, 0, true);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.with_client(|cx| cx.set_reduce_motion(true));
     let (view, cx) = thread.open(cx);
     let cx: &mut Driver = cx;
     thread.deliver(cx);
@@ -325,7 +325,7 @@ fn a_streaming_reply_is_followed_until_the_reader_scrolls_up() {
     assert!(list.limit() > list.viewport().height, "the thread scrolls");
 
     let store = thread.store.clone();
-    let streamed = |cx: &TestPage| {
+    let streamed = |cx: &Driver| {
         store.read_with(cx, |store, cx| {
             store
                 .with_timeline_for(
@@ -364,12 +364,11 @@ fn a_streaming_reply_is_followed_until_the_reader_scrolls_up() {
     }
 
     let scroll = |delta: f32, phase: fuju::Touch, cx: &mut Driver| {
-        cx.event(crate::scene::Wheel {
-            position: list.viewport().center(),
-            delta: gpui::ScrollDelta::Pixels(fuju::Point::new(0., delta)),
-            touch_phase: phase,
-            ..Default::default()
-        });
+        cx.wheel(
+            list.viewport().center(),
+            fuju::Point::new(0., -delta),
+            Some(phase),
+        );
         draw_settled(cx);
     };
     scroll(0., fuju::Touch::Start, cx);
@@ -395,10 +394,9 @@ fn a_streaming_reply_is_followed_until_the_reader_scrolls_up() {
 
 #[test]
 fn scroll_pill_over_inline_image_does_not_open_lightbox() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::scene::{PointerButton, Wheel};
     use fuju::{Modifiers, Touch};
-    use gpui::ScrollDelta;
 
     let path = std::env::temp_dir().join(format!(
         "tcode-pill-image-{}-{}.png",
@@ -416,7 +414,7 @@ fn scroll_pill_over_inline_image_does_not_open_lightbox() {
     ));
     let (store, window_state, session_id, mut live, _) =
         seed_chat_scripted(cx, log_of(&timeline), false, None, false);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.with_client(|cx| cx.set_reduce_motion(true));
     struct LoadedImageChat {
         chat: Model<ChatView>,
         sources: Vec<crate::scene::PictureSource>,
@@ -447,7 +445,8 @@ fn scroll_pill_over_inline_image_does_not_open_lightbox() {
         crate::store::MAX_PREVIEW_PIXELS as f32,
         false,
     )];
-    let (root, cx) = cx.mount(|window, cx| {
+    let mut view = None;
+    let (_, cx) = cx.mount(|window, cx| {
         let chat = cx.model(|cx| {
             ChatView::new(
                 store.clone(),
@@ -457,6 +456,7 @@ fn scroll_pill_over_inline_image_does_not_open_lightbox() {
                 cx,
             )
         });
+        view = Some(chat.clone());
         let surface = cx.model(|_| LoadedImageChat {
             chat,
             sources: image_sources,
@@ -464,15 +464,7 @@ fn scroll_pill_over_inline_image_does_not_open_lightbox() {
         });
         crate::overlay::Root::new(surface, window, cx)
     });
-    let view = root.read_with(cx, |root, cx| {
-        root.view()
-            .clone()
-            .downcast::<LoadedImageChat>()
-            .unwrap()
-            .read(cx)
-            .chat
-            .clone()
-    });
+    let view = view.unwrap();
     cx.resize(fuju::Size::new(393., 600.));
     live.driver
         .settle_until(cx, "the inline host image to load", |_| ready.get());
@@ -484,12 +476,11 @@ fn scroll_pill_over_inline_image_does_not_open_lightbox() {
             list.len()
         )
     });
-    cx.event(Wheel {
-        position: list.viewport().center(),
-        delta: ScrollDelta::Pixels(fuju::Point::new(0., list.viewport().y - row.top())),
-        touch_phase: Touch::Move,
-        ..Default::default()
-    });
+    cx.wheel(
+        list.viewport().center(),
+        fuju::Point::new(0., -(list.viewport().y - row.y)),
+        Some(Touch::Move),
+    );
     draw_settled(cx);
     let pill = cx.bounds("scroll-to-end").expect("pill above the image");
     let click = |position, cx: &mut crate::test_frames::Driver| {
@@ -498,7 +489,7 @@ fn scroll_pill_over_inline_image_does_not_open_lightbox() {
         cx.release(position, PointerButton::Primary, Modifiers::default());
         draw_settled(cx);
     };
-    click(fuju::Point::new(pill.center().x, pill.top() - 40.), cx);
+    click(fuju::Point::new(pill.center().x, pill.y - 40.), cx);
     live.driver
         .settle_until(cx, "the exposed image's explicit read", |cx| {
             cx.bounds("image-viewer-image").is_some()
@@ -521,7 +512,7 @@ fn scroll_pill_over_inline_image_does_not_open_lightbox() {
 
 #[test]
 fn a_message_sent_from_behind_the_end_brings_the_conversation_there() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use fuju::Modifiers;
     use tcode_protocol::{ClientPayload, Command};
 
@@ -539,7 +530,7 @@ fn a_message_sent_from_behind_the_end_brings_the_conversation_there() {
             Some(agent::ProviderKind::ClaudeCode),
             tcode_runtime::app::scripted_provider(agent::ProviderKind::ClaudeCode).launcher,
         );
-        cx.update(|cx| cx.set_reduce_motion(true));
+        cx.with_client(|cx| cx.set_reduce_motion(true));
         let sender: tcode_client::outgoing::Outgoing = if case == Outcome::Refused {
             let (to_proxy, proxy) = async_channel::unbounded::<String>();
             let to_host = host.to_host.clone();
@@ -608,12 +599,7 @@ fn a_message_sent_from_behind_the_end_brings_the_conversation_there() {
         let center = list.viewport().center();
         cx.move_to(center, Modifiers::default());
         for (phase, delta) in [(fuju::Touch::Start, 0.), (fuju::Touch::Move, height * 1.5)] {
-            cx.event(crate::scene::Wheel {
-                position: center,
-                delta: gpui::ScrollDelta::Pixels(fuju::Point::new(0., delta)),
-                touch_phase: phase,
-                ..Default::default()
-            });
+            cx.wheel(center, fuju::Point::new(0., -delta), Some(phase));
         }
         draw_settled(cx);
         assert!(!list.following());
@@ -654,7 +640,7 @@ fn a_message_sent_from_behind_the_end_brings_the_conversation_there() {
 
 #[test]
 fn jump_to_latest_shows_behind_the_end_and_the_reader_keeps_their_place() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::scene::{Component, IntoWidget};
     use crate::session::{ModelCx, Surface};
     use crate::test_frames::Driver;
@@ -668,7 +654,7 @@ fn jump_to_latest_shows_behind_the_end_and_the_reader_keeps_their_place() {
     const RECORDS: usize = 5;
     let log = |turns: usize| log_of(&synthetic_markdown_timeline(turns));
     let mut thread = ScriptedThread::new(cx, log(50), 25 * RECORDS, false);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.with_client(|cx| cx.set_reduce_motion(true));
     let store = thread.store.clone();
     let window_state = cx.model(|_| WindowState::default());
     let (root, cx) = cx.mount(|window, cx| {
@@ -684,13 +670,12 @@ fn jump_to_latest_shows_behind_the_end_and_the_reader_keeps_their_place() {
     let height = list.viewport().height;
     assert!(height > 0.);
     assert!(cx.bounds("scroll-to-end").is_none());
-    let scroll = |distance, phase, cx: &mut Driver| {
-        cx.event(crate::scene::Wheel {
-            position: list.viewport().center(),
-            delta: gpui::ScrollDelta::Pixels(fuju::Point::new(0., distance)),
-            touch_phase: phase,
-            ..Default::default()
-        });
+    let scroll = |distance: f32, phase, cx: &mut Driver| {
+        cx.wheel(
+            list.viewport().center(),
+            fuju::Point::new(0., -distance),
+            Some(phase),
+        );
         draw_settled(cx);
     };
     scroll(height * 3., fuju::Touch::Move, cx);
@@ -748,16 +733,15 @@ fn jump_to_latest_shows_behind_the_end_and_the_reader_keeps_their_place() {
 
 #[test]
 fn a_scrolling_capture_starts_where_the_reader_is_stops_at_the_ends_and_restores_them() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::scene::ListPosition;
     let (store, window_state, session_id) = seed_chat(cx, synthetic_markdown_timeline(20));
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.with_client(|cx| cx.set_reduce_motion(true));
     let (view, cx) = crate::chat::tests::add_chat_window(cx, |window, cx| {
         ChatView::new(store, window_state, Some(session_id), window, cx)
     });
     cx.resize(fuju::Size::new(393., 852.));
-    let draw =
-        |cx: &mut crate::test_frames::Driver| cx.update(|window, cx| window.draw(cx).clear(cx));
+    let draw = |cx: &mut crate::test_frames::Driver| crate::test_frames::draw(cx);
     crate::test_frames::draw_settled(cx);
     let list = view.read_with(cx, |chat, _| chat.list_state.clone());
     assert!(list.following());
@@ -832,7 +816,7 @@ fn a_scrolling_capture_starts_where_the_reader_is_stops_at_the_ends_and_restores
 
 #[test]
 fn completing_the_only_partial_turn_keeps_the_reading_anchor() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::scene::ListPosition;
     let mut full = synthetic_markdown_timeline(2);
     let long_answer = "A paragraph of the answer.\n\n".repeat(80);
@@ -840,7 +824,7 @@ fn completing_the_only_partial_turn_keeps_the_reading_anchor() {
     full.entries
         .push(at_turn(entry("assistant-1", assistant(&long_answer)), 1));
     let mut thread = ScriptedThread::new(cx, log_of(&full), 8, false);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.with_client(|cx| cx.set_reduce_motion(true));
     let (view, cx) = thread.open(cx);
     thread.deliver(cx);
     for _ in 0..2 {
@@ -884,7 +868,7 @@ fn completing_the_only_partial_turn_keeps_the_reading_anchor() {
 
 #[test]
 fn a_page_that_moves_an_item_or_reuses_ids_keeps_the_reader_in_place() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::test_frames::Driver;
 
     const TURNS: usize = 12;
@@ -958,7 +942,7 @@ fn a_page_that_moves_an_item_or_reuses_ids_keeps_the_reader_in_place() {
             )
             .unwrap();
         let mut thread = ScriptedThread::new(cx, events, held_from, false);
-        cx.update(|cx| cx.set_reduce_motion(true));
+        cx.with_client(|cx| cx.set_reduce_motion(true));
         let (view, cx) = thread.open(cx);
         draw_settled(cx);
         let list = view.read_with(cx, |chat, _| chat.list_state.clone());
@@ -968,12 +952,11 @@ fn a_page_that_moves_an_item_or_reuses_ids_keeps_the_reader_in_place() {
             (fuju::Touch::Move, 700.),
             (fuju::Touch::End, 0.),
         ] {
-            cx.event(crate::scene::Wheel {
-                position: list.viewport().center(),
-                delta: gpui::ScrollDelta::Pixels(fuju::Point::new(0., delta)),
-                touch_phase: phase,
-                ..Default::default()
-            });
+            cx.wheel(
+                list.viewport().center(),
+                fuju::Point::new(0., -delta),
+                Some(phase),
+            );
         }
         draw_settled(cx);
         assert!(!list.following());
@@ -982,8 +965,8 @@ fn a_page_that_moves_an_item_or_reuses_ids_keeps_the_reader_in_place() {
                 .filter_map(|turn| {
                     let bounds = cx.bounds(format!("user-bubble-user-{turn}").leak())?;
                     bounds
-                        .intersects(&list.viewport())
-                        .then_some((turn, bounds.top()))
+                        .intersects(list.viewport())
+                        .then_some((turn, bounds.y))
                 })
                 .collect::<Vec<_>>()
         };
@@ -1027,7 +1010,7 @@ fn a_page_that_moves_an_item_or_reuses_ids_keeps_the_reader_in_place() {
 
 #[test]
 fn a_page_of_history_leaves_what_the_reader_opened_with_its_turn() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::scene::PointerButton;
     use crate::test_frames::Driver;
     use fuju::Modifiers;
@@ -1083,7 +1066,7 @@ fn a_page_of_history_leaves_what_the_reader_opened_with_its_turn() {
     };
     let events: Vec<_> = (0..4).flat_map(turn).collect();
     let mut thread = ScriptedThread::new(cx, events, 7, false);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.with_client(|cx| cx.set_reduce_motion(true));
     let (view, cx) = thread.open(cx);
     thread.deliver(cx);
     draw_settled(cx);
@@ -1100,8 +1083,8 @@ fn a_page_of_history_leaves_what_the_reader_opened_with_its_turn() {
         .bounds("markdown-block-0")
         .expect("the last answer, the last message painted");
     let (start, end) = (
-        fuju::Point::new(answer.left() + 2., answer.center().y),
-        fuju::Point::new(answer.left() + 120., answer.center().y),
+        fuju::Point::new(answer.x + 2., answer.center().y),
+        fuju::Point::new(answer.x + 120., answer.center().y),
     );
     cx.press(start, PointerButton::Primary, Modifiers::default());
     draw_settled(cx);
@@ -1147,12 +1130,12 @@ fn a_page_of_history_leaves_what_the_reader_opened_with_its_turn() {
 
 #[test]
 fn a_reader_at_the_top_stays_there_as_the_pages_fill_the_thread_in() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::scene::ListPosition;
 
     const TURNS: usize = 40;
     let mut thread = ScriptedThread::new(cx, qa_turns(TURNS, 8), 4 * (TURNS - 8), false);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.with_client(|cx| cx.set_reduce_motion(true));
     let (view, cx) = thread.open(cx);
     draw_settled(cx);
     let list = view.read_with(cx, |chat, _| chat.list_state.clone());
@@ -1186,7 +1169,7 @@ fn a_reader_at_the_top_stays_there_as_the_pages_fill_the_thread_in() {
 
 #[test]
 fn table_drag_in_a_long_reply_at_fractional_scale() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::scene::PointerButton;
     use fuju::Modifiers;
 
@@ -1199,21 +1182,21 @@ fn table_drag_in_a_long_reply_at_fractional_scale() {
         "| P1 | Review | Test the migration for compatibility with earlier releases and new clients |\n".repeat(25),
     ));
     let thread = ScriptedThread::new(cx, log_of(&timeline), 0, false);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.with_client(|cx| cx.set_reduce_motion(true));
     let (view, cx) = thread.open_at(fuju::Size::new(945.6, 800.), cx);
-    cx.simulate_scale_factor_change(1.);
+    cx.set_scale(1.);
     thread.deliver(cx);
     draw_settled(cx);
-    cx.simulate_scale_factor_change(1.25);
+    cx.set_scale(1.25);
     draw_settled(cx);
     let selection = view.read_with(cx, |chat, cx| chat.timeline().read(cx).selection.clone());
     let cell = cx.bounds("markdown-table-cell-content-26-2").unwrap();
     let none = Modifiers::default();
-    let start = fuju::Point::new(cell.left() + 1., cell.center().y);
+    let start = fuju::Point::new(cell.x + 1., cell.center().y);
     let end = fuju::Point::new(cell.right() - 1., start.y);
     let draw_without_refresh = |cx: &mut crate::test_frames::Driver| {
         cx.flush();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        crate::test_frames::draw(cx);
     };
     let drag = |cx: &mut crate::test_frames::Driver, from, to, after_scroll: bool| {
         if !after_scroll {
@@ -1234,15 +1217,11 @@ fn table_drag_in_a_long_reply_at_fractional_scale() {
     drag(cx, start, end, false);
     drag(cx, end, start, false);
     for _ in 0..2 {
-        cx.event(crate::scene::Wheel {
-            position: cell.center(),
-            delta: gpui::ScrollDelta::Pixels(fuju::Point::new(0., 78.4)),
-            ..Default::default()
-        });
+        cx.wheel(cell.center(), fuju::Point::new(0., -78.4), None);
         draw_without_refresh(cx);
         let moved = cx.bounds("markdown-table-cell-content-26-2").unwrap();
-        assert!(moved.top() > cell.top());
-        let delta = moved.origin - cell.origin;
+        assert!(moved.y > cell.y);
+        let delta = moved.origin() - cell.origin();
         drag(cx, start + delta, end + delta, true);
     }
 }

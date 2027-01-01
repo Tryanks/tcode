@@ -436,10 +436,10 @@ pub(crate) fn approval_decisions(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_frames::{Driver, TestPage};
+    use crate::test_frames::Driver;
 
     fn composer_with_patch(
-        cx: &mut TestPage,
+        cx: &mut Driver,
         compact: bool,
         paths: impl Iterator<Item = String>,
     ) -> &mut Driver {
@@ -460,7 +460,7 @@ mod tests {
     }
 
     fn composer_with_request(
-        cx: &mut TestPage,
+        cx: &mut Driver,
         compact: bool,
         kind: ApprovalKind,
         reason: Option<String>,
@@ -494,7 +494,7 @@ mod tests {
                     .is_some_and(|status| !status.pending_approvals.is_empty())
             },
         );
-        cx.on_quit(move || drop(provider));
+        cx.keep(provider);
         let (_composer, cx) = cx.mount(|window, cx| {
             Composer::new_with_layout(store.clone(), Some(session_id), compact, window, cx)
         });
@@ -503,17 +503,14 @@ mod tests {
         } else {
             fuju::Size::new(1280., 800.)
         });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.update(|window, cx| {
-            window.simulate_next_frame(cx);
-            window.draw(cx).clear(cx);
-        });
+        crate::test_frames::draw(cx);
+        cx.frame();
         cx
     }
 
     #[test]
     fn a_desktop_request_opens_with_what_it_asks_to_do() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let cx = composer_with_patch(cx, false, std::iter::once("src/main.rs".to_owned()));
         assert!(
             cx.bounds("approval-change-0").is_some(),
@@ -523,7 +520,7 @@ mod tests {
 
     #[test]
     fn a_request_says_why_the_harness_asks() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let cx = composer_with_request(
             cx,
             false,

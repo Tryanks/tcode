@@ -129,7 +129,7 @@ impl TouchSelectionOverlay {
 mod tests {
     use crate::scene::{Component, Container as _, Decorate as _, IntoWidget, block};
     use crate::session::{Model, ModelCx, Surface};
-    use crate::test_frames::{Driver, TestPage};
+    use crate::test_frames::Driver;
 
     use crate::touch_selection::{SelectionEdge, TouchHandle};
     use fuju::Touch;
@@ -167,8 +167,8 @@ mod tests {
     }
 
     use crate::test_frames::{click_draw as tap, draw, long_press_at as long_press};
-    fn mount(cx: &mut TestPage, multiline: bool) -> (Model<Probe>, &mut Driver) {
-        cx.update(crate::test_client::init);
+    fn mount(cx: &mut Driver, multiline: bool) -> (Model<Probe>, &mut Driver) {
+        cx.with_client(crate::test_client::init);
         let (probe, cx) = cx.mount(|window, cx| Probe {
             input: cx.model(|cx| InputState::new(window, cx).default_value("quick select value")),
             textarea: cx
@@ -187,7 +187,7 @@ mod tests {
 
     #[test]
     fn long_press_offers_the_edit_menu_whose_handles_drag() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
         for multiline in [false, true] {
             let (probe, cx) = mount(cx, multiline);

@@ -907,11 +907,11 @@ mod tests {
     use super::*;
     use crate::test_frames::draw;
 
-    use crate::test_frames::{Driver, TestPage};
+    use crate::test_frames::Driver;
 
-    fn open_viewer(cx: &mut TestPage, width: u32, height: u32) -> &mut Driver {
-        cx.update(crate::test_client::init);
-        cx.update(init);
+    fn open_viewer(cx: &mut Driver, width: u32, height: u32) -> &mut Driver {
+        cx.with_client(crate::test_client::init);
+        cx.with_client(init);
         let (_, cx) = crate::test_client::open_empty_root(cx);
         cx.resize(fuju::Size::new(800., 600.));
         let image = crate::scene::Frames::still(
@@ -945,8 +945,8 @@ mod tests {
         let destination = directory.join("saved");
         cx.dispatch_action(SaveImage);
         cx.flush();
-        assert!(cx.did_prompt_for_new_path(), "saving asks where to");
-        cx.simulate_new_path_selection(|_| Some(destination.clone()));
+        assert!(cx.saving(), "saving asks where to");
+        cx.choose_destination(destination.clone());
         cx.flush();
         let bytes = std::fs::read(&destination).expect("the saved image");
         std::fs::remove_dir_all(&directory).expect("remove the directory");
@@ -955,7 +955,7 @@ mod tests {
 
     #[test]
     fn a_delivered_original_replaces_its_preview() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         use tcode_client::original::{
             OpenedOriginal, OriginalFuture, OriginalOpener, OriginalReader,
         };
@@ -1025,7 +1025,7 @@ mod tests {
 
     #[test]
     fn a_web_image_is_saved_as_it_was_served() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let mut gif = Vec::new();
         image::codecs::gif::GifEncoder::new(&mut gif)
             .encode_frames([0, 255].map(|shade| {
@@ -1057,7 +1057,7 @@ mod tests {
 
     #[test]
     fn escape_closes_the_viewer_and_drops_its_transfer() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let cx = open_viewer(cx, 1600, 800);
         assert!(cx.bounds("image-viewer-image").is_some());
 

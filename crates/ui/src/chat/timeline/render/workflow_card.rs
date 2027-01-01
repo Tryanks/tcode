@@ -444,7 +444,7 @@ fn detail(agent: &RunAgent) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_frames::{Driver, TestPage};
+    use crate::test_frames::Driver;
     use agent::{
         AgentEvent, ItemStatus, RunPlace, ThreadItem,
         test_support::{ev, item},
@@ -477,7 +477,7 @@ mod tests {
 
     #[test]
     fn one_press_on_a_runs_agent_opens_the_thread_that_did_its_work() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (mut live, lead, (_commands, provider)) = live_turn(cx);
         let store = live.store.clone();
         let done = ItemStatus::Completed;
@@ -555,7 +555,7 @@ mod tests {
 
     #[test]
     fn a_large_run_opens_the_phases_at_work_until_the_reader_chooses() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let in_phase = |phase| RunPlace {
             phase: Some(phase),
             ..Default::default()
@@ -587,7 +587,7 @@ mod tests {
 
     #[test]
     fn an_agent_that_asks_comes_before_those_that_do_not() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (mut live, lead, (_commands, provider)) = live_turn(cx);
         let queued = RunPlace {
             queued: true,
@@ -616,10 +616,10 @@ mod tests {
         let mut listed: Vec<_> = (1..=4)
             .map(|index| {
                 let selector = format!("run-agent-run:{index}").leak();
-                (cx.bounds(selector).expect(selector).top(), index)
+                (cx.bounds(selector).expect(selector).y, index)
             })
             .collect();
-        listed.sort_by_key(|(top, _)| *top);
+        listed.sort_by(|a, b| a.0.total_cmp(&b.0));
         let order: Vec<_> = listed.into_iter().map(|(_, index)| index).collect();
         assert_eq!(order, [4, 3, 2, 1]);
     }

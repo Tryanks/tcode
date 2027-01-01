@@ -1,13 +1,13 @@
 use super::*;
 use crate::chat::tests::*;
-use crate::test_frames::TestPage;
+use crate::test_frames::Driver;
 use crate::test_frames::{click, draw_settled};
 use agent::ItemStatus;
 use tcode_core::session::TurnMeta;
 
 #[test]
 fn host_notices_are_cards_and_lines_and_a_merged_entry_discloses_its_text_once() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::test_frames::Driver;
     use tcode_core::session::SteeringStatus;
 
@@ -65,7 +65,7 @@ fn host_notices_are_cards_and_lines_and_a_merged_entry_discloses_its_text_once()
         ]);
 
     let (workspace_store, window_state, session_id) = seed_chat(cx, timeline);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.with_client(|cx| cx.set_reduce_motion(true));
     let (_view, cx) = crate::chat::tests::add_chat_window(cx, |window, cx| {
         ChatView::new(workspace_store, window_state, Some(session_id), window, cx)
     });
@@ -126,23 +126,21 @@ fn host_notices_are_cards_and_lines_and_a_merged_entry_discloses_its_text_once()
         .expect("the disclosure does not open");
     cx.click_at(copy.center(), fuju::Modifiers::default());
     assert_eq!(
-        cx.read_from_clipboard()
-            .and_then(|item| item.text())
-            .as_deref(),
+        cx.clipboard_text().as_deref(),
         Some(results),
         "the disclosure does not hold the whole stored text"
     );
 }
 
 fn open_recorded(
-    cx: &mut TestPage,
+    cx: &mut Driver,
     threads: Vec<(tcode_core::project::SessionMeta, Vec<agent::AgentEvent>)>,
 ) -> (
     crate::session::Model<crate::store::WorkspaceStore>,
     crate::session::Model<ChatView>,
     &mut crate::test_frames::Driver,
 ) {
-    cx.update(crate::markdown::init);
+    cx.with_client(crate::markdown::init);
     let shown = threads.last().expect("a thread to show").0.id.clone();
     let mut live = crate::test_client::LiveHost::with_services(
         cx,
@@ -162,7 +160,7 @@ fn open_recorded(
                 && store.session_status_for(Some(&shown), cx).is_some()
         })
     });
-    cx.on_quit(move || drop(live));
+    cx.keep(live);
     let window_state = cx.model(|_| crate::window_state::WindowState::default());
     let (chat, window) = open_chat(cx, false, store.clone(), window_state, shown);
     (store, chat, window)
@@ -213,7 +211,7 @@ fn handed_to_executor(message: &str) -> agent::AgentEvent {
 
 #[test]
 fn a_hand_over_is_one_row_with_or_without_a_move() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let message =
         tcode_core::dual::hand_over_message(agent::DualRole::Executor, Some("Write the table."));
     let told = |id: &str| done(id, ItemContent::user(message.clone(), Vec::new()));
@@ -240,7 +238,7 @@ fn a_hand_over_is_one_row_with_or_without_a_move() {
 
 #[test]
 fn a_turn_is_held_to_the_model_that_had_it_once_the_other_is_seated() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use agent::{DualRole, ProviderKind};
     let seat = |model: &str| tcode_protocol::DualSeat {
         provider: ProviderKind::Codex,
@@ -265,7 +263,7 @@ fn a_turn_is_held_to_the_model_that_had_it_once_the_other_is_seated() {
     thread.host.seed_status(thread.status.clone());
     cx.flush();
     let store = thread.store.clone();
-    let model_of = |turn: usize, cx: &mut TestPage| {
+    let model_of = |turn: usize, cx: &mut Driver| {
         store.read_with(cx, |store, cx| {
             store.chat_requested_model_for(Some(THREAD), turn, cx)
         })
@@ -279,7 +277,7 @@ fn a_turn_is_held_to_the_model_that_had_it_once_the_other_is_seated() {
 
 #[test]
 fn a_message_another_thread_put_in_stays_short_until_shown_in_full() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let lead = thread_meta(None);
     let mut child = thread_meta(None);
     child.parent_session_id = Some(lead.id.clone());
@@ -324,17 +322,9 @@ fn a_message_another_thread_put_in_stays_short_until_shown_in_full() {
         "a message that fits offers to show more of itself"
     );
     let body = "callback-card-body-message-brief";
-    let cut = cx
-        .bounds(body)
-        .expect("the long message's body")
-        .size
-        .height;
+    let cut = cx.bounds(body).expect("the long message's body").height;
     click(cx, "callback-card-toggle-message-brief");
-    let whole = cx
-        .bounds(body)
-        .expect("the long message's body")
-        .size
-        .height;
+    let whole = cx.bounds(body).expect("the long message's body").height;
     assert!(
         whole > cut,
         "a message of five lines is not cut until it is shown in full"
@@ -343,7 +333,7 @@ fn a_message_another_thread_put_in_stays_short_until_shown_in_full() {
 
 #[test]
 fn only_control_actions_no_other_row_tells_are_drawn() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let thread = thread_meta(None);
     let action = |actor: &str, key: &str, message_id: Option<&str>| {
         agent::AgentEvent::ControlAction(agent::ControlAction {
@@ -446,7 +436,7 @@ fn only_control_actions_no_other_row_tells_are_drawn() {
 
 #[test]
 fn a_receipt_in_the_senders_thread_replaces_what_the_send_result_promised() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::chat::timeline::outbound::SendState;
     use tcode_core::session::DeliveryHow;
     let thread = thread_meta(None);
@@ -515,12 +505,12 @@ fn a_receipt_in_the_senders_thread_replaces_what_the_send_result_promised() {
 
 #[test]
 fn a_running_command_subscribes_to_the_screen_at_its_width_until_closed() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::test_frames::Driver;
     use tcode_protocol::Topic;
 
     let mut threads = seed_two_threads(cx, Timeline::default(), Timeline::default());
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.with_client(|cx| cx.set_reduce_motion(true));
     let turn = scripted_turn(
         &threads.scripts,
         &mut threads.live.driver,
@@ -690,7 +680,7 @@ fn two_turn_timeline(
 }
 
 fn open_chat(
-    cx: &mut TestPage,
+    cx: &mut Driver,
     dialogs: bool,
     store: crate::session::Model<crate::store::WorkspaceStore>,
     window_state: crate::session::Model<crate::window_state::WindowState>,
@@ -729,7 +719,7 @@ fn hover_and_click(window: &mut crate::test_frames::Driver, hover: &str, click: 
 }
 
 fn open_rewind_panel(
-    cx: &mut TestPage,
+    cx: &mut Driver,
     store: crate::session::Model<crate::store::WorkspaceStore>,
     window_state: crate::session::Model<crate::window_state::WindowState>,
     session_id: String,
@@ -764,7 +754,7 @@ fn shown_rewind_modes(window: &mut crate::test_frames::Driver) -> Vec<agent::Rew
 }
 
 fn scripted_rewind_thread(
-    cx: &mut TestPage,
+    cx: &mut Driver,
     provider: agent::ProviderKind,
     events: Vec<agent::AgentEvent>,
 ) -> ScriptedThread {
@@ -791,7 +781,7 @@ fn scripted_rewind_thread(
 
 #[test]
 fn opencode_can_rewind_files_only_together_with_the_conversation() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use agent::{ProviderKind, RewindMode};
 
     let timeline = two_turn_timeline(2, "msg_checkpoint", None);
@@ -807,7 +797,7 @@ fn opencode_can_rewind_files_only_together_with_the_conversation() {
 
 #[test]
 fn the_rewind_panel_drops_file_scopes_the_preview_finds_nothing_for() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use agent::{
         AgentEvent, ProviderKind, RewindFile, RewindFiles, RewindMode, RewindPreview,
         RewindPreviewResult, SessionCommand,
@@ -879,11 +869,11 @@ fn the_rewind_panel_drops_file_scopes_the_preview_finds_nothing_for() {
 
 #[test]
 fn a_plan_is_decided_on_its_block_and_answered_in_words_from_the_composer() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::test_frames::Driver;
     use fuju::Modifiers;
 
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.with_client(|cx| cx.set_reduce_motion(true));
     let (store, window_state, session_id, mut live, scripted) = seed_chat_scripted(
         cx,
         log_of(&Timeline::default()),
@@ -1004,11 +994,11 @@ fn a_plan_is_decided_on_its_block_and_answered_in_words_from_the_composer() {
 
 #[test]
 fn a_childs_requests_are_answered_on_its_leads_cards() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use fuju::Modifiers;
 
-    cx.update(crate::markdown::init);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.with_client(crate::markdown::init);
+    cx.with_client(|cx| cx.set_reduce_motion(true));
     let lead = thread_meta(None);
     let mut child = thread_meta(None);
     child.parent_session_id = Some(lead.id.clone());
@@ -1210,11 +1200,11 @@ fn a_childs_requests_are_answered_on_its_leads_cards() {
 
 #[test]
 fn a_finished_turn_offers_its_fork_beside_the_answer() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use agent::{ProviderKind, TurnStatus};
     use fuju::Modifiers;
 
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.with_client(|cx| cx.set_reduce_motion(true));
     for (provider, running, offered) in [
         (ProviderKind::ClaudeCode, false, true),
         (ProviderKind::Cursor, false, false),
@@ -1250,7 +1240,7 @@ fn a_finished_turn_offers_its_fork_beside_the_answer() {
             ] {
                 events.try_send(event).unwrap();
             }
-            let sent = |cx: &TestPage| {
+            let sent = |cx: &Driver| {
                 store.read_with(cx, |store, cx| {
                     store
                         .with_timeline_for(
@@ -1312,7 +1302,9 @@ fn a_finished_turn_offers_its_fork_beside_the_answer() {
                 .find(|meta| meta.fork_origin.is_some())
                 .map(|meta| meta.id.clone())
         };
-        live.wait_until(window, "the fork", |cx| cx.update(|cx| fork(cx).is_some()));
+        live.wait_until(window, "the fork", |cx| {
+            crate::session::Access::inspect(cx, |cx| fork(cx).is_some())
+        });
         let fork_id = window.update(|_, cx| fork(cx)).unwrap();
         window.update(|_, cx| store.update(cx, |store, cx| store.show_alone(fork_id.clone(), cx)));
         let (_view, window) = open_chat(cx, false, store.clone(), window_state, fork_id);
@@ -1326,7 +1318,7 @@ fn a_finished_turn_offers_its_fork_beside_the_answer() {
 
 #[test]
 fn a_rewind_divider_offers_what_its_harness_keeps() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use agent::test_support::{ev, item};
     use agent::{LaterHistory, ProviderKind, RewindMode};
     use fuju::Modifiers;
@@ -1440,7 +1432,7 @@ fn a_rewind_divider_offers_what_its_harness_keeps() {
 
 #[test]
 fn an_earlier_running_command_stays_visible_after_interim_prose_and_opens_on_click() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::test_frames::Driver;
     use fuju::Modifiers;
 
@@ -1473,7 +1465,7 @@ fn an_earlier_running_command_stays_visible_after_interim_prose_and_opens_on_cli
     ]);
 
     let mut thread = ScriptedThread::new(cx, log_of(&timeline), 0, true);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.with_client(|cx| cx.set_reduce_motion(true));
     let (_view, cx) = thread.open(cx);
     let cx: &mut Driver = cx;
     cx.resize(fuju::Size::new(720., 700.));
@@ -1593,7 +1585,7 @@ fn open_terminal_thread(
     items: Vec<agent::AgentEvent>,
     terminals: Vec<tcode_protocol::TerminalStatus>,
     owed: Vec<tcode_protocol::BackgroundTaskStatus>,
-    cx: &mut TestPage,
+    cx: &mut Driver,
 ) -> (
     ScriptedThread,
     crate::session::Model<ChatView>,
@@ -1614,7 +1606,7 @@ fn open_terminal_thread(
 
 #[test]
 fn a_run_record_is_drawn_as_a_card_that_follows_its_terminal() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let command = ["npm test"; 20].join("\n");
     let (mut thread, _, cx) = open_terminal_thread(
         vec![run_record(&command)],
@@ -1642,7 +1634,7 @@ fn a_run_record_is_drawn_as_a_card_that_follows_its_terminal() {
 
 #[test]
 fn an_interactive_terminals_link_opens_the_panel_on_its_tab() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::window_state::{NavigationPanel, OpenPanel};
     use tcode_protocol::Command;
     let shell = tcode_protocol::TerminalStatus {
@@ -1711,7 +1703,7 @@ fn an_interactive_terminals_link_opens_the_panel_on_its_tab() {
 
 #[test]
 fn show_terminal_on_a_run_card_opens_the_command_beside_the_chat() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (mut thread, _, cx) = open_terminal_thread(
         vec![run_record("npm test")],
         vec![listed_terminal(Some(0))],
@@ -1741,7 +1733,7 @@ fn show_terminal_on_a_run_card_opens_the_command_beside_the_chat() {
 
 #[test]
 fn a_typed_record_is_a_line_of_its_own_with_its_text() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (thread, _, cx) = open_terminal_thread(
         vec![
             terminal_record("terminal_input", Some("7"), Some(7), Some("y\r")),
@@ -1761,17 +1753,12 @@ fn a_typed_record_is_a_line_of_its_own_with_its_text() {
     }
     click(cx, format!("activity-{long}").leak());
     click(cx, format!("received-{long}-copy").leak());
-    assert_eq!(
-        cx.read_from_clipboard()
-            .and_then(|item| item.text())
-            .as_deref(),
-        Some("cd src\\r\nls\\r")
-    );
+    assert_eq!(cx.clipboard_text().as_deref(), Some("cd src\\r\nls\\r"));
 }
 
 #[test]
 fn an_exit_notice_is_not_drawn_raw_and_links_to_its_terminal() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (mut thread, _, cx) = open_terminal_thread(
         vec![user_event(
             "told",

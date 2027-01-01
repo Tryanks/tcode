@@ -1,3 +1,5 @@
+#[cfg(any(feature = "native-dialogs", test))]
+pub(crate) mod files;
 mod focus;
 mod model;
 pub use focus::{Focus, Focusable, WeakFocus};

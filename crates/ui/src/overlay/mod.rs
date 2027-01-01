@@ -669,7 +669,7 @@ pub(crate) fn active_sheet(window: &Surface, cx: &ClientUi) -> Option<Model<Shee
 mod tests {
     use super::*;
     use crate::test_client::{ScriptedHost, open_empty_root, project_at};
-    use crate::test_frames::{Driver, TestPage};
+    use crate::test_frames::Driver;
     use crate::test_frames::{draw, draw_settled, resize};
     use tcode_protocol::{Command, CommandResponse, Query, QueryResponse};
 
@@ -677,9 +677,9 @@ mod tests {
         root.read_with(cx, |root, _| root.overlays.clone())
     }
 
-    fn body_window(cx: &mut TestPage) -> (Model<crate::overlay::Root>, &mut Driver) {
-        cx.update(crate::test_client::init);
-        cx.update(crate::window_seam::force_mobile_layout);
+    fn body_window(cx: &mut Driver) -> (Model<crate::overlay::Root>, &mut Driver) {
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::window_seam::force_mobile_layout);
         open_empty_root(cx)
     }
 
@@ -703,9 +703,9 @@ mod tests {
         }
     }
 
-    fn project_dialog_enter(cx: &mut TestPage, kind: &str, invalid: bool) {
+    fn project_dialog_enter(cx: &mut Driver, kind: &str, invalid: bool) {
         let host = ScriptedHost::manual(crate::store::WorkspaceAttachment::Local, cx);
-        let seed = |cx: &mut TestPage| {
+        let seed = |cx: &mut Driver| {
             host.seed_index(
                 vec![project_at("project", std::path::Path::new("/host/project"))],
                 vec![],
@@ -821,7 +821,7 @@ mod tests {
         vetoes: Rc<std::cell::Cell<bool>>,
         closed: Rc<std::cell::Cell<usize>>,
         width: f32,
-        cx: &mut TestPage,
+        cx: &mut Driver,
     ) -> &mut Driver {
         let (_root, cx) = body_window(cx);
         resize(cx, width, 800.);
@@ -842,7 +842,7 @@ mod tests {
 
     #[test]
     fn a_sheet_dialog_closes_as_a_dialog_does() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let vetoes = Rc::new(std::cell::Cell::new(true));
         let closed = Rc::new(std::cell::Cell::new(0));
         let cx = open_sheet(vetoes.clone(), closed.clone(), 390., cx);
@@ -862,13 +862,13 @@ mod tests {
 
     #[test]
     fn a_dialog_leaves_enter_to_the_control_with_the_keyboard() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         use crate::widgets::{
             Button,
             input::{Input, InputState},
         };
 
-        cx.update(crate::test_client::init);
+        cx.with_client(crate::test_client::init);
         let (root, cx) = open_empty_root(cx);
         let applied = Rc::new(std::cell::Cell::new(false));
         let field = cx.update(|window, cx| {
@@ -888,9 +888,6 @@ mod tests {
         draw(cx);
         let enter = |cx: &mut Driver| {
             cx.keys("enter");
-            cx.event(fuju::KeyInput {
-                keystroke: fuju::KeyInput::parse("enter").unwrap(),
-            });
             draw(cx);
         };
 
@@ -913,7 +910,7 @@ mod tests {
 
     #[test]
     fn project_dialog_enter_cases() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         for (kind, invalid) in [
             ("create", false),
             ("change", false),

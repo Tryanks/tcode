@@ -1020,11 +1020,11 @@ fn agent_choices(
 mod tests {
     use super::*;
     use crate::test_client::LiveHost;
-    use crate::test_frames::{Driver, TestPage};
+    use crate::test_frames::Driver;
 
     fn composer_window(
         cwd: std::path::PathBuf,
-        cx: &mut TestPage,
+        cx: &mut Driver,
     ) -> (Model<Composer>, LiveHost, &mut Driver) {
         let mut live = LiveHost::new(cx, "trigger-menu-test", |store, _| {
             let entry = |name: &str, kind, inline| agent::ProviderCommand {
@@ -1068,7 +1068,7 @@ mod tests {
 
     #[test]
     fn unmatched_command_and_skill_tokens_open_no_menu() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (_composer, _host, cx) = composer_window(std::env::temp_dir(), cx);
         for (text, visible) in [
             ("/mod", true),
@@ -1089,14 +1089,14 @@ mod tests {
         ] {
             cx.keys("secondary-a backspace");
             cx.type_text(text);
-            cx.update(|window, cx| window.draw(cx).clear(cx));
+            crate::test_frames::draw(cx);
             assert_eq!(cx.bounds("menu-row-0").is_some(), visible, "{text:?}");
         }
     }
 
     #[test]
     fn picking_an_inline_command_replaces_only_the_trigger() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (composer, _host, cx) = composer_window(std::env::temp_dir(), cx);
         cx.type_text("请检查\n内容");
         cx.keys("left left");
@@ -1110,10 +1110,10 @@ mod tests {
 
     #[test]
     fn picking_compact_inserts_the_command_without_running_it() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (composer, _host, cx) = composer_window(std::env::temp_dir(), cx);
         cx.type_text("/comp");
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        crate::test_frames::draw(cx);
         cx.update(|window, cx| {
             window.dispatch_action(
                 Box::new(crate::widgets::input::Enter {
@@ -1130,7 +1130,7 @@ mod tests {
 
     #[test]
     fn arrow_keys_move_the_highlighted_mention() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let cwd = crate::store::tests::scratch_root("trigger-menu-files");
         std::fs::create_dir_all(&cwd).unwrap();
         for index in 0..3 {
@@ -1159,7 +1159,7 @@ mod tests {
 
     #[test]
     fn a_pick_replaces_the_whole_trigger_wherever_a_word_is_being_composed() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (composer, _host, cx) = composer_window(std::env::temp_dir(), cx);
         for (caret_back, composed, draft) in [
             ("", "act", "/compact "),

@@ -171,10 +171,14 @@ impl Fonts {
         }
     }
 
-    fn metrics(&self, text: &str, font: &Font) -> Result<TextMetrics> {
-        let (layout, line) = self.layout(text, font)?;
+    fn width(layout: &IDWriteTextLayout) -> Result<f32> {
         let mut metrics = DWRITE_TEXT_METRICS::default();
         unsafe { layout.GetMetrics(&mut metrics)? }
+        Ok(metrics.widthIncludingTrailingWhitespace)
+    }
+
+    fn metrics(&self, text: &str, font: &Font) -> Result<TextMetrics> {
+        let (layout, line) = self.layout(text, font)?;
         let mut carets = Vec::new();
         let mut utf16 = 0;
         let mut hit = Default::default();
@@ -191,7 +195,7 @@ impl Fonts {
         }
         carets.push((text.len(), end));
         Ok(TextMetrics {
-            width: metrics.widthIncludingTrailingWhitespace,
+            width: Self::width(&layout)?,
             ascent: line.baseline,
             descent: line.height - line.baseline,
             carets,
@@ -200,6 +204,12 @@ impl Fonts {
 }
 
 impl TextSystem for Fonts {
+    fn advance(&self, text: &str, font: &Font) -> f32 {
+        self.layout(text, font)
+            .and_then(|(layout, _)| Self::width(&layout))
+            .expect("DirectWrite layout failed")
+    }
+
     fn measure(&self, text: &str, font: &Font) -> TextMetrics {
         self.metrics(text, font).expect("DirectWrite layout failed")
     }
@@ -382,8 +392,10 @@ use crate::text::RunKey;
 pub(super) struct Shaper {
     fonts: Fonts,
     collector: IDWriteTextRenderer,
-    cache: HashMap<RunKey, Vec<Glyph>>,
-    count: usize,
+    cache: crate::instances::runs::Runs<Glyph>,
+    // The atlas uses the COM address as a key. Keep a reference even when
+    // the last shaped line using that face has been evicted.
+    atlas_faces: HashMap<usize, IDWriteFontFace>,
 }
 
 impl Shaper {
@@ -396,15 +408,14 @@ impl Shaper {
         Self {
             fonts,
             collector,
-            cache: HashMap::new(),
-            count: 0,
+            cache: Default::default(),
+            atlas_faces: HashMap::new(),
         }
     }
 
     pub fn reset_if_full(&mut self) -> bool {
-        if self.count > 128 * 1024 || self.cache.len() > 4096 {
-            self.count = 0;
-            self.cache.clear();
+        if self.atlas_faces.len() > 512 {
+            self.atlas_faces.clear();
             return true;
         }
         false
@@ -429,24 +440,20 @@ impl Shaper {
             unreachable!()
         };
         let key = RunKey::new(text, font);
-        let glyphs = match self.cache.entry(key) {
-            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                let (layout, line) = self.fonts.layout(text, font).map_err(|e| e.to_string())?;
-                let mut glyphs = Vec::<Glyph>::new();
-                unsafe {
-                    layout.Draw(
-                        Some((&raw mut glyphs).cast()),
-                        &self.collector,
-                        0.,
-                        -line.baseline,
-                    )
-                }
-                .map_err(|e| e.to_string())?;
-                self.count += glyphs.len();
-                entry.insert(glyphs)
+        let glyphs = self.cache.try_shape(key, || {
+            let (layout, line) = self.fonts.layout(text, font).map_err(|e| e.to_string())?;
+            let mut glyphs = Vec::<Glyph>::new();
+            unsafe {
+                layout.Draw(
+                    Some((&raw mut glyphs).cast()),
+                    &self.collector,
+                    0.,
+                    -line.baseline,
+                )
             }
-        };
+            .map_err(|e| e.to_string())?;
+            Ok::<_, String>(glyphs)
+        })?;
         let (clip, scale, offset) = glyph_space(list, clip);
         let visible = pen_range(draw, origin.x, font.size);
         for g in glyphs {
@@ -456,8 +463,9 @@ impl Shaper {
             let (x, sx) = quarter((origin.x + g.x) * scale + offset.x);
             let (y, sy) = quarter((origin.y + g.y) * scale + offset.y);
             let size = g.size * scale;
+            let face = g.face.as_raw() as usize;
             let key = GlyphKey {
-                face: g.face.as_raw() as usize,
+                face,
                 glyph: g.id,
                 scale: size.to_bits(),
                 x: sx,
@@ -465,6 +473,9 @@ impl Shaper {
                 ink: 0,
             };
             let tile = atlas.glyph(key, |a| {
+                self.atlas_faces
+                    .entry(face)
+                    .or_insert_with(|| g.face.clone());
                 let (bounds, coverage) =
                     raster(&self.fonts.0, g, size, sx, sy).map_err(|e| e.to_string())?;
                 if coverage.is_empty() {

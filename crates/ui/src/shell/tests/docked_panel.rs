@@ -47,9 +47,9 @@ fn press_control(selector: &'static str, cx: &mut Driver) {
 /// it.
 #[test]
 fn a_panel_docks_beside_the_conversation_and_leaves_the_keyboard() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.with_client(|cx| cx.set_reduce_motion(true));
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
     one_pane(ROOMY, cx);
@@ -78,7 +78,7 @@ fn a_panel_docks_beside_the_conversation_and_leaves_the_keyboard() {
 /// keyboard goes back.
 #[test]
 fn a_narrow_pane_is_covered_and_its_panel_takes_the_keyboard() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
@@ -109,7 +109,7 @@ fn a_narrow_pane_is_covered_and_its_panel_takes_the_keyboard() {
 /// says; the same goes for one the reader expanded.
 #[test]
 fn an_agent_opened_from_a_covering_panel_closes_it() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (shell, host, cx) = mount_lead_with_agent(cx);
     // Its agent runs, and what shows that rests only with motion reduced.
@@ -144,7 +144,7 @@ fn an_agent_opened_from_a_covering_panel_closes_it() {
 /// pane too narrow for both.
 #[test]
 fn escape_closes_an_expanded_panel() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (shell, _host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
@@ -163,7 +163,7 @@ fn escape_closes_an_expanded_panel() {
 /// back hands it to where it was. A pane without the keyboard takes nothing.
 #[test]
 fn a_pane_narrowing_into_cover_hands_the_panel_the_keyboard() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);

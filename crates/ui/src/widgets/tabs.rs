@@ -975,7 +975,7 @@ mod tests {
     use super::*;
     use crate::scene::Component;
     use crate::session::ModelCx;
-    use crate::test_frames::{Driver, TestPage};
+    use crate::test_frames::Driver;
     use fuju::Modifiers;
     use std::cell::Cell;
 
@@ -1007,14 +1007,14 @@ mod tests {
 
     #[test]
     fn a_trailing_control_does_not_activate_its_tab() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
         let clicks = Rc::new(Cell::new((0, 0)));
         let (_, cx) = cx.mount({
             let clicks = clicks.clone();
             move |_, _| Closable(clicks)
         });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        crate::test_frames::draw(cx);
         let close = bounds(cx, "close");
         cx.click_at(close.center(), Modifiers::default());
         assert_eq!(clicks.get(), (0, 1));

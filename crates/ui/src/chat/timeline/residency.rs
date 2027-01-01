@@ -639,7 +639,7 @@ pub(in crate::chat) struct PaintedRowsChange {
 mod tests {
     use super::*;
     use crate::chat::tests::*;
-    use crate::test_frames::TestPage;
+    use crate::test_frames::Driver;
     use crate::test_frames::draw_settled;
 
     #[test]
@@ -700,7 +700,7 @@ mod tests {
 
     #[test]
     fn in_flight_markdown_update_finishes_with_latest_text() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         use crate::test_frames::Driver;
         let original = large_markdown("original");
         let latest = format!("{}\n```\nedited\n```\n", large_markdown("edited"));
@@ -713,10 +713,9 @@ mod tests {
         cx.flush();
         let store = thread.store.clone();
         let window_state = cx.model(|_| WindowState::default());
-        let window = cx.add_window(|window, cx| {
+        let (_, cx) = cx.mount(|window, cx| {
             ChatView::new(store, window_state, Some(THREAD.to_owned()), window, cx)
         });
-        let cx = &mut Driver::from_window(window.into(), cx);
         cx.resize(fuju::Size::new((1_024.), 700.));
         assert!(
             painted_markdown_block(cx).is_none(),
@@ -734,7 +733,7 @@ mod tests {
 
     #[test]
     fn session_switch_does_not_resurrect_in_flight_markdown() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         use crate::test_frames::Driver;
         let text = format!("{}\n```\nstale\n```\n", large_markdown("stale session"));
         let mut threads = seed_two_threads(
@@ -744,11 +743,9 @@ mod tests {
         );
         let window_state = cx.model(|_| WindowState::default());
         let store = threads.store.clone();
-        let window = cx.add_window(|window, cx| {
+        let (view, cx) = cx.mount(|window, cx| {
             ChatView::new(store, window_state, Some(threads.first.clone()), window, cx)
         });
-        let view = window.root(cx).expect("the chat is the window's root");
-        let cx = &mut Driver::from_window(window.into(), cx);
         cx.resize(fuju::Size::new((1_024.), 700.));
         assert!(
             painted_markdown_block(cx).is_none(),

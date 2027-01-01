@@ -96,7 +96,7 @@ impl Component for Ticks {
 mod tests {
     use std::cell::Cell;
 
-    use crate::test_frames::{Driver, TestPage};
+    use crate::test_frames::Driver;
 
     use super::*;
 
@@ -119,14 +119,14 @@ mod tests {
 
     fn draw(cx: &mut Driver) -> Option<u64> {
         cx.flush();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        crate::test_frames::draw(cx);
         SHOWN.with(Cell::get)
     }
 
     #[test]
     fn a_clock_counts_the_seconds_the_executor_passes() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        let started = cx.update(|cx| crate::time::now_millis(cx)) - 5_000;
+        let cx = &mut crate::test_frames::Driver::new();
+        let started = cx.with_client(|cx| crate::time::now_millis(cx)) - 5_000;
         let (_, cx) = cx.mount(|_, _| Since(started));
         assert_eq!(draw(cx), Some(5_000));
         cx.advance(Duration::from_secs(1));

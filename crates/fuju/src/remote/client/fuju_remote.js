@@ -1,3 +1,4 @@
+// Adapted for Fuju.rs, including host messages, field shortcuts and accessibility patches.
 // The page side of a Fuju application that a desktop application serves to the browser (Tryanks.Fuju.Web's
 // RemoteBrowserServer): connects to the application over a WebSocket, applies what it sends with the page's core
 // (fuju_domweb.core.js, loaded before this as a plain script) and sends the page's input back. The messages are those of
@@ -35,6 +36,7 @@
   // The port is scoped to this connection. Its payloads are opaque bytes.
   const APPLICATION = 128;
   const FIELD_SHORTCUTS = 129;
+  const A11Y_PATCH = 130, ACCEPT_A11Y_PATCH = 1 << 24;
   const fieldShortcuts = new Map();
   function postApplication(bytes) {
     if (!(bytes instanceof Uint8Array) || bytes.length >= 128 * 1024 ||
@@ -568,7 +570,7 @@
     case BYE:
       end(readString(dv, 1)[0]);
       return null;
-    case POPUP_CREATE: case POPUP_MOVE: case POPUP_SHOW: case POPUP_DESTROY: case A11Y_SYNC: case A11Y_DESTROY:
+    case POPUP_CREATE: case POPUP_MOVE: case POPUP_SHOW: case POPUP_DESTROY: case A11Y_SYNC: case A11Y_PATCH: case A11Y_DESTROY:
       return handleSurface(kind, dv, buffer);
     default:
       throw new Error('A message of an unknown kind: ' + kind);
@@ -608,6 +610,61 @@
   window.addEventListener('resize', viewportChanged);
   if (window.visualViewport) window.visualViewport.addEventListener('resize', viewportChanged);
 
+  // Keep the last server data separate from DOM state. A full sync also
+  // replaces this index on recovery, including the synthetic root (0:0).
+  function indexTree(w, root) {
+    const nodes = new Map();
+    function visit(node) {
+      nodes.set(core.a11yKey(w, node), node);
+      if (node.children) node.children.forEach(visit);
+    }
+    visit(root);
+    w.a11ySnapshot = nodes;
+    return root;
+  }
+
+  function patchTree(w, patch) {
+    const nodes = w.a11ySnapshot;
+    const lookup = key => {
+      const node = nodes.get(key);
+      if (!node) throw new Error('Unknown accessibility node ' + key);
+      return node;
+    };
+    const layoutOnly = !(patch.set.length || patch.remove.length || patch.order.length);
+    const placed = node => {
+      if (layoutOnly) core.a11yBounds(w.a11yNodes.get(core.a11yKey(w, node)), node);
+    };
+    // A shift applies to the old set of siblings. Each offset is exact in
+    // the same single precision as the server's parent-relative geometry.
+    for (const [parent, x, y] of patch.shift) {
+      for (const child of lookup(parent).children) {
+        child.bounds[0] = Math.fround(Math.fround(child.bounds[0]) + Math.fround(x));
+        child.bounds[1] = Math.fround(Math.fround(child.bounds[1]) + Math.fround(y));
+        placed(child);
+      }
+    }
+    for (const [key, x, y, width, height] of patch.bounds) {
+      const node = lookup(key);
+      node.bounds = [x, y, width, height];
+      placed(node);
+    }
+    if (layoutOnly) return null;
+
+    // Parents keep references to their children. Replace all properties in
+    // place, including the disappearance of optional values and attributes.
+    for (const node of patch.set) {
+      const key = core.a11yKey(w, node);
+      const saved = nodes.get(key);
+      if (saved) {
+        for (const name of Object.keys(saved)) if (name !== 'children') delete saved[name];
+        Object.assign(saved, node);
+      } else nodes.set(key, node);
+    }
+    for (const [parent, children] of patch.order) lookup(parent).children = children.map(lookup);
+    for (const key of patch.remove) nodes.delete(key);
+    return lookup('0:0');
+  }
+
   function handleSurface(kind, dv, buffer) {
     const id = dv.getInt32(1, true);
     switch (kind) {
@@ -630,12 +687,15 @@
     case POPUP_DESTROY:
       core.guard(() => core.destroyPopup(id));
       break;
-    case A11Y_SYNC: {
+    case A11Y_SYNC:
+    case A11Y_PATCH: {
       const seen = dv.getInt32(5, true), units = dv.getInt32(9, true);
       if (units < 0 || 13 + units * 2 > buffer.byteLength) throw new Error('An accessibility tree shorter than it says');
       const w = core.windows.get(id);
       if (w && !w.closed && !w.isPopup) {
-        const tree = JSON.parse(utf16.decode(new Uint8Array(buffer, 13, units * 2)));
+        const data = JSON.parse(utf16.decode(new Uint8Array(buffer, 13, units * 2)));
+        const tree = kind === A11Y_SYNC ? indexTree(w, data) : patchTree(w, data);
+        if (!tree) break;
         // A tree made before the application read the user's move of the focus into a field leaves the page's focus
         // where the user put it, as a field's focus does (FIELD_FOCUS).
         const keepFocus = fieldFocusReport > seen;
@@ -1120,7 +1180,7 @@
   }
 
   function hello(flags) {
-    flags = appearance(flags);
+    flags = appearance(flags) | ACCEPT_A11Y_PATCH;
     const rect = host.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
     const dv = withLocale(HELLO, 1 + 2 + 4 + 5 * 8);

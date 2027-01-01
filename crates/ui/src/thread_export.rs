@@ -4,7 +4,6 @@ use std::path::PathBuf;
 use tcode_protocol::ThreadExportFormat;
 
 use crate::overlay::{DialogActions, Notification};
-use crate::save_file::NATIVE_SAVE_PANEL;
 use crate::store::{Artifact, WorkspaceStore};
 
 pub(crate) fn prompt_thread_export<V: 'static>(
@@ -45,6 +44,7 @@ fn open_delivery_dialog(
         name = name.clone(),
         size = format_size(artifact.bytes.len() as u64)
     );
+    let native = crate::save_file::native_panel(cx);
     let can_download = crate::save_file::delivers(cx);
     window.open_dialog(cx, move |builder, _, _| {
         let summary = summary.clone();
@@ -93,7 +93,7 @@ fn open_delivery_dialog(
                                 }),
                         )
                     })
-                    .when(NATIVE_SAVE_PANEL, |actions| {
+                    .when(native, |actions| {
                         let artifact = save_artifact.clone();
                         let directory = directory.clone();
                         actions.child(

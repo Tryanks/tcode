@@ -566,23 +566,11 @@ impl Composer {
 
     #[cfg(feature = "native-dialogs")]
     pub(in super::super) fn pick_paths(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
-        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: None,
-        });
+        let picked = cx.pick(crate::session::files::Picker::Attachments);
         let attached = self.attached.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let paths = match picked.await {
-                Ok(Ok(Some(paths))) => paths,
-                Ok(Ok(None)) | Err(_) => return,
-                Ok(Err(error)) => {
-                    let _ = this.update_in(cx, |_, window, cx| {
-                        window.notify_error(tr!("attach.files_failed", error = error), cx);
-                    });
-                    return;
-                }
+            let Ok(paths) = picked.recv().await else {
+                return;
             };
             let _ = this.update_in(cx, |composer, window, cx| {
                 attached.update(cx, |attached, cx| attached.add_paths(paths, window, cx));

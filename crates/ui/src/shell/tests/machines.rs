@@ -24,7 +24,7 @@ fn started_on_b() -> Vec<tcode_core::session::StoredEvent> {
 
 #[test]
 fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::agents_panel::Agents;
     use crate::store::SubThreadState;
     use tcode_core::control::{RemoteChild, RemoteChildState};
@@ -135,7 +135,7 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
 
 #[test]
 fn a_remote_childs_approval_is_answered_on_the_leads_card_unless_its_machine_only_lets_view() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_core::control::{RemoteChild, RemoteChildState};
     reduce_motion(cx);
     for view_only in [false, true] {
@@ -244,7 +244,7 @@ fn a_remote_childs_approval_is_answered_on_the_leads_card_unless_its_machine_onl
 
 #[test]
 fn a_link_to_a_machine_outside_the_scope_shows_it_and_then_the_thread() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     reduce_motion(cx);
     let (shell, hosts, _client, cx) = mount_workspace(
         cx,
@@ -302,7 +302,7 @@ fn asked(host: &MountedShell, wanted: impl Fn(&tcode_protocol::Query) -> bool) -
 
 #[test]
 fn a_bare_link_to_a_thread_that_stayed_behind_opens_on_the_machine_the_conversation_came_from() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     reduce_motion(cx);
     let (shell, hosts, _client, cx) = mount_workspace(
         cx,
@@ -375,7 +375,7 @@ fn a_bare_link_to_a_thread_that_stayed_behind_opens_on_the_machine_the_conversat
 
 #[test]
 fn a_project_link_from_before_the_move_names_the_project_it_became() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     reduce_motion(cx);
     let (shell, hosts, _client, cx) = mount_workspace(
         cx,
@@ -412,7 +412,7 @@ fn closed_to_the_group(id: &str, revision: u64) -> tcode_client::pairing::Paired
 
 #[test]
 fn a_link_to_a_machine_closed_to_the_group_or_hidden_here_says_so_and_opens_nothing() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     reduce_motion(cx);
     let mut hidden = scoped(host_scope("solo"));
     hidden.workspace.as_mut().unwrap().hidden = vec!["nas".into()];
@@ -456,7 +456,7 @@ fn a_link_to_a_machine_closed_to_the_group_or_hidden_here_says_so_and_opens_noth
 
 #[test]
 fn a_project_link_to_a_machine_still_connecting_starts_its_thread_once_it_is_up() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     reduce_motion(cx);
     let (shell, hosts, _client, cx) = mount_workspace(
         cx,
@@ -504,7 +504,7 @@ fn a_project_link_to_a_machine_still_connecting_starts_its_thread_once_it_is_up(
 
 #[test]
 fn a_mention_of_another_machines_project_names_that_machine_on_its_chip() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     reduce_motion(cx);
     let (shell, hosts, _client, cx) = mount_workspace(
         cx,
@@ -556,7 +556,7 @@ fn retrying(reason: tcode_client::ConnectionFailure) -> tcode_client::Connection
 
 #[test]
 fn a_member_that_closes_itself_to_the_group_leaves_until_it_opens_again() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let members = ["host-a", "host-b"].map(|id| tcode_client::pairing::PairedHost {
@@ -603,7 +603,7 @@ fn a_member_that_closes_itself_to_the_group_leaves_until_it_opens_again() {
 
 #[test]
 fn a_machine_paired_here_answers_for_itself_whatever_its_groups_heard() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let paired = ["host-a", "host-b"].map(|id| tcode_client::pairing::PairedHost {

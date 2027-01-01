@@ -1,4 +1,4 @@
-use crate::test_frames::TestPage;
+use crate::test_frames::Driver;
 use agent::{
     ProviderKind,
     test_support::{ev, item},
@@ -22,7 +22,7 @@ fn thread_meta_p(provider: ProviderKind, id: &str, parent: Option<&str>) -> Sess
     meta
 }
 
-fn host_with_index(cx: &mut TestPage, index: IndexSnapshot) -> ScriptedHost {
+fn host_with_index(cx: &mut Driver, index: IndexSnapshot) -> ScriptedHost {
     let host = ScriptedHost::manual(WorkspaceAttachment::Local, cx);
     host.push(Topic::Index, ServerEvent::IndexSnapshot(index));
     host.poll();
@@ -54,7 +54,7 @@ fn child_activity(
 
 #[test]
 fn the_summary_counts_each_row_by_the_state_the_row_shows() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::store::SubThreadState;
     use tcode_core::project::WorktreeInfo;
     use tcode_core::settlement::{AgentDelivery, AgentExecution, AgentReport};
@@ -179,7 +179,7 @@ fn the_summary_counts_each_row_by_the_state_the_row_shows() {
 
 #[test]
 fn a_running_agents_activity_gives_way_to_its_result() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use agent::ItemStatus;
     use tcode_core::session::LatestActivity;
     use tcode_core::settlement::{AgentDelivery, AgentExecution, AgentReport};
@@ -327,7 +327,7 @@ fn a_running_agents_activity_gives_way_to_its_result() {
 
 #[test]
 fn settle_all_button_sends_the_lead_command() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_core::settlement::{AgentDelivery, AgentExecution, AgentReport};
     use tcode_protocol::Command;
     let thread = |id: &str, parent: Option<&str>| thread_meta_p(ProviderKind::Codex, id, parent);
@@ -384,7 +384,7 @@ fn settle_all_button_sends_the_lead_command() {
 
 #[test]
 fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplicate() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::store::SubThreadState;
     use agent::ItemStatus;
     use tcode_protocol::NativeSubagentStatus;
@@ -479,7 +479,7 @@ fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplic
         })
     });
 
-    let assert_consistent = |cx: &mut TestPage| {
+    let assert_consistent = |cx: &mut Driver| {
         store.read_with(cx, |store, cx| {
             let agents = Agents::of(store, "lead", cx);
             assert_eq!(agents.count(), 2);
@@ -547,7 +547,7 @@ fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplic
 
 #[test]
 fn a_runs_agents_are_grouped_under_it_and_counted_as_agents() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use super::{Listed, RunFolds};
     use agent::{ItemStatus, RunPlace};
 

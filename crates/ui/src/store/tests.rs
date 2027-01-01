@@ -1,5 +1,5 @@
 use crate::session::{ClientUi, Model};
-use crate::test_frames::TestPage;
+use crate::test_frames::Driver;
 use agent::{
     AgentEvent, ItemContent, ProviderKind, TurnStatus,
     test_support::{ev, item},
@@ -40,13 +40,13 @@ fn index_envelope(event: ServerEvent) -> EventEnvelope {
 
 fn rc_subscribe<E: 'static + Clone>(
     entity: &Model<WorkspaceStore>,
-    cx: &mut TestPage,
+    cx: &mut Driver,
 ) -> std::rc::Rc<std::cell::RefCell<Vec<E>>>
 where
     WorkspaceStore: crate::session::Emits<E>,
 {
     let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    cx.update(|cx| {
+    cx.with_client(|cx| {
         let events = events.clone();
         cx.subscribe(entity, move |_, event: &E, _| {
             events.borrow_mut().push(event.clone());
@@ -103,9 +103,9 @@ struct ScriptedSpace {
 }
 
 impl ScriptedSpace {
-    fn new(cx: &mut TestPage) -> Self {
+    fn new(cx: &mut Driver) -> Self {
         use tcode_protocol::{ClientPayload, CommandResponse, HostMessage, Scope};
-        cx.update(crate::test_client::init);
+        cx.with_client(crate::test_client::init);
         let (to_host, requests) = async_channel::unbounded::<String>();
         let (replies, from_host) = async_channel::unbounded::<String>();
         let link = tcode_client::HostLink::new_remote(to_host, from_host, None);
@@ -130,11 +130,11 @@ impl ScriptedSpace {
         let recorded = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let worker_scope = scope.clone();
         let worker_recorded = recorded.clone();
-        let _pump = cx.background_executor.spawn({
+        let _pump = cx.with_client(|cx| cx.local.clone()).spawn({
             let link = link.clone();
             async move { link.pump().await }
         });
-        let _worker = cx.update(|cx| {
+        let _worker = cx.with_client(|cx| {
             cx.spawn(async move |_| {
                 while let Ok(line) = requests.recv().await {
                     let request = tcode_protocol::decode_client_line(&line).unwrap();
@@ -284,7 +284,7 @@ impl ScriptedSpace {
         }
     }
 
-    fn store(&mut self, cx: &mut TestPage) -> crate::session::Model<WorkspaceStore> {
+    fn store(&mut self, cx: &mut Driver) -> crate::session::Model<WorkspaceStore> {
         let workspace = self.attach_with(None, cx);
         self.wait_baseline(&workspace, cx);
         workspace
@@ -293,7 +293,7 @@ impl ScriptedSpace {
     fn attach_with(
         &mut self,
         client: Option<std::rc::Rc<dyn tcode_client::host::ClientHost>>,
-        cx: &mut TestPage,
+        cx: &mut Driver,
     ) -> crate::session::Model<WorkspaceStore> {
         cx.model(|cx| {
             WorkspaceStore::new_attached(
@@ -312,7 +312,7 @@ impl ScriptedSpace {
     fn wait_until(
         &self,
         workspace: &crate::session::Model<WorkspaceStore>,
-        cx: &mut TestPage,
+        cx: &mut Driver,
         what: &str,
         ready: impl Fn(&WorkspaceStore) -> bool,
     ) {
@@ -325,14 +325,14 @@ impl ScriptedSpace {
         panic!("timed out waiting for {what}");
     }
 
-    fn wait_baseline(&self, workspace: &crate::session::Model<WorkspaceStore>, cx: &mut TestPage) {
+    fn wait_baseline(&self, workspace: &crate::session::Model<WorkspaceStore>, cx: &mut Driver) {
         self.wait_until(workspace, cx, "space baseline", |s| s.baseline_ready());
     }
 
-    fn resolve<T: 'static>(&self, task: crate::session::Task<T>, cx: &mut TestPage) -> T {
+    fn resolve<T: 'static>(&self, task: crate::session::Task<T>, cx: &mut Driver) -> T {
         let out = std::rc::Rc::new(std::cell::RefCell::new(None));
         let slot = out.clone();
-        cx.update(|cx| {
+        cx.with_client(|cx| {
             cx.spawn(async move |_| *slot.borrow_mut() = Some(task.await))
                 .detach();
         });
@@ -348,7 +348,7 @@ impl ScriptedSpace {
 
 #[test]
 fn unreadable_member_settings_are_reported_and_never_written_over() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let saved = serde_json::json!("not this device's settings");
     let device = std::rc::Rc::new(
@@ -361,8 +361,8 @@ fn unreadable_member_settings_are_reported_and_never_written_over() {
             },
         ),
     );
-    cx.update(crate::test_client::init);
-    cx.update(|cx| crate::device::DevicePreferences::install(device.clone(), cx));
+    cx.with_client(crate::test_client::init);
+    cx.with_client(|cx| crate::device::DevicePreferences::install(device.clone(), cx));
     let mut space = ScriptedSpace::new(cx);
     let workspace = space.attach_with(Some(device.clone()), cx);
     let reported = rc_subscribe::<super::RuntimeEvent>(&workspace, cx);
@@ -387,9 +387,9 @@ fn unreadable_member_settings_are_reported_and_never_written_over() {
 
 #[test]
 fn what_a_newer_machine_sent_past_this_version_is_said_to_the_user_once() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    cx.update(crate::test_client::init);
+    cx.with_client(crate::test_client::init);
     let mut space = ScriptedSpace::new(cx);
     let workspace = space.store(cx);
     let reported = rc_subscribe::<super::RuntimeEvent>(&workspace, cx);
@@ -420,23 +420,23 @@ fn what_a_newer_machine_sent_past_this_version_is_said_to_the_user_once() {
 
 #[test]
 fn member_settings_are_saved_among_the_device_preferences() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_client::host::ClientHost as _;
     use tcode_core::settings::SidebarLayout;
-    cx.update(crate::test_client::init);
+    cx.with_client(crate::test_client::init);
     let root = ScratchDir::new("member-settings-saved");
     std::fs::create_dir_all(&*root).unwrap();
     let device = std::rc::Rc::new(tcode_traverse::NativeClientHost::new(
         root.0.clone(),
         "member",
     ));
-    cx.update(|cx| crate::device::DevicePreferences::install(device.clone(), cx));
+    cx.with_client(|cx| crate::device::DevicePreferences::install(device.clone(), cx));
     let mut space = ScriptedSpace::new(cx);
     let workspace = space.attach_with(Some(device.clone()), cx);
     space.wait_baseline(&workspace, cx);
     workspace.update(cx, |store, cx| store.cycle_project_sort(cx));
     cx.flush();
-    cx.update(|cx| {
+    cx.with_client(|cx| {
         crate::device::DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx)
     });
     let sort = workspace.read_with(cx, |store, _| store.project_sort());
@@ -451,9 +451,9 @@ fn member_settings_are_saved_among_the_device_preferences() {
 
 #[test]
 fn a_second_account_lists_the_cli_catalog_and_a_third_party_endpoint_only_its_card() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_core::settings::{EnvVar, ProviderProfile, ProviderSettings};
-    cx.update(crate::test_client::init);
+    cx.with_client(crate::test_client::init);
     let (store, _outgoing, incoming, _link, _pump) =
         crate::test_client::scripted_store(WorkspaceAttachment::Local, cx);
     let profile = |settings| ProviderProfile {
@@ -522,10 +522,10 @@ fn a_second_account_lists_the_cli_catalog_and_a_third_party_endpoint_only_its_ca
 
 #[test]
 fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_protocol::{ClientPayload, Scope, ServerEvent, Subscription};
-    cx.update(crate::test_client::init);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.with_client(crate::test_client::init);
+    cx.with_client(|cx| cx.set_reduce_motion(true));
     let mut host = ScriptedSpace::new(cx);
     let workspace = host.store(cx);
     cx.flush();
@@ -564,7 +564,7 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect() {
             }
         ]
     );
-    cx.update(|cx| {
+    cx.with_client(|cx| {
         crate::device::DevicePreferences::set_sidebar_layout(
             tcode_core::settings::SidebarLayout::Grouped,
             cx,
@@ -575,7 +575,7 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect() {
         crate::sidebar::SessionsSidebar::new(vec![workspace.clone()], window_state, cx)
     });
     cx.resize(fuju::Size::new(360., 800.));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
+    crate::test_frames::draw(cx);
     assert!(cx.bounds("project-header-shared").is_some());
     assert!(cx.bounds("sidebar-thread-shared-thread").is_some());
     *host.scope.borrow_mut() = Scope::Space {
@@ -725,7 +725,7 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect() {
 
 #[test]
 fn member_sidebar_and_read_preferences_change_without_host_commands() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let mut host = ScriptedSpace::new(cx);
     let workspace = host.store(cx);
     cx.flush();
@@ -774,7 +774,7 @@ fn member_sidebar_and_read_preferences_change_without_host_commands() {
 #[cfg(preview_backend)]
 #[test]
 fn preview_reads_the_attachment_route_when_saved_hosts_are_stale() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use std::rc::Rc;
     use tcode_client::host::{ClientHost as _, LiveHost};
     let root = crate::store::tests::scratch_root("preview-route");
@@ -822,7 +822,7 @@ fn preview_reads_the_attachment_route_when_saved_hosts_are_stale() {
     });
     host.addrs = vec!["192.168.1.161:47420".into()];
     current_host.authenticated(&host);
-    cx.update(|cx| assert_eq!(store.read(cx).preview_proxy().unwrap().unwrap().0, host));
+    cx.with_client(|cx| assert_eq!(store.read(cx).preview_proxy().unwrap().unwrap().0, host));
     assert_eq!(
         client.load_hosts().unwrap()[0].addrs,
         ["192.168.31.5:47420"]
@@ -833,8 +833,8 @@ fn preview_reads_the_attachment_route_when_saved_hosts_are_stale() {
 #[cfg(preview_backend)]
 #[test]
 fn preview_requests_for_an_unviewed_thread_reach_the_panel() {
-    let cx = &mut crate::test_frames::TestPage::new();
-    cx.update(crate::markdown::init);
+    let cx = &mut crate::test_frames::Driver::new();
+    cx.with_client(crate::markdown::init);
     let (store, _requests, _replies, _link) =
         crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     let requests = store.read_with(cx, |store, _| store.remote_preview_requests());
@@ -883,11 +883,11 @@ fn cycle_reconnect(store: &mut WorkspaceStore) {
 
 #[test]
 fn scripted_host_send_waits_for_ack_and_rejection_offers_retry() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let host = ScriptedHost::manual(WorkspaceAttachment::Local, cx);
     let store = host.store.clone();
-    cx.update(crate::markdown::init);
-    let deliveries = |cx: &TestPage| {
+    cx.with_client(crate::markdown::init);
+    let deliveries = |cx: &Driver| {
         store.read_with(cx, |store, cx| {
             store.delivery_messages_for(store.sole_thread().as_deref(), cx)
         })
@@ -1031,7 +1031,7 @@ fn scripted_host_send_waits_for_ack_and_rejection_offers_retry() {
 
 #[test]
 fn archived_list_coalesces_revisions_and_reports_failures() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let revision_event = |revision| {
         index_envelope(ServerEvent::IndexSummaryReplaced(
             tcode_protocol::IndexSummary {
@@ -1168,8 +1168,8 @@ fn archived_list_coalesces_revisions_and_reports_failures() {
 
 #[test]
 fn threads_wait_for_baseline_before_rendering_empty() {
-    let cx = &mut crate::test_frames::TestPage::new();
-    cx.update(crate::test_client::init);
+    let cx = &mut crate::test_frames::Driver::new();
+    cx.with_client(crate::test_client::init);
     for remote in [true, false] {
         let attachment = if remote {
             WorkspaceAttachment::Remote {
@@ -1234,7 +1234,7 @@ fn threads_wait_for_baseline_before_rendering_empty() {
 
 #[test]
 fn deleted_thread_keeps_its_pending_and_rejected_send_visible() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let mut live = LiveHost::new(cx, "tcode-deleted-pending", |disk, root| {
         disk.upsert_project(&project_at("p", root)).unwrap();
         disk.upsert_meta(&thread(root, "deleted", "p", None))
@@ -1298,7 +1298,7 @@ fn deleted_thread_keeps_its_pending_and_rejected_send_visible() {
 
 #[test]
 fn rapid_selection_is_immediate_idempotent_and_retires_old_loads() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (workspace, outgoing, _incoming, host) =
         crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     workspace.update(cx, |store, cx| {
@@ -1351,7 +1351,7 @@ fn rapid_selection_is_immediate_idempotent_and_retires_old_loads() {
 
 #[test]
 fn rapid_thread_revisit_keeps_cached_history_when_old_replies_arrive() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     for old_first in [false, true] {
         for empty in [false, true] {
             let (workspace, _outgoing, _incoming, host) =
@@ -1409,7 +1409,7 @@ fn rapid_thread_revisit_keeps_cached_history_when_old_replies_arrive() {
 
 #[test]
 fn paged_history_keeps_event_and_turn_cursors_absolute() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (workspace, outgoing, _incoming, host) =
         crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     workspace.update(cx, |store, cx| {
@@ -1467,7 +1467,7 @@ fn paged_history_keeps_event_and_turn_cursors_absolute() {
 
 #[test]
 fn a_full_remote_device_attributes_only_space_members() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_core::session::{Author, StoredEvent};
     let (workspace, _outgoing, _incoming, _link) = crate::test_client::manual_store(
         WorkspaceAttachment::Remote {
@@ -1540,7 +1540,7 @@ fn a_full_remote_device_attributes_only_space_members() {
 
 #[test]
 fn an_agent_message_names_its_sender_in_the_old_store_order() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use super::{Arrival, MessageSource};
     use tcode_core::control::action;
     use tcode_core::session::{
@@ -1643,7 +1643,7 @@ fn an_agent_message_names_its_sender_in_the_old_store_order() {
 
 #[test]
 fn a_thread_is_reported_read_once_its_conversation_loads() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (workspace, outgoing, _incoming, _link) =
         crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     let reads = || {
@@ -1757,7 +1757,7 @@ fn session_snapshot(session_id: &str, from: u64, records: Vec<StoredEvent>) -> E
     )
 }
 
-fn live_turn(workspace: &crate::session::Model<WorkspaceStore>, cx: &TestPage) -> Option<u64> {
+fn live_turn(workspace: &crate::session::Model<WorkspaceStore>, cx: &Driver) -> Option<u64> {
     workspace.read_with(cx, |store, cx| {
         store
             .with_timeline_for(
@@ -1777,7 +1777,7 @@ fn live_turn(workspace: &crate::session::Model<WorkspaceStore>, cx: &TestPage) -
 
 #[test]
 fn the_status_settles_the_running_turn_whichever_topic_arrives_first() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let status = draft_status();
     let id = status.session_id.clone();
     let status_event = |running: Option<u64>, question| {
@@ -1810,7 +1810,7 @@ fn the_status_settles_the_running_turn_whichever_topic_arrives_first() {
     for status_first in [false, true] {
         let (workspace, _outgoing, _incoming, _link) =
             crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
-        let open_question = |cx: &TestPage| {
+        let open_question = |cx: &Driver| {
             workspace.read_with(cx, |store, cx| {
                 store
                     .composer_state_for(store.sole_thread().as_deref(), cx)
@@ -1859,7 +1859,7 @@ fn the_status_settles_the_running_turn_whichever_topic_arrives_first() {
 
 #[test]
 fn open_threads_each_read_their_own_replica() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let a = draft_status();
     let mut b = with_running_turn(&a, None, Some(question()));
     b.session_id = "thread-b".into();
@@ -1916,7 +1916,7 @@ fn open_threads_each_read_their_own_replica() {
 
 #[test]
 fn a_window_cut_inside_the_running_turn_is_timed_from_the_host() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let status = with_running_turn(
         &draft_status(),
         Some(tcode_core::session::RunningTurn {
@@ -2003,18 +2003,17 @@ impl WorkspaceStore {
 }
 
 #[cfg(preview_backend)]
-#[gpui::test]
-fn show_here_moves_a_threads_preview_between_clients(
-    desk_cx: &mut TestPage,
-    laptop_cx: &mut TestPage,
-) {
+#[test]
+fn show_here_moves_a_threads_preview_between_clients() {
+    let desk_cx = &mut Driver::new();
+    let laptop_cx = &mut Driver::new();
     use crate::store::{PreviewPlace, PreviewReleased};
     let live = LiveHost::new(desk_cx, "preview-handover", |disk, root| {
         disk.upsert_project(&project_at("p", root)).unwrap();
         disk.upsert_meta(&thread(root, "one", "p", None)).unwrap();
     });
     let mux = live.mux();
-    let client = |name: &str, cx: &mut TestPage| {
+    let client = |name: &str, cx: &mut Driver| {
         let connection = mux.attach(
             tcode_protocol::Principal::Full,
             tcode_client::attachment::AttachmentPolicy::network(),
@@ -2023,7 +2022,9 @@ fn show_here_moves_a_threads_preview_between_clients(
             connection.to_host,
             connection.from_host,
         ));
-        cx.update(|cx| crate::device::DevicePreferences::set_device_name(Some(name.into()), cx));
+        cx.with_client(|cx| {
+            crate::device::DevicePreferences::set_device_name(Some(name.into()), cx)
+        });
         let store = driver.workspace(cx);
         store.update(cx, |store, cx| store.show_alone("one".into(), cx));
         (driver, store)
@@ -2031,20 +2032,20 @@ fn show_here_moves_a_threads_preview_between_clients(
     let (mut desk_driver, desk) = client("Desk", desk_cx);
     let (mut laptop_driver, laptop) = client("Laptop", laptop_cx);
     let released = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    let _released = desk_cx.update(|cx| {
+    let _released = desk_cx.with_client(|cx| {
         let released = released.clone();
         cx.subscribe(&desk, move |_, event: &PreviewReleased, _| {
             released.borrow_mut().push(event.session_id.clone())
         })
     });
-    let place = |store: &crate::session::Model<WorkspaceStore>, cx: &TestPage| {
+    let place = |store: &crate::session::Model<WorkspaceStore>, cx: &Driver| {
         store.read_with(cx, |store, cx| store.preview_place("one", cx))
     };
     let mut settle =
-        |desk_cx: &mut TestPage,
-         laptop_cx: &mut TestPage,
+        |desk_cx: &mut Driver,
+         laptop_cx: &mut Driver,
          what: &str,
-         ready: &mut dyn FnMut(&mut TestPage, &mut TestPage) -> bool| {
+         ready: &mut dyn FnMut(&mut Driver, &mut Driver) -> bool| {
             loop {
                 desk_driver.step(desk_cx);
                 laptop_driver.step(laptop_cx);
@@ -2100,7 +2101,7 @@ fn show_here_moves_a_threads_preview_between_clients(
 
 #[test]
 fn reconnect_replays_current_index_fingerprint_and_retains_replicas_until_baselines_arrive() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_client::{ConnectionFailure, ConnectionState};
     let root = ScratchDir::new("baseline-replay");
     let disk = SessionStore::open_at(root.0.clone()).unwrap();
@@ -2301,7 +2302,7 @@ fn reconnect_replays_current_index_fingerprint_and_retains_replicas_until_baseli
 
 #[test]
 fn a_conversation_whose_terminal_exited_comes_back_with_its_drawer_closed() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (workspace, _outgoing, _incoming, _link) =
         crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     let mut base = draft_status();
@@ -2318,7 +2319,7 @@ fn a_conversation_whose_terminal_exited_comes_back_with_its_drawer_closed() {
         }
         status_envelope(&status)
     };
-    let terminals = |cx: &TestPage| {
+    let terminals = |cx: &Driver| {
         workspace.read_with(cx, |store, cx| {
             store
                 .session_status_for(Some("one"), cx)
@@ -2326,7 +2327,7 @@ fn a_conversation_whose_terminal_exited_comes_back_with_its_drawer_closed() {
                 .unwrap_or_default()
         })
     };
-    let drawer_open = |cx: &TestPage| {
+    let drawer_open = |cx: &Driver| {
         workspace.read_with(cx, |store, _| {
             store
                 .panel_state_for(store.sole_thread().as_deref())
@@ -2357,7 +2358,7 @@ fn a_conversation_whose_terminal_exited_comes_back_with_its_drawer_closed() {
 
 #[test]
 fn a_command_the_host_refuses_is_shown_in_the_hosts_words() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let mut host = LiveHost::new(cx, "refused-command", |_, _| {});
     let reported = rc_subscribe::<super::RuntimeEvent>(&host.store, cx);
 
@@ -2383,7 +2384,7 @@ fn a_command_the_host_refuses_is_shown_in_the_hosts_words() {
 }
 
 fn selected_status(
-    cx: &TestPage,
+    cx: &Driver,
     workspace: &crate::session::Model<WorkspaceStore>,
     session_id: &str,
 ) -> bool {
@@ -2396,7 +2397,7 @@ fn selected_status(
 
 #[test]
 fn settled_pages_are_held_beside_the_index() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (store, requests, replies, link) =
         crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     let root = std::path::Path::new("/project");
@@ -2409,7 +2410,7 @@ fn settled_pages_are_held_beside_the_index() {
         projects: Vec::new(),
     };
     let index = || carried.clone();
-    let receive_index = |cx: &mut TestPage| {
+    let receive_index = |cx: &mut Driver| {
         store.update(cx, |store, cx| {
             store.receive(index_envelope(ServerEvent::IndexSnapshot(index())), cx);
         });
@@ -2455,7 +2456,7 @@ fn settled_pages_are_held_beside_the_index() {
     crate::test_client::poll_link(&link);
     cx.flush();
 
-    let held = |cx: &mut TestPage| {
+    let held = |cx: &mut Driver| {
         store.read_with(cx, |store, _| {
             let held = store.settled_held();
             (
@@ -2476,7 +2477,7 @@ fn settled_pages_are_held_beside_the_index() {
 
 #[test]
 fn delete_confirmation_counts_archived_descendants() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let (store, requests, replies, link) =
         crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     let root = std::path::Path::new("/project");
@@ -2498,7 +2499,7 @@ fn delete_confirmation_counts_archived_descendants() {
         );
     });
 
-    let fetch = |cx: &mut TestPage| {
+    let fetch = |cx: &mut Driver| {
         let count = std::rc::Rc::new(std::cell::Cell::new(None));
         let result = count.clone();
         store.update(cx, |s, cx| {
@@ -2543,14 +2544,14 @@ fn delete_confirmation_counts_archived_descendants() {
 
 #[test]
 fn delete_all_archived_counts_unarchived_descendants_once() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let root = std::path::Path::new("/project");
     let archived = |id: &str, parent: Option<&str>| {
         let mut meta = thread(root, id, "p", parent);
         meta.archived_at = Some(1);
         meta
     };
-    let delete_all = |cx: &mut TestPage, index, archived| {
+    let delete_all = |cx: &mut Driver, index, archived| {
         let (store, requests, replies, link) =
             crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
         store.update(cx, |s, cx| {
@@ -2606,7 +2607,7 @@ fn delete_all_archived_counts_unarchived_descendants_once() {
 
 #[test]
 fn archiving_the_viewed_child_returns_to_its_parent() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let mut host = LiveHost::new(cx, "archive-to-parent", |disk, root| {
         disk.upsert_project(&project_at("p", root))
             .expect("persist project");
@@ -2679,7 +2680,7 @@ fn archiving_the_viewed_child_returns_to_its_parent() {
 
 #[test]
 fn a_draft_beside_an_open_thread_leaves_it_open() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let mut host = LiveHost::bare(cx, "draft-beside", |disk, root| {
         disk.upsert_project(&project_at("p", root)).unwrap();
         disk.upsert_meta(&thread(root, "first", "p", None)).unwrap();
@@ -2720,7 +2721,7 @@ fn a_draft_beside_an_open_thread_leaves_it_open() {
 
 #[test]
 fn a_baseline_subscribes_every_open_thread() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let live = LiveHost::new(cx, "baseline-every-thread", |disk, root| {
         disk.upsert_project(&project_at("p", root)).unwrap();
         for id in ["one", "two"] {
@@ -2753,7 +2754,7 @@ fn a_baseline_subscribes_every_open_thread() {
 
 #[test]
 fn index_and_settings_replicas_follow_representative_commands() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let mut seed_session_id = String::new();
     let mut seed_project_id = String::new();
     let live = LiveHost::new(cx, "tcode-replica-consistency-test", |disk, root| {
@@ -2838,7 +2839,7 @@ fn index_and_settings_replicas_follow_representative_commands() {
 
     let mut fresh_driver = attach(&mux);
     let fresh = fresh_driver.workspace(cx);
-    let replicas = |store: &crate::session::Model<WorkspaceStore>, cx: &TestPage| {
+    let replicas = |store: &crate::session::Model<WorkspaceStore>, cx: &Driver| {
         store.read_with(cx, |store, _| {
             (
                 serde_json::to_value(&store.index_replica.0).unwrap(),
@@ -2861,7 +2862,7 @@ fn index_and_settings_replicas_follow_representative_commands() {
 
 #[test]
 fn session_status_replica_matches_live_after_queue_change() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let mut session_id = String::new();
     let live = LiveHost::with_services(
         cx,
@@ -2951,7 +2952,7 @@ fn session_status_replica_matches_live_after_queue_change() {
 
 #[test]
 fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::chat::tests::{record_thread, thread_meta};
     let (first, second) = (
         thread_meta(Some(ProviderKind::ClaudeCode)),
@@ -3007,7 +3008,7 @@ fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions() {
             })
         })
     });
-    let rewound_to = |session_id: &str, checkpoint: &str, cx: &TestPage| {
+    let rewound_to = |session_id: &str, checkpoint: &str, cx: &Driver| {
         workspace.read_with(cx, |store, cx| {
             store
                 .with_timeline_for(
@@ -3024,7 +3025,7 @@ fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions() {
         })
     };
     let answer = |driver: &mut LocalHostDriver,
-                  cx: &mut TestPage,
+                  cx: &mut Driver,
                   provider: &tcode_runtime::app::ScriptedProvider,
                   prefill: &str| {
         let (checkpoint_id, mode) = loop {
@@ -3053,7 +3054,7 @@ fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions() {
     };
 
     let rewind_and_answer = |host: &mut LiveHost,
-                             cx: &mut TestPage,
+                             cx: &mut Driver,
                              session_id: &str,
                              turn: usize,
                              provider: &tcode_runtime::app::ScriptedProvider,
@@ -3135,7 +3136,7 @@ fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions() {
 
 #[test]
 fn deleting_a_background_project_keeps_the_selected_thread() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let mut host = LiveHost::new(cx, "remove-project-draft-ui", |disk, root| {
         for project in ["doomed", "kept"] {
             disk.upsert_project(&project_at(project, root))
@@ -3182,7 +3183,7 @@ fn deleting_a_background_project_keeps_the_selected_thread() {
 
 #[test]
 fn active_threads_lead_with_those_that_want_the_user_then_those_still_going() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_protocol::{
         BackgroundActivity, IndexSnapshot, IndexSummary, SessionActivity, ThreadWakes,
     };

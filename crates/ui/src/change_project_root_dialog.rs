@@ -138,19 +138,16 @@ impl ChangeProjectRootDialog {
     }
 
     fn can_browse(&self, cx: &ClientUi) -> bool {
-        NATIVE_DIRECTORY_PICKER && !self.store.read(cx).is_remote()
+        NATIVE_DIRECTORY_PICKER && !cx.is_browser() && !self.store.read(cx).is_remote()
     }
 
     #[cfg(feature = "native-dialogs")]
     fn browse(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(t!("select_project").into()),
-        });
+        let rx = cx.pick(crate::session::files::Picker::Folder(
+            t!("select_project").into(),
+        ));
         cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(mut paths))) = rx.await
+            if let Ok(mut paths) = rx.recv().await
                 && let Some(path) = paths.pop()
             {
                 let _ = this.update_in(cx, |dialog, window, cx| {

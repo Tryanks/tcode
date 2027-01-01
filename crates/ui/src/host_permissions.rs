@@ -157,13 +157,13 @@ impl Component for HostPermissions {
 mod tests {
     use super::*;
     use crate::test_client::ScriptedHost;
-    use crate::test_frames::TestPage;
+    use crate::test_frames::Driver;
     use tcode_client::ConnectionState;
     use tcode_protocol::{ClientPayload, ProtocolError, Query, QueryResponse, Subscription, Topic};
 
     #[test]
     fn host_grants_refresh_and_never_survive_disconnect_or_failed_recheck() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let host = ScriptedHost::remote("permission-host", "Agent Mac", cx);
         let baseline = || {
             host.seed_index(vec![], vec![]);

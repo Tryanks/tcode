@@ -1,4 +1,4 @@
-use crate::test_frames::{Driver, TestPage};
+use crate::test_frames::Driver;
 use tcode_protocol::{
     ClientPayload, Command, CommandResponse, Query, QueryResponse, ServerEvent, Topic,
 };
@@ -22,10 +22,7 @@ fn capabilities(
     }
 }
 
-fn mount_page(
-    store: Model<WorkspaceStore>,
-    cx: &mut TestPage,
-) -> (Model<SettingsPage>, &mut Driver) {
+fn mount_page(store: Model<WorkspaceStore>, cx: &mut Driver) -> (Model<SettingsPage>, &mut Driver) {
     let window_state = cx.model(|_| WindowState::default());
     crate::test_client::add_root_view(cx, move |window, cx| {
         cx.model(|cx| SettingsPage::new(store, window_state, window, cx))
@@ -34,7 +31,7 @@ fn mount_page(
 
 #[test]
 fn archived_delete_uses_response_worktree_sharing_and_preserves_the_cleanup_choice() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_protocol::ArchivedSessions;
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
@@ -89,7 +86,9 @@ fn archived_delete_uses_response_worktree_sharing_and_preserves_the_cleanup_choi
             page.update(cx, |page, cx| {
                 page.confirm_delete_archived(id, id, window, cx)
             });
-            window.draw(cx).clear(cx);
+        });
+        crate::test_frames::draw(cx);
+        cx.update(|window, cx| {
             window.dispatch_action(Box::new(crate::shortcut::Confirm { secondary: false }), cx);
         });
         cx.flush();
@@ -129,7 +128,7 @@ fn archived_delete_uses_response_worktree_sharing_and_preserves_the_cleanup_choi
 
 #[test]
 fn about_shows_the_hosts_storage_migration_only_while_it_runs() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_protocol::{StorageMigration, Subscription};
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
@@ -186,7 +185,7 @@ fn about_shows_the_hosts_storage_migration_only_while_it_runs() {
     send(None, None);
     assert!(!shown(cx), "the card leaves once the move is done");
 
-    cx.update(|window, _| window.activate_window());
+    cx.set_active(true);
     page.update(cx, |page, cx| page.select_section(Section::Threads, cx));
     cx.flush();
     assert!(follows(false).is_some(), "only About follows it");
@@ -194,7 +193,7 @@ fn about_shows_the_hosts_storage_migration_only_while_it_runs() {
 
 #[test]
 fn about_shows_the_hosts_disk_usage_and_keeps_it_while_measuring_again() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use agent::ProviderKind;
     use tcode_protocol::{
         AccountDiskUsage, DiskUsage, DiskUsageState, ProviderDiskUsage, Subscription,
@@ -316,7 +315,7 @@ fn about_shows_the_hosts_disk_usage_and_keeps_it_while_measuring_again() {
 
 #[test]
 fn about_acts_on_the_hosts_own_tcode_update() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_protocol::{
         ProvidersStatus, TcodeUpdateStatus, UpdateMode, UpdateProgress, UpdateWay,
     };
@@ -407,7 +406,7 @@ impl Component for CompactSettingsProbe {
 
 #[test]
 fn settings_list_what_belongs_to_the_chosen_machine_or_this_device() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let host = ScriptedHost::local(cx);
     let store = host.store.clone();
     let window_state = cx.model(|_| WindowState::default().with_compact(true));
@@ -474,7 +473,7 @@ fn settings_list_what_belongs_to_the_chosen_machine_or_this_device() {
 
 #[test]
 fn the_activity_list_pages_and_filters_through_the_host() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_protocol::{
         ControlActivityEntry, ControlActivityFilter, ControlActivityPage, ControlActivityThread,
     };
@@ -552,7 +551,7 @@ fn the_activity_list_pages_and_filters_through_the_host() {
 
 #[test]
 fn network_settings_are_shown_only_to_hosts_that_understand_them() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     for (protocol, shown) in [(42, false), (43, true)] {
@@ -572,7 +571,7 @@ fn network_settings_are_shown_only_to_hosts_that_understand_them() {
 
 #[test]
 fn network_proxy_input_starts_empty_and_sends_its_edit_and_clear() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     let host = ScriptedHost::local(cx);
@@ -657,7 +656,7 @@ fn network_proxy_input_starts_empty_and_sends_its_edit_and_clear() {
 
 #[test]
 fn editable_settings_wait_for_the_host_and_then_keep_the_user_edit() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let host = ScriptedHost::local(cx);
     let store = host.store.clone();
     let window_state = cx.model(|_| WindowState::default());
@@ -711,20 +710,20 @@ fn editable_settings_wait_for_the_host_and_then_keep_the_user_edit() {
 
 #[test]
 fn an_attachment_limit_the_field_cannot_take_shows_the_one_in_effect() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_client::host::ClientHost as _;
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    cx.update(crate::test_client::init);
+    cx.with_client(crate::test_client::init);
     let root = ScratchDir::new("attachment-limit-field");
     std::fs::create_dir_all(&root.0).unwrap();
     let device = std::rc::Rc::new(tcode_traverse::NativeClientHost::new(
         root.0.clone(),
         "phone",
     ));
-    cx.update(|cx| DevicePreferences::install(device.clone(), cx));
+    cx.with_client(|cx| DevicePreferences::install(device.clone(), cx));
     let host = ScriptedHost::local(cx);
     let (page, cx) = mount_page(host.store.clone(), cx);
-    cx.update(|window, _| window.activate_window());
+    cx.set_active(true);
     page.update(cx, |page, cx| page.select_section(Section::General, cx));
     draw_settled(cx);
     assert!(cx.bounds("settings-remote-attachment-limit-row").is_some());
@@ -760,7 +759,7 @@ fn an_attachment_limit_the_field_cannot_take_shows_the_one_in_effect() {
 
 #[test]
 fn starting_in_the_tray_is_offered_only_while_launch_at_login_and_the_tray_are_both_on() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     struct LoginItems(std::sync::atomic::AtomicBool);
     impl tcode_client::host::LaunchAtLogin for LoginItems {
         fn enabled(&self) -> bool {
@@ -773,7 +772,7 @@ fn starting_in_the_tray_is_offered_only_while_launch_at_login_and_the_tray_are_b
     }
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let host = ScriptedHost::local(cx);
-    cx.update(|cx| {
+    cx.with_client(|cx| {
         crate::test_client::attach(
             Rc::new(crate::test_client::TestHost {
                 launch_at_login: Some(std::sync::Arc::new(LoginItems(Default::default()))),
@@ -804,7 +803,7 @@ fn starting_in_the_tray_is_offered_only_while_launch_at_login_and_the_tray_are_b
 
 #[test]
 fn the_glass_switch_makes_the_canvas_opaque_until_reset() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let host = ScriptedHost::local(cx);
     let device = Rc::new(crate::test_client::TestHost::default());
@@ -821,7 +820,7 @@ fn the_glass_switch_makes_the_canvas_opaque_until_reset() {
         cx.click_at(bounds.center(), fuju::Modifiers::default());
         draw_settled(cx);
     };
-    let opaque = |cx: &mut Driver| cx.update(|_, cx| crate::material::canvas(cx).a == 1.);
+    let opaque = |cx: &mut Driver| cx.update(|_, cx| crate::material::canvas(cx).a == 255);
     assert!(!opaque(cx));
     click("glass-effect", cx);
     assert!(opaque(cx));
@@ -833,7 +832,7 @@ fn the_glass_switch_makes_the_canvas_opaque_until_reset() {
 
 #[test]
 fn a_view_only_machine_says_so_in_place_of_the_controls_it_refuses() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let host = ScriptedHost::unseeded(
         crate::store::WorkspaceAttachment::Remote {
             host_id: "studio".into(),

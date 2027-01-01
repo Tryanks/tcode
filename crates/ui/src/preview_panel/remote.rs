@@ -4,8 +4,8 @@ use std::{
     rc::Rc,
 };
 
+use crate::preview_panel::document::WebView;
 use crate::session::Task;
-use gpui_webview::WebView;
 use objc2::{
     DefinedClass as _, MainThreadOnly, define_class, msg_send,
     rc::Retained,

@@ -849,9 +849,9 @@ impl CommandPalette {
         let results = self.results(window, cx);
         let total = results.items.len();
         let selected = match ev.key.as_str() {
-            "down" if total > 0 => (self.selected + 1).min(total - 1),
-            "down" => self.selected,
-            "up" => self.selected.saturating_sub(1),
+            "ArrowDown" if total > 0 => (self.selected + 1).min(total - 1),
+            "ArrowDown" => self.selected,
+            "ArrowUp" => self.selected.saturating_sub(1),
             _ => return,
         };
         cx.stop_propagation();
@@ -1393,7 +1393,7 @@ impl Focusable for CommandPalette {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_frames::{Driver, TestPage};
+    use crate::test_frames::Driver;
 
     struct PaletteHarness {
         palette: Model<CommandPalette>,
@@ -1430,11 +1430,7 @@ mod tests {
     use crate::test_frames::draw;
 
     fn dispatch_palette_key(palette: &Model<CommandPalette>, cx: &mut Driver, key: &'static str) {
-        let event = fuju::KeyInput {
-            keystroke: fuju::KeyInput::parse(key).expect("valid palette key"),
-            is_held: false,
-            prefer_character_input: false,
-        };
+        let event = fuju::KeyInput::press(crate::scene::key_name(key), Default::default());
         cx.update(|window, cx| {
             palette.update(cx, |palette, cx| {
                 palette.on_key(&event, window, cx);
@@ -1444,7 +1440,7 @@ mod tests {
 
     #[test]
     fn the_picker_lists_quick_thread_before_recent_projects_and_starts_the_chosen_one() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         use tcode_protocol::{EventEnvelope, HostMessage, IndexSnapshot, ServerEvent, Topic};
         let (store, requests, incoming, _link, _pump) =
             crate::test_client::scripted_store(crate::store::WorkspaceAttachment::Local, cx);
@@ -1551,7 +1547,7 @@ mod tests {
 
     #[test]
     fn switching_language_relocalizes_the_query_placeholder() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
         crate::settings::apply_locale(Some(crate::LANGUAGE_SIMPLIFIED_CHINESE));
         let (store, _outgoing, _incoming, _link, _pump) =

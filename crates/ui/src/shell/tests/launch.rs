@@ -23,10 +23,10 @@ impl tcode_client::outbox::Storage for StaticOutbox {
 
 #[test]
 fn pending_outbox_overrides_desktop_launch_without_a_snapshot() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
-    cx.update(crate::test_client::init);
-    cx.update(crate::markdown::init);
+    cx.with_client(crate::test_client::init);
+    cx.with_client(crate::markdown::init);
     let (transport, _, _, _) = transport_pair();
     let mut saved = paired_host("pending-host", "Pending host");
     saved.addrs = vec!["127.0.0.1:48442".into()];
@@ -56,7 +56,7 @@ fn pending_outbox_overrides_desktop_launch_without_a_snapshot() {
             cx,
         )
     });
-    cx.resize(size(1024., 700.));
+    cx.resize(fuju::Size::new(1024., 700.));
     draw(cx);
     store_of(&shell, cx).read_with(cx, |s, cx| {
         assert_eq!(s.remote_host_name(), Some("Pending host"));
@@ -71,7 +71,7 @@ fn pending_outbox_overrides_desktop_launch_without_a_snapshot() {
     assert!(bound("pending-delivery-bubble", cx));
     assert!(bound("pending-thread-row", cx));
     as_mobile(cx);
-    cx.resize(size(393., 852.));
+    cx.resize(fuju::Size::new(393., 852.));
     let navigation = shell.read_with(cx, |s, _| s.window_state());
     navigation.update(cx, |s, cx| s.enter_workspace(cx));
     draw(cx);
@@ -90,7 +90,7 @@ fn pending_outbox_overrides_desktop_launch_without_a_snapshot() {
 
 #[test]
 fn a_pending_delivery_shows_only_in_its_threads_pane() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     keys("secondary-d", cx);
@@ -114,7 +114,7 @@ fn a_pending_delivery_shows_only_in_its_threads_pane() {
                 .expect("attached")
                 .panes(cx)
                 .iter()
-                .find(|p| p.read(cx).bounds().contains(&bubble.center()))
+                .find(|p| p.read(cx).bounds().contains(bubble.center()))
                 .and_then(|p| p.read(cx).session_id().map(str::to_owned))
         })
     };
@@ -132,9 +132,9 @@ fn a_pending_delivery_shows_only_in_its_threads_pane() {
 
 #[test]
 fn a_reopened_window_is_where_the_closed_one_was() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
-    cx.update(crate::test_client::init);
+    cx.with_client(crate::test_client::init);
     let (first, closed_host) = MountedShell::pair();
     let (second, reopened_host) = MountedShell::pair();
     let transports = Rc::new(RefCell::new(vec![first, second]));
@@ -142,7 +142,7 @@ fn a_reopened_window_is_where_the_closed_one_was() {
         let transports = transports.clone();
         Rc::new(move |_| Ok(transports.borrow_mut().remove(0)))
     };
-    fn open(setup: ShellSetup, cx: &mut TestPage) -> (Model<AppShell>, &mut Driver) {
+    fn open(setup: ShellSetup, cx: &mut Driver) -> (Model<AppShell>, &mut Driver) {
         let (shell, cx) = open_shell_window(Some(1200.), cx, move |window, cx| {
             let state = cx.model(|_| WindowState::default());
             AppShell::new(state, setup, window, cx)
@@ -163,7 +163,7 @@ fn a_reopened_window_is_where_the_closed_one_was() {
     draw(closed_cx);
     assert_eq!(page_id(&closed, closed_cx).as_deref(), Some("thread-a"));
 
-    closed_cx.update(|w, _| w.remove_window());
+    closed_cx.unmount();
     closed_cx.flush();
     let place = closed.read_with(cx, |s, cx| s.current_place(cx));
     closed.update(cx, |s, cx| s.close_links(cx));
@@ -192,7 +192,7 @@ fn a_reopened_window_is_where_the_closed_one_was() {
 
 #[test]
 fn a_saved_read_receipt_does_not_open_its_thread_at_launch() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     as_mobile(cx);
     let (shell, _, _, cx) = mount_restored_with_outbox(
@@ -220,7 +220,7 @@ fn a_saved_read_receipt_does_not_open_its_thread_at_launch() {
 
 #[test]
 fn a_cold_start_restores_the_thread_once_without_raising_the_keyboard() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     as_mobile(cx);
     let (shell, host, _, cx) =
@@ -271,7 +271,7 @@ fn a_cold_start_restores_the_thread_once_without_raising_the_keyboard() {
 
 #[test]
 fn cold_start_discards_transient_settings_and_pair_pages() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     for (saved, expected) in [
         (
@@ -299,7 +299,7 @@ fn cold_start_discards_transient_settings_and_pair_pages() {
 
 #[test]
 fn cold_start_keeps_an_unlisted_thread_only_if_its_host_still_has_it_in_either_delivery_order() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     for (status_first, settled) in [(false, false), (true, false), (false, true), (true, true)] {
         let (shell, host, client, cx) =
@@ -388,7 +388,7 @@ fn cold_start_keeps_an_unlisted_thread_only_if_its_host_still_has_it_in_either_d
 
 #[test]
 fn a_cold_start_restores_the_saved_panel_tab() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     as_mobile(cx);
     let (saved_panel, expected_tab) = ("plan", RightTab::Plan);
@@ -437,7 +437,7 @@ fn a_cold_start_restores_the_saved_panel_tab() {
 
 #[test]
 fn a_restored_thread_leaves_the_checkpoint_only_while_its_content_loads() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, client, cx) = mount_restored(cx, &["threads", "thread"], true);
     let thread = ThreadKey {
@@ -471,7 +471,7 @@ fn a_restored_thread_leaves_the_checkpoint_only_while_its_content_loads() {
 
 #[test]
 fn navigation_is_saved_with_the_thread_and_history_and_survives_a_theme_edit() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, _, client, cx) = mount_restored(cx, &["hosts", "threads", "thread"], true);
     let store = store_of(&shell, cx);
@@ -509,7 +509,7 @@ fn navigation_is_saved_with_the_thread_and_history_and_survives_a_theme_edit() {
 
 #[test]
 fn a_wide_mobile_window_without_a_host_shows_the_empty_threads_until_one_opens() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     as_mobile(cx);
     let (shell, _host, client, cx) = mount_restored_at_width(cx, &["hosts"], false, 1024., "plan");
@@ -561,7 +561,7 @@ fn a_wide_mobile_window_without_a_host_shows_the_empty_threads_until_one_opens()
 
 #[test]
 fn an_older_profile_takes_its_device_preferences_from_the_host_once() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_core::settings::{Settings, SettingsPatch, SidebarLayout, ThemeMode};
     let _g = locale();
     let root = crate::store::tests::scratch_root("device-preferences-migration");
@@ -663,7 +663,7 @@ fn an_older_profile_takes_its_device_preferences_from_the_host_once() {
 
 #[test]
 fn unreadable_device_files_are_reported_and_left_as_they_are() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::store::tests::scratch_root;
     use tcode_core::settings::ThemeMode;
     let _g = locale();

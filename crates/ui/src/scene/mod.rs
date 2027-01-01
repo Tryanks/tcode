@@ -388,7 +388,6 @@ impl<T: Component> IntoWidget for Model<T> {
 
 impl<T: Component> Model<T> {
     pub fn mount(&self, ui: &mut Ui, page: &Page) {
-        page.bind_commands(ui);
         let text = ui.state(Typography::default());
         self.mount_in(ui, page, text.read());
     }

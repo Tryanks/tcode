@@ -752,20 +752,20 @@ impl Component for TraversePanel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_frames::TestPage;
+    use crate::test_frames::Driver;
 
     #[test]
     fn traverse_edits_apply_themselves() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
         let root = crate::store::tests::scratch_root("traverse-edits");
         let (controller, _mux, _link, _rx, _tx) =
             crate::test_client::remote_controller(&root, None);
-        cx.update(crate::test_client::init);
-        cx.update(|cx| cx.set_global(controller));
+        cx.with_client(crate::test_client::init);
+        cx.with_client(|cx| cx.set_global(controller));
         let (panel, cx) = cx.mount(TraversePanel::new);
         let saved = |cx: &mut crate::test_frames::Driver| {
-            cx.read(|cx| {
+            cx.with_client(|cx| {
                 serde_json::to_value(&cx.global::<RemoteController>().local_settings().traverse)
                     .unwrap()
             })

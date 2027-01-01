@@ -308,6 +308,10 @@ impl GripStatus {
     }
 }
 
+#[cfg(preview_backend)]
+#[derive(Default)]
+pub(crate) struct Resizing(pub bool);
+
 pub(crate) fn drag_band(
     id: impl Into<ViewKey>,
     axis: Axis,
@@ -359,6 +363,10 @@ pub(crate) fn drag_band(
                     } => status.previous = None,
                     _ => return,
                 }
+                #[cfg(preview_backend)]
+                if before.1 != status.held() {
+                    cx.set_global(Resizing(status.held()));
+                }
                 activity.set(status);
                 if before != (status.hovered, status.held()) {
                     cx.invalidate(owner);
@@ -370,7 +378,7 @@ pub(crate) fn drag_band(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_frames::TestPage;
+    use crate::test_frames::Driver;
     struct Pair {
         split: Model<SplitState>,
         sizes: Rc<Cell<(f32, f32)>>,
@@ -403,9 +411,9 @@ mod tests {
 
     #[test]
     fn both_panes_resize_during_a_captured_drag_in_a_stationary_window() {
-        let mut test = TestPage::new();
-        test.update(crate::test_client::init);
-        let sizes = Rc::default();
+        let mut test = Driver::new();
+        test.with_client(crate::test_client::init);
+        let sizes = Rc::new(Cell::default());
         let (_, driver) = test.mount(|_, cx| Pair {
             split: cx.model(|_| SplitState::default()),
             sizes: sizes.clone(),

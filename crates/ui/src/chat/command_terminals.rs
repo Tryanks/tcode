@@ -555,7 +555,7 @@ impl ChatView {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_frames::{Driver, TestPage};
+    use crate::test_frames::Driver;
     use tcode_protocol::{Command, TerminalStatus};
 
     use crate::chat::background::Background;
@@ -571,7 +571,7 @@ mod tests {
         draw_settled(cx);
     }
 
-    fn opened(cx: &mut TestPage) -> (ScriptedThread, &mut Driver) {
+    fn opened(cx: &mut Driver) -> (ScriptedThread, &mut Driver) {
         let thread = ScriptedThread::new(cx, qa_turns(1, 1), 0, false);
         let (_, cx) = thread.open_at(fuju::Size::new((1_400.), 900.), cx);
         cx.update(|_, cx| {
@@ -584,7 +584,7 @@ mod tests {
 
     #[test]
     fn a_command_is_a_row_that_outlives_it_and_no_tab_of_the_drawer() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (mut thread, cx) = opened(cx);
         thread.status.active_terminal_id = Some(3);
         let shell = tab(3, None, None);
@@ -628,7 +628,7 @@ mod tests {
 
     #[test]
     fn only_a_tab_the_model_used_is_outlined() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (mut thread, cx) = opened(cx);
         thread.status.active_terminal_id = Some(3);
         let used = TerminalStatus {
@@ -647,7 +647,7 @@ mod tests {
 
     #[test]
     fn a_restarted_command_is_counted_and_stopped_while_nothing_is_owed() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (mut thread, cx) = opened(cx);
         list(
             &mut thread,
@@ -672,7 +672,7 @@ mod tests {
 
     #[test]
     fn a_running_command_has_the_keyboard_and_an_ended_one_lets_escape_close_it() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let (mut thread, cx) = opened(cx);
         list(&mut thread, vec![tab(7, Some("npm init"), None)], cx);
         click(cx, "terminal-row-7");

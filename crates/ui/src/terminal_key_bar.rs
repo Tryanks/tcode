@@ -348,14 +348,14 @@ pub(crate) fn should_show_terminal_key_bar(terminal_focused: bool, cx: &ClientUi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_frames::TestPage;
+    use crate::test_frames::Driver;
 
     #[test]
     fn sticky_ctrl_applies_to_one_key_and_a_combo_never_leaves_it_armed() {
         {
             let mut state = TerminalKeyEncoder {
                 modifiers: StickyModifiers {
-                    ctrl: true,
+                    control: true,
                     alt: false,
                 },
             };
@@ -383,7 +383,7 @@ mod tests {
             }
 
             state.modifiers = StickyModifiers {
-                ctrl: true,
+                control: true,
                 alt: false,
             };
             assert_eq!(
@@ -417,7 +417,7 @@ mod tests {
 
     #[test]
     fn bar_renders_only_for_a_focused_soft_keyboard_terminal() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         use crate::scene::Focusable as _;
         use tcode_protocol::{ServerEvent, Topic};
         let mut status = crate::store::tests::draft_status();
@@ -484,7 +484,7 @@ mod tests {
                 window.refresh();
             });
             cx.flush();
-            cx.update(|window, cx| window.draw(cx).clear(cx));
+            crate::test_frames::draw(cx);
             let bar = cx.bounds("terminal-key-bar");
             assert_eq!(bar.is_some(), visible, "mobile={mobile}, focused={focused}");
         }

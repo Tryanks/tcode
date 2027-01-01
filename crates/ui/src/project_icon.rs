@@ -501,7 +501,7 @@ impl Component for Picker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_frames::{Driver, TestPage};
+    use crate::test_frames::Driver;
 
     fn draw(cx: &mut Driver) {
         crate::test_frames::draw(cx);
@@ -510,7 +510,7 @@ mod tests {
 
     #[test]
     fn picker_returns_foreign_host_paths_unchanged() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         let host = crate::test_client::ScriptedHost::manual_unseeded(
             crate::store::WorkspaceAttachment::Local,
             cx,
@@ -557,10 +557,10 @@ mod tests {
 
     #[test]
     fn entering_a_folder_keeps_the_picker_open_and_displays_the_host_listing() {
-        let cx = &mut crate::test_frames::TestPage::new();
+        let cx = &mut crate::test_frames::Driver::new();
         use tcode_client::HostLink;
         use tcode_protocol::{ClientPayload, HostMessage, Query, decode_client_line, encode_line};
-        cx.update(crate::test_client::init);
+        cx.with_client(crate::test_client::init);
         let root = PathBuf::from("/host/project");
         let folder = root.join("pictures");
         let project = Project::from_root(root.clone());
@@ -576,11 +576,11 @@ mod tests {
                 cx,
             )
         });
-        let _pump = cx.background_executor.spawn(async move {
+        let _pump = cx.with_client(|cx| cx.local.clone()).spawn(async move {
             link.pump().await;
         });
         let requested_folder = folder.clone();
-        let _host = cx.background_executor.spawn(async move {
+        let _host = cx.with_client(|cx| cx.local.clone()).spawn(async move {
             while let Ok(line) = requests.recv().await {
                 let request = decode_client_line(&line).unwrap();
                 let response = match request.payload {

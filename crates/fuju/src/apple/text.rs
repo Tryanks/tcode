@@ -1,6 +1,6 @@
 use super::bridge::*;
 use crate::{Font, TextMetrics, TextSystem};
-use std::{collections::HashMap, ffi::c_void, sync::Arc};
+use std::{ffi::c_void, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 
 struct Owned(*const c_void);
@@ -91,6 +91,10 @@ impl Fonts {
 }
 
 impl TextSystem for Fonts {
+    fn advance(&self, text: &str, font: &Font) -> f32 {
+        line(self, text, font).1.width
+    }
+
     fn measure(&self, text: &str, font: &Font) -> TextMetrics {
         let (line, m) = line(self, text, font);
         let mut indices = vec![Caret::default()];
@@ -140,9 +144,8 @@ impl Face {
 #[derive(Default)]
 pub(super) struct Shaper {
     pub fonts: Fonts,
-    lines: HashMap<RunKey, Vec<Placed>>,
+    lines: crate::instances::runs::Runs<Placed>,
     faces: Vec<Face>,
-    glyphs: usize,
 }
 
 impl Shaper {
@@ -153,17 +156,16 @@ impl Shaper {
         };
     }
     pub fn full(&self) -> bool {
-        self.lines.len() > 4096 || self.glyphs > 128 * 1024 || self.faces.len() > 512
+        self.faces.len() > 512
     }
 
     pub fn shape(&mut self, text: &Arc<str>, font: &Font) -> (&[Placed], &[Face]) {
         let key = RunKey::new(text, font);
-        let shaped = self.lines.entry(key).or_insert_with(|| {
+        let shaped = self.lines.shape(key, || {
             let (line, m) = line(&self.fonts, text, font);
             let mut raw = vec![Glyph::default(); m.glyphs];
             // The count and run pointers are from the same immutable CTLine.
             unsafe { fj_apple_glyphs(line.0, raw.as_mut_ptr()) };
-            self.glyphs += m.glyphs;
             let mut last = std::ptr::null();
             let mut face = 0;
             raw.into_iter()

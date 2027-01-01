@@ -21,7 +21,7 @@ pub(crate) fn chip(id: impl Into<ViewKey>, text: &str, selected: bool, cx: &Clie
             chip.hover(move |chip| chip.background(accent))
         })
         .child(fade_text(label.clone()))
-        .when(label != quoted.as_ref(), move |chip| {
+        .when(label != quoted.as_str(), move |chip| {
             chip.with_tooltip(move |_, _| passage(quoted.clone()))
         })
 }

@@ -758,7 +758,7 @@ mod tests {
     use super::*;
     use crate::scene::Component;
     use crate::session::ModelCx;
-    use crate::test_frames::TestPage;
+    use crate::test_frames::Driver;
 
     struct Live(Vec<u64>);
 
@@ -790,8 +790,8 @@ mod tests {
 
     #[test]
     fn a_live_list_keeps_the_readers_place_as_its_rows_change() {
-        let cx = &mut crate::test_frames::TestPage::new();
-        cx.update(crate::test_client::init);
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
         let (view, cx) = cx.mount(|_, _| Live((0..40).collect()));
         crate::test_frames::draw_settled(cx);
         let viewport = cx.bounds("live").unwrap();

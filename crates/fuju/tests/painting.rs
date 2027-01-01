@@ -271,3 +271,54 @@ fn a_fade_and_transform_reuse_local_paint_and_tint_keeps_text_measurements() {
     assert_eq!(paints.get(), 1);
     assert_eq!(measures.get(), first);
 }
+
+#[test]
+fn repeated_canvas_runs_share_width_until_shaping_inputs_or_fonts_change() {
+    struct Fonts(Rc<Cell<u32>>, f32);
+    impl TextSystem for Fonts {
+        fn measure(&self, text: &str, font: &Font) -> fuju::TextMetrics {
+            let mut m = fuju::TestFonts.measure(text, font);
+            if text == "log" {
+                self.0.set(self.0.get() + 1);
+                m.width = font.size + self.1;
+            }
+            m
+        }
+    }
+    let count = Rc::new(Cell::new(0));
+    let mut app = App::with_text_system(Fonts(count.clone(), 0.), |ui| {
+        ui.canvas(|c| {
+            for i in 0..20 {
+                let font = Font {
+                    size: if i % 2 == 0 { 12. } else { 16. },
+                    ..Font::default()
+                };
+                c.text(
+                    Point::new(0., (i * 20 + 15) as f32),
+                    "log",
+                    font,
+                    Color::WHITE,
+                );
+            }
+        })
+        .fill();
+    });
+    let widths = |app: &mut App| {
+        app.scene()
+            .items
+            .into_iter()
+            .filter_map(|i| match i.paint {
+                Paint::Text { width, .. } => Some(width),
+                _ => None,
+            })
+            .take(2)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(widths(&mut app), [12., 16.]);
+    app.resize(Size::new(300., 480.), 1.);
+    assert_eq!(widths(&mut app), [12., 16.]);
+    assert_eq!(count.get(), 2);
+    app.set_text_system(Fonts(count.clone(), 3.));
+    assert_eq!(widths(&mut app), [15., 19.]);
+    assert_eq!(count.get(), 4);
+}

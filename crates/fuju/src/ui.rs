@@ -61,6 +61,7 @@ pub struct Canvas<'a> {
     pub font: &'a Font,
     pub color: Color,
     pub(crate) commands: &'a mut Vec<LocalPaint>,
+    pub(crate) widths: &'a mut crate::text::CanvasWidths,
     pub(crate) transform: Affine,
     pub(crate) opacity: f32,
     pub(crate) clips: Arc<[ClipShape]>,
@@ -85,7 +86,7 @@ impl Canvas<'_> {
     }
     pub fn text(&mut self, baseline: Point, text: impl Into<Arc<str>>, font: Font, color: Color) {
         let text = text.into();
-        let width = self.fonts.measure(&text, &font).width;
+        let width = self.widths.get(self.fonts, &text, &font);
         self.draw(Paint::Text {
             origin: baseline,
             text,

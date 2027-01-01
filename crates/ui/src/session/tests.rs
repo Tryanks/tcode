@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    scene::{Component, Container, Decorate, Interactive, IntoWidget, Shortcut, block, column},
-    test_frames::{TestPage, click, draw},
+    scene::{Component, Container, Decorate, Interactive, IntoWidget, Shortcut, block, vstack},
+    test_frames::{Driver, click, draw},
 };
 use std::time::Duration;
 
@@ -58,8 +58,8 @@ impl Component for Reply {
 
 #[test]
 fn a_delayed_reply_survives_renaming_the_conversation_from_its_keyboard_shortcut() {
-    let mut test = TestPage::new();
-    test.update(|cx| cx.bind_keys([Shortcut::new("ctrl-e", Edit, Some("Reply"))]));
+    let mut test = Driver::new();
+    test.with_client(|cx| cx.bind_keys([Shortcut::new("ctrl-e", Edit, Some("Reply"))]));
     let (conversation, cx) = test.mount(|_, cx| {
         let title = cx.model(|_| String::from("pending"));
         let body = cx.model(|cx| Reply {

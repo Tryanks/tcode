@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 
-use crate::test_frames::{Driver, TestPage};
+use crate::test_frames::Driver;
 use tcode_client::host::Transport;
 
 use tcode_protocol::{
@@ -76,16 +76,16 @@ fn returning_client(
 }
 
 fn mount_restored<'a>(
-    cx: &'a mut TestPage,
+    cx: &'a mut Driver,
     history: &[&str],
     machine_exists: bool,
 ) -> (Model<AppShell>, MountedShell, Rc<TestHost>, &'a mut Driver) {
-    cx.update(crate::window_seam::force_mobile_layout);
+    cx.with_client(crate::window_seam::force_mobile_layout);
     mount_restored_at_width(cx, history, machine_exists, 393., "plan")
 }
 
 fn mount_restored_at_width<'a>(
-    cx: &'a mut TestPage,
+    cx: &'a mut Driver,
     history: &[&str],
     machine_exists: bool,
     width: f32,
@@ -96,7 +96,7 @@ fn mount_restored_at_width<'a>(
 
 fn open_shell_window(
     width: Option<f32>,
-    cx: &mut TestPage,
+    cx: &mut Driver,
     setup: impl FnOnce(&mut Surface, &mut ModelCx<AppShell>) -> AppShell + 'static,
 ) -> (Model<AppShell>, &mut Driver) {
     let mounted = Rc::new(RefCell::new(None));
@@ -106,21 +106,18 @@ fn open_shell_window(
         *capture.borrow_mut() = Some(shell.clone());
         crate::overlay::Root::new(shell, window, cx)
     };
-    let cx = match width {
-        Some(w) => {
-            let window = cx.open_window(fuju::Size::new(w, 852.), build);
-            Driver::from_window(window.into(), cx).into_mut()
-        }
-        None => cx.mount(build).1,
-    };
+    if let Some(w) = width {
+        cx.resize(fuju::Size::new(w, 852.));
+    }
+    let cx = cx.mount(build).1;
     let shell = mounted.borrow_mut().take().unwrap();
     cx.update(|window, cx| set_back_target(&shell, cx));
     (shell, cx)
 }
 
-fn attach_remote_client(client: Rc<TestHost>, cx: &mut TestPage) {
+fn attach_remote_client(client: Rc<TestHost>, cx: &mut Driver) {
     let client: Rc<dyn ClientHost> = client;
-    cx.update(|cx| {
+    cx.with_client(|cx| {
         cx.set_global(crate::remote::ClientAttachment::new(
             client,
             false,
@@ -130,14 +127,14 @@ fn attach_remote_client(client: Rc<TestHost>, cx: &mut TestPage) {
 }
 
 fn mount_restored_with_outbox<'a>(
-    cx: &'a mut TestPage,
+    cx: &'a mut Driver,
     history: &[&str],
     machine_exists: bool,
     width: f32,
     panel: &str,
     outbox: Option<std::sync::Arc<dyn tcode_client::outbox::Storage>>,
 ) -> (Model<AppShell>, MountedShell, Rc<TestHost>, &'a mut Driver) {
-    cx.update(crate::test_client::init);
+    cx.with_client(crate::test_client::init);
     let mut saved = paired_host("last-host", "Last machine");
     saved.addrs = vec!["127.0.0.1:47503".into()];
     saved.last_connected_unix = Some(1);
@@ -186,13 +183,13 @@ struct WorkspaceHost {
 }
 
 impl WorkspaceHost {
-    fn offer(client: &TestHost, host_id: &str, cx: &mut TestPage) -> Self {
+    fn offer(client: &TestHost, host_id: &str, cx: &mut Driver) -> Self {
         let (to_host, requests) = tcode_client::outgoing::channel();
         let (forward, outgoing) = async_channel::unbounded();
         let (incoming, from_host) = async_channel::unbounded();
         let (states, state) = async_channel::unbounded();
         let wakes = requests.wake.clone();
-        cx.executor()
+        cx.with_client(|cx| cx.local.clone())
             .spawn(async move {
                 while let Ok(line) = requests.recv().await {
                     if tcode_client::outgoing::subscription_key(&line).is_none() {
@@ -288,7 +285,7 @@ fn saved_machine(host_id: &str, group: bool) -> tcode_client::pairing::PairedHos
 }
 
 fn mount_workspace(
-    cx: &mut TestPage,
+    cx: &mut Driver,
     saved: Vec<tcode_client::pairing::PairedHost>,
     preferences: tcode_client::host::ClientPreferences,
     width: f32,
@@ -298,8 +295,8 @@ fn mount_workspace(
     Rc<TestHost>,
     &mut Driver,
 ) {
-    cx.update(crate::test_client::init);
-    cx.update(crate::window_seam::force_mobile_layout);
+    cx.with_client(crate::test_client::init);
+    cx.with_client(crate::window_seam::force_mobile_layout);
     let client = Rc::new(
         TestHost::named("tablet", "tablet")
             .with_hosts(saved.clone())
@@ -327,7 +324,7 @@ fn mount_workspace(
             cx,
         )
     });
-    cx.update(|window, _| window.activate_window());
+    cx.set_active(true);
     resize(cx, width);
     (shell, hosts, client, cx)
 }
@@ -404,7 +401,7 @@ fn two_hosts() -> Vec<tcode_client::pairing::PairedHost> {
 }
 
 fn a_thread_of_a_beside_b(
-    cx: &mut TestPage,
+    cx: &mut Driver,
     width: f32,
 ) -> (
     Model<AppShell>,
@@ -454,14 +451,14 @@ fn named_hosts(shell: &Model<AppShell>, cx: &Driver) -> Vec<Option<SmolStr>> {
 
 fn tap_composer_field(cx: &mut Driver) {
     let card = bounds("composer-card", cx);
-    tap(fuju::Point::new(card.center().x, card.top() + 24.), cx);
+    tap(fuju::Point::new(card.center().x, card.y + 24.), cx);
 }
 
 fn type_into(pane: &Model<ThreadPanel>, cx: &mut Driver) {
     let bounds = pane.read_with(cx, |pane, _| pane.bounds());
     let card = cx.bounds("composer-card").expect("a composer");
     cx.click_at(
-        fuju::Point::new(bounds.center().x, card.top() + 24.),
+        fuju::Point::new(bounds.center().x, card.y + 24.),
         fuju::Modifiers::default(),
     );
     draw(cx);
@@ -536,32 +533,11 @@ fn click_settle(selector: &'static str, cx: &mut Driver) {
 }
 
 fn click_point(position: fuju::Point, cx: &mut Driver) {
-    let none = fuju::Modifiers::default();
-    cx.update(|window, cx| {
-        window.dispatch_event(
-            gpui::PlatformInput::MouseDown(crate::scene::Pointer {
-                button: PointerButton::Primary,
-                position,
-                modifiers: none,
-                click_count: 1,
-                first_mouse: false,
-            }),
-            cx,
-        );
-        window.dispatch_event(
-            gpui::PlatformInput::MouseUp(crate::scene::Pointer {
-                button: PointerButton::Primary,
-                position,
-                modifiers: none,
-                click_count: 1,
-            }),
-            cx,
-        );
-    });
+    cx.click_at(position, Default::default());
 }
 
-fn reduce_motion(cx: &mut TestPage) {
-    cx.update(|cx| cx.set_reduce_motion(true));
+fn reduce_motion(cx: &mut Driver) {
+    cx.with_client(|cx| cx.set_reduce_motion(true));
 }
 
 fn ws_upd<R>(
@@ -774,18 +750,18 @@ fn snapshot(turns: u64, records: Vec<tcode_core::session::StoredEvent>) -> Serve
     tcode_protocol::test_support::session_snapshot(records, turns)
 }
 
-fn mount_panes(cx: &mut TestPage) -> (Model<AppShell>, MountedShell, &mut Driver) {
+fn mount_panes(cx: &mut Driver) -> (Model<AppShell>, MountedShell, &mut Driver) {
     mount_panes_with(cx, None)
 }
 
 fn mount_panes_with(
-    cx: &mut TestPage,
+    cx: &mut Driver,
     client_host: Option<Rc<dyn ClientHost>>,
 ) -> (Model<AppShell>, MountedShell, &mut Driver) {
     let (shell, host, cx) = mount_with(cx, client_host);
     cx.update(|window, cx| {
         cx.set_reduce_motion(true);
-        window.activate_window();
+        cx.activate();
         crate::shortcut::init(cx);
     });
     resize(cx, 2000.);
@@ -960,7 +936,11 @@ fn drag_point(from: fuju::Point, to: fuju::Point, release: bool, cx: &mut Driver
     draw(cx);
     cx.press(from, PointerButton::Primary, none);
     draw(cx);
-    for step in [from + fuju::Point::new(20., 0.), (from + to) / 2., to] {
+    for step in [
+        from + fuju::Point::new(20., 0.),
+        fuju::Point::new((from.x + to.x) / 2., (from.y + to.y) / 2.),
+        to,
+    ] {
         cx.move_to(step, none);
         draw(cx);
     }
@@ -998,7 +978,7 @@ fn serve_spawning(host: &MountedShell, id: &str, spawns: &[&str]) {
     host.send([ev_snap(id, 1, events)]);
 }
 
-fn mount_lead_with_agent(cx: &mut TestPage) -> (Model<AppShell>, MountedShell, &mut Driver) {
+fn mount_lead_with_agent(cx: &mut Driver) -> (Model<AppShell>, MountedShell, &mut Driver) {
     let (shell, host, cx) = mount_panes(cx);
     host.send([lead_with_agent_index("thread-1")]);
     await_restore_update(&shell, cx, |store, _| {
@@ -1123,7 +1103,7 @@ impl LocalShellHost {
 
 fn mount_local_host<'a>(
     name: &str,
-    cx: &'a mut TestPage,
+    cx: &'a mut Driver,
     client: Option<Rc<dyn ClientHost>>,
     seed: impl FnOnce(&std::path::Path, &tcode_services::store::SessionStore),
 ) -> (LocalShellHost, &'a mut Driver) {
@@ -1144,7 +1124,7 @@ fn mount_local_host<'a>(
 }
 
 fn mount_on_host(
-    cx: &mut TestPage,
+    cx: &mut Driver,
     disk: tcode_services::store::SessionStore,
     client: Option<Rc<dyn ClientHost>>,
 ) -> (
@@ -1171,7 +1151,7 @@ fn mount_on_host(
     (shell, store, host, driver, cx)
 }
 
-pub(crate) fn shell_behind(store: &Model<WorkspaceStore>, cx: &mut TestPage) {
+pub(crate) fn shell_behind(store: &Model<WorkspaceStore>, cx: &mut Driver) {
     let (shell, host, cx) = mount(cx);
     let own = store_of(&shell, cx);
     cx.update(|_, cx| {
@@ -1183,17 +1163,17 @@ pub(crate) fn shell_behind(store: &Model<WorkspaceStore>, cx: &mut TestPage) {
     });
 }
 
-fn mount(cx: &mut TestPage) -> (Model<AppShell>, MountedShell, &mut Driver) {
+fn mount(cx: &mut Driver) -> (Model<AppShell>, MountedShell, &mut Driver) {
     mount_with(cx, None)
 }
 
 fn mount_with(
-    cx: &mut TestPage,
+    cx: &mut Driver,
     client_host: Option<Rc<dyn ClientHost>>,
 ) -> (Model<AppShell>, MountedShell, &mut Driver) {
-    cx.update(crate::test_client::init);
+    cx.with_client(crate::test_client::init);
     if let Some(client) = client_host {
-        cx.update(|cx| crate::test_client::attach(client, true, cx));
+        cx.with_client(|cx| crate::test_client::attach(client, true, cx));
     }
     let (transport, shell_host) = MountedShell::pair();
     let transport = RefCell::new(Some(transport));
@@ -1369,8 +1349,8 @@ fn resize(cx: &mut Driver, width: f32) {
     crate::test_frames::resize(cx, width, 800.);
 }
 
-fn as_mobile(cx: &mut TestPage) {
-    cx.update(crate::window_seam::force_mobile_layout);
+fn as_mobile(cx: &mut Driver) {
+    cx.with_client(crate::window_seam::force_mobile_layout);
 }
 
 fn touch_drag(cx: &mut Driver, id: u64, steps: &[(fuju::Touch, f32, f32, u64)]) {
@@ -1502,8 +1482,8 @@ fn draw_until(
     panic!("{selector} never laid out");
 }
 
-fn mount_crowded_thread(cx: &mut TestPage) -> (Model<AppShell>, MountedShell, &mut Driver) {
-    cx.update(|cx| cx.set_reduce_motion(true));
+fn mount_crowded_thread(cx: &mut Driver) -> (Model<AppShell>, MountedShell, &mut Driver) {
+    cx.with_client(|cx| cx.set_reduce_motion(true));
     mount_thread_with(cx, ten_agents(agent::ItemStatus::InProgress))
 }
 
@@ -1522,7 +1502,7 @@ fn ten_agents(status: agent::ItemStatus) -> Vec<agent::AgentEvent> {
 }
 
 fn mount_thread_with(
-    cx: &mut TestPage,
+    cx: &mut Driver,
     events: Vec<agent::AgentEvent>,
 ) -> (Model<AppShell>, MountedShell, &mut Driver) {
     let (shell, host, cx) = mount(cx);
@@ -1569,7 +1549,7 @@ fn mount_thread_with(
 }
 
 fn top_row(cx: &mut Driver) -> Option<usize> {
-    let top = cx.bounds("chat-timeline")?.top();
+    let top = cx.bounds("chat-timeline")?.y;
     (0..1_000).find(|row| {
         cx.bounds(format!("timeline-row-{row}").leak())
             .is_some_and(|bounds| bounds.bottom() > top)

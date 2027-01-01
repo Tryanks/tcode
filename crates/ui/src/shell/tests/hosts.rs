@@ -104,7 +104,7 @@ fn send_toast(host: &MountedShell, toast: tcode_protocol::RuntimeToast, cx: &mut
 
 #[test]
 fn a_host_refused_or_gone_leaves_a_panes_conversation_and_re_pairing_restores_it() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1600.);
@@ -189,7 +189,7 @@ fn a_host_refused_or_gone_leaves_a_panes_conversation_and_re_pairing_restores_it
 
 #[test]
 fn park_and_reconnect_reach_every_host() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_client::recovery::Wake;
     let _g = locale();
     let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 393.);
@@ -207,7 +207,7 @@ fn park_and_reconnect_reach_every_host() {
 
 #[test]
 fn only_the_columns_host_offers_and_accepts_drafts() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, hosts, _, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
     cx.update(|_, cx| crate::shortcut::init(cx));
@@ -259,7 +259,7 @@ fn only_the_columns_host_offers_and_accepts_drafts() {
 
 #[test]
 fn a_cold_start_reopens_the_thread_on_the_host_it_showed() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, hosts, _client, cx) = mount_workspace(
         cx,
@@ -341,7 +341,7 @@ fn a_cold_start_reopens_the_thread_on_the_host_it_showed() {
 
 #[test]
 fn pairing_selects_the_new_group_machine_or_space_beside_the_open_ones() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, hosts, client, cx) = mount_workspace(
         cx,
@@ -383,7 +383,7 @@ fn pairing_selects_the_new_group_machine_or_space_beside_the_open_ones() {
 
 #[test]
 fn saved_machines_open_and_close_with_the_list_and_leave_the_scope_alone() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, hosts, client, cx) = mount_workspace(
         cx,
@@ -415,7 +415,7 @@ fn click_on_machines(shell: &Model<AppShell>, row: &'static str, cx: &mut Driver
 
 #[test]
 fn a_scope_and_its_machine_filter_the_list_and_disconnect_nothing() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let mut c = saved_machine("host-c", true);
@@ -468,7 +468,7 @@ fn a_scope_and_its_machine_filter_the_list_and_disconnect_nothing() {
 
 #[test]
 fn messages_name_the_selected_group_to_its_machines_alone() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, hosts, _client, cx) = mount_workspace(
         cx,
@@ -507,7 +507,7 @@ fn messages_name_the_selected_group_to_its_machines_alone() {
 
 #[test]
 fn a_machine_hidden_here_is_not_linked_until_it_is_shown_again() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let preferences: tcode_client::host::ClientPreferences = serde_json::from_str(
         r#"{"workspace": {"scope": {"kind": "group", "group_id": "group"}, "hosts": [{"host_id": "host-a"}], "left": ["host-b"]}}"#,
@@ -534,7 +534,7 @@ fn a_machine_hidden_here_is_not_linked_until_it_is_shown_again() {
 
 #[test]
 fn joining_a_group_on_this_desktop_links_its_machines_and_selects_it() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let client = Rc::new(TestHost::named("desk", "desk"));
     let desktop: Rc<dyn ClientHost> = client.clone();
@@ -568,7 +568,7 @@ fn joining_a_group_on_this_desktop_links_its_machines_and_selects_it() {
 
 #[test]
 fn a_relaunch_on_a_thread_outside_the_scope_keeps_the_scope() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, _hosts, _client, cx) = mount_workspace(
         cx,
@@ -587,7 +587,7 @@ fn a_relaunch_on_a_thread_outside_the_scope_keeps_the_scope() {
 
 #[test]
 fn a_desktop_launch_starts_on_the_kept_scopes_machine() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     for (saved, starts_on, links) in [
         (
@@ -617,7 +617,7 @@ fn a_desktop_launch_starts_on_the_kept_scopes_machine() {
 
 #[test]
 fn an_unmentionable_thread_still_splits_the_pane_over_the_card() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
@@ -640,7 +640,7 @@ fn an_unmentionable_thread_still_splits_the_pane_over_the_card() {
 
 #[test]
 fn another_machines_thread_is_mentioned_with_its_machine() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
@@ -654,7 +654,7 @@ fn another_machines_thread_is_mentioned_with_its_machine() {
     click("menu-row-1", cx);
     settle(cx);
     let card = bounds("composer-card", cx);
-    let into = fuju::Point::new(card.left() + 16., card.top() + 24.);
+    let into = fuju::Point::new(card.x + 16., card.y + 24.);
     drag_row("sidebar-thread-host-b/thread-2", into, cx);
     assert!(!bound("pane-drop-indicator", cx));
     cx.release(into, PointerButton::Primary, Default::default());
@@ -673,7 +673,7 @@ fn another_machines_thread_is_mentioned_with_its_machine() {
 
 #[test]
 fn a_long_mention_of_another_machines_thread_keeps_its_machine_inside_a_narrow_composer() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
@@ -702,7 +702,7 @@ fn a_long_mention_of_another_machines_thread_keeps_its_machine_inside_a_narrow_c
 
 #[test]
 fn every_mention_row_keeps_its_title_inside_a_narrow_menu() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
@@ -748,7 +748,7 @@ fn every_mention_row_keeps_its_title_inside_a_narrow_menu() {
 
 #[test]
 fn a_bare_link_beside_belongs_to_its_conversations_machine_and_is_copied_with_it() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
@@ -784,7 +784,7 @@ fn a_bare_link_beside_belongs_to_its_conversations_machine_and_is_copied_with_it
     assert!(
         panes[1]
             .read_with(cx, |pane, _| pane.bounds())
-            .contains(&chip.center())
+            .contains(chip.center())
     );
     cx.press(chip.center(), PointerButton::Secondary, Default::default());
     cx.release(chip.center(), PointerButton::Secondary, Default::default());
@@ -795,10 +795,7 @@ fn a_bare_link_beside_belongs_to_its_conversations_machine_and_is_copied_with_it
         .expect("the chip's menu");
     click(format!("menu-item-{last}").leak(), cx);
     settle(cx);
-    let copied = cx
-        .read_from_clipboard()
-        .and_then(|item| item.text())
-        .expect("a copied link");
+    let copied = cx.clipboard_text().expect("a copied link");
     assert_eq!(copied, "tcode-thread://thread-2@host-b");
 
     type_into(&panes[0], cx);
@@ -822,7 +819,7 @@ fn a_bare_link_beside_belongs_to_its_conversations_machine_and_is_copied_with_it
 
 #[test]
 fn a_thread_of_another_host_opens_beside_and_each_pane_sends_to_its_own() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
@@ -861,7 +858,7 @@ fn a_thread_of_another_host_opens_beside_and_each_pane_sends_to_its_own() {
 
 #[test]
 fn a_relaunch_returns_to_the_current_panes_host() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
@@ -894,7 +891,7 @@ fn a_relaunch_returns_to_the_current_panes_host() {
 
 #[test]
 fn a_view_only_machines_thread_takes_no_message() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1600.);
@@ -924,7 +921,7 @@ fn a_view_only_machines_thread_takes_no_message() {
 
 #[test]
 fn the_palette_lists_each_hosts_threads_under_its_name_and_acts_on_that_host() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1200.);
@@ -969,7 +966,7 @@ fn the_palette_lists_each_hosts_threads_under_its_name_and_acts_on_that_host() {
 
 #[test]
 fn a_message_search_asks_every_host_and_opens_a_hit_on_its_own() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1200.);
     crate::set_locale(crate::LANGUAGE_ENGLISH);
@@ -1000,7 +997,7 @@ fn a_message_search_asks_every_host_and_opens_a_hit_on_its_own() {
 
 #[test]
 fn a_search_answer_for_an_earlier_query_is_not_listed() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1200.);
     crate::set_locale(crate::LANGUAGE_ENGLISH);
@@ -1030,7 +1027,7 @@ fn a_search_answer_for_an_earlier_query_is_not_listed() {
 
 #[test]
 fn a_hosts_toast_names_it_and_its_operations_stay_its_own() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_protocol::{
         ProviderUpdateAvailable, ProviderUpdateRun, RuntimeOperationId, RuntimeToast,
     };
@@ -1107,7 +1104,7 @@ fn a_hosts_toast_names_it_and_its_operations_stay_its_own() {
 
 #[test]
 fn clearing_the_toasts_takes_those_past_the_visible_ones_and_gives_the_keyboard_back() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_protocol::{RuntimeOperationId, RuntimeToast};
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
@@ -1149,7 +1146,7 @@ fn clearing_the_toasts_takes_those_past_the_visible_ones_and_gives_the_keyboard_
 
 #[test]
 fn a_hosts_tcode_update_toast_opens_its_about_page_and_stays_away_while_that_shows() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_protocol::{RuntimeNotice, RuntimeNotification};
     let _g = locale();
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1200.);
@@ -1186,7 +1183,7 @@ fn a_hosts_tcode_update_toast_opens_its_about_page_and_stays_away_while_that_sho
 #[cfg(unix)]
 #[test]
 fn stopping_a_plugin_change_from_its_toast_ends_the_command_it_started() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use std::io::Read as _;
     use tcode_core::settings::ProfileSettingsPatch;
     let _g = locale();
@@ -1252,7 +1249,7 @@ fn stopping_a_plugin_change_from_its_toast_ends_the_command_it_started() {
 
 #[test]
 fn a_failed_git_actions_toast_gives_its_detail_and_retries_the_same_action() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_protocol::{GitActionRequest, RuntimeOperationId, RuntimeToast};
     let _g = locale();
     let (_shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1200.);
@@ -1276,10 +1273,7 @@ fn a_failed_git_actions_toast_gives_its_detail_and_retries_the_same_action() {
         cx,
     );
     click("toast-copy", cx);
-    assert_eq!(
-        cx.read_from_clipboard().and_then(|i| i.text()),
-        Some(detail.to_owned())
-    );
+    assert_eq!(cx.clipboard_text(), Some(detail.to_owned()));
     let _ = sent(host);
     click("toast-action", cx);
     let retried: Vec<_> = sent(host)
@@ -1306,7 +1300,7 @@ fn a_failed_git_actions_toast_gives_its_detail_and_retries_the_same_action() {
 
 #[test]
 fn settings_set_the_machine_of_the_chosen_tab_and_this_device_on_its_own() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
@@ -1372,7 +1366,7 @@ fn settings_set_the_machine_of_the_chosen_tab_and_this_device_on_its_own() {
 
 #[test]
 fn a_new_thread_with_none_current_starts_on_the_host_picked() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 393.);
     reduce_motion(cx);
@@ -1394,7 +1388,7 @@ fn a_new_thread_with_none_current_starts_on_the_host_picked() {
     click("compact-new-thread", cx);
     settle(cx);
     let recent = bounds("picker-project-host-b/shared", cx);
-    assert!(recent.top() < bounds("picker-project-host-a/shared", cx).top());
+    assert!(recent.y < bounds("picker-project-host-a/shared", cx).y);
     for host in hosts.values() {
         assert!(drafts_asked(host).is_empty(), "wait for the user's choice");
     }
@@ -1414,7 +1408,7 @@ fn a_new_thread_with_none_current_starts_on_the_host_picked() {
 
 #[test]
 fn the_flat_plus_starts_in_the_most_recent_writable_project() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, hosts, _, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
     let (key_a, key_b) = two_host_keys();
@@ -1452,7 +1446,7 @@ fn the_flat_plus_starts_in_the_most_recent_writable_project() {
 
 #[test]
 fn repairing_rebuilds_a_link_the_machine_rejected() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, client, cx) = mount_restored(cx, &["threads"], true);
     let rejected = tcode_client::ConnectionState::Offline {
@@ -1507,7 +1501,7 @@ fn repairing_rebuilds_a_link_the_machine_rejected() {
 
 #[test]
 fn connecting_from_the_hosts_panel_releases_its_entity_before_attachment() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let studio = saved_machine("studio", false);
     let (shell, _hosts, _client, cx) =
@@ -1533,9 +1527,9 @@ fn connecting_from_the_hosts_panel_releases_its_entity_before_attachment() {
 
 #[test]
 fn a_local_host_that_does_not_start_is_shown_and_retried() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
-    cx.update(crate::test_client::init);
+    cx.with_client(crate::test_client::init);
     let busy = "another Tcode host is already using the data directory /tmp/demo";
     let (local_transport, _, local_incoming, _) = transport_pair();
     let answers = RefCell::new(vec![Ok(local_transport), Err(busy.to_owned())]);
@@ -1555,7 +1549,7 @@ fn a_local_host_that_does_not_start_is_shown_and_retried() {
         .with_transports(vec![remote_transport]);
     desk_host.pair_error = Some("nothing is paired here");
     let desk: Rc<dyn ClientHost> = Rc::new(desk_host);
-    cx.update(|cx| {
+    cx.with_client(|cx| {
         cx.set_global(crate::remote::ClientAttachment::new(
             desk.clone(),
             true,
@@ -1620,7 +1614,7 @@ fn a_local_host_that_does_not_start_is_shown_and_retried() {
 
 #[test]
 fn a_moving_projects_thread_cannot_send_and_another_hosts_still_does() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
@@ -1663,7 +1657,7 @@ fn a_moving_projects_thread_cannot_send_and_another_hosts_still_does() {
 
 #[test]
 fn a_bare_link_in_a_brief_beside_is_copied_with_its_conversations_machine() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
@@ -1720,14 +1714,14 @@ fn a_bare_link_in_a_brief_beside_is_copied_with_its_conversations_machine() {
     click(format!("menu-item-{last}").leak(), cx);
     settle(cx);
     assert_eq!(
-        cx.read_from_clipboard().and_then(|item| item.text()),
+        cx.clipboard_text(),
         Some("tcode-thread://thread-2@host-b".into())
     );
 }
 
 #[test]
 fn a_draft_whose_project_moved_opens_a_draft_in_the_project_on_the_other_machine() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (_shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
@@ -1787,7 +1781,7 @@ fn a_draft_whose_project_moved_opens_a_draft_in_the_project_on_the_other_machine
 
 #[test]
 fn a_thread_header_in_a_window_of_several_machines_names_its_machine() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
@@ -1809,7 +1803,7 @@ fn a_thread_header_in_a_window_of_several_machines_names_its_machine() {
 
 #[test]
 fn the_phone_opens_the_tightest_limit_and_then_the_view_last_chosen() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 393.);
     reduce_motion(cx);
@@ -1862,7 +1856,7 @@ fn the_phone_opens_the_tightest_limit_and_then_the_view_last_chosen() {
 
 #[test]
 fn the_usage_window_opens_on_the_limits_of_every_machine() {
-    let cx = &mut crate::test_frames::TestPage::new();
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
     reduce_motion(cx);
