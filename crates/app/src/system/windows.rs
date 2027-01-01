@@ -9,13 +9,79 @@ use windows::{
     Foundation::TypedEventHandler,
     UI::Notifications::{ToastNotification, ToastNotificationManager, ToastNotifier},
     Win32::{
-        Foundation::HWND,
+        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
         Graphics::Dwm::{DWMSBT_MAINWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DwmSetWindowAttribute},
         System::Diagnostics::Debug::MessageBeep,
-        UI::{Shell::SetCurrentProcessExplicitAppUserModelID, WindowsAndMessaging::MB_OK},
+        UI::{
+            HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
+            Shell::{
+                DefSubclassProc, RemoveWindowSubclass, SetCurrentProcessExplicitAppUserModelID,
+                SetWindowSubclass,
+            },
+            WindowsAndMessaging::{
+                GWL_STYLE, GetWindowLongW, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT,
+                HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsZoomed, MB_OK,
+                SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME, WM_NCDESTROY, WM_NCHITTEST,
+                WS_THICKFRAME,
+            },
+        },
     },
     core::{HSTRING, IInspectable, Result},
 };
+
+unsafe extern "system" fn resize_frame(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    // SAFETY: Windows invokes the subclass for this live window and owns the message parameters.
+    unsafe {
+        if message == WM_NCDESTROY {
+            let _ = RemoveWindowSubclass(hwnd, Some(resize_frame), id);
+        }
+        let result = DefSubclassProc(hwnd, message, wparam, lparam);
+        if message != WM_NCHITTEST
+            || result.0 != HTCLIENT as isize
+            || IsZoomed(hwnd).as_bool()
+            || GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_THICKFRAME.0 == 0
+        {
+            return result;
+        }
+        let mut rect = RECT::default();
+        if GetWindowRect(hwnd, &mut rect).is_err() {
+            return result;
+        }
+        let dpi = GetDpiForWindow(hwnd);
+        let padding = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+        let width = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + padding;
+        let height = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + padding;
+        let x = i32::from(lparam.0 as i16);
+        let y = i32::from((lparam.0 >> 16) as i16);
+        let horizontal = if x < rect.left + width {
+            0
+        } else if x >= rect.right - width {
+            2
+        } else {
+            1
+        };
+        let vertical = if y < rect.top + height {
+            0
+        } else if y >= rect.bottom - height {
+            2
+        } else {
+            1
+        };
+        let hits = [
+            [HTTOPLEFT, HTTOP, HTTOPRIGHT],
+            [HTLEFT, HTCLIENT, HTRIGHT],
+            [HTBOTTOMLEFT, HTBOTTOM, HTBOTTOMRIGHT],
+        ];
+        LRESULT(hits[vertical][horizontal] as isize)
+    }
+}
 
 pub(super) struct Integration {
     actions: Sender<Action>,
@@ -34,6 +100,10 @@ impl Integration {
             && let RawWindowHandle::Win32(handle) = handle.as_raw()
         {
             let hwnd = HWND(handle.hwnd.get() as *mut _);
+            // SAFETY: The callback is static, uses no context and detaches at WM_NCDESTROY on the window thread.
+            if !unsafe { SetWindowSubclass(hwnd, Some(resize_frame), 0, 0) }.as_bool() {
+                log::warn!("the window resize frame is unavailable");
+            }
             let backdrop = DWMSBT_MAINWINDOW;
             // SAFETY: This is the window's live handle and the attribute is a DWM_SYSTEMBACKDROP_TYPE.
             unsafe {

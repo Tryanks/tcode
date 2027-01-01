@@ -483,7 +483,7 @@ impl ChatView {
             .read(cx)
             .panel_state_for(self.session_id.as_deref());
         panel.right_panel_open
-            && (panel.right_panel_expanded || crate::panes::panel_covers(self.pane_width))
+            && (panel.right_panel_expanded || crate::panes::panel_covers(self.pane_width, cx))
     }
 
     fn list_overhang(&self, width: f32) -> f32 {

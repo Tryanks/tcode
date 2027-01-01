@@ -68,6 +68,8 @@ struct Host {
     active: bool,
     error: Option<String>,
 }
+pub const WHEEL_LINE_SIZE: f32 = 32.;
+
 struct Surface {
     live: Arc<()>,
     #[cfg(target_vendor = "apple")]
@@ -266,6 +268,11 @@ impl Surface {
         let modifiers = self.mods;
         let position = self.pointer;
         let event = match event {
+            #[cfg(feature = "composition")]
+            WindowEvent::Moved(_) => {
+                self.composition.window_moved();
+                return Ok(());
+            }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 self.update_window();
                 #[cfg(target_vendor = "apple")]
@@ -370,7 +377,9 @@ impl Surface {
             WindowEvent::MouseWheel { delta, phase, .. } => {
                 let notched = matches!(delta, MouseScrollDelta::LineDelta(..));
                 let delta = match delta {
-                    MouseScrollDelta::LineDelta(x, y) => Point::new(-x * 32., -y * 32.),
+                    MouseScrollDelta::LineDelta(x, y) => {
+                        Point::new(-x * WHEEL_LINE_SIZE, -y * WHEEL_LINE_SIZE)
+                    }
                     MouseScrollDelta::PixelDelta(p) => Point::ZERO - pos(p),
                 };
                 app.wheel(

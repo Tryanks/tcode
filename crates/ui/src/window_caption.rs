@@ -5,13 +5,6 @@ use tcode_core::ui::RightTab;
 pub(crate) const CAPTION_STRIP_HEIGHT: f32 = 52.;
 const CAPTION_BUTTON_WIDTH: f32 = 46.;
 pub(crate) const CAPTION_CLUSTER_WIDTH: f32 = CAPTION_BUTTON_WIDTH * 3.;
-const CLIENT_DECORATED: bool = cfg!(target_os = "windows");
-pub(crate) const RIGHT_PANEL_CAPTION_WIDTH: f32 = if CLIENT_DECORATED {
-    CAPTION_CLUSTER_WIDTH
-} else {
-    0.
-};
-
 pub(crate) const TRAFFIC_LIGHT_INSET: f32 = 80.;
 
 pub(crate) fn has_traffic_lights(cx: &ClientUi) -> bool {
@@ -33,16 +26,17 @@ pub(crate) enum CaptionSurface {
     Preview,
 }
 
-pub(crate) fn compact_hosts_caption() -> bool {
-    CLIENT_DECORATED
+pub(crate) fn client_decorated(cx: &ClientUi) -> bool {
+    cfg!(windows) && !cx.is_browser()
 }
 
 pub(crate) fn hosts_caption_for_state(
+    cx: &ClientUi,
     surface: CaptionSurface,
     right_panel_open: bool,
     right_tab: RightTab,
 ) -> bool {
-    CLIENT_DECORATED
+    client_decorated(cx)
         && surface
             == if !right_panel_open {
                 CaptionSurface::Chat
@@ -76,20 +70,6 @@ impl CaptionButton {
             Self::MaximizeRestore => IconName::WindowMaximize,
             Self::Close => IconName::WindowClose,
         }
-    }
-}
-
-pub(crate) fn drag_region<E: Interactive>(el: E) -> E {
-    if CLIENT_DECORATED {
-        el.on_press(fuju::Button::Primary, |press, _, cx| {
-            cx.window_action(if press.clicks >= 2 {
-                WindowAction::Zoom
-            } else {
-                WindowAction::Move
-            })
-        })
-    } else {
-        el
     }
 }
 

@@ -616,6 +616,13 @@ impl BrowserLifecycle {
         else {
             return;
         };
+        #[cfg(target_os = "windows")]
+        if let Event::Unavailable(error) = event {
+            self.close_page(&key, cx);
+            self.slots.remove(&key);
+            self.record_unavailable(error, cx);
+            return;
+        }
         if let Event::NewWindow(url) = &event {
             if let Some(view) = self.ready_view(&key) {
                 self.load(&key, &view, url, cx);
@@ -1014,7 +1021,8 @@ impl BrowserLifecycle {
         window: &mut Surface,
         cx: &mut ModelCx<Self>,
     ) {
-        let prepared = match WebView::prepare(controller.clone(), window) {
+        let (page, events, receiver) = self.open_page(nonce.clone(), pending_url.is_some());
+        let prepared = match WebView::prepare(controller.clone(), window, events.clone()) {
             Ok(prepared) => prepared,
             Err(error) => {
                 super::webview2::discard(&controller);
@@ -1023,7 +1031,6 @@ impl BrowserLifecycle {
             }
         };
         let raw = prepared.raw();
-        let (page, events, receiver) = self.open_page(nonce.clone(), pending_url.is_some());
         page_agent::install(raw, events, &nonce);
         if let Some(url) = &pending_url
             && let Err(error) = raw.load_url(url)
@@ -1031,7 +1038,7 @@ impl BrowserLifecycle {
             log::warn!("preview: failed to replay URL for {key}: {error}");
         }
         let id = page.id;
-        let webview = cx.model(|cx| WebView::new(prepared, window, cx));
+        let webview = cx.model(|_| WebView::new(prepared));
         self.slots.insert(
             key,
             WebViewSlot::Ready {
@@ -1266,13 +1273,6 @@ mod platform {
         }
     }
 
-    /// A page takes the keyboard when the user presses it, never because its
-    /// script focused an element. WebKit otherwise makes the web view the
-    /// window's first responder for that, hidden or not, and GPUI's fields
-    /// then get no text while GPUI still shows them focused.
-    ///
-    /// Gap: GPUI Fast refuses such a request only from its own `NativeView`s,
-    /// and gpui-webview puts the page on a composition surface instead.
     #[cfg(target_os = "macos")]
     fn keep_scripts_off_the_keyboard(raw: &wry::WebView) {
         use objc2::runtime::NSObjectProtocol as _;
@@ -1337,13 +1337,7 @@ mod platform {
             }
             Creator::Unavailable { .. } => return Availability::Unavailable,
         };
-        let parent = match webview2::parent_window(window) {
-            Ok(parent) => parent,
-            Err(error) => {
-                lifecycle.record_unavailable(error, cx);
-                return Availability::Unavailable;
-            }
-        };
+        let parent = webview2::parent_window(cx);
 
         let creation_key = key.to_string();
         lifecycle.slots.insert(
@@ -1364,14 +1358,6 @@ mod platform {
             if !slot_is_live {
                 return;
             }
-            if cx.update(|_, _| ()).is_err() {
-                let _ = lifecycle.update(cx, |lifecycle, cx| {
-                    lifecycle.remove_creation(creation_id);
-                    cx.changed();
-                });
-                return;
-            }
-
             let built = match webview2::create(environment, parent, private).await {
                 Ok(controller) => {
                     let prepared = match webview2::core_webview(&controller) {
@@ -1389,63 +1375,29 @@ mod platform {
                 Err(error) => Err(error),
             };
 
-            match built {
-                Ok(controller) => {
-                    let mut controller = Some(controller);
-                    let installed = matches!(
-                        cx.update(|window, app| {
-                            lifecycle.update(app, |lifecycle, cx| {
-                                if !lifecycle.owner_is_live() {
-                                    return false;
-                                }
-                                let Some((key, pending_url)) =
-                                    lifecycle.remove_creation(creation_id)
-                                else {
-                                    return false;
-                                };
-                                lifecycle.install_created_webview(
-                                    key,
-                                    pending_url,
-                                    controller.take().expect("controller already consumed"),
-                                    nonce.clone(),
-                                    window,
-                                    cx,
-                                );
-                                true
-                            })
-                        }),
-                        Ok(Ok(true))
-                    );
-                    if let Some(controller) = controller {
-                        webview2::discard(&controller);
-                    }
-                    if !installed {
-                        log::debug!(
-                            "preview: discarded stale creation {creation_id} for {creation_key}"
-                        );
-                    }
+            let mut result = Some(built);
+            let _ = lifecycle.update_in(cx, |lifecycle, window, cx| {
+                if !lifecycle.owner_is_live() {
+                    return;
                 }
-                Err(error) => {
-                    let recorded = matches!(
-                        cx.update(|_, app| {
-                            lifecycle.update(app, |lifecycle, cx| {
-                                if !lifecycle.owner_is_live()
-                                    || !lifecycle.has_creation(creation_id)
-                                {
-                                    return false;
-                                }
-                                lifecycle.record_unavailable(error.clone(), cx);
-                                true
-                            })
-                        }),
-                        Ok(Ok(true))
-                    );
-                    if !recorded {
-                        log::debug!(
-                            "preview: creation {creation_id} for {creation_key} failed after teardown: {error}"
-                        );
-                    }
+                let Some((key, pending_url)) = lifecycle.remove_creation(creation_id) else {
+                    return;
+                };
+                match result.take().unwrap() {
+                    Ok(controller) => lifecycle.install_created_webview(
+                        key,
+                        pending_url,
+                        controller,
+                        nonce,
+                        window,
+                        cx,
+                    ),
+                    Err(error) => lifecycle.record_unavailable(error, cx),
                 }
+            });
+            if let Some(Ok(controller)) = result {
+                webview2::discard(&controller);
+                log::debug!("preview: discarded stale creation {creation_id} for {creation_key}");
             }
         })
         .detach();

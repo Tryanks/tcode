@@ -23,8 +23,14 @@ pub(crate) const RIGHT_PANEL_CONTEXT: &str = "RightPanel";
 
 const RIGHT_PANEL_WIDTH: f32 = 560.;
 
-const RIGHT_PANEL_MIN_WIDTH: f32 =
-    crate::material::PANEL_CONTENT_MIN_WIDTH + crate::window_caption::RIGHT_PANEL_CAPTION_WIDTH;
+fn minimum_width(cx: &ClientUi) -> f32 {
+    crate::material::PANEL_CONTENT_MIN_WIDTH
+        + if crate::window_caption::client_decorated(cx) {
+            crate::window_caption::CAPTION_CLUSTER_WIDTH
+        } else {
+            0.
+        }
+}
 
 const CONVERSATION_MIN_WIDTH: f32 = crate::shell::PANE_MIN_WIDTH;
 
@@ -34,22 +40,22 @@ enum Rest {
     Cover,
 }
 
-pub(crate) fn panel_covers(pane: f32) -> bool {
-    pane < (RIGHT_PANEL_MIN_WIDTH + CONVERSATION_MIN_WIDTH)
+pub(crate) fn panel_covers(pane: f32, cx: &ClientUi) -> bool {
+    pane < (minimum_width(cx) + CONVERSATION_MIN_WIDTH)
 }
 
-fn beside_width(chosen: f32, pane: f32) -> f32 {
+fn beside_width(chosen: f32, pane: f32, cx: &ClientUi) -> f32 {
     chosen
         .min(pane - CONVERSATION_MIN_WIDTH)
-        .max(RIGHT_PANEL_MIN_WIDTH)
+        .max(minimum_width(cx))
         .min(pane)
 }
 
-fn rest_width(chosen: f32, pane: f32) -> Rest {
-    if panel_covers(pane) {
+fn rest_width(chosen: f32, pane: f32, cx: &ClientUi) -> Rest {
+    if panel_covers(pane, cx) {
         Rest::Cover
     } else {
-        Rest::Beside(beside_width(chosen, pane))
+        Rest::Beside(beside_width(chosen, pane, cx))
     }
 }
 
@@ -332,7 +338,7 @@ impl Drawer {
 
         let chosen = crate::device::DevicePreferences::right_panel_width(cx)
             .map_or(RIGHT_PANEL_WIDTH, |width| width as f32);
-        let rest = rest_width(chosen, pane_width);
+        let rest = rest_width(chosen, pane_width, cx);
         let covering = rest == Rest::Cover;
         let motion = self.motion.clone();
         let slide = motion.transition(
@@ -353,7 +359,7 @@ impl Drawer {
             window,
             cx,
         );
-        let docked = beside_width(chosen, pane_width);
+        let docked = beside_width(chosen, pane_width, cx);
         let room = docked * (1. - cover);
         let lift = cover.max(expand);
         let panel_width = docked + (pane_width - docked) * lift;
@@ -460,7 +466,7 @@ impl Drawer {
             let at_rest = if moved || cover > 0. {
                 room..room
             } else {
-                let least = RIGHT_PANEL_MIN_WIDTH;
+                let least = minimum_width(cx);
                 least..(pane_width - CONVERSATION_MIN_WIDTH).max(least)
             };
             Pane::new(

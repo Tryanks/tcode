@@ -18,7 +18,9 @@ desktop = [
 ]
 native-dialogs = ["native", "dep:dirs", "dep:rfd"]
 native-preview = [
+    "native",
     "fuju/webview",
+    "fuju/composition",
     "dep:tcode-traverse",
     "tcode-traverse/native",
     "dep:wry",

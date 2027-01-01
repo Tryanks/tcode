@@ -763,6 +763,7 @@ impl ChatView {
             .panel_state_for(self.drawer_subject());
         let hosts_caption = self.edges.right
             && window_caption::hosts_caption_for_state(
+                cx,
                 window_caption::CaptionSurface::Chat,
                 drawer.right_panel_open,
                 drawer.right_tab,
@@ -775,7 +776,7 @@ impl ChatView {
             0.
         };
         let caption_width = if hosts_caption {
-            window_caption::RIGHT_PANEL_CAPTION_WIDTH
+            window_caption::CAPTION_CLUSTER_WIDTH
         } else {
             0.
         };
@@ -891,13 +892,11 @@ impl ChatView {
                     .gap(8.0)
                     .items_center(),
                 ..crumb,
-                window_caption::drag_region(
-                    title_el
-                        .flex_grow(0.)
-                        .flex_shrink(1.)
-                        .basis(crate::scene::Length::Auto)
-                )
-                .context_menu(title_menu)
+                title_el
+                    .flex_grow(0.)
+                    .flex_shrink(1.)
+                    .basis(crate::scene::Length::Auto)
+                    .context_menu(title_menu)
             )
             .when_some(named_host, |header, host| {
                 header.child(

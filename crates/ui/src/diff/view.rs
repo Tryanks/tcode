@@ -742,6 +742,7 @@ impl DiffPanel {
         let active = chrome.right_tab;
         let hosts_caption = self.at_window_corner
             && window_caption::hosts_caption_for_state(
+                cx,
                 window_caption::CaptionSurface::RightPanel,
                 panel_open,
                 active,
@@ -887,7 +888,7 @@ impl DiffPanel {
                 .when(hosts_caption, |strip| strip.pad_right(0.0)),
             tabs,
             ..subject,
-            window_caption::drag_region(crate::window_drag_area(
+            crate::window_drag_area(
                 "right-panel-tabs-drag",
                 block()
                     .fixed()
@@ -895,7 +896,7 @@ impl DiffPanel {
                     .fill_height(),
                 window,
                 cx,
-            )),
+            ),
             material::toolbar_icon_button(
                 "diff-expand",
                 if expanded {

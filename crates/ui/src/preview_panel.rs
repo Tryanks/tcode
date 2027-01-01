@@ -550,6 +550,7 @@ impl PreviewPanel {
                 .read(cx)
                 .panel_state_for(self.session_id.as_deref());
             window_caption::hosts_caption_for_state(
+                cx,
                 window_caption::CaptionSurface::Preview,
                 panel.right_panel_open,
                 panel.right_tab,

@@ -77,7 +77,7 @@ fn nav_bar(
         "navigation bar allows at most three trailing actions"
     );
     let traffic_lights = window_caption::traffic_light_inset(window, cx);
-    let hosts_caption = window_caption::compact_hosts_caption();
+    let hosts_caption = window_caption::client_decorated(cx);
     let (dense, tight) = (cx.theme().tokens.spacing.sm, cx.theme().tokens.spacing.xs);
     let strip = crate::material::bar("compact-nav", crate::material::Bar::Strip, false, cx)
         .pad_x(0.0)
@@ -95,7 +95,7 @@ fn nav_bar(
                     .when(traffic_lights == 0.0, |side| side.pad_left(dense))
                     .pad_right(tight),
                 ..back,
-                window_caption::drag_region(block().grow().fill_height())
+                block().grow().fill_height()
             )),
             heading,
             nav_side(kids!(
@@ -103,7 +103,7 @@ fn nav_bar(
                     .justify_end()
                     .gap(tight)
                     .when(!hosts_caption, |side| side.pad_right(dense)),
-                window_caption::drag_region(block().grow().fill_height()),
+                block().grow().fill_height(),
                 ..actions,
                 ..hosts_caption.then(|| window_caption::caption_controls(window, cx))
             ))

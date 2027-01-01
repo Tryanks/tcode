@@ -32,6 +32,8 @@ impl LoadError {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Event {
+    #[cfg(target_os = "windows")]
+    Unavailable(String),
     Started,
     Finished,
     Failed(LoadError),
@@ -336,6 +338,8 @@ impl PageEvents {
                 entry,
                 source: Source::Engine,
             }),
+            #[cfg(target_os = "windows")]
+            Event::Unavailable(_) => {}
             Event::NewWindow(_) => {}
         }
         outcome

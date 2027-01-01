@@ -93,6 +93,8 @@ impl LayerPlacement {
 /// Drop the client to disconnect its native drawing or release an imported
 /// surface. Input is routed to the owning view through ordinary UI events.
 pub trait LayerClient: 'static {
+    fn window_moved(&mut self) {}
+
     /// Called on attachment and when the placement changes. None hides the
     /// surface temporarily, preserving the client and its content.
     fn place(&mut self, placement: Option<LayerPlacement>) -> Result<(), String>;
@@ -202,6 +204,12 @@ pub(super) struct Stack {
 }
 
 impl Stack {
+    pub(super) fn window_moved(&mut self) {
+        for mount in self.mounted.values_mut() {
+            mount.client.window_moved();
+        }
+    }
+
     #[cfg(target_os = "windows")]
     pub(super) fn removed(&self) -> bool {
         self.platform

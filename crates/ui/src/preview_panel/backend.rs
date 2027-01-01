@@ -453,7 +453,9 @@ impl PreviewPanel {
                     let shown = view.clone();
                     let frame = block()
                         .fill()
-                        .round(crate::material::radius_card(cx))
+                        .when(!cfg!(windows), |frame| {
+                            frame.round(crate::material::radius_card(cx))
+                        })
                         .border(1.)
                         .border_color(cx.theme().border)
                         .clip()

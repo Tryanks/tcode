@@ -465,7 +465,7 @@ impl ClientUi {
         self.system(SystemRequest::Url(url));
     }
 
-    pub fn open_with_system(&mut self, path: &std::path::Path) {
+    pub fn open_with_system(&self, path: &std::path::Path) {
         self.system(SystemRequest::Open(path.to_owned()));
     }
 
