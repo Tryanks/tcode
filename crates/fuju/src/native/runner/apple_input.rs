@@ -9,8 +9,7 @@ use std::{
 };
 
 static NEXT: AtomicI64 = AtomicI64::new(1);
-#[cfg(target_os = "macos")]
-mod mac;
+mod geometry;
 
 #[repr(C)]
 struct Buffer {
@@ -36,11 +35,6 @@ unsafe extern "C" {
         show: bool,
     );
     fn fj_input_caret(peer: *mut c_void, x: f32, y: f32, width: f32, height: f32);
-    #[cfg(target_os = "ios")]
-    fn fj_input_install_paste(
-        peer: *mut c_void,
-        paste: unsafe extern "C" fn(*const c_void, i64, *const u8, usize),
-    );
     fn fj_input_show(peer: *mut c_void);
     fn fj_input_drop(peer: *mut c_void);
 }
@@ -48,15 +42,14 @@ unsafe extern "C" {
 struct Sender {
     id: i64,
     events: EventLoopProxy<HostEvent>,
-    #[cfg(target_os = "macos")]
-    geometry: std::cell::RefCell<Option<mac::Geometry>>,
+    geometry: std::cell::RefCell<Option<geometry::Geometry>>,
 }
 
 pub(super) struct Keyboard {
     pub id: i64,
     pub mirror: InputMirror,
     peer: *mut c_void,
-    _sender: Box<Sender>,
+    sender: Box<Sender>,
     caret: Option<Rect>,
 }
 
@@ -74,25 +67,17 @@ impl Keyboard {
         let owner = Box::new(Sender {
             id,
             events,
-            #[cfg(target_os = "macos")]
             geometry: Default::default(),
         });
         let peer = unsafe { fj_input_create(view, std::ptr::from_ref(&*owner).cast(), changed) };
         if peer.is_null() {
             return Err("Unable to create a native text input client".into());
         }
-        #[cfg(target_os = "macos")]
-        unsafe {
-            mac::install(peer);
-        }
-        #[cfg(target_os = "ios")]
-        unsafe {
-            fj_input_install_paste(peer, paste);
-        }
+        unsafe { geometry::install(peer) };
         Ok(Self {
             id,
             peer,
-            _sender: owner,
+            sender: owner,
             mirror: InputMirror::default(),
             caret: None,
         })
@@ -106,10 +91,9 @@ impl Keyboard {
     pub fn sync(&mut self, app: &App) -> Result<(), String> {
         let previous = self.mirror.current.as_ref().map(|(id, _)| *id);
         let changed = self.mirror.refresh(app);
-        #[cfg(target_os = "macos")]
-        self._sender
+        self.sender
             .geometry
-            .replace(mac::Geometry::snapshot(app, &self.mirror));
+            .replace(geometry::Geometry::snapshot(app, &self.mirror));
         if changed {
             self.caret = None;
             let Some((id, state)) = &self.mirror.current else {

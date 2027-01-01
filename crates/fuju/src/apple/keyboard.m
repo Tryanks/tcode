@@ -9,6 +9,8 @@ typedef void (*FjPaste)(const void *, int64_t, const uint8_t *, size_t);
     const void *owner;
     FjInputChanged changed;
     FjPaste pasted;
+    FjInputRect rect;
+    FjInputIndex indexAt;
     uint64_t revision;
     int64_t session;
     BOOL newline;
@@ -24,14 +26,38 @@ typedef void (*FjPaste)(const void *, int64_t, const uint8_t *, size_t);
 @implementation FjInput
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event { return nil; }
 
+- (CGRect)inputRectFrom:(UITextPosition *)start to:(UITextPosition *)end {
+    if (!owner || !session || silent || !rect || !start || !end || self.secureTextEntry) return CGRectZero;
+    NSInteger from = [self offsetFromPosition:self.beginningOfDocument toPosition:start];
+    NSInteger to = [self offsetFromPosition:self.beginningOfDocument toPosition:end];
+    float r[4];
+    size_t length;
+    if (from < 0 || to < from || !rect(owner, from, to - from, r, &length)) return CGRectZero;
+    return CGRectMake(r[0] + self.contentOffset.x, r[1] + self.contentOffset.y, r[2], r[3]);
+}
+
 - (CGRect)caretRectForPosition:(UITextPosition *)position {
+    CGRect box = [self inputRectFrom:position to:position];
+    if (!CGRectIsEmpty(box)) return box;
     if (!CGRectIsEmpty(caret)) return CGRectOffset(caret, self.contentOffset.x, self.contentOffset.y);
     return [super caretRectForPosition:position];
 }
 
 - (CGRect)firstRectForRange:(UITextRange *)range {
+    CGRect box = [self inputRectFrom:range.start to:range.end];
+    if (!CGRectIsEmpty(box)) return box;
     if (!CGRectIsEmpty(caret)) return [self caretRectForPosition:range.start];
     return [super firstRectForRange:range];
+}
+
+- (UITextPosition *)closestPositionToPoint:(CGPoint)point {
+    if (owner && session && !silent && indexAt && !self.secureTextEntry) {
+        size_t at = indexAt(owner, point.x - self.contentOffset.x, point.y - self.contentOffset.y);
+        if (at <= self.text.length) {
+            return [self positionFromPosition:self.beginningOfDocument offset:at];
+        }
+    }
+    return [super closestPositionToPoint:point];
 }
 
 - (void)publish {
@@ -169,8 +195,10 @@ void *fj_input_create(void *raw, const void *owner, FjInputChanged changed) {
     return (__bridge_retained void *)client;
 }
 
-void fj_input_install_paste(void *peer, FjPaste paste) {
+void fj_input_keyboard(void *peer, FjInputRect rect, FjInputIndex indexAt, FjPaste paste) {
     FjInput *client = (__bridge FjInput *)peer;
+    client->rect = rect;
+    client->indexAt = indexAt;
     client->pasted = paste;
     client.pasteConfiguration = [[UIPasteConfiguration alloc]
         initWithAcceptableTypeIdentifiers:@[@"public.text", @"public.image"]];

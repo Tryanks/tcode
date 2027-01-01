@@ -58,14 +58,27 @@ impl Geometry {
 
 type Query = unsafe extern "C" fn(*const c_void, usize, usize, *mut f32, *mut usize) -> bool;
 type Hit = unsafe extern "C" fn(*const c_void, f32, f32) -> usize;
+#[cfg(target_os = "macos")]
 type Command = unsafe extern "C" fn(*const c_void, i64, u8);
+#[cfg(target_os = "ios")]
+type Paste = unsafe extern "C" fn(*const c_void, i64, *const u8, usize);
 
 unsafe extern "C" {
+    #[cfg(target_os = "macos")]
     fn fj_input_queries(peer: *mut c_void, rect: Query, hit: Hit, command: Command);
+    #[cfg(target_os = "ios")]
+    fn fj_input_keyboard(peer: *mut c_void, rect: Query, hit: Hit, paste: Paste);
 }
 
 pub(super) unsafe fn install(peer: *mut c_void) {
-    unsafe { fj_input_queries(peer, rect, hit, command) }
+    #[cfg(target_os = "macos")]
+    unsafe {
+        fj_input_queries(peer, rect, hit, command)
+    }
+    #[cfg(target_os = "ios")]
+    unsafe {
+        fj_input_keyboard(peer, rect, hit, paste)
+    }
 }
 
 unsafe extern "C" fn rect(
@@ -101,6 +114,7 @@ unsafe extern "C" fn hit(owner: *const c_void, x: f32, y: f32) -> usize {
     .unwrap_or(usize::MAX)
 }
 
+#[cfg(target_os = "macos")]
 unsafe extern "C" fn command(owner: *const c_void, session: i64, kind: u8) {
     let _ = std::panic::catch_unwind(|| {
         let sender = unsafe { &*owner.cast::<Sender>() };
@@ -148,4 +162,43 @@ fn the_input_method_sees_utf16_indices_in_window_coordinates() {
     assert!(first.x < caret.x);
     let (second, _) = snapshot.rect(5, 1).unwrap();
     assert!(second.y > first.y);
+}
+
+#[test]
+fn dragging_across_lines_moves_by_grapheme_without_adding_undo_steps() {
+    let mut app = App::new(|ui| {
+        let draft = ui.state(String::new());
+        ui.text_field(draft)
+            .test_id("draft")
+            .multiline()
+            .size(240., 90.);
+    });
+    let id = app.find("draft").unwrap();
+    app.focus(Some(id));
+    let mut mirror = InputMirror::default();
+    assert!(mirror.refresh(&app));
+    let text = "汉👩‍💻e\u{301}文\n后排";
+    let session = mirror.session;
+    let buffer = |at| TextEdit::buffer_from_utf16(text.into(), at, at, None);
+    mirror.edit(&mut app, session, buffer(text.encode_utf16().count()));
+    let layout = Geometry::snapshot(&app, &mirror).unwrap();
+    for (start, end, stops) in [(0, 9, &[0, 1, 6, 8, 9][..]), (10, 12, &[10, 11, 12][..])] {
+        let (first, _) = layout.rect(start, 0).unwrap();
+        let (last, _) = layout.rect(end, 0).unwrap();
+        let y = first.y + first.height / 2.;
+        let mut positions = Vec::new();
+        for x in first.x.floor() as i32..=last.x.ceil() as i32 {
+            positions.push(layout.index(Point::new(x as f32, y)).unwrap());
+        }
+        positions.dedup();
+        assert_eq!(positions, stops);
+        for at in positions {
+            mirror.edit(&mut app, session, buffer(at));
+            let state = app.text_input(id).unwrap();
+            assert_eq!(&*state.text, text);
+            assert_eq!(state.selection.to_utf16(text), Some((at, at)));
+        }
+    }
+    assert!(app.apply_edit(id, TextEdit::Undo));
+    assert!(app.field(id).unwrap().text.is_empty());
 }

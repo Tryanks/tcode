@@ -1,8 +1,6 @@
 #import <AppKit/AppKit.h>
 #import "input.h"
 
-typedef bool (*FjInputRect)(const void *, size_t, size_t, float *, size_t *);
-typedef size_t (*FjInputIndex)(const void *, float, float);
 typedef void (*FjEditCommand)(const void *, int64_t, uint8_t);
 
 @interface FjTextClient : NSView <NSTextInputClient> {
@@ -245,4 +243,3 @@ void fj_input_drop(void *raw) {
     if (c.window.firstResponder == c) [c.window makeFirstResponder:c.superview];
     [c removeFromSuperview];
 }
-
