@@ -194,7 +194,15 @@ public final class TcodeActivity extends NativeActivity {
     private native void nativeScrollCaptureImage(long request, int top);
     private native void nativeScrollCaptureEnd();
 
-    private native boolean nativeFirstFrameRendered();
+    private volatile boolean firstFrame;
+
+    public void tcodeFirstFrameRendered() {
+        firstFrame = true;
+    }
+
+    public boolean waitingForFirstFrame() {
+        return !firstFrame;
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -202,7 +210,7 @@ public final class TcodeActivity extends NativeActivity {
                 androidx.core.splashscreen.SplashScreen.installSplashScreen(this);
         ensureNativeLibraryVisibleToJvm();
         super.onCreate(savedInstanceState);
-        splash.setKeepOnScreenCondition(() -> !nativeFirstFrameRendered());
+        splash.setKeepOnScreenCondition(this::waitingForFirstFrame);
         configureEdgeToEdgeWindow();
 
         previewHost = new PreviewHost(this);

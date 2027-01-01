@@ -217,6 +217,21 @@ impl JavaBridge {
         }
     }
 
+    pub(crate) fn first_frame(&self) {
+        self.on_main_thread(
+            |env, activity| {
+                env.call_method(
+                    activity,
+                    jni_str!("tcodeFirstFrameRendered"),
+                    jni_sig!("()V"),
+                    &[],
+                )?;
+                Ok(())
+            },
+            |error| log::error!("Android splash dismissal failed: {error}"),
+        );
+    }
+
     fn set_app_background_dark(&self, dark: bool) {
         self.on_main_thread(
             move |env, activity| {

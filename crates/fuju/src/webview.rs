@@ -2,8 +2,11 @@
 //! [Ui] and [View]. A host owns one [WebViews] for the lifetime of its window.
 //! Native overlays need an axis-aligned rectangular viewport. On Wayland,
 //! WebKit frames go through the ordinary clip, transform and opacity stack.
+#[cfg(target_os = "android")]
+use crate::native::Window;
 use crate::{Addr, App, Cx, Gone, NodeId, Rect, Role, TextInput, Ui, View};
 use std::{collections::HashMap, rc::Rc, sync::Arc};
+#[cfg(not(target_os = "android"))]
 use winit::window::Window;
 #[cfg(not(target_os = "android"))]
 pub use wry;
@@ -504,7 +507,7 @@ fn navigable(url: &str) -> bool {
 pub struct WebViews {
     pages: HashMap<NodeId, Page>,
     #[cfg(target_os = "android")]
-    activity: Option<winit::platform::android::activity::AndroidApp>,
+    activity: Option<android_activity::AndroidApp>,
     failed: HashMap<NodeId, Source>,
 }
 
@@ -512,7 +515,7 @@ impl WebViews {
     /// Bind the live NativeActivity before syncing. The built-in host does this
     /// at surface creation. Pages close before the activity is replaced.
     #[cfg(target_os = "android")]
-    pub fn set_activity(&mut self, activity: &winit::platform::android::activity::AndroidApp) {
+    pub fn set_activity(&mut self, activity: &android_activity::AndroidApp) {
         if self.activity.as_ref() != Some(activity) {
             self.clear();
             self.activity = Some(activity.clone());

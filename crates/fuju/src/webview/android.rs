@@ -3,6 +3,7 @@
 //! event addresses cross this boundary.
 use super::*;
 use crate::native::android::{with_activity, with_context};
+use android_activity::AndroidApp;
 use jni::{
     JNIEnv, NativeMethod,
     objects::{GlobalRef, JByteArray, JClass, JString, JValue},
@@ -11,7 +12,6 @@ use std::sync::{
     LazyLock, Mutex,
     atomic::{AtomicI64, Ordering},
 };
-use winit::platform::android::activity::AndroidApp;
 
 static NEXT: AtomicI64 = AtomicI64::new(1);
 static ROUTES: LazyLock<Mutex<HashMap<i64, Listeners>>> =

@@ -2,7 +2,8 @@ package rs.fuju;
 
 import android.content.ClipData;
 import android.content.ClipboardManager;
-import android.test.InstrumentationTestCase;
+import android.os.SystemClock;
+import android.test.ActivityInstrumentationTestCase2;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.ExtractedTextRequest;
@@ -11,7 +12,7 @@ import com.tryanks.tcode.TcodeActivity;
 import java.util.ArrayList;
 
 @SuppressWarnings("deprecation")
-public final class FujuInputTest extends InstrumentationTestCase {
+public final class FujuInputTest extends ActivityInstrumentationTestCase2<TcodeActivity> {
     private record Edit(String text, int anchor, int cursor, int from, int to) {}
     private final ArrayList<Edit> sent = new ArrayList<>();
     private final ArrayList<String> pasted = new ArrayList<>();
@@ -19,14 +20,18 @@ public final class FujuInputTest extends InstrumentationTestCase {
     private FujuInput client;
     private long session;
 
-    private static TcodeActivity activity;
+    public FujuInputTest() {
+        super(TcodeActivity.class);
+    }
 
     @Override protected void setUp() throws Exception {
         super.setUp();
-        if (activity == null) {
-            String app = getInstrumentation().getTargetContext().getPackageName();
-            activity = launchActivity(app, TcodeActivity.class, null);
+        TcodeActivity activity = getActivity();
+        long deadline = SystemClock.uptimeMillis() + 15000;
+        while (activity.waitingForFirstFrame() && SystemClock.uptimeMillis() < deadline) {
+            SystemClock.sleep(30);
         }
+        assertFalse("This activity must present its own first frame", activity.waitingForFirstFrame());
         client = new FujuInput(activity, (id, kind, text, anchor, cursor, from, to) -> {
             if (kind == 0) {
                 assertEquals(session, id);
@@ -47,7 +52,7 @@ public final class FujuInputTest extends InstrumentationTestCase {
         client.bind(++session, value, caret, caret, -1, -1, 0, 0, true, true, false);
         getInstrumentation().waitForIdleSync();
         getInstrumentation().runOnMainSync(() -> {
-            View focused = activity.getCurrentFocus();
+            View focused = getActivity().getCurrentFocus();
             assertNotNull(focused);
             input = focused.onCreateInputConnection(new EditorInfo());
             assertNotNull(input);
@@ -58,7 +63,7 @@ public final class FujuInputTest extends InstrumentationTestCase {
     public void testImeEditPanelActionsEditTheDraftAndClipboard() throws Throwable {
         bind("hello 世界", 0);
         runTestOnUiThread(() -> {
-            ClipboardManager clipboard = activity.getSystemService(ClipboardManager.class);
+            ClipboardManager clipboard = getActivity().getSystemService(ClipboardManager.class);
             clipboard.clearPrimaryClip();
             input.performContextMenuAction(android.R.id.paste);
             assertTrue(pasted.isEmpty());

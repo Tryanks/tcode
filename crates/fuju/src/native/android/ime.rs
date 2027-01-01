@@ -3,6 +3,7 @@ use crate::native::{
     input::{InputMirror, Update},
     *,
 };
+use android_activity::AndroidApp;
 use jni::{
     JNIEnv, NativeMethod,
     objects::{GlobalRef, JClass, JString, JValue},
@@ -14,14 +15,12 @@ use std::{
         atomic::{AtomicI64, Ordering},
     },
 };
-use winit::platform::android::activity::AndroidApp;
 
 static NEXT: AtomicI64 = AtomicI64::new(1);
-static ROUTES: LazyLock<Mutex<HashMap<i64, EventLoopProxy<HostEvent>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static ROUTES: LazyLock<Mutex<HashMap<i64, Events>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-pub(crate) struct Keyboard {
-    pub id: i64,
+pub(in crate::native) struct Keyboard {
+    id: i64,
     peer: GlobalRef,
     pub(in crate::native) mirror: InputMirror,
     caret: Option<Rect>,
@@ -30,7 +29,7 @@ pub(crate) struct Keyboard {
 }
 
 impl Keyboard {
-    pub fn new(activity: &AndroidApp, events: EventLoopProxy<HostEvent>) -> Option<Self> {
+    pub fn new(activity: &AndroidApp, events: Events) -> Option<Self> {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let peer = with_activity(activity, "rs.fuju.FujuInput", |env, host, class| {
             env.register_native_methods(
@@ -210,12 +209,16 @@ extern "system" fn deliver(
                     env.get_string(&value).ok().map(Into::into)
                 },
             ),
+            6 => {
+                events.post(Message::RefreshRate(f32::from_bits(a as u32)));
+                return;
+            }
             4 => {
-                let _ = events.send_event(HostEvent(Message::AndroidBack(id)));
+                events.post(Message::Back);
                 return;
             }
             _ => return,
         };
-        let _ = events.send_event(HostEvent(Message::TextInput(id, update)));
+        events.post(Message::Input(update));
     }));
 }

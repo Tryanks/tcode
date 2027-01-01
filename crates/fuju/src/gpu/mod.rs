@@ -8,6 +8,8 @@ mod readback;
 mod text;
 mod textures;
 
+#[cfg(target_os = "android")]
+use crate::native::Window;
 use crate::{
     Scene, Size,
     instances::{Instances, Kind, rgba},
@@ -19,6 +21,7 @@ use std::sync::{
 };
 use textures::Textures;
 use wgpu::*;
+#[cfg(not(target_os = "android"))]
 use winit::window::Window;
 
 const STORAGE_SHADER: &str = concat!(include_str!("scene.wgsl"), include_str!("storage.wgsl"));
@@ -213,6 +216,9 @@ impl Presentation {
             ..Default::default()
         });
         painter.paint(scene, size, scale, &view)?;
+        #[cfg(target_os = "android")]
+        let _ = window;
+        #[cfg(not(target_os = "android"))]
         if let Some(window) = window {
             window.pre_present_notify();
         }

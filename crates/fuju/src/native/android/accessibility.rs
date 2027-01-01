@@ -1,44 +1,24 @@
-//! NativeActivity draws into the whole window. The Android implementation
-//! in accesskit_winit expects a GameActivity and its Java SurfaceView.
-//! Install the same virtual hierarchy on our window's existing decor view.
 use super::with_activity;
-use crate::native::{Access, AccessEvent, EventLoopProxy, HostEvent, WindowId};
+use crate::native::{Events, Message};
 use accesskit::{ActionHandler, ActionRequest, ActivationHandler, TreeUpdate};
 use accesskit_android::InjectingAdapter;
-use winit::platform::android::activity::AndroidApp;
+use android_activity::AndroidApp;
 
-#[derive(Clone)]
-struct Route {
-    id: WindowId,
-    proxy: EventLoopProxy<HostEvent>,
-}
-impl Route {
-    fn post(&self, event: AccessEvent) {
-        let _ = self.proxy.send_event(
-            Access {
-                window_id: self.id,
-                window_event: event,
-            }
-            .into(),
-        );
-    }
-}
-impl ActivationHandler for Route {
+impl ActivationHandler for Events {
     fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
-        self.post(AccessEvent::InitialTreeRequested);
+        self.post(Message::Access);
         None
     }
 }
-impl ActionHandler for Route {
+impl ActionHandler for Events {
     fn do_action(&mut self, request: ActionRequest) {
-        self.post(AccessEvent::ActionRequested(request))
+        self.post(Message::Action(request))
     }
 }
 
 pub(in crate::native) fn attach(
     app: &AndroidApp,
-    id: WindowId,
-    proxy: EventLoopProxy<HostEvent>,
+    events: Events,
 ) -> Result<Option<InjectingAdapter>, String> {
     with_activity(app, "android.app.Activity", |env, activity, _| {
         let window = env
@@ -62,12 +42,11 @@ pub(in crate::native) fn attach(
         if !delegate.is_null() {
             return Ok(None);
         }
-        let handler = Route { id, proxy };
         Ok(Some(InjectingAdapter::new(
             env,
             &view,
-            handler.clone(),
-            handler,
+            events.clone(),
+            events,
         )))
     })
     .ok_or_else(|| "Unable to attach accessibility to the Android window".to_owned())

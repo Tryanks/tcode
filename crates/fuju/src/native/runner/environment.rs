@@ -1,10 +1,6 @@
 //! The native window and its accessibility preferences can change independently.
 use super::*;
 
-#[cfg(target_os = "android")]
-mod android;
-#[cfg(target_os = "android")]
-pub(super) use android::content_area;
 #[cfg(target_vendor = "apple")]
 mod apple;
 #[cfg(target_vendor = "apple")]
@@ -27,12 +23,6 @@ impl Surface {
         apple::refresh(app, &self.window);
         #[cfg(target_os = "windows")]
         windows::refresh(app);
-        #[cfg(target_os = "android")]
-        android::refresh(
-            app,
-            &self.window,
-            self.keyboard.as_ref().and_then(|k| k.mirror.safe_area),
-        );
         #[cfg(target_os = "linux")]
         linux::language(app);
     }

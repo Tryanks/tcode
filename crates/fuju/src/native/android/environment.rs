@@ -1,7 +1,8 @@
-use super::*;
-use winit::platform::android::{WindowExtAndroid, activity::ndk::configuration::UiModeNight};
+use crate::*;
+use android_activity::AndroidApp;
+use ndk::configuration::UiModeNight;
 
-pub(super) fn refresh(app: &mut App, window: &Window, bars: Option<[i32; 4]>) {
+pub(in crate::native) fn refresh(app: &mut App, window: &AndroidApp, bars: Option<[i32; 4]>) {
     let config = window.config();
     if let Some(mut language) = config.language() {
         if let Some(country) = config.country() {
@@ -33,7 +34,7 @@ pub(super) fn refresh(app: &mut App, window: &Window, bars: Option<[i32; 4]>) {
     content_area(app, window, bars);
 }
 
-pub(in crate::native) fn content_area(app: &mut App, window: &Window, bars: Option<[i32; 4]>) {
+pub(in crate::native) fn content_area(app: &mut App, window: &AndroidApp, bars: Option<[i32; 4]>) {
     if let Some([left, top, right, bottom]) = bars {
         app.update_window(|info| {
             let px = |edge: i32| (edge as f32 / info.scale).max(0.);

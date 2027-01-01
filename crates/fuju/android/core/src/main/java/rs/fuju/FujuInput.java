@@ -12,6 +12,7 @@ import android.text.InputType;
 import android.text.Selection;
 import android.text.SpannableStringBuilder;
 import android.text.TextUtils;
+import android.view.Display;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -223,7 +224,19 @@ public final class FujuInput {
 
         @Override public void onWindowFocusChanged(boolean focused) {
             super.onWindowFocusChanged(focused);
-            if (showPending && focused) show();
+            if (!focused) return;
+            if (showPending) show();
+            Display display = getDisplay();
+            if (display == null) return;
+            Display.Mode current = display.getMode();
+            float rate = current.getRefreshRate();
+            for (Display.Mode candidate : display.getSupportedModes()) {
+                if (candidate.getPhysicalWidth() == current.getPhysicalWidth()
+                        && candidate.getPhysicalHeight() == current.getPhysicalHeight()) {
+                    rate = Math.max(rate, candidate.getRefreshRate());
+                }
+            }
+            output.send(0, 6, null, Float.floatToIntBits(rate), 0, 0, 0);
         }
 
         @Override public WindowInsets onApplyWindowInsets(WindowInsets insets) {

@@ -25,6 +25,7 @@ native = [
     "dep:pollster",
     "dep:image",
     "dep:ndk-sys",
+    "dep:ndk",
     "dep:jni",
     "dep:ndk-context",
     "dep:zbus",
@@ -33,6 +34,7 @@ native = [
     "dep:accesskit",
     "dep:accesskit_winit",
     "dep:accesskit_android",
+    "dep:android-activity",
 ]
 composition = ["native", "dep:wayland-client", "dep:wayland-protocols", "dep:rustix", "windows?/Win32_Graphics_DirectComposition", "windows?/Win32_Graphics_Direct2D_Common"]
 webview = ["native", "dep:wry", "dep:gtk", "dep:gdkx11", "dep:serde_json", "dep:webkit2gtk", "dep:cairo-rs", "dep:webview2-com", "dep:http"]
@@ -57,8 +59,10 @@ futures-channel = { version = "0.3", optional = true }
 serde_json = { version = "1", optional = true }
 raw-window-handle = { version = "0.6", optional = true }
 bytemuck = { version = "1.25", features = ["derive"], optional = true }
-winit = { version = "0.30", features = ["android-native-activity"], optional = true }
 accesskit = { version = "0.25.2", optional = true }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+winit = { version = "0.30", optional = true }
 accesskit_winit = { version = "0.34.3", optional = true }
 
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
@@ -82,9 +86,11 @@ futures-lite = { version = "2", optional = true }
 async-channel = { version = "2", optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", features = ["native-activity"], optional = true }
 accesskit_android = { version = "0.9.1", features = ["embedded-dex"], optional = true }
 ndk-context = { version = "0.1", optional = true }
 jni = { version = "0.21", optional = true }
+ndk = { version = "0.9", optional = true, default-features = false, features = ["rwh_06","nativewindow","api-level-30"] }
 ndk-sys = { version = "0.6", optional = true, features = ["bitmap"] }
 image = { version = "0.25", default-features = false, optional = true }
 

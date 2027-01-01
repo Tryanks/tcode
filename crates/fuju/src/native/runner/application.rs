@@ -49,7 +49,6 @@ impl Application {
         self
     }
 
-    #[cfg(not(target_os = "android"))]
     pub fn run(self, windows: Vec<WindowSpec>) -> Result<(), String> {
         let events = EventLoop::<HostEvent>::with_user_event()
             .build()

@@ -442,7 +442,7 @@ impl ClientUi {
     }
 
     pub(crate) fn window_action(&mut self, action: WindowAction) {
-        #[cfg(feature = "native")]
+        #[cfg(all(feature = "native", not(any(target_os = "android", target_os = "ios"))))]
         self.native(move |host| {
             let window = host.window;
             match action {
@@ -456,7 +456,7 @@ impl ClientUi {
                 )),
             }
         });
-        #[cfg(not(feature = "native"))]
+        #[cfg(any(not(feature = "native"), target_os = "android", target_os = "ios"))]
         let _ = action;
     }
 

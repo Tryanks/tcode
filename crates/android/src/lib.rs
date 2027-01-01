@@ -8,13 +8,10 @@ mod scroll_capture;
 mod update;
 
 #[cfg(target_os = "android")]
-static PRESENTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-#[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub fn android_main(app: android_activity::AndroidApp) {
     use fuju::native::{NativeEvent, WindowSpec, run_android};
-    use std::{borrow::Cow, io::Read as _, sync::atomic::Ordering};
+    use std::{borrow::Cow, io::Read as _};
     use tcode_ui::{ShellOptions, session::Page};
 
     logger::init();
@@ -22,7 +19,6 @@ pub fn android_main(app: android_activity::AndroidApp) {
         log::error!("Android panic: {panic}");
         log::error!("{}", std::backtrace::Backtrace::force_capture());
     }));
-    PRESENTED.store(false, Ordering::Release);
     let mut fonts = tcode_ui::assets::bundled_fonts().expect("Tcode fonts");
     if !std::path::Path::new("/system/fonts/NotoColorEmoji.ttf").exists()
         && let Some(mut asset) = app.asset_manager().open(c"fonts/NotoColorEmoji.ttf")
@@ -37,6 +33,7 @@ pub fn android_main(app: android_activity::AndroidApp) {
         }
     }
     let bridge = host::JavaBridge::new(app.clone()).expect("Android activity");
+    let mut splash = Some(bridge.clone());
     let capture = scroll_capture::Capture::new(bridge.clone());
     let window = WindowSpec::new_with_fonts("Tcode", &fonts, |ui| {
         let system = bridge.clone();
@@ -59,7 +56,9 @@ pub fn android_main(app: android_activity::AndroidApp) {
     .expect("Fuju window")
     .on_event(move |_, event| {
         if matches!(event, NativeEvent::Presented) {
-            PRESENTED.store(true, Ordering::Release);
+            if let Some(bridge) = splash.take() {
+                bridge.first_frame();
+            }
             capture.presented();
         }
         false
@@ -174,9 +173,6 @@ mod jni_exports {
     }
 
     exports! {
-        fn Java_com_tryanks_tcode_TcodeActivity_nativeFirstFrameRendered() -> jboolean {
-            super::PRESENTED.load(std::sync::atomic::Ordering::Acquire)
-        }
         fn Java_com_tryanks_tcode_TcodeActivity_nativeOnBack() {
             super::host::back();
         }

@@ -3,22 +3,7 @@ use super::*;
 use std::{collections::VecDeque, sync::Weak};
 use winit::window::Theme;
 
-pub(super) type Hook = Box<dyn FnMut(&mut WindowContext<'_>, NativeEvent<'_>) -> bool>;
-type Work = Box<dyn FnOnce(&mut WindowContext<'_>)>;
 pub(super) type Posted = Box<dyn FnOnce(&mut WindowContext<'_>) + Send>;
-struct Invoke(Work);
-
-/// Lifecycle notifications for the native surface. Android can replace a
-/// surface while the application and its state stay alive.
-pub enum NativeEvent<'a> {
-    Opened,
-    Window(&'a WindowEvent),
-    Presented,
-    Suspended,
-    Resumed,
-    LowMemory,
-    Closing,
-}
 
 /// The context is valid for one event, after dropping all UI tree borrows.
 pub struct WindowContext<'a> {
@@ -30,8 +15,8 @@ pub struct WindowContext<'a> {
     pub webviews: &'a mut webview::WebViews,
     #[cfg(target_os = "ios")]
     paste_target: Option<std::ptr::NonNull<std::ffi::c_void>>,
-    fonts: &'a mut Fonts,
-    renderer: &'a mut Renderer,
+    pub(in crate::native) fonts: &'a mut Fonts,
+    pub(in crate::native) renderer: &'a mut Renderer,
     proxy: WindowProxy,
     pending: &'a mut VecDeque<WindowSpec>,
 }
@@ -44,37 +29,6 @@ impl WindowContext<'_> {
         self.paste_target
     }
 
-    /// Capture the current scene at window scale. This draws to a separate
-    /// texture. OS decorations and overlay views have their own surfaces.
-    pub fn capture(&mut self) -> Result<Image, String> {
-        self.capture_region(self.app.size().into())
-    }
-
-    /// Capture the intersection with the window, in logical coordinates.
-    /// This does not advance the clock, swap buffers or eat the next redraw.
-    pub fn capture_region(&mut self, rect: Rect) -> Result<Image, String> {
-        let size = self.app.size();
-        let area = rect.intersection(size.into());
-        if area.is_empty() {
-            return Err("Empty capture area".into());
-        }
-        let mut scene = self.app.snapshot();
-        if area != Rect::from(size) {
-            scene = scene.crop(area);
-        }
-        self.renderer
-            .render_pixels(&scene, area.size(), self.app.scale())
-    }
-
-    /// Replace this window's application fonts, including the set used on resume.
-    /// An empty slice restores system fonts alone.
-    pub fn set_fonts(&mut self, faces: &[Typeface]) -> Result<(), String> {
-        let fonts = load_faces(faces)?;
-        self.app.set_text_system(fonts.clone());
-        self.renderer.set_fonts(fonts.clone());
-        *self.fonts = fonts;
-        Ok(())
-    }
     /// Enqueue another top-level window. This accepts UI-local captures.
     pub fn open(&mut self, window: WindowSpec) {
         self.pending.push_back(window);
@@ -85,10 +39,6 @@ impl WindowContext<'_> {
     }
     pub fn proxy(&self) -> WindowProxy {
         self.proxy.clone()
-    }
-    /// Route a menu action through the current keyboard focus chain.
-    pub fn action<A: 'static>(&mut self, action: A) -> bool {
-        self.app.action(action)
     }
     /// Ask every live window for permission before exiting.
     pub fn quit(&self) {
@@ -134,15 +84,6 @@ impl WindowProxy {
 }
 
 impl WindowSpec {
-    /// Install a native surface delegate. Returning true consumes input.
-    /// Resize, painting, focus and lifetime events always reach the host.
-    pub fn on_event(
-        mut self,
-        f: impl FnMut(&mut WindowContext<'_>, NativeEvent<'_>) -> bool + 'static,
-    ) -> Self {
-        self.hook = Some(Box::new(f));
-        self
-    }
     /// Configure the native window before it is created.
     pub fn attributes(mut self, attributes: winit::window::WindowAttributes) -> Self {
         self.attributes = attributes;
@@ -151,11 +92,6 @@ impl WindowSpec {
 }
 
 impl WindowHandle {
-    /// Run native work on the window thread after the current callback
-    /// and its UI updates finish. A non-native host can ignore this request.
-    pub fn native(self, cx: &mut Cx, work: impl FnOnce(&mut WindowContext<'_>) + 'static) {
-        self.request(cx, WindowRequest::Host(Box::new(Invoke(Box::new(work)))));
-    }
     pub fn open(self, cx: &mut Cx, window: impl FnOnce() -> WindowSpec + 'static) {
         self.native(cx, move |host| host.open(window()));
     }
@@ -175,7 +111,6 @@ impl Surface {
         self.spec.app.update_window(|info| {
             info.size = Size::new(logical.width, logical.height);
             info.scale = scale as f32;
-            #[cfg(not(target_os = "android"))]
             {
                 info.fullscreen = window.fullscreen().is_some();
             }
@@ -281,6 +216,7 @@ impl Host {
                 let requests = self.windows[index].spec.app.take_window_requests();
                 for request in requests {
                     let s = &mut self.windows[index];
+
                     match request {
                         WindowRequest::Title(title) => {
                             s.window.set_title(&title);
@@ -288,47 +224,26 @@ impl Host {
                             s.update_access();
                         }
                         WindowRequest::Fullscreen(want) => {
-                            #[cfg(target_os = "android")]
-                            if s.keyboard.is_some() {
-                                s.spec.app.update_window(|info| info.fullscreen = want);
-                                s.window.request_redraw();
-                            }
-                            #[cfg(not(target_os = "android"))]
-                            {
-                                s.window.set_fullscreen(
-                                    want.then_some(winit::window::Fullscreen::Borderless(None)),
-                                );
-                                s.update_window();
-                            }
+                            s.window.set_fullscreen(
+                                want.then_some(winit::window::Fullscreen::Borderless(None)),
+                            );
+                            s.update_window();
                         }
                         WindowRequest::ReadClipboard { format, reply } => {
-                            if reply.is_live(&s.spec.app) {
-                                let value = match format {
-                                    ClipboardFormat::Text => self.clipboard.read(),
-                                    ClipboardFormat::Html => self.clipboard.read_html(),
-                                };
-                                reply.resolve(&mut s.spec.app, value);
-                            }
+                            self.clipboard.resolve_read(&mut s.spec.app, format, reply)
                         }
                         WindowRequest::WriteClipboardPng { png, reply } => {
-                            let copied = self.clipboard.write_png(&png);
-                            reply.resolve(&mut s.spec.app, copied);
+                            reply.resolve(&mut s.spec.app, self.clipboard.write_png(&png));
                         }
-                        WindowRequest::WriteClipboard { text, html, reply } => {
-                            let copied = match html {
-                                Some(markup) => self.clipboard.write_html(markup, text),
-                                None => self.clipboard.write(text),
-                            };
-                            if let Some(done) = reply {
-                                done.resolve(&mut s.spec.app, copied);
-                            }
-                        }
+                        WindowRequest::WriteClipboard { text, html, reply } => self
+                            .clipboard
+                            .resolve_write(&mut s.spec.app, text, html, reply),
                         WindowRequest::Focus => s.window.focus_window(),
                         WindowRequest::ShowKeyboard(id) => {
                             if s.spec.app.focused() == Some(id)
                                 && s.spec.app.input_purpose().is_some()
                             {
-                                #[cfg(any(target_os = "android", target_vendor = "apple"))]
+                                #[cfg(target_vendor = "apple")]
                                 if let Some(k) = &s.keyboard {
                                     k.show()?;
                                     continue;
