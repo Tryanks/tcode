@@ -1,51 +1,130 @@
-use gpui::{App, AsyncApp, Pixels, px};
-use gpui_android::ScrollCaptureRequest;
+use crate::host::JavaBridge;
+use jni::{jni_sig, jni_str, objects::JValue};
+use std::{cell::Cell, rc::Rc};
+use tcode_ui::{
+    scroll_capture as chat,
+    session::{AsyncUi, ClientUi, Surface},
+};
 
 const SETTLE_FRAMES: u32 = 12;
 
-pub(crate) fn handle(request: ScrollCaptureRequest, cx: &mut App) {
-    match request {
-        ScrollCaptureRequest::Search { request } => {
-            let bounds = tcode_ui::scroll_capture::viewport(cx)
-                .zip(tcode_ui::scroll_capture::scale_factor(cx))
-                .map(|(bounds, scale)| {
-                    let edge = |value: Pixels| (f32::from(value) * scale).round() as i32;
-                    [
-                        edge(bounds.left()),
-                        edge(bounds.top()),
-                        edge(bounds.right()),
-                        edge(bounds.bottom()),
-                    ]
-                });
-            gpui_android::scroll_capture_bounds(request, bounds);
-        }
-        ScrollCaptureRequest::Start => {
-            tcode_ui::scroll_capture::begin(cx);
-        }
-        ScrollCaptureRequest::Image { request, top } => {
-            let Some(scale) = tcode_ui::scroll_capture::scale_factor(cx) else {
-                gpui_android::scroll_capture_rendered(request, None);
-                return;
-            };
-            present_tile(request, px(top as f32 / scale), scale, SETTLE_FRAMES, cx);
-        }
-        ScrollCaptureRequest::End => tcode_ui::scroll_capture::end(cx),
-    }
+pub(crate) enum ScrollCapture {
+    Search { request: u64 },
+    Start,
+    Image { request: u64, top: i32 },
+    End,
 }
 
-fn present_tile(request: u64, target: Pixels, scale: f32, frames: u32, cx: &mut App) {
-    let Some(scroll) = tcode_ui::scroll_capture::scroll(cx, target) else {
-        gpui_android::scroll_capture_rendered(request, None);
-        return;
-    };
-    let shown = !scroll.moved && frames < SETTLE_FRAMES && tcode_ui::scroll_capture::settled(cx);
-    if shown || frames == 0 {
-        let scrolled = (f32::from(scroll.reached) * scale).round() as i32;
-        gpui_android::scroll_capture_rendered(request, Some(scrolled));
-        return;
+struct Tile {
+    page: AsyncUi,
+    request: u64,
+    target: f32,
+    scale: f32,
+    frames: u32,
+}
+
+#[derive(Clone)]
+pub(crate) struct Capture {
+    bridge: JavaBridge,
+    next: Rc<Cell<Option<Tile>>>,
+}
+
+impl Capture {
+    pub(crate) fn new(bridge: JavaBridge) -> Self {
+        Self {
+            bridge,
+            next: Rc::default(),
+        }
     }
-    let async_cx: AsyncApp = cx.to_async();
-    gpui_android::after_next_frame(move || {
-        async_cx.update(|cx| present_tile(request, target, scale, frames.saturating_sub(1), cx));
-    });
+
+    pub(crate) fn handle(&self, event: ScrollCapture, window: &mut Surface, cx: &mut ClientUi) {
+        match event {
+            ScrollCapture::Search { request } => {
+                let scale = chat::scale_factor(window);
+                let [left, top, right, bottom] = chat::viewport(cx)
+                    .map(|rect| {
+                        [rect.x, rect.y, rect.right(), rect.bottom()]
+                            .map(|edge| (edge * scale).round() as i32)
+                    })
+                    .unwrap_or_default();
+                self.bridge.on_main_thread(
+                    move |env, activity| {
+                        env.call_method(
+                            activity,
+                            jni_str!("tcodeScrollCaptureBounds"),
+                            jni_sig!("(JIIII)V"),
+                            &[
+                                JValue::Long(request as i64),
+                                JValue::Int(left),
+                                JValue::Int(top),
+                                JValue::Int(right),
+                                JValue::Int(bottom),
+                            ],
+                        )?;
+                        Ok(())
+                    },
+                    |error| log::warn!("Android scroll capture bounds: {error}"),
+                );
+            }
+            ScrollCapture::Start => {
+                self.next.take();
+                chat::begin(cx);
+            }
+            ScrollCapture::Image { request, top } => {
+                let scale = chat::scale_factor(window);
+                self.render(
+                    Tile {
+                        page: cx.page(),
+                        request,
+                        target: top as f32 / scale,
+                        scale,
+                        frames: SETTLE_FRAMES,
+                    },
+                    cx,
+                );
+            }
+            ScrollCapture::End => {
+                self.next.take();
+                chat::end(cx);
+            }
+        }
+    }
+
+    pub(crate) fn presented(&self) {
+        if let Some(tile) = self.next.take() {
+            let page = tile.page.clone();
+            let _ = page.with_surface(|_, cx| self.render(tile, cx));
+        }
+    }
+
+    fn render(&self, mut tile: Tile, cx: &mut ClientUi) {
+        let scroll = chat::scroll(cx, tile.target);
+        if tile.frames > 0
+            && scroll.as_ref().is_some_and(|scroll| {
+                tile.frames == SETTLE_FRAMES || scroll.moved || !chat::settled(cx)
+            })
+        {
+            tile.frames -= 1;
+            self.next.set(Some(tile));
+            cx.native(|host| host.window.request_redraw());
+            return;
+        }
+        let reached = scroll.map(|s| (s.reached * tile.scale).round() as i32);
+        self.bridge.on_main_thread(
+            move |env, activity| {
+                env.call_method(
+                    activity,
+                    jni_str!("tcodeScrollCaptureRendered"),
+                    jni_sig!("(JZI)V"),
+                    &[
+                        JValue::Long(tile.request as i64),
+                        JValue::Bool(reached.is_some()),
+                        JValue::Int(reached.unwrap_or_default()),
+                    ],
+                )?;
+                Ok(())
+            },
+            |error| log::warn!("Android scroll capture response: {error}"),
+        );
+    }
 }

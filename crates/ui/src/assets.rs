@@ -1,3 +1,16 @@
+pub fn bundled_fonts() -> std::io::Result<Vec<fuju::Typeface>> {
+    [
+        DM_SANS,
+        LILEX_REGULAR,
+        LILEX_BOLD,
+        LILEX_ITALIC,
+        LILEX_BOLD_ITALIC,
+    ]
+    .into_iter()
+    .map(fuju::Typeface::parse)
+    .collect()
+}
+
 pub const DM_SANS: &[u8] = include_bytes!("../../../assets/fonts/DMSans[wght].ttf");
 pub const LILEX_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/lilex/Lilex-Regular.ttf");
 pub const LILEX_BOLD: &[u8] = include_bytes!("../../../assets/fonts/lilex/Lilex-Bold.ttf");

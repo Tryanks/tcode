@@ -49,11 +49,7 @@ cd "$WORKSPACE_DIR"
 if [[ "$RUST_PROFILE" == "release" ]]; then
     cargo build -p tcode-ios --target "$RUST_TARGET" --release --locked
 else
-    # rust-embed otherwise looks for dependency assets in the app's runtime
-    # directory. Embed only the existing asset crate in the dev static library.
-    cargo build -p tcode-ios --target "$RUST_TARGET" \
-        --config 'profile.dev.package.gpui-kit-assets.debug-assertions=false' \
-        --config 'profile.dev.package.rust-embed.debug-assertions=false'
+    cargo build -p tcode-ios --target "$RUST_TARGET" --locked
 fi
 
 mkdir -p "$HOST_DIR/lib"

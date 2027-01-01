@@ -886,7 +886,7 @@ impl Control for SelectionArea {
                         if selected{
                             window.prevent_default();
                             cx.stop_propagation();
-                            crate::haptics::long_press();
+                            cx.haptic(crate::session::Haptic::LongPress);
                         }
                     }
                     _=>{}

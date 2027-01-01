@@ -21,19 +21,8 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Consumer;
 
-/**
- * Offers the GPUI window to the system screenshot tool's scrolling capture.
- *
- * <p>GPUI paints the whole window into one surface, so the framework finds no scrolling view
- * of its own. This invisible view covers the window and answers for the chat timeline: Rust
- * says which rectangle scrolls, scrolls it for each requested tile, and reports how far the
- * frame on screen is scrolled; the tile is then copied out of the window with {@link
- * PixelCopy}. All rectangles are in this view's coordinates, which are window coordinates
- * because the view fills the window.
- */
 @RequiresApi(31)
 final class ScrollCaptureBridge extends View implements ScrollCaptureCallback {
-    /** The Rust side of the capture; every call is answered asynchronously through this view. */
     interface Host {
         void search(long request);
         void start();
@@ -72,10 +61,6 @@ final class ScrollCaptureBridge extends View implements ScrollCaptureCallback {
         setScrollCaptureCallback(this);
     }
 
-    /**
-     * The part of {@code area} a frame scrolled by {@code scrolled} shows, in the capture's
-     * coordinates; empty once the content has run out in that direction.
-     */
     static Rect visiblePart(Rect area, int scrolled, int viewportHeight) {
         Rect visible = new Rect(area);
         if (!visible.intersect(area.left, scrolled, area.right, scrolled + viewportHeight)) {
@@ -95,7 +80,6 @@ final class ScrollCaptureBridge extends View implements ScrollCaptureCallback {
         host.search(request);
     }
 
-    /** Rust's answer to a search: the scrolling rectangle in window pixels, empty to decline. */
     void onBounds(long request, int left, int top, int right, int bottom) {
         if (request != searchRequest || searchReady == null) return;
         Consumer<Rect> ready = searchReady;
@@ -127,7 +111,6 @@ final class ScrollCaptureBridge extends View implements ScrollCaptureCallback {
         host.image(request, captureArea.top);
     }
 
-    /** Rust's answer to a tile: the frame on screen is scrolled {@code scrolled} pixels from the start. */
     void onRendered(long request, boolean ok, int scrolled) {
         Tile tile = tiles.remove(request);
         if (tile == null) return;
@@ -141,7 +124,6 @@ final class ScrollCaptureBridge extends View implements ScrollCaptureCallback {
         Rect source = new Rect(visible);
         source.offset(location[0] + scrollBounds.left, location[1] + scrollBounds.top - scrolled);
         Bitmap bitmap = Bitmap.createBitmap(visible.width(), visible.height(), Bitmap.Config.ARGB_8888);
-        // The frame was queued to the compositor; give it a vsync to become the window's content.
         Choreographer.getInstance().postFrameCallback(frameTime -> {
             try {
                 PixelCopy.request(window, source, bitmap, result -> {

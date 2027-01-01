@@ -1485,6 +1485,7 @@ mod platform {
             &initial_url,
             &agent,
             lifecycle.proxy.as_ref(),
+            cx,
         ) {
             Ok(created) => created,
             Err(error) => {

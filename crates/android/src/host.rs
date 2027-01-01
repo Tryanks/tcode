@@ -9,9 +9,9 @@ use std::{
     },
 };
 
+use crate::scroll_capture::ScrollCapture;
 use android_activity::AndroidApp;
 use futures::{StreamExt as _, channel::mpsc};
-use gpui::App;
 use jni::{
     Env, JavaVM, jni_sig, jni_str,
     objects::{JIntArray, JObject, JString, JValue},
@@ -21,6 +21,7 @@ use jni::{
 use tcode_client::host::{DeviceFailure, FileSaver, HostFuture, PickedEntry, PickedFile};
 use tcode_client::speech::{Microphone, MicrophoneRecorder, Opening, SpeechError};
 use tcode_traverse::NativeClientHost;
+use tcode_ui::session::{ClientUi, Haptic, SystemRequest};
 
 const RESULT_OK: i32 = 0;
 const RESULT_CANCELLED: i32 = 1;
@@ -29,6 +30,8 @@ static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 static EVENT_SENDER: Mutex<Option<mpsc::UnboundedSender<BridgeEvent>>> = Mutex::new(None);
 
 enum BridgeEvent {
+    Back,
+    Scroll(ScrollCapture),
     CameraResult {
         request_id: u64,
         status: i32,
@@ -110,7 +113,7 @@ impl tcode_client::words::WordSegmenter for SystemWords {
             let array = env
                 .call_method(
                     activity,
-                    jni_str!("gpuiWordBreaks"),
+                    jni_str!("tcodeWordBreaks"),
                     jni_sig!("(Ljava/lang/String;)[I"),
                     &[JValue::Object(&string)],
                 )?
@@ -134,23 +137,23 @@ impl tcode_client::words::WordSegmenter for SystemWords {
 }
 
 #[derive(Clone)]
-struct JavaBridge {
+pub(crate) struct JavaBridge {
     app: AndroidApp,
     object: JniObject,
 }
 
 impl JavaBridge {
-    fn new(app: AndroidApp) -> Result<Self, String> {
+    pub(crate) fn new(app: AndroidApp) -> Result<Self, String> {
         // SAFETY: Android owns the VM and activity for the NativeActivity process lifetime.
         let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
         let activity = vm
             .attach_current_thread(|env| {
-                // SAFETY: `activity_as_ptr` is the live GpuiActivity reference.
+                // SAFETY: `activity_as_ptr` is the live TcodeActivity reference.
                 let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
                 env.new_global_ref(&activity)
             })
             .map_err(|error: jni::errors::Error| {
-                format!("failed retaining GpuiActivity: {error}")
+                format!("failed retaining TcodeActivity: {error}")
             })?;
         Ok(Self {
             app,
@@ -161,7 +164,7 @@ impl JavaBridge {
         })
     }
 
-    fn on_main_thread(
+    pub(crate) fn on_main_thread(
         &self,
         call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> jni::errors::Result<()> + Send + 'static,
         failed: impl FnOnce(String) + Send + 'static,
@@ -174,12 +177,52 @@ impl JavaBridge {
         }));
     }
 
+    pub(crate) fn system(&self, request: SystemRequest) {
+        match request {
+            SystemRequest::Haptic(feedback) => {
+                let method = match feedback {
+                    Haptic::LongPress => jni_str!("tcodeHapticLongPress"),
+                    Haptic::Threshold => jni_str!("tcodeHapticThreshold"),
+                    Haptic::Selection => jni_str!("tcodeHapticSelection"),
+                };
+                self.on_main_thread(
+                    move |env, activity| {
+                        env.call_method(activity, method, jni_sig!("()V"), &[])?;
+                        Ok(())
+                    },
+                    |error| log::warn!("Android haptic feedback: {error}"),
+                );
+            }
+            SystemRequest::DarkAppearance(dark) => self.set_app_background_dark(dark),
+            SystemRequest::Url(url) => {
+                self.on_main_thread(
+                    move |env, activity| {
+                        let url = env.new_string(url)?;
+                        env.call_method(
+                            activity,
+                            jni_str!("tcodeOpenUrl"),
+                            jni_sig!("(Ljava/lang/String;)V"),
+                            &[JValue::Object(&url)],
+                        )?;
+                        Ok(())
+                    },
+                    |error| log::warn!("Opening Android link: {error}"),
+                );
+            }
+            SystemRequest::Notify(_)
+            | SystemRequest::Withdraw(_)
+            | SystemRequest::Bell
+            | SystemRequest::Reveal(_)
+            | SystemRequest::Open(_) => {}
+        }
+    }
+
     fn set_app_background_dark(&self, dark: bool) {
         self.on_main_thread(
             move |env, activity| {
                 env.call_method(
                     activity,
-                    jni_str!("gpuiSetAppBackgroundDark"),
+                    jni_str!("tcodeSetAppBackgroundDark"),
                     jni_sig!("(Z)V"),
                     &[JValue::Bool(dark)],
                 )?;
@@ -195,7 +238,7 @@ impl JavaBridge {
                 let apk = env.new_string(apk.to_string_lossy())?;
                 env.call_method(
                     activity,
-                    jni_str!("gpuiInstallApk"),
+                    jni_str!("tcodeInstallApk"),
                     jni_sig!("(Ljava/lang/String;)V"),
                     &[JValue::Object(&apk)],
                 )?;
@@ -210,7 +253,7 @@ impl JavaBridge {
             move |env, activity| {
                 env.call_method(
                     activity,
-                    jni_str!("gpuiRequestMicrophone"),
+                    jni_str!("tcodeRequestMicrophone"),
                     jni_sig!("(J)V"),
                     &[JValue::Long(request_id as i64)],
                 )?;
@@ -254,7 +297,7 @@ impl JavaBridge {
             let bytes = env.byte_array_from_slice(bytes)?;
             env.call_method(
                 activity,
-                jni_str!("gpuiSaveImage"),
+                jni_str!("tcodeSaveImage"),
                 jni_sig!("(JLjava/lang/String;Ljava/lang/String;[B)V"),
                 &[
                     JValue::Long(request_id as i64),
@@ -272,7 +315,7 @@ impl JavaBridge {
             let file = env.new_string(file.to_string_lossy())?;
             env.call_method(
                 activity,
-                jni_str!("gpuiSaveFile"),
+                jni_str!("tcodeSaveFile"),
                 jni_sig!("(JLjava/lang/String;)V"),
                 &[JValue::Long(request_id as i64), JValue::Object(&file)],
             )?;
@@ -289,7 +332,7 @@ impl JavaBridge {
                 let hint = env.new_string(&hint)?;
                 env.call_method(
                     activity,
-                    jni_str!("gpuiStartCameraScan"),
+                    jni_str!("tcodeStartCameraScan"),
                     jni_sig!("(JLjava/lang/String;Ljava/lang/String;)V"),
                     &[
                         JValue::Long(request_id as i64),
@@ -398,16 +441,14 @@ fn picker(
 }
 
 pub(crate) fn native_host(
-    app: AndroidApp,
-    cx: &mut App,
+    bridge: JavaBridge,
+    capture: crate::scroll_capture::Capture,
+    cx: &mut ClientUi,
 ) -> Result<(Rc<NativeClientHost>, Option<String>), String> {
-    let bridge = JavaBridge::new(app)?;
-    let appearance_bridge = bridge.clone();
-    cx.observe_global::<tcode_ui::theme::Theme>(move |cx| {
-        appearance_bridge
-            .set_app_background_dark(cx.global::<tcode_ui::theme::Theme>().mode.is_dark());
-    })
-    .detach();
+    let preview = bridge.clone();
+    tcode_ui::android_preview::install(cx, move |command| {
+        crate::preview::dispatch(&preview, command)
+    });
     let string = |method| -> Result<Option<String>, String> {
         Ok(bridge
             .object
@@ -416,12 +457,12 @@ pub(crate) fn native_host(
     };
     let data_dir = bridge
         .object
-        .call_string(jni_str!("gpuiDataDir"))?
+        .call_string(jni_str!("tcodeDataDir"))?
         .map(PathBuf::from)
         .ok_or_else(|| "Android filesDir is unavailable".to_string())?;
-    let device_name = string(jni_str!("gpuiDeviceModel"))?.unwrap_or_else(|| "Android".into());
-    let platform = string(jni_str!("gpuiDevicePlatform"))?.unwrap_or_else(|| "Android".into());
-    let system_locale = string(jni_str!("gpuiSystemLocale"))?;
+    let device_name = string(jni_str!("tcodeDeviceModel"))?.unwrap_or_else(|| "Android".into());
+    let platform = string(jni_str!("tcodeDevicePlatform"))?.unwrap_or_else(|| "Android".into());
+    let system_locale = string(jni_str!("tcodeSystemLocale"))?;
 
     let callbacks = Rc::new(RefCell::new(HashMap::<
         u64,
@@ -435,7 +476,7 @@ pub(crate) fn native_host(
         requests: saves.clone(),
         scratch: bridge
             .object
-            .call_string(jni_str!("gpuiCacheDir"))?
+            .call_string(jni_str!("tcodeCacheDir"))?
             .map(PathBuf::from)
             .ok_or_else(|| "Android cacheDir is unavailable".to_string())?,
     };
@@ -463,7 +504,7 @@ pub(crate) fn native_host(
                 if let Err(error) = multicast.with_env(|env, activity| {
                     env.call_method(
                         activity,
-                        jni_str!("gpuiMulticastLock"),
+                        jni_str!("tcodeMulticastLock"),
                         jni_sig!("(Z)V"),
                         &[JValue::Bool(acquire)],
                     )?;
@@ -482,13 +523,13 @@ pub(crate) fn native_host(
             .with_media_picker(picker(
                 bridge.clone(),
                 picks.clone(),
-                jni_str!("gpuiPickImages"),
+                jni_str!("tcodePickImages"),
                 "image",
             ))
             .with_file_picker(picker(
                 bridge,
                 picks.clone(),
-                jni_str!("gpuiPickFiles"),
+                jni_str!("tcodePickFiles"),
                 "file",
             ))
             .with_image_saver(move |name, mime, bytes| {
@@ -502,7 +543,13 @@ pub(crate) fn native_host(
     let events_host = host.clone();
     cx.spawn(async move |cx| {
         while let Some(event) = receiver.next().await {
-            cx.update(|_cx| match event {
+            let _ = cx.with_surface(|window, cx| match event {
+                BridgeEvent::Back => cx.native(|host| {
+                    if !host.app.go_back() {
+                        host.quit();
+                    }
+                }),
+                BridgeEvent::Scroll(request) => capture.handle(request, window, cx),
                 BridgeEvent::NetworkChanged => events_host.network_changed(),
                 BridgeEvent::MicrophoneAnswered {
                     request_id,
@@ -567,6 +614,13 @@ pub(crate) fn native_host(
     })
     .detach();
     Ok((host, system_locale))
+}
+
+pub(crate) fn back() {
+    send_event(BridgeEvent::Back, "back");
+}
+pub(crate) fn scroll(request: ScrollCapture) {
+    send_event(BridgeEvent::Scroll(request), "scroll capture");
 }
 
 fn send_event(event: BridgeEvent, dropped: &str) {

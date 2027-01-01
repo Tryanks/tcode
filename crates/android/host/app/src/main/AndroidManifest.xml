@@ -12,15 +12,20 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <application
         android:allowBackup="false"
-        android:enableOnBackInvokedCallback="false"
+        android:enableOnBackInvokedCallback="true"
         android:hasCode="true"
         android:icon="@mipmap/ic_launcher"
         android:label="Tcode"
         android:supportsRtl="true"
         android:theme="@style/Theme.Tcode"
         android:usesCleartextTraffic="true">
+        <provider
+            android:name="rs.fuju.FujuClipboard"
+            android:authorities="${applicationId}.fuju.clipboard"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <activity
-            android:name=".GpuiActivity"
+            android:name=".TcodeActivity"
             android:theme="@style/Theme.Tcode.Launch"
             android:configChanges="density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|mcc|mnc|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"
             android:exported="true"

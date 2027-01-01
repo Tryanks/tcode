@@ -244,7 +244,7 @@ mod imp {
             .screenshot(crop.as_deref().unwrap_or(""));
         Box::pin(async move {
             match request.await? {
-                gpui_android::webview::Reply::Png(bytes) => Ok(bytes),
+                crate::android_preview::Reply::Png(bytes) => Ok(bytes),
                 _ => Err("preview screenshot returned no image".into()),
             }
         })

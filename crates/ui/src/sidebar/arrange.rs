@@ -429,7 +429,7 @@ impl SessionsSidebar {
             this.compact_model_dirty = true;
             cx.changed();
         });
-        crate::haptics::threshold();
+        cx.haptic(crate::session::Haptic::Threshold);
         let (title, compact) = (dragged.title.clone(), dragged.compact);
         drag_ghost::lift(
             thread_slot(&dragged.name),
@@ -564,7 +564,7 @@ impl SessionsSidebar {
         }
         let drag = self.drag.as_mut().expect("checked above");
         if (drag.gap, drag.over) != (gap, over) {
-            crate::haptics::selection();
+            cx.haptic(crate::session::Haptic::Selection);
             drag.gap = gap;
             drag.over = over;
             self.compact_model_dirty = true;

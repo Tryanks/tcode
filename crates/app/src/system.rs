@@ -49,6 +49,7 @@ impl Services {
             SystemRequest::Url(url) => open::that_detached(url),
             SystemRequest::Open(path) => open::that_detached(path),
             SystemRequest::Reveal(path) => platform::reveal(&path),
+            SystemRequest::Haptic(_) => return,
             SystemRequest::Bell => return platform::bell(),
             SystemRequest::Notify(notification) => {
                 if let Some(desktop) = self.0.get() {
@@ -133,19 +134,7 @@ pub(crate) fn attributes(
 pub(crate) fn fonts() -> io::Result<Vec<fuju::Typeface>> {
     #[cfg(target_os = "linux")]
     {
-        use tcode_ui::assets::{
-            DM_SANS, LILEX_BOLD, LILEX_BOLD_ITALIC, LILEX_ITALIC, LILEX_REGULAR,
-        };
-        [
-            DM_SANS,
-            LILEX_REGULAR,
-            LILEX_BOLD,
-            LILEX_ITALIC,
-            LILEX_BOLD_ITALIC,
-        ]
-        .into_iter()
-        .map(fuju::Typeface::parse)
-        .collect()
+        tcode_ui::assets::bundled_fonts()
     }
     #[cfg(not(target_os = "linux"))]
     Ok(Vec::new())

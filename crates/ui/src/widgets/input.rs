@@ -87,7 +87,7 @@ impl<const M: bool> Field<M> {
                         state.menu = true;
                         cx.changed();
                         cx.stop_propagation();
-                        crate::haptics::long_press();
+                        cx.haptic(crate::session::Haptic::LongPress);
                     }
                 }),
                 Event::PointerDown { .. } if watch.read(cx).touch => {

@@ -1195,7 +1195,10 @@ fn an_open_shelfs_header_stays_in_reach_until_its_threads_have_passed() {
 
         click(cx, "settled-first");
         scroll(cx, 10_000.);
-        assert!(cx.visible_bounds("settled-first").is_none(), "compact={compact}");
+        assert!(
+            cx.visible_bounds("settled-first").is_none(),
+            "compact={compact}"
+        );
         scroll(cx, -10_000.);
         let header = cx.visible_bounds("settled-first").unwrap();
         assert!(area.contains(header.center()), "compact={compact}");

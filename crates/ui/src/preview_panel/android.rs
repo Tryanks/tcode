@@ -1,8 +1,7 @@
 use super::events::{self, Event};
+use crate::android_preview::{Browser, Event as JniEvent, Reply};
 use crate::ui_prelude::*;
 use futures::StreamExt as _;
-use gpui::canvas;
-use gpui_android::webview::{Browser, Event as JniEvent, Reply};
 use preview_mcp::page::ConsoleEntry;
 use std::{cell::RefCell, rc::Rc};
 
@@ -19,6 +18,7 @@ impl RawWebView {
         initial_url: &str,
         agent: &str,
         proxy: Option<&tcode_traverse::preview::ProxyEntry>,
+        cx: &ClientUi,
     ) -> Result<(Self, futures::channel::mpsc::UnboundedReceiver<JniEvent>), String> {
         let (browser, events) = Browser::new(
             &serde_json::json!({
@@ -27,6 +27,7 @@ impl RawWebView {
                 "proxy": proxy.map(|host| serde_json::json!({"origin": host.origin})),
             })
             .to_string(),
+            cx,
         )?;
         Ok((
             Self {
@@ -180,24 +181,17 @@ impl Component for WebView {
     fn view(&mut self, _window: &mut Surface, _cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let raw = self.raw.clone();
         let visible = self.visible;
-        block().fill().child(
-            canvas(
-                move |bounds, window, _| {
-                    let safe = crate::window_seam::content_insets(window);
-                    let physical = super::android_geometry::physical_bounds(
-                        fuju::Rect {
-                            origin: bounds.origin - fuju::Point::new(safe.left, safe.top),
-                            size: bounds.size,
-                        },
-                        fuju::Point::new(safe.left, safe.top),
-                        window.scale_factor(),
-                    );
-                    raw.browser.command("bounds", "", physical);
-                    let _ = raw.set_visible(visible && physical[2] > 0 && physical[3] > 0);
-                },
-                |_, _, _, _| {},
-            )
-            .fill(),
-        )
+        block().fill().on_geometry(move |geometry, window, _| {
+            let bounds = geometry.visible;
+            let scale = window.scale_factor();
+            let edge = |x: f32| (x * scale).round() as i32;
+            let left = edge(bounds.x);
+            let top = edge(bounds.y);
+            let width = edge(bounds.right()) - left;
+            let height = edge(bounds.bottom()) - top;
+            raw.browser
+                .command("bounds", "", [left, top, width, height]);
+            let _ = raw.set_visible(visible && width > 0 && height > 0);
+        })
     }
 }

@@ -28,7 +28,11 @@ import android.view.inputmethod.InputMethodManager;
  * event loop receives immutable batches, never a borrowed Editable. */
 public final class FujuInput {
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final long route;
+    interface Output {
+        void send(long session, int kind, String text, int anchor, int cursor, int from, int to);
+    }
+
+    private final Output output;
     private Client view;
     private Runnable removeBack;
     private Runnable restoreBars;
@@ -37,7 +41,12 @@ public final class FujuInput {
                                        int start, int end, int from, int to);
 
     public FujuInput(Activity activity, long route) {
-        this.route = route;
+        this(activity, (session, kind, text, anchor, cursor, from, to) ->
+                deliver(route, session, kind, text, anchor, cursor, from, to));
+    }
+
+    FujuInput(Activity activity, Output output) {
+        this.output = output;
         main.post(() -> {
             view = new Client(activity);
             activity.addContentView(view, new ViewGroup.LayoutParams(1, 1));
@@ -89,7 +98,7 @@ public final class FujuInput {
             if (view == null || enabled == (removeBack != null)) return;
             if (enabled) {
                 removeBack = Back.install((Activity) view.getContext(), () ->
-                    deliver(route, 0, 4, null, 0, 0, 0, 0));
+                    output.send(0, 4, null, 0, 0, 0, 0));
             } else {
                 removeBack.run();
                 removeBack = null;
@@ -219,8 +228,11 @@ public final class FujuInput {
 
         @Override public WindowInsets onApplyWindowInsets(WindowInsets insets) {
             if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets safe = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                output.send(0, 5, null, safe.left, safe.top, safe.right, safe.bottom);
                 android.graphics.Insets r = insets.getInsets(WindowInsets.Type.ime());
-                deliver(route, 0, 2, null, r.left, r.top, r.right, r.bottom);
+                output.send(0, 2, null, r.left, r.top, r.right, r.bottom);
             }
             return insets;
         }
@@ -339,7 +351,7 @@ public final class FujuInput {
                 char ch = b.text.charAt(i);
                 if (Character.isSurrogate(ch)) {
                     if (i+1 == b.text.length() || !Character.isSurrogatePair(ch, b.text.charAt(i+1))) {
-                        deliver(route, client.session, 0, "", -1, -1, -1, -1);
+                        output.send(client.session, 0, "", -1, -1, -1, -1);
                         closeConnection();
                         return;
                     }
@@ -347,7 +359,7 @@ public final class FujuInput {
                 }
             }
             client.state = b;
-            deliver(route, client.session, 0, b.text, b.anchor, b.cursor, from, to);
+            output.send(client.session, 0, b.text, b.anchor, b.cursor, from, to);
             client.ime.updateSelection(client, b.anchor, b.cursor, from, to);
             if (monitor != null) client.ime.updateExtractedText(client, monitor.token, extract());
             client.anchor();
@@ -381,7 +393,7 @@ public final class FujuInput {
             // A batch can commit a corrected word and press Send in one turn.
             // Publish its final text before dispatching the action.
             if (depth > 0) pendingAction = true;
-            else deliver(route, client.session, 1, null, 0, 0, 0, 0);
+            else output.send(client.session, 1, null, 0, 0, 0, 0);
         }
 
         @Override public boolean performEditorAction(int action) {
@@ -415,7 +427,7 @@ public final class FujuInput {
             if (data == null || data.getItemCount() == 0) return;
             CharSequence text = data.getItemAt(0).getText();
             // A content URI can still be meaningful to a paste handler.
-            deliver(route, client.session, 3, text == null ? null : text.toString(), 0, 0, 0, 0);
+            output.send(client.session, 3, text == null ? null : text.toString(), 0, 0, 0, 0);
         }
 
         @Override public boolean performContextMenuAction(int id) {

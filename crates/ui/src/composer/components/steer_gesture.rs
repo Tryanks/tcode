@@ -102,7 +102,7 @@ impl Composer {
         change(gesture);
         let armed = gesture.armed();
         if armed && !was_armed {
-            crate::haptics::long_press();
+            cx.haptic(crate::session::Haptic::LongPress);
         }
         cx.changed();
     }

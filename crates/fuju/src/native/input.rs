@@ -9,6 +9,8 @@ pub(crate) enum Update {
     Paste(i64, Option<String>),
     #[cfg(target_os = "android")]
     Insets([i32; 4]),
+    #[cfg(target_os = "android")]
+    SafeArea([i32; 4]),
 }
 
 #[cfg(any(target_vendor = "apple", target_os = "android"))]
@@ -28,6 +30,8 @@ pub(super) fn purpose(value: InputPurpose) -> i32 {
 #[derive(Default)]
 pub(super) struct InputMirror {
     pub session: i64,
+    #[cfg(target_os = "android")]
+    pub safe_area: Option<[i32; 4]>,
     pub current: Option<(NodeId, TextInputState)>,
     rejected: bool,
 }
@@ -77,6 +81,8 @@ impl InputMirror {
                     app.key_input(input);
                 }
             }
+            #[cfg(target_os = "android")]
+            Update::SafeArea(edges) => self.safe_area = Some(edges),
             #[cfg(target_os = "android")]
             Update::Insets([left, top, right, bottom]) => {
                 app.update_window(|info| {

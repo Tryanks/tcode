@@ -1,0 +1,112 @@
+package rs.fuju;
+
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.test.InstrumentationTestCase;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.ExtractedTextRequest;
+import android.view.inputmethod.InputConnection;
+import com.tryanks.tcode.TcodeActivity;
+import java.util.ArrayList;
+
+@SuppressWarnings("deprecation")
+public final class FujuInputTest extends InstrumentationTestCase {
+    private record Edit(String text, int anchor, int cursor, int from, int to) {}
+    private final ArrayList<Edit> sent = new ArrayList<>();
+    private final ArrayList<String> pasted = new ArrayList<>();
+    private InputConnection input;
+    private FujuInput client;
+    private long session;
+
+    private static TcodeActivity activity;
+
+    @Override protected void setUp() throws Exception {
+        super.setUp();
+        if (activity == null) {
+            String app = getInstrumentation().getTargetContext().getPackageName();
+            activity = launchActivity(app, TcodeActivity.class, null);
+        }
+        client = new FujuInput(activity, (id, kind, text, anchor, cursor, from, to) -> {
+            if (kind == 0) {
+                assertEquals(session, id);
+                sent.add(new Edit(text, anchor, cursor, from, to));
+            } else if (kind == 3) {
+                assertEquals(session, id);
+                pasted.add(text);
+            }
+        });
+    }
+
+    @Override protected void tearDown() throws Exception {
+        if (client != null) client.close();
+        super.tearDown();
+    }
+
+    private void bind(String value, int caret) {
+        client.bind(++session, value, caret, caret, -1, -1, 0, 0, true, true, false);
+        getInstrumentation().waitForIdleSync();
+        getInstrumentation().runOnMainSync(() -> {
+            View focused = activity.getCurrentFocus();
+            assertNotNull(focused);
+            input = focused.onCreateInputConnection(new EditorInfo());
+            assertNotNull(input);
+        });
+        sent.clear();
+    }
+
+    public void testImeEditPanelActionsEditTheDraftAndClipboard() throws Throwable {
+        bind("hello 世界", 0);
+        runTestOnUiThread(() -> {
+            ClipboardManager clipboard = activity.getSystemService(ClipboardManager.class);
+            clipboard.clearPrimaryClip();
+            input.performContextMenuAction(android.R.id.paste);
+            assertTrue(pasted.isEmpty());
+            assertFalse(input.performContextMenuAction(android.R.id.copy));
+            assertTrue(sent.isEmpty());
+            assertTrue(input.performContextMenuAction(android.R.id.selectAll));
+            assertEquals(new Edit("hello 世界", 0, 8, -1, -1), sent.get(0));
+            assertTrue(input.performContextMenuAction(android.R.id.copy));
+            assertEquals("hello 世界", clipboard.getPrimaryClip().getItemAt(0).getText().toString());
+            assertEquals(1, sent.size());
+            input.setSelection(6, 8);
+            assertTrue(input.performContextMenuAction(android.R.id.cut));
+            assertEquals("世界", clipboard.getPrimaryClip().getItemAt(0).getText().toString());
+            assertEquals(new Edit("hello ", 6, 6, -1, -1), sent.get(sent.size() - 1));
+            clipboard.setPrimaryClip(ClipData.newPlainText(null, "again"));
+            assertTrue(input.performContextMenuAction(android.R.id.paste));
+            assertEquals(1, pasted.size());
+            assertEquals("again", pasted.get(0));
+        });
+    }
+
+    public void testAutocompletePublishesTheCompleteReplacementOnce() throws Throwable {
+        for (boolean composing : new boolean[] {false, true}) {
+            bind("an exmple here", 9);
+            runTestOnUiThread(() -> {
+                input.beginBatchEdit();
+                if (composing) {
+                    input.setComposingRegion(3, 9);
+                } else {
+                    input.deleteSurroundingText(6, 0);
+                }
+                input.commitText("example", 1);
+                assertTrue(sent.isEmpty());
+                input.endBatchEdit();
+                assertEquals(1, sent.size());
+                assertEquals(new Edit("an example here", 10, 10, -1, -1), sent.get(0));
+            });
+        }
+    }
+
+    public void testRetiredConnectionCannotChangeTheNextDraft() throws Throwable {
+        bind("old", 3);
+        InputConnection retired = input;
+        bind("new", 3);
+        runTestOnUiThread(() -> {
+            retired.commitText("stale suggestion", 1);
+            assertEquals("new", input.getExtractedText(new ExtractedTextRequest(), 0).text.toString());
+            assertTrue(sent.isEmpty());
+        });
+    }
+}

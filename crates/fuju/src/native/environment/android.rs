@@ -1,7 +1,7 @@
 use super::*;
 use winit::platform::android::{WindowExtAndroid, activity::ndk::configuration::UiModeNight};
 
-pub(super) fn refresh(app: &mut App, window: &Window) {
+pub(super) fn refresh(app: &mut App, window: &Window, bars: Option<[i32; 4]>) {
     let config = window.config();
     if let Some(mut language) = config.language() {
         if let Some(country) = config.country() {
@@ -30,12 +30,22 @@ pub(super) fn refresh(app: &mut App, window: &Window) {
             _ => {}
         }
     });
-    content_area(app, window);
+    content_area(app, window, bars);
 }
 
-// NativeActivity delivers the content rectangle separately from surface
-// resizes. Winit can wake without delivering a WindowEvent for this change.
-pub(in crate::native) fn content_area(app: &mut App, window: &Window) {
+pub(in crate::native) fn content_area(app: &mut App, window: &Window, bars: Option<[i32; 4]>) {
+    if let Some([left, top, right, bottom]) = bars {
+        app.update_window(|info| {
+            let px = |edge: i32| (edge as f32 / info.scale).max(0.);
+            info.safe_area = Edges {
+                left: px(left),
+                top: px(top),
+                right: px(right),
+                bottom: px(bottom),
+            };
+        });
+        return;
+    }
     let r = window.content_rect();
     if r.right <= r.left || r.bottom <= r.top {
         return;

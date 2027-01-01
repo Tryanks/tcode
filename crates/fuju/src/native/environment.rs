@@ -28,7 +28,11 @@ impl Surface {
         #[cfg(target_os = "windows")]
         windows::refresh(app);
         #[cfg(target_os = "android")]
-        android::refresh(app, &self.window);
+        android::refresh(
+            app,
+            &self.window,
+            self.keyboard.as_ref().and_then(|k| k.mirror.safe_area),
+        );
         #[cfg(target_os = "linux")]
         linux::language(app);
     }

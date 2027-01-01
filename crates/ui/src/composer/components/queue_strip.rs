@@ -69,7 +69,7 @@ impl Composer {
             });
             cx.changed();
         });
-        crate::haptics::threshold();
+        cx.haptic(crate::session::Haptic::Threshold);
         let (label, compact) = (dragged.label.clone(), dragged.compact);
         drag_ghost::lift(
             queued_slot(dragged.id),
@@ -116,7 +116,7 @@ impl Composer {
         }
         let drag = self.queue_drag.as_mut().expect("checked above");
         if drag.before != before {
-            crate::haptics::selection();
+            cx.haptic(crate::session::Haptic::Selection);
         }
         if drag.before != before {
             drag.before = before;

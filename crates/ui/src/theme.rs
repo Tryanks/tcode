@@ -419,6 +419,15 @@ pub(crate) fn palette(mode: ThemeMode, cx: &ClientUi) -> &Theme {
 }
 
 fn install(theme: Theme, cx: &mut ClientUi) {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    if cx
+        .try_global::<Theme>()
+        .is_none_or(|old| old.mode != theme.mode)
+    {
+        cx.system(crate::session::SystemRequest::DarkAppearance(
+            theme.mode == ThemeMode::Dark,
+        ));
+    }
     cx.set_global(theme);
 }
 

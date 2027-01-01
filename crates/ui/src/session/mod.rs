@@ -23,8 +23,20 @@ use std::{
 type Work = Box<dyn FnOnce(&mut Surface, &mut ClientUi)>;
 type Command = Box<dyn FnOnce(&mut Cx)>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Haptic {
+    LongPress,
+    Threshold,
+    Selection,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum SystemRequest {
+    Haptic(Haptic),
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    DarkAppearance(bool),
+    #[cfg(target_os = "ios")]
+    PasteControl(fuju::NodeId),
     Bell,
     Url(String),
     Reveal(std::path::PathBuf),
@@ -408,6 +420,10 @@ impl ClientUi {
 
     pub fn on_system_request(&mut self, send: impl Fn(SystemRequest) + 'static) {
         self.set_global(System(Rc::new(send)));
+    }
+
+    pub(crate) fn haptic(&self, feedback: Haptic) {
+        self.system(SystemRequest::Haptic(feedback));
     }
 
     pub(crate) fn system(&self, request: SystemRequest) {

@@ -943,7 +943,11 @@ impl ApplicationHandler<HostEvent> for Host {
             let mut deadline = None;
             for surface in &mut host.windows {
                 #[cfg(target_os = "android")]
-                environment::content_area(&mut surface.spec.app, &surface.window);
+                environment::content_area(
+                    &mut surface.spec.app,
+                    &surface.window,
+                    surface.keyboard.as_ref().and_then(|k| k.mirror.safe_area),
+                );
                 let size = surface.spec.app.size();
                 if size.width <= 0. || size.height <= 0. {
                     continue;

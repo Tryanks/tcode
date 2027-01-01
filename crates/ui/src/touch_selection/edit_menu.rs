@@ -125,6 +125,20 @@ impl Control for EditMenu {
                     .dbg(format!("edit-menu-{selector}"))
                     .on_activate(move |_: &Activation, window, cx| on_click(window, cx));
                 let button = button.label(item.label);
+                #[cfg(target_os = "ios")]
+                let button = if touch && selector == "paste" {
+                    button.widget().decorate(|mut block, _, _| {
+                        block.input().handlers.push(Box::new(|page, view| {
+                            page.inspect(|_, cx| {
+                                cx.system(crate::session::SystemRequest::PasteControl(view.id()))
+                            });
+                            view
+                        }));
+                        block
+                    })
+                } else {
+                    button.widget()
+                };
                 kids!(hstack()
                     .fill_height()
                     .items_stretch(), if ix > 0 => block().flex_shrink(0.).width(1.).background(hairline), button)

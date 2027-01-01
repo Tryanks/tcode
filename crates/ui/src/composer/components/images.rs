@@ -633,14 +633,18 @@ impl Attached {
 impl Composer {
     pub(in super::super) fn paste_attachments(
         &mut self,
-        window: &mut Surface,
+        _window: &mut Surface,
         cx: &mut ModelCx<Self>,
     ) -> bool {
         use crate::pasteboard::Contents;
         match crate::pasteboard::read(cx) {
+            #[cfg(any(
+                test,
+                all(feature = "native", not(any(target_os = "android", target_os = "ios")))
+            ))]
             Some(Contents::Paths(paths)) => self
                 .attached
-                .update(cx, |attached, cx| attached.add_paths(paths, window, cx)),
+                .update(cx, |attached, cx| attached.add_paths(paths, _window, cx)),
             Some(Contents::Files(files)) => {
                 let attached = self.attached.clone();
                 let input = self.input.clone();

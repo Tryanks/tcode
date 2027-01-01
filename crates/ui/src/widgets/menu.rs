@@ -1398,7 +1398,7 @@ impl<T: Interactive + Container + Decorate + IntoWidget + 'static> Control for C
                 }
                 window.prevent_default();
                 cx.stop_propagation();
-                crate::haptics::long_press();
+                cx.haptic(crate::session::Haptic::LongPress);
                 present(menu, info.position, state.clone(), window, cx);
             });
         }

@@ -201,6 +201,7 @@ extern "system" fn deliver(
             }
             1 => Update::Enter(session),
             2 => Update::Insets([a, b, c, d]),
+            5 => Update::SafeArea([a, b, c, d]),
             3 => Update::Paste(
                 session,
                 if value.is_null() {

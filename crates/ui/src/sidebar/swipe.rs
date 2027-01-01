@@ -258,7 +258,7 @@ impl RowSwipe {
         self.motion = Motion::Dragged(drag);
     }
 
-    fn follow(&mut self, moved: f32, sampled: bool, now: Instant) {
+    fn follow(&mut self, moved: f32, sampled: bool, now: Instant, cx: &ClientUi) {
         let Motion::Dragged(drag) = &mut self.motion else {
             return;
         };
@@ -266,30 +266,30 @@ impl RowSwipe {
         if sampled {
             drag.speed.push(now, moved);
         }
-        self.feel();
+        self.feel(cx);
     }
 
     fn shows(&mut self, action: Option<DragAction>, now: Instant, cx: &ClientUi) {
         let was = std::mem::replace(&mut self.action, action);
         match self.motion {
             Motion::Off { sent: false, .. } if was != action => self.send_home(now, cx),
-            Motion::Dragged(_) => self.feel(),
+            Motion::Dragged(_) => self.feel(cx),
             _ => {}
         }
     }
 
-    fn feel(&mut self) {
+    fn feel(&mut self, cx: &ClientUi) {
         let (width, acts) = (self.width, self.action.is_some());
         let Motion::Dragged(drag) = &mut self.motion else {
             return;
         };
         let past = drag.offset(width) >= action_width(width);
         if past && acts && !drag.felt {
-            crate::haptics::threshold();
+            cx.haptic(crate::session::Haptic::Threshold);
             drag.felt = true;
         } else if !past && drag.felt {
             if acts {
-                crate::haptics::threshold();
+                cx.haptic(crate::session::Haptic::Threshold);
             }
             drag.felt = false;
         }
@@ -589,7 +589,7 @@ impl SessionsSidebar {
         else {
             return;
         };
-        self.row_swipes.rows[index].follow(-travel.x, !ended, now);
+        self.row_swipes.rows[index].follow(-travel.x, !ended, now, cx);
         if ended {
             self.let_go_of_row(index, phase == Touch::End, window, cx);
         }

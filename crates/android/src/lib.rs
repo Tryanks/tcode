@@ -1,94 +1,72 @@
 #[cfg(target_os = "android")]
 mod host;
 #[cfg(target_os = "android")]
+mod preview;
+#[cfg(target_os = "android")]
 mod scroll_capture;
 #[cfg(target_os = "android")]
 mod update;
 
 #[cfg(target_os = "android")]
+static PRESENTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub fn android_main(app: android_activity::AndroidApp) {
-    use futures::{StreamExt as _, channel::mpsc};
-    use gpui::WindowOptions;
-    use std::borrow::Cow;
-    use std::rc::Rc;
-    use tcode_client::host::ClientHost;
-    use tcode_ui::{ShellOptions, ShellSetup};
+    use fuju::native::{NativeEvent, WindowSpec, run_android};
+    use std::{borrow::Cow, io::Read as _, sync::atomic::Ordering};
+    use tcode_ui::{ShellOptions, session::Page};
 
     logger::init();
     std::panic::set_hook(Box::new(|panic| {
-        log::error!("GPUI Android panic: {panic}");
+        log::error!("Android panic: {panic}");
         log::error!("{}", std::backtrace::Backtrace::force_capture());
     }));
-    gpui_android::init_platform(&app);
-    gpui::Application::with_platform(gpui_android::platform())
-        .with_assets(tcode_ui::assets::Assets)
-        .run(move |cx| {
-            if !std::path::Path::new("/system/fonts/NotoColorEmoji.ttf").exists() {
-                use std::io::Read as _;
-                let path = std::ffi::CString::new("fonts/NotoColorEmoji.ttf").unwrap();
-                if let Some(mut asset) = app.asset_manager().open(&path) {
-                    let mut font = Vec::new();
-                    if let Err(error) = asset.read_to_end(&mut font) {
-                        log::error!("failed reading custom-ROM emoji fallback: {error}")
-                    } else if let Err(error) = cx.text_system().add_fonts(vec![Cow::Owned(font)]) {
-                        log::error!("failed registering custom-ROM emoji fallback: {error:#}");
-                    }
-                } else {
-                    log::warn!("system emoji font absent; custom-ROM fallback asset not supplied");
-                }
+    PRESENTED.store(false, Ordering::Release);
+    let mut fonts = tcode_ui::assets::bundled_fonts().expect("Tcode fonts");
+    if !std::path::Path::new("/system/fonts/NotoColorEmoji.ttf").exists()
+        && let Some(mut asset) = app.asset_manager().open(c"fonts/NotoColorEmoji.ttf")
+    {
+        let mut font = Vec::new();
+        match asset
+            .read_to_end(&mut font)
+            .and_then(|_| fuju::Typeface::parse(font))
+        {
+            Ok(face) => fonts.push(face),
+            Err(error) => log::warn!("Cannot install bundled emoji font: {error}"),
+        }
+    }
+    let bridge = host::JavaBridge::new(app.clone()).expect("Android activity");
+    let capture = scroll_capture::Capture::new(bridge.clone());
+    let window = WindowSpec::new_with_fonts("Tcode", &fonts, |ui| {
+        let system = bridge.clone();
+        let page = Page::native(ui, move |request| system.system(request));
+        let (host, system_locale) = page
+            .update(|_, cx| host::native_host(bridge, capture.clone(), cx))
+            .expect("Android host services");
+        tcode_ui::run_shell(
+            ui,
+            &page,
+            host,
+            ShellOptions {
+                theme_json: Cow::Owned(tcode_ui::flattened_theme_json()),
+                system_locale,
+                ..Default::default()
             }
-
-            let (native_host, system_locale) = host::native_host(app.clone(), cx)
-                .expect("failed to initialize Android host services");
-            let host: Rc<dyn ClientHost> = native_host;
-            tcode_ui::run_shell(
-                cx,
-                host.clone(),
-                ShellOptions {
-                    window: WindowOptions {
-                        titlebar: None,
-                        ..Default::default()
-                    },
-                    theme_json: Cow::Owned(tcode_ui::flattened_theme_json()),
-                    activate: true,
-                    system_locale,
-                    lifecycle: Some(gpui_android::platform()),
-                    setup: ShellSetup {
-                        restore_navigation: true,
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                }
-                .with_bundled_monospace(),
-            );
-
-            let (back_sender, mut back_receiver) = mpsc::unbounded();
-            gpui_android::set_back_callback(move || {
-                let _ = back_sender.unbounded_send(());
-            });
-            cx.spawn(async move |cx| {
-                while back_receiver.next().await.is_some() {
-                    cx.update(|cx| {
-                        if !tcode_ui::handle_back(cx) {
-                            cx.quit();
-                        }
-                    });
-                }
-            })
-            .detach();
-
-            let (capture_sender, mut capture_receiver) = mpsc::unbounded();
-            gpui_android::set_scroll_capture_callback(move |request| {
-                let _ = capture_sender.unbounded_send(request);
-            });
-            cx.spawn(async move |cx| {
-                while let Some(request) = capture_receiver.next().await {
-                    cx.update(|cx| scroll_capture::handle(request, cx));
-                }
-            })
-            .detach();
-        });
+            .with_bundled_monospace(),
+        );
+    })
+    .expect("Fuju window")
+    .on_event(move |_, event| {
+        if matches!(event, NativeEvent::Presented) {
+            PRESENTED.store(true, Ordering::Release);
+            capture.presented();
+        }
+        false
+    });
+    if let Err(error) = run_android(app, window) {
+        log::error!("Android window failed: {error}");
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -115,7 +93,7 @@ mod logger {
                                 .parse("info,tcode_ui::store::history=debug")
                                 .build(),
                         )
-                        .with_tag("Tcode-GPUI"),
+                        .with_tag("Tcode"),
                 )
             })
         }
@@ -147,7 +125,7 @@ mod logger {
 
 #[cfg(target_os = "android")]
 mod jni_exports {
-    use gpui_android::ScrollCaptureRequest;
+    use super::scroll_capture::ScrollCapture;
     use jni::{
         EnvUnowned,
         errors::LogErrorAndDefault,
@@ -196,67 +174,33 @@ mod jni_exports {
     }
 
     exports! {
-        fn Java_com_tryanks_tcode_GpuiActivity_nativeRefreshRate(rate: f32) {
-            gpui_android::jni_refresh_rate(rate);
+        fn Java_com_tryanks_tcode_TcodeActivity_nativeFirstFrameRendered() -> jboolean {
+            super::PRESENTED.load(std::sync::atomic::Ordering::Acquire)
         }
-        fn Java_com_tryanks_tcode_GpuiActivity_nativeThermalStatus(status: jint) {
-            gpui_android::jni_thermal_status(status);
+        fn Java_com_tryanks_tcode_TcodeActivity_nativeOnBack() {
+            super::host::back();
         }
-        fn Java_com_tryanks_tcode_GpuiActivity_nativePowerSaveMode(enabled: jboolean) {
-            gpui_android::jni_power_save_mode(enabled);
-        }
-        fn Java_com_tryanks_tcode_GpuiActivity_nativeFirstFrameRendered() -> jboolean {
-            gpui_android::first_frame_rendered()
-        }
-        fn Java_com_tryanks_tcode_GpuiActivity_nativeFinishComposingText() {
-            gpui_android::jni_finish_composing_text();
-        }
-        fn Java_com_tryanks_tcode_GpuiActivity_nativeDeleteBackward() {
-            gpui_android::jni_delete_backward();
-        }
-        fn Java_com_tryanks_tcode_GpuiActivity_nativeKeyEvent(
-            key_code: jint,
-            down: jboolean,
-            unicode_code_point: jint,
-            meta_state: jint
-        ) {
-            gpui_android::jni_key_event(key_code, down, unicode_code_point, meta_state);
-        }
-        fn Java_com_tryanks_tcode_GpuiActivity_nativeOnInsets(
-            left: jint,
-            top: jint,
-            right: jint,
-            bottom: jint,
-            ime_bottom: jint
-        ) {
-            gpui_android::jni_on_insets(left, top, right, bottom, ime_bottom);
-        }
-        fn Java_com_tryanks_tcode_GpuiActivity_nativeOnBack(enabled: jboolean) {
-            if enabled {
-                gpui_android::jni_on_back();
-            }
-        }
-        fn Java_com_tryanks_tcode_GpuiActivity_nativeScrollCaptureSearch(request: jlong) {
-            gpui_android::jni_scroll_capture(ScrollCaptureRequest::Search {
+        fn Java_com_tryanks_tcode_TcodeActivity_nativeScrollCaptureSearch(request: jlong) {
+            super::host::scroll(ScrollCapture::Search {
                 request: request as u64,
             });
         }
-        fn Java_com_tryanks_tcode_GpuiActivity_nativeScrollCaptureStart() {
-            gpui_android::jni_scroll_capture(ScrollCaptureRequest::Start);
+        fn Java_com_tryanks_tcode_TcodeActivity_nativeScrollCaptureStart() {
+            super::host::scroll(ScrollCapture::Start);
         }
-        fn Java_com_tryanks_tcode_GpuiActivity_nativeScrollCaptureImage(request: jlong, top: jint) {
-            gpui_android::jni_scroll_capture(ScrollCaptureRequest::Image {
+        fn Java_com_tryanks_tcode_TcodeActivity_nativeScrollCaptureImage(request: jlong, top: jint) {
+            super::host::scroll(ScrollCapture::Image {
                 request: request as u64,
                 top,
             });
         }
-        fn Java_com_tryanks_tcode_GpuiActivity_nativeScrollCaptureEnd() {
-            gpui_android::jni_scroll_capture(ScrollCaptureRequest::End);
+        fn Java_com_tryanks_tcode_TcodeActivity_nativeScrollCaptureEnd() {
+            super::host::scroll(ScrollCapture::End);
         }
-        fn Java_com_tryanks_tcode_GpuiActivity_nativeNetworkChanged() {
+        fn Java_com_tryanks_tcode_TcodeActivity_nativeNetworkChanged() {
             crate::host::network_changed();
         }
-        fn Java_com_tryanks_tcode_GpuiActivity_nativeMicrophoneAnswered(
+        fn Java_com_tryanks_tcode_TcodeActivity_nativeMicrophoneAnswered(
             request_id: jlong,
             allowed: jboolean
         ) {
@@ -265,39 +209,7 @@ mod jni_exports {
     }
 
     env_exports! {
-        fn Java_com_tryanks_tcode_GpuiActivity_nativeCommitText<'local>(|env| text: JString<'local>) {
-            gpui_android::jni_commit_text(text.try_to_string(env)?);
-        }
-        fn Java_com_tryanks_tcode_GpuiActivity_nativeSetComposingText<'local>(
-            |env| text: JString<'local>
-        ) {
-            gpui_android::jni_set_composing_text(text.try_to_string(env)?);
-        }
-        fn Java_com_tryanks_tcode_GpuiActivity_nativeInputState<'local>(
-            |env| revision: jlong,
-            serial: jlong,
-            text: JString<'local>,
-            selection_start: jint,
-            selection_end: jint,
-            composing_start: jint,
-            composing_end: jint
-        ) {
-            let text = text.try_to_string(env)?;
-            let selection = selection_start.min(selection_end).max(0) as usize
-                ..selection_start.max(selection_end).max(0) as usize;
-            let marked = (composing_start >= 0 && composing_end > composing_start)
-                .then_some(composing_start as usize..composing_end as usize);
-            gpui_android::jni_input_state(
-                revision as u64,
-                serial as u64,
-                gpui_android::TextInputState {
-                    text,
-                    selection,
-                    marked,
-                },
-            );
-        }
-        fn Java_com_tryanks_tcode_GpuiActivity_nativeImagePicked<'local>(
+        fn Java_com_tryanks_tcode_TcodeActivity_nativeImagePicked<'local>(
             |env| request_id: jlong,
             name: JObject<'local>,
             mime: JObject<'local>,
@@ -312,7 +224,7 @@ mod jni_exports {
                 tcode_client::host::PickedFile { name, mime, bytes },
             );
         }
-        fn Java_com_tryanks_tcode_GpuiActivity_nativeImagePickFinished<'local>(
+        fn Java_com_tryanks_tcode_TcodeActivity_nativeImagePickFinished<'local>(
             |env| request_id: jlong,
             status: jint,
             error: JObject<'local>
@@ -320,14 +232,14 @@ mod jni_exports {
             let error = optional_string(env, error)?;
             crate::host::deliver_images_picked(request_id as u64, status, error);
         }
-        fn Java_com_tryanks_tcode_GpuiActivity_nativeSaveFinished<'local>(
+        fn Java_com_tryanks_tcode_TcodeActivity_nativeSaveFinished<'local>(
             |env| request_id: jlong,
             error: JObject<'local>
         ) {
             let error = optional_string(env, error)?;
             crate::host::deliver_save_finished(request_id as u64, error);
         }
-        fn Java_com_tryanks_tcode_GpuiActivity_nativeQrScanCompleted<'local>(
+        fn Java_com_tryanks_tcode_TcodeActivity_nativeQrScanCompleted<'local>(
             |env| request_id: jlong,
             status: jint,
             value: JObject<'local>

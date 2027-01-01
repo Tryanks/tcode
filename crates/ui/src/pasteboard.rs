@@ -1,8 +1,17 @@
 use crate::session::ClientUi;
-use std::{future::Future, path::PathBuf, pin::Pin};
+#[cfg(any(
+    test,
+    all(feature = "native", not(any(target_os = "android", target_os = "ios")))
+))]
+use std::path::PathBuf;
+use std::{future::Future, pin::Pin};
 use tcode_client::host::PickedEntry;
 
 pub(crate) enum Contents {
+    #[cfg(any(
+        test,
+        all(feature = "native", not(any(target_os = "android", target_os = "ios")))
+    ))]
     Paths(Vec<PathBuf>),
     Files(Pin<Box<dyn Future<Output = Vec<PickedEntry>>>>),
 }

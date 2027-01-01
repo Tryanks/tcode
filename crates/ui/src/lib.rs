@@ -26,7 +26,6 @@ pub(crate) use i18n::{counted, tr_scope};
 mod edge_back;
 mod env_editor;
 pub(crate) mod git;
-mod haptics;
 mod harness_dialog;
 mod highlight;
 mod host_file;
@@ -56,6 +55,8 @@ mod panes;
 mod pasteboard;
 #[cfg(feature = "browser")]
 pub use pasteboard::browser_files;
+#[cfg(all(preview_backend, target_os = "android"))]
+pub mod android_preview;
 mod plan_panel;
 mod plugins_settings;
 mod preview_panel;
