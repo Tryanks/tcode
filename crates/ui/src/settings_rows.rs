@@ -576,13 +576,15 @@ pub(crate) fn select_menu<T: Clone + 'static>(
     let menu_id = menu_id.into();
     crate::material::overlay_popover(popover_id, cx)
         .trigger(trigger)
-        .content(move |_, _, cx| {
+        .content(move |_, window, cx| {
+            let available = window.viewport_size().width - px(16.);
             v_flex()
                 .id(menu_id.clone())
                 .role(Role::Menu)
                 .aria_label(menu_label.clone())
                 .p_1()
-                .min_w(px(menu_width))
+                .min_w(px(menu_width).min(available))
+                .max_w(available)
                 .max_h(px(SELECT_MENU_MAX_HEIGHT))
                 .overflow_y_scroll_area()
                 .gap_0p5()
@@ -605,6 +607,7 @@ pub(crate) fn select_menu<T: Clone + 'static>(
                     .dbg(selector)
                     .aria_selected(option.selected)
                     .w_full()
+                    .flex_none()
                     .text_body(compact, cx)
                     .cursor_pointer();
                     let item = if let Some(description) = option.description {

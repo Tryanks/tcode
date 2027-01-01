@@ -800,6 +800,7 @@ fn patch_settings_applies_allowed_patches_only() {
     let before = settings(cx);
     for refused in [
         SettingsPatch::ControlEnabled(false),
+        SettingsPatch::TerminalShell(Some("bash --norc".into())),
         SettingsPatch::TcodePlugin {
             id: "terminal".into(),
             enabled: Some(false),

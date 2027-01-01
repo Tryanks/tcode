@@ -34,16 +34,6 @@ pub use project::Projector;
 use pty::{PtyEvent, PtyHandle};
 
 #[cfg(feature = "pty")]
-pub fn user_shell() -> (String, Vec<String>) {
-    pty::default_shell()
-}
-
-#[cfg(feature = "pty")]
-pub fn shell_command(command: &str) -> (String, Vec<String>) {
-    pty::shell_command(command)
-}
-
-#[cfg(feature = "pty")]
 pub fn shell_label(shell: &str) -> String {
     pty::shell_label(shell)
 }
@@ -215,10 +205,6 @@ pub struct Terminal {
 
 #[cfg(feature = "pty")]
 impl Terminal {
-    pub fn spawn(cwd: impl AsRef<Path>) -> io::Result<Self> {
-        Self::from_pty(PtyHandle::spawn(cwd)?)
-    }
-
     pub fn spawn_with_guard(
         cwd: impl AsRef<Path>,
         program: String,
@@ -235,16 +221,6 @@ impl Terminal {
             environment,
             guard,
         )?)
-    }
-
-    #[cfg(test)]
-    fn spawn_command(
-        cwd: impl AsRef<Path>,
-        program: String,
-        args: Vec<String>,
-        shell_name: String,
-    ) -> io::Result<Self> {
-        Self::from_pty(PtyHandle::spawn_command(cwd, program, args, shell_name)?)
     }
 
     fn from_pty(pty: PtyHandle) -> io::Result<Self> {
@@ -372,9 +348,6 @@ impl Terminal {
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "linux")]
-    use crate::pty::unix_shell;
-
     fn command(script: &str) -> Terminal {
         #[cfg(windows)]
         let (program, args, name) = (
@@ -388,7 +361,8 @@ mod tests {
             vec!["-c".to_string(), script.to_string()],
             "sh".to_string(),
         );
-        Terminal::spawn_command(std::env::temp_dir(), program, args, name).unwrap()
+        Terminal::spawn_with_guard(std::env::temp_dir(), program, args, name, Vec::new(), None)
+            .unwrap()
     }
 
     fn wait_until(terminal: &Terminal, predicate: impl Fn(&TermSnapshot) -> bool) -> TermSnapshot {
@@ -407,15 +381,6 @@ mod tests {
                 .recv_blocking()
                 .unwrap_or_else(|_| panic!("the terminal closed: {:?}", state.text()));
         }
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn linux_shell_resolves_explicit_paths_and_blank_fallbacks() {
-        assert_eq!(unix_shell(Some("/usr/bin/fish")), "/usr/bin/fish");
-        assert_eq!(unix_shell(None), "/bin/sh");
-        assert_eq!(unix_shell(Some("")), "/bin/sh");
-        assert_eq!(unix_shell(Some("  \t")), "/bin/sh");
     }
 
     #[cfg(unix)]
@@ -441,11 +406,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn pty_kill_emits_exit_data_event() {
-        let pty = PtyHandle::spawn_command(
+        let pty = PtyHandle::spawn_with_guard(
             std::env::temp_dir(),
             "/bin/sh".to_string(),
             vec!["-c".to_string(), "sleep 10".to_string()],
             "sh".to_string(),
+            Vec::new(),
+            None,
         )
         .unwrap();
         let events = pty.events();
@@ -522,7 +489,10 @@ mod tests {
                     .into_owned(),
             ),
         ] {
-            assert!(Terminal::spawn_command(cwd, program, vec![], "cmd".into()).is_err());
+            assert!(
+                Terminal::spawn_with_guard(cwd, program, vec![], "cmd".into(), Vec::new(), None)
+                    .is_err()
+            );
         }
     }
 

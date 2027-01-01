@@ -74,9 +74,9 @@ pub use query::{
     OwnInterfaces, PathEntry, PathInfo, PathKind, PluginMarketplaceCount, PluginOffer,
     PluginOfferAccount, PluginPage, Query, QueryResponse, RecentDir, SESSION_HISTORY_RECORDS,
     SESSION_WINDOW_BYTES, STORED_OUTPUT_ROWS, SessionContentHits, SessionSearchHit, SourceTool,
-    SpaceAction, SpaceApproval, SpaceInfo, SpacePolicy, TraverseLookupState, TraverseLookupStatus,
-    TraverseManifestState, TraverseManifestStatus, TraverseRelayStatus, TraverseSourceStatus,
-    WorkspaceListing,
+    SpaceAction, SpaceApproval, SpaceInfo, SpacePolicy, TerminalShells, TraverseLookupState,
+    TraverseLookupStatus, TraverseManifestState, TraverseManifestStatus, TraverseRelayStatus,
+    TraverseSourceStatus, WorkspaceListing,
 };
 pub use terminal::{TerminalDelta, TerminalFrame};
 pub use wire::{

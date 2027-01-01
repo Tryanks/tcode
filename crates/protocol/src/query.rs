@@ -19,6 +19,7 @@ crate::wire::wire_types! {
         ComputerUsePermissions,
         Ping,
         TestUpdateConnection,
+        TerminalShells,
         SessionHistoryPage { session_id: String, before: u64, limit: u32 },
         ListActiveWorkspace { session_id: String },
         ScanExternalHistory,
@@ -65,6 +66,7 @@ crate::wire::wire_types! {
         ComputerUsePermissions(tcode_core::permissions::ComputerUsePermissions),
         Pong,
         UpdateConnectionVerified,
+        TerminalShells(TerminalShells),
         SessionHistoryPage { #[serde(deserialize_with = "crate::wire::records")] records: Vec<tcode_core::session::StoredEvent>, from: u64, end: u64, truncated: bool },
         ActiveWorkspace(WorkspaceListing),
         IconImages { directory: PathBuf, parent: Option<PathBuf>, entries: Vec<IconImageEntry> },
@@ -98,6 +100,7 @@ crate::wire::wire_types! {
         MovedThread(Option<String>),
         Update(crate::UpdateReply),
     }
+    pub struct TerminalShells { pub automatic: String, pub choices: Vec<String> }
     pub struct PluginPage @default { pub offers: Vec<PluginOffer>, pub matched: u32, pub total: u32, pub marketplaces: Vec<PluginMarketplaceCount> }
     pub struct PluginOffer { pub entry: agent::ProviderPluginEntry, pub accounts: Vec<PluginOfferAccount> }
     pub struct PluginOfferAccount { pub profile_id: String, pub installed: bool, pub installs: Vec<agent::PluginScope> }

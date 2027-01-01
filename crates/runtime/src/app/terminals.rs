@@ -307,14 +307,13 @@ impl AppState {
             .or_default()
             .insert(spawn_id, action);
 
+        let configured = self.settings.terminal_shell.clone();
         let host_cx = cx.clone();
         HostCx::spawn_detached(cx, async move {
             let result = host_cx
                 .unblock(move || {
-                    let (shell, args) = match command {
-                        Some(command) => term::shell_command(&command),
-                        None => term::user_shell(),
-                    };
+                    let (shell, args) =
+                        tcode_services::shell::terminal(configured.as_deref(), command.as_deref())?;
                     let label = term::shell_label(&shell);
                     let scoped = tcode_services::process::scoped_program(
                         shell,

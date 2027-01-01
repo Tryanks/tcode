@@ -9,6 +9,7 @@ mod general;
 mod nav;
 mod network;
 mod providers;
+mod terminal;
 pub(crate) mod thread_behavior;
 mod voice;
 
@@ -55,6 +56,7 @@ fn page_bounds(total: usize, page: usize, per_page: usize) -> (usize, usize, usi
 enum Section {
     General,
     Network,
+    Terminal,
     Threads,
     ProjectThreadRules,
     Providers,
@@ -81,6 +83,7 @@ const SECTIONS: &[Section] = &[
     Section::Group,
     Section::Spaces,
     Section::Threads,
+    Section::Terminal,
     Section::Control,
     Section::Collaboration,
     Section::Providers,
@@ -148,6 +151,7 @@ impl Section {
             Self::Providers => m!("providers", Bot, "settings.providers"),
             Self::Harness => m!("harness", Bot, "settings.providers"),
             Self::Network => m!("network", Network, "settings.network.title"),
+            Self::Terminal => m!("terminal", SquareTerminal, "terminal.title"),
             Self::Browser => m!("browser", Globe, "settings.browser"),
             Self::ComputerUse => m!("computer-use", LayoutDashboard, "settings.computer_use"),
             Self::Control => m!("control", Layers, "control.title"),
@@ -197,6 +201,7 @@ impl Section {
             "archived" => Self::Archived,
             "thread_behavior" | "threads" => Self::Threads,
             "network" => Self::Network,
+            "terminal" => Self::Terminal,
             "about" => Self::About,
             _ => Self::General,
         }
@@ -285,6 +290,7 @@ pub struct SettingsPage {
     home_url_input: SettingsInput,
     network_proxy_input: SettingsInput,
     proxy_test: network::ConnectionTest,
+    terminal: terminal::TerminalSection,
     new_project_dir_input: SettingsInput,
     project_start_custom_input: SettingsInput,
     auto_settle_input: SettingsInput,
@@ -335,12 +341,19 @@ impl SettingsPage {
     }
 
     fn section_applies(&self, section: Section, cx: &App) -> bool {
+        use tcode_protocol::BuildVersion;
         section.applies(self.subject(cx), &self.capabilities)
-            && (section != Section::Network
-                || self
+            && match section {
+                Section::Network => self
                     .store
                     .read(cx)
-                    .host_takes(tcode_protocol::BuildVersion::takes_network_proxy))
+                    .host_takes(BuildVersion::takes_network_proxy),
+                Section::Terminal => self
+                    .store
+                    .read(cx)
+                    .host_takes(BuildVersion::takes_terminal_shell),
+                _ => true,
+            }
     }
 
     fn sections(&self, cx: &App) -> Vec<Section> {
@@ -601,6 +614,7 @@ impl SettingsPage {
             home_url_input: SettingsInput::new(home_url_input.clone()),
             proxy_test: network::ConnectionTest::Idle,
             network_proxy_input: SettingsInput::new(network_proxy_input.clone()),
+            terminal: terminal::TerminalSection::new(window, cx),
             new_project_dir_input: SettingsInput::new(new_project_dir_input.clone()),
             project_start_custom_input: SettingsInput::new(project_start_custom_input.clone()),
             auto_settle_input: SettingsInput::new(auto_settle_input.clone()),
@@ -741,6 +755,16 @@ impl SettingsPage {
     }
 
     fn hydrate_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shell = self
+            .store
+            .read(cx)
+            .settings_ref()
+            .terminal_shell
+            .as_deref()
+            .unwrap_or_default();
+        if self.terminal.input.pushed != shell {
+            self.terminal.hydrate(shell.to_owned(), window, cx);
+        }
         let proxy = self
             .store
             .read(cx)
@@ -1027,6 +1051,7 @@ impl SettingsPage {
                         let settings = page.store.read(cx).settings();
                         let proxy = settings.network_proxy().unwrap_or_default().to_owned();
                         page.network_proxy_input.push(proxy, window, cx);
+                        page.terminal.input.push(String::new(), window, cx);
                         page.new_project_dir_input.push(String::new(), window, cx);
                         page.project_start_custom_input
                             .push(String::new(), window, cx);
@@ -1049,6 +1074,9 @@ impl SettingsPage {
         }
         if self.section != Section::Control {
             self.control.hidden();
+        }
+        if self.section != Section::Terminal {
+            self.terminal.shells = None;
         }
         if self.section != Section::Plugins {
             self.plugins_panel.update(cx, |panel, _| panel.hide());
@@ -1122,6 +1150,7 @@ impl SettingsPage {
             Section::Voice => self.render_voice(window, cx),
             Section::Archived => self.render_archived(window, cx),
             Section::Network => self.render_network(cx),
+            Section::Terminal => self.render_terminal(cx),
             Section::About => self.render_about(window, cx),
         }
     }
