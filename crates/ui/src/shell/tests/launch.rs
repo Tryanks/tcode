@@ -714,6 +714,7 @@ fn unreadable_device_files_are_reported_and_left_as_they_are() {
         store.read_with(cx, |s, _| s.settings_hydrated())
     });
     draw(cx);
+    expand_toasts(cx);
     for said in said {
         assert!(
             cx.bounds(&format!("toast-says-{said}")).is_some(),

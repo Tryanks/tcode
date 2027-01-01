@@ -524,6 +524,12 @@ fn bound(selector: &str, cx: &mut Driver) -> bool {
     cx.bounds(selector).is_some()
 }
 
+fn expand_toasts(cx: &mut Driver) {
+    let toast = bounds("wide-toast", cx).center();
+    cx.move_to(toast, Default::default());
+    settle(cx);
+}
+
 fn click(selector: &str, cx: &mut Driver) {
     tap(bounds(selector, cx).center(), cx);
 }

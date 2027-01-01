@@ -596,35 +596,31 @@ impl Component for NotificationList {
             .max_height(window.viewport_size().height)
             .gap(8.)
             .children(clear);
-        let mut notes = self
-            .items
-            .iter()
-            .rev()
-            .take(5)
-            .map(|i| i.note.clone())
-            .enumerate()
-            .collect::<Vec<_>>();
+        let mut notes = self.items.iter().rev().take(5);
         let mut deck = vstack().id("notification-deck").fill_width().gap(8.);
-        if !self.expanded {
-            deck = deck.pad_bottom(6. * notes.len().saturating_sub(1) as f32);
-            notes.reverse();
-        }
-        for (index, note) in notes {
-            let inset = index as f32 * 5.;
-            deck = deck.child(
-                block()
-                    .id(note.id())
-                    .when(!self.expanded && index > 0, |card| {
-                        card.absolute()
-                            .left(inset)
-                            .right(inset)
-                            .bottom(0.)
-                            .margin_bottom(inset)
-                            .opacity((1. - 0.16 * index as f32).max(0.))
-                            .pointer_events(fuju::PointerEvents::None)
-                    })
-                    .child(note),
-            );
+        if self.expanded {
+            deck = deck.children(notes.map(|entry| entry.note.clone()));
+        } else if let Some(front) = notes.next() {
+            let depth = notes.len();
+            let step = 6.;
+            deck = deck.pad_bottom(step * depth as f32);
+            for index in (1..=depth).rev() {
+                let inset = index as f32 * 5.;
+                deck = deck.child(
+                    block()
+                        .absolute()
+                        .left(inset)
+                        .right(inset)
+                        .top(step * index as f32)
+                        .bottom(step * (depth - index) as f32)
+                        .round(crate::material::radius_overlay(cx))
+                        .border(1.)
+                        .border_color(cx.theme().border)
+                        .background(cx.theme().popover)
+                        .pointer_events(fuju::PointerEvents::None),
+                );
+            }
+            deck = deck.child(front.note.clone());
         }
         stack.child(deck).overflow_y_scroll_area().widget()
     }

@@ -1077,6 +1077,7 @@ fn a_hosts_toast_names_it_and_its_operations_stay_its_own() {
         },
         cx,
     );
+    expand_toasts(cx);
     assert!(
         says(cx, "host-b: Updating Codex… 0/1") && !says(cx, "host-a: Updating Codex… 0/1"),
         "A's update finished and B's goes on"
@@ -1101,32 +1102,49 @@ fn clearing_the_toasts_takes_those_past_the_visible_ones_and_gives_the_keyboard_
     use tcode_protocol::{RuntimeOperationId, RuntimeToast};
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
+    let long_name =
+        "agent-0 with a long title that wraps over several lines in the notification stack";
     let fail = |operation, cx: &mut Driver| {
         send_toast(
             &host,
             RuntimeToast::AcpInstallFailed {
                 operation: RuntimeOperationId(operation),
-                name: format!("agent-{operation}"),
+                name: if operation == 0 {
+                    long_name.into()
+                } else {
+                    format!("agent-{operation}")
+                },
                 detail: "no network".into(),
             },
             cx,
         );
     };
-    let hover = |cx: &mut Driver| {
-        let toast = bounds("wide-toast", cx).center();
-        cx.move_to(toast, Default::default());
-        settle(cx);
-    };
     fail(0, cx);
-    hover(cx);
+    expand_toasts(cx);
     assert!(
         !bound("clear-notifications", cx),
         "one toast has its own close button"
     );
-    for operation in 1..6 {
+    cx.move_to(fuju::Point::new(1., 1.), Default::default());
+    settle(cx);
+    let older = &format!(
+        "toast-says-{}",
+        tr!("providers.acp.install_failed", name = long_name)
+    );
+    assert!(bound(older, cx));
+    fail(1, cx);
+    assert!(
+        !bound(older, cx),
+        "a collapsed stack hides the taller card's text during a fade"
+    );
+    settle(cx);
+    assert!(!bound(older, cx));
+    expand_toasts(cx);
+    assert!(bound(older, cx));
+    for operation in 2..6 {
         fail(operation, cx);
     }
-    hover(cx);
+    expand_toasts(cx);
     click("clear-notifications", cx);
     for _ in 0..20 {
         cx.advance(std::time::Duration::from_millis(50));
