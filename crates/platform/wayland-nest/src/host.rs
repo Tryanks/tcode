@@ -9,23 +9,23 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use calloop::{LoopHandle, RegistrationToken};
 use calloop_wayland_source::WaylandSource;
 use memmap2::MmapMut;
-use smithay::backend::input::{Axis, AxisSource};
-use smithay::input::pointer::AxisFrame;
 use wayland_backend::client::{Backend, ObjectId};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_buffer::{self, WlBuffer};
 use wayland_client::protocol::wl_callback::{self, WlCallback};
-use wayland_client::protocol::wl_pointer::{self, WlPointer};
 use wayland_client::protocol::wl_registry::WlRegistry;
-use wayland_client::protocol::wl_seat::{self, WlSeat};
 use wayland_client::protocol::wl_shm::{self, WlShm};
 use wayland_client::protocol::wl_shm_pool::WlShmPool;
 use wayland_client::protocol::wl_surface::WlSurface;
-use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop};
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, delegate_noop};
+
+use wayland_protocols::wp::viewporter::client::{
+    wp_viewport::WpViewport, wp_viewporter::WpViewporter,
+};
 
 use crate::compose::Canvas;
 use crate::server::State;
-use crate::{Placement, ViewId};
+use crate::{Crop, Placement, ViewId};
 
 pub(crate) struct HostPtr(pub NonNull<c_void>);
 
@@ -38,10 +38,8 @@ pub(crate) struct Host {
     qh: QueueHandle<State>,
     source: RegistrationToken,
     shm: WlShm,
-    pointer: Option<WlPointer>,
+    viewporter: Option<WpViewporter>,
     pub targets: HashMap<ViewId, Target>,
-    pointed: Option<ViewId>,
-    scroll: Option<AxisFrame>,
 }
 
 impl Host {
@@ -65,9 +63,7 @@ impl Host {
         let shm = globals
             .bind::<WlShm, _, _>(&qh, 1..=1, ())
             .map_err(io::Error::other)?;
-        if let Err(error) = globals.bind::<WlSeat, _, _>(&qh, 5..=8, ()) {
-            log::warn!("wayland nest: the session has no seat for the pointer: {error}");
-        }
+        let viewporter = globals.bind::<WpViewporter, _, _>(&qh, 1..=1, ()).ok();
         let source = WaylandSource::new(connection.clone(), queue)
             .insert(handle.clone())
             .map_err(|error| io::Error::other(error.error))?;
@@ -76,10 +72,8 @@ impl Host {
             qh,
             source,
             shm,
-            pointer: None,
+            viewporter,
             targets: HashMap::new(),
-            pointed: None,
-            scroll: None,
         })
     }
 
@@ -104,6 +98,10 @@ impl Host {
         self.targets.insert(
             view,
             Target {
+                viewport: self
+                    .viewporter
+                    .as_ref()
+                    .map(|v| v.get_viewport(&surface, &self.qh, ())),
                 surface,
                 buffers: Vec::new(),
                 placement: None,
@@ -119,31 +117,23 @@ impl Host {
             log::error!("wayland nest: the session's connection failed: {error}");
         }
     }
-
-    fn view_of(&self, surface: &WlSurface) -> Option<ViewId> {
-        self.targets
-            .iter()
-            .find_map(|(view, target)| (target.surface == *surface).then_some(*view))
-    }
-
-    fn view_position(&self, x: f64, y: f64) -> Option<(ViewId, f64, f64)> {
-        let view = self.pointed?;
-        let placement = self.targets.get(&view)?.placement?;
-        let scale = f64::from(placement.scale);
-        Some((
-            view,
-            f64::from(placement.crop.x) + x * scale,
-            f64::from(placement.crop.y) + y * scale,
-        ))
-    }
 }
 
 pub(crate) struct Target {
+    viewport: Option<WpViewport>,
     surface: WlSurface,
     buffers: Vec<ShmBuffer>,
     pub placement: Option<Placement>,
     frame: Option<WlCallback>,
     pub stale: bool,
+}
+
+impl Drop for Target {
+    fn drop(&mut self) {
+        if let Some(viewport) = self.viewport.take() {
+            viewport.destroy();
+        }
+    }
 }
 
 impl Target {
@@ -169,7 +159,14 @@ impl Target {
         placement: Placement,
         draw: impl FnOnce(&mut Canvas<'_>),
     ) -> io::Result<()> {
-        let crop = placement.crop;
+        let scale = placement.scale.max(1);
+        let bounds = placement.crop;
+        let crop = Crop {
+            x: bounds.x * scale,
+            y: bounds.y * scale,
+            width: bounds.width * scale,
+            height: bounds.height * scale,
+        };
         let index = self.free_buffer(host, crop.width, crop.height)?;
         let buffer = &mut self.buffers[index];
         buffer.map.fill(0);
@@ -177,6 +174,11 @@ impl Target {
             pixels: &mut buffer.map,
             crop,
         });
+        if let Some(viewport) = &self.viewport {
+            viewport.set_destination(bounds.width, bounds.height);
+        } else if self.surface.version() >= 3 {
+            self.surface.set_buffer_scale(scale);
+        }
         self.surface.attach(Some(&buffer.buffer), 0, 0);
         self.surface.damage_buffer(0, 0, crop.width, crop.height);
         if self.frame.is_none() {
@@ -302,137 +304,8 @@ impl Dispatch<WlCallback, ViewId> for State {
     }
 }
 
-impl Dispatch<WlSeat, ()> for State {
-    fn event(
-        state: &mut Self,
-        seat: &WlSeat,
-        event: wl_seat::Event,
-        _: &(),
-        _: &Connection,
-        qh: &QueueHandle<Self>,
-    ) {
-        let wl_seat::Event::Capabilities {
-            capabilities: WEnum::Value(capabilities),
-        } = event
-        else {
-            return;
-        };
-        let Some(host) = state.host.as_mut() else {
-            return;
-        };
-        let has_pointer = capabilities.contains(wl_seat::Capability::Pointer);
-        if has_pointer && host.pointer.is_none() {
-            host.pointer = Some(seat.get_pointer(qh, ()));
-        } else if !has_pointer && let Some(pointer) = host.pointer.take() {
-            pointer.release();
-        }
-    }
-}
-
-impl Dispatch<WlPointer, ()> for State {
-    fn event(
-        state: &mut Self,
-        _: &WlPointer,
-        event: wl_pointer::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        let Some(host) = state.host.as_mut() else {
-            return;
-        };
-        match event {
-            wl_pointer::Event::Enter {
-                surface,
-                surface_x,
-                surface_y,
-                ..
-            } => {
-                host.pointed = host.view_of(&surface);
-                if let Some((view, x, y)) = host.view_position(surface_x, surface_y) {
-                    state.pointer_motion(view, x, y);
-                }
-            }
-            wl_pointer::Event::Leave { .. } => {
-                if host.pointed.take().is_some() {
-                    state.pointer_leave();
-                }
-            }
-            wl_pointer::Event::Motion {
-                surface_x,
-                surface_y,
-                ..
-            } => {
-                if let Some((view, x, y)) = host.view_position(surface_x, surface_y) {
-                    state.pointer_motion(view, x, y);
-                }
-            }
-            wl_pointer::Event::Button {
-                button,
-                state: WEnum::Value(pressed),
-                ..
-            } => {
-                if host.pointed.is_some() {
-                    state.pointer_button(button, pressed == wl_pointer::ButtonState::Pressed);
-                }
-            }
-            wl_pointer::Event::Axis {
-                axis: WEnum::Value(axis),
-                value,
-                ..
-            } => state.scroll(|frame| frame.value(smithay_axis(axis), value)),
-            wl_pointer::Event::AxisSource {
-                axis_source: WEnum::Value(source),
-            } => {
-                let source = match source {
-                    wl_pointer::AxisSource::Wheel => AxisSource::Wheel,
-                    wl_pointer::AxisSource::Finger => AxisSource::Finger,
-                    wl_pointer::AxisSource::Continuous => AxisSource::Continuous,
-                    wl_pointer::AxisSource::WheelTilt => AxisSource::WheelTilt,
-                    _ => return,
-                };
-                state.scroll(|frame| frame.source(source));
-            }
-            wl_pointer::Event::AxisStop {
-                axis: WEnum::Value(axis),
-                ..
-            } => state.scroll(|frame| frame.stop(smithay_axis(axis))),
-            wl_pointer::Event::AxisDiscrete {
-                axis: WEnum::Value(axis),
-                discrete,
-            } => state.scroll(|frame| frame.v120(smithay_axis(axis), discrete * 120)),
-            wl_pointer::Event::AxisValue120 {
-                axis: WEnum::Value(axis),
-                value120,
-            } => state.scroll(|frame| frame.v120(smithay_axis(axis), value120)),
-            wl_pointer::Event::Frame => {
-                let scroll = host.scroll.take();
-                if host.pointed.is_some() {
-                    state.pointer_frame(scroll);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-impl State {
-    fn scroll(&mut self, add: impl FnOnce(AxisFrame) -> AxisFrame) {
-        let time = self.time();
-        if let Some(host) = self.host.as_mut() {
-            let frame = host.scroll.take().unwrap_or_else(|| AxisFrame::new(time));
-            host.scroll = Some(add(frame));
-        }
-    }
-}
-
-fn smithay_axis(axis: wl_pointer::Axis) -> Axis {
-    match axis {
-        wl_pointer::Axis::HorizontalScroll => Axis::Horizontal,
-        _ => Axis::Vertical,
-    }
-}
-
+delegate_noop!(State: ignore WpViewporter);
+delegate_noop!(State: ignore WpViewport);
 delegate_noop!(State: ignore WlShm);
 delegate_noop!(State: ignore WlShmPool);
 delegate_noop!(State: ignore WlSurface);

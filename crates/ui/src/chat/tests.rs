@@ -611,10 +611,12 @@ pub(in crate::chat) fn seed_chat_scripted(
     store.update(cx, |store, cx| store.show_alone(session_id.clone(), cx));
     live.wait_until(cx, "selected conversation", |cx| {
         store.read_with(cx, |store, cx| {
-            !store.chat_loading_for(store.sole_thread().as_deref(), cx)
-                && store
-                    .chat_git_controls_for(store.sole_thread().as_deref(), cx)
-                    .is_some()
+            let thread = store.sole_thread();
+            let id = thread.as_deref();
+            if let Some(error) = store.chat_git_error_for(id, cx) {
+                panic!("could not load the chat's Git controls: {error}");
+            }
+            !store.chat_loading_for(id, cx) && store.chat_git_controls_for(id, cx).is_some()
         })
     });
     let window_state = cx.model(|_| WindowState::default());

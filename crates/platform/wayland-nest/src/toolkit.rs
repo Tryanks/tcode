@@ -3,8 +3,8 @@ use std::ffi::{CString, c_char, c_int};
 use std::sync::OnceLock;
 
 use gtk::glib::ffi::{
-    GPollFD, g_main_context_acquire, g_main_context_check, g_main_context_default,
-    g_main_context_dispatch, g_main_context_prepare, g_main_context_query,
+    GPollFD, g_main_context_check, g_main_context_default, g_main_context_dispatch,
+    g_main_context_prepare, g_main_context_query,
 };
 use gtk::glib::gobject_ffi::{GObject, GObjectClass, g_type_class_ref};
 use gtk::glib::translate::IntoGlib as _;
@@ -71,13 +71,13 @@ pub async fn run_gtk() -> Infallible {
         })
         .expect("spawn the thread that waits for GTK");
 
+    let main = gtk::glib::MainContext::default();
+    let _owner = main
+        .acquire()
+        .expect("GTK's main context is owned by the window thread");
     // SAFETY: the default context is GTK's, and this is GTK's thread.
     let context = unsafe { g_main_context_default() };
-    // SAFETY: as above. No other thread runs this context, so it is free.
-    assert!(
-        unsafe { g_main_context_acquire(context) } != 0,
-        "GTK's main context is run by another thread"
-    );
+    let mut wait: Vec<libc::pollfd> = Vec::new();
     let mut descriptors: Vec<GPollFD> = Vec::new();
     loop {
         let mut priority = 0;
@@ -107,33 +107,33 @@ pub async fn run_gtk() -> Infallible {
                 );
             }
         };
-        let wait = descriptors[..count]
-            .iter()
-            .map(|descriptor| libc::pollfd {
-                fd: descriptor.fd,
-                events: descriptor.events as libc::c_short,
-                revents: 0,
-            })
-            .collect();
-        requests
-            .send((wait, timeout))
-            .expect("the thread that waits for GTK is running");
-        let ready = woken
-            .recv()
-            .await
-            .expect("the thread that waits for GTK is running");
-        for (descriptor, ready) in descriptors.iter_mut().zip(&ready) {
-            descriptor.revents = ready.revents as u16;
-        }
-        // SAFETY: as above. GLib notices by itself when its sources changed
-        // while this future waited, and then dispatches nothing this turn.
+        wait.clear();
+        wait.extend(descriptors[..count].iter().map(|descriptor| libc::pollfd {
+            fd: descriptor.fd,
+            events: descriptor.events as libc::c_short,
+            revents: 0,
+        }));
+        // SAFETY: Both arrays cover count entries. Pair GLib's prepare and check
+        // before yielding so no Wayland read reservation spans a WebKit call.
         unsafe {
+            libc::poll(wait.as_mut_ptr(), wait.len() as libc::nfds_t, 0);
+            for (descriptor, ready) in descriptors.iter_mut().zip(&wait) {
+                descriptor.revents = ready.revents as u16;
+            }
             if g_main_context_check(context, priority, descriptors.as_mut_ptr(), count as c_int)
                 != 0
             {
                 g_main_context_dispatch(context);
+                timeout = 0;
             }
         }
+        requests
+            .send((wait, timeout))
+            .expect("the thread that waits for GTK is running");
+        wait = woken
+            .recv()
+            .await
+            .expect("the thread that waits for GTK is running");
     }
 }
 

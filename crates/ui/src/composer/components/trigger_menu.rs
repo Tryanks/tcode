@@ -1141,6 +1141,11 @@ mod tests {
         cx.type_text("@file");
         host.driver
             .settle_until(cx, "the files of the thread's directory", |cx| {
+                composer.read_with(cx, |composer, _| {
+                    if let Some((_, Err(error))) = &composer.workspace {
+                        panic!("could not list the thread's files: {error}");
+                    }
+                });
                 cx.bounds("menu-row-2").is_some()
             });
         cx.keys("down down up");

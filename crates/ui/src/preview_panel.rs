@@ -794,6 +794,9 @@ mod ios;
 #[cfg(all(preview_backend, target_os = "windows"))]
 mod webview2;
 
+#[cfg(all(preview_backend, target_os = "linux"))]
+mod wayland;
+
 #[cfg(all(
     preview_backend,
     not(any(target_os = "windows", target_os = "android"))

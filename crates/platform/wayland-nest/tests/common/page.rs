@@ -15,6 +15,9 @@ pub const BACKGROUND: [u8; 3] = [0, 128, 0];
 pub const PAGE: &str = r#"<!doctype html>
 <style>
   html, body { margin: 0; background: rgb(0, 128, 0); }
+  @media (min-resolution: 2dppx) {
+    body::after { content: ""; position: fixed; right: 0; bottom: 0; background: blue; width: 24px; height: 24px; }
+  }
   select { position: absolute; left: 10px; top: 10px; width: 150px; height: 28px; }
   #file { position: absolute; left: 10px; top: 400px; }
   #field { position: absolute; left: 10px; top: 200px; width: 300px; height: 28px; }
@@ -48,6 +51,23 @@ pub struct Page {
     pub clipboard: Option<String>,
 }
 
+pub fn place(nest: &Nest, scale: i32) {
+    nest.place(
+        VIEW,
+        Some(Placement {
+            width: WIDTH,
+            height: HEIGHT,
+            crop: Crop {
+                x: 0,
+                y: 0,
+                width: WIDTH as i32,
+                height: HEIGHT as i32,
+            },
+            scale,
+        }),
+    );
+}
+
 impl Page {
     pub fn open() -> Self {
         let session = Session::start();
@@ -67,21 +87,7 @@ impl Page {
         window.add(&webview);
         // SAFETY: as above.
         unsafe { nest.attach(VIEW, session.surface()) };
-        nest.place(
-            VIEW,
-            Some(Placement {
-                width: WIDTH,
-                height: HEIGHT,
-                crop: Crop {
-                    x: 0,
-                    y: 0,
-                    width: WIDTH as i32,
-                    height: HEIGHT as i32,
-                },
-                scale: 1.0,
-            }),
-        );
-        webview.load_html(PAGE, None);
+        place(&nest, 1);
         window.show_all();
         nest.focus(Some(VIEW));
         let events = nest.events();
@@ -95,14 +101,41 @@ impl Page {
             gtk: Box::pin(run_gtk()),
             clipboard: None,
         };
+        let (ready, mapped) = async_channel::bounded(1);
+        gtk::glib::idle_add_local_once(move || {
+            let _ = ready.try_send(());
+        });
+        drive(&mut page.gtk, mapped.recv()).expect("GTK is driving the preview");
+        page.webview.load_html(PAGE, None);
         page.until_shown("the page", WIDTH - 1, HEIGHT - 1, |shown| {
             shown == BACKGROUND
         });
         page
     }
 
+    pub fn click(&self, x: u32, y: u32) {
+        use wayland_nest::Pointer;
+        const BTN_LEFT: u32 = 0x110;
+        self.nest.pointer(
+            VIEW,
+            Pointer::Move {
+                x: x.into(),
+                y: y.into(),
+            },
+        );
+        for pressed in [true, false] {
+            self.nest.pointer(
+                VIEW,
+                Pointer::Button {
+                    button: BTN_LEFT,
+                    pressed,
+                },
+            );
+        }
+    }
+
     pub fn focus_field(&mut self) {
-        self.session.click(100, 214);
+        self.click(100, 214);
         while !matches!(
             self.turn("the field taking text"),
             Some(Event::TextInput { caret: Some(_), .. })

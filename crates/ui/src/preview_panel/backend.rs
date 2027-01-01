@@ -1,4 +1,3 @@
-use crate::motion::STEP;
 use crate::ui_prelude::*;
 use std::rc::Rc;
 use std::time::Duration;
@@ -453,7 +452,7 @@ impl PreviewPanel {
                     let shown = view.clone();
                     let frame = block()
                         .fill()
-                        .when(!cfg!(windows), |frame| {
+                        .when(!cfg!(any(windows, target_os = "linux")), |frame| {
                             frame.round(crate::material::radius_card(cx))
                         })
                         .border(1.)
@@ -461,9 +460,11 @@ impl PreviewPanel {
                         .clip()
                         .child(view);
                     let canvas = self.store.read(cx).preview_canvas(id);
-                    let size = page_size(canvas, window, cx);
+                    let sizing: Rc<PageSizing> = window.remember("preview-page-size");
+                    let size = sizing.frame(canvas, window, cx);
+                    let actual = sizing.clone();
                     #[cfg(target_os = "windows")]
-                    shown.read(cx).lead(size.ahead);
+                    shown.read(cx).lead(sizing.lead(size));
                     page = Some(
                         block()
                             .pad(margin)
@@ -471,16 +472,24 @@ impl PreviewPanel {
                             .grow_min_h()
                             .items_center()
                             .justify_center()
-                            .child(size.measure_area(block().fill_abs().widget()))
+                            .on_layout(move |bounds, _, _| {
+                                sizing.room.set(fuju::Size::new(
+                                    (bounds.width - 2. * margin).max(0.),
+                                    (bounds.height - 2. * margin).max(0.),
+                                ));
+                            })
                             .child(
                                 block()
                                     .fixed()
-                                    .map_view(|page| match size.size {
+                                    .map_view(|page| match size {
                                         Some(size) => page.width(size.width).height(size.height),
                                         None => page.fill(),
                                     })
                                     .max_width(crate::scene::fraction(1.))
                                     .max_height(crate::scene::fraction(1.))
+                                    .on_layout(move |bounds, _, _| {
+                                        actual.drawn.set(Some(bounds.size()))
+                                    })
                                     .child(frame),
                             )
                             .widget(),
@@ -957,93 +966,56 @@ impl PreviewPanel {
     }
 }
 
-struct PageSize {
-    size: Option<fuju::Size>,
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    ahead: fuju::Size,
-    area: Rc<std::cell::Cell<fuju::Size>>,
+#[derive(Default)]
+struct PageSizing {
+    room: std::cell::Cell<fuju::Size>,
+    drawn: std::cell::Cell<Option<fuju::Size>>,
+    canvas: std::cell::Cell<Option<fuju::Size>>,
+    transition: std::cell::Cell<Option<(fuju::Size, std::time::Instant)>>,
 }
 
-impl PageSize {
-    fn measure_area(&self, element: Widget) -> impl IntoWidget {
-        let area = self.area.clone();
-        kids!(
-            block().fill_abs(),
-            element,
-            block()
-                .fill_abs()
-                .on_layout(move |bounds, _, _| area.set(bounds.size()))
-        )
+impl PageSizing {
+    fn target(&self) -> fuju::Size {
+        let room = self.room.get();
+        let size = self.canvas.get().unwrap_or(room);
+        fuju::Size::new(size.width.min(room.width), size.height.min(room.height))
     }
-}
 
-fn page_size(canvas: Option<(u32, u32)>, window: &mut Surface, cx: &mut ClientUi) -> PageSize {
-    #[derive(Default)]
-    struct Glide {
-        canvas: Option<Option<(u32, u32)>>,
-        from: Option<fuju::Size>,
-        drawn: Option<fuju::Size>,
-        started: Option<std::time::Instant>,
-    }
-    let area = window
-        .local("preview-page-area", cx, |_, _| {
-            Rc::new(std::cell::Cell::new(fuju::Size::default()))
-        })
-        .read(cx)
-        .clone();
-    let glide = window
-        .local("preview-page-glide", cx, |_, _| {
-            Rc::new(std::cell::RefCell::new(Glide::default()))
-        })
-        .read(cx)
-        .clone();
-    let room = area.get();
-    if room.width <= 0. || room.height <= 0. {
-        return PageSize {
-            size: None,
-            ahead: fuju::Size::default(),
-            area,
-        };
-    }
-    let target = match canvas {
-        Some((width, height)) => fuju::Size::new(
-            (width as f32).min(room.width),
-            (height as f32).min(room.height),
-        ),
-        None => room,
-    };
-    let now = cx.clock().now();
-    let mut glide = glide.borrow_mut();
-    if glide.canvas.is_some_and(|last| last != canvas) && !cx.reduce_motion() {
-        glide.from = glide.drawn;
-        glide.started = Some(now);
-    }
-    glide.canvas = Some(canvas);
-    let size = match (glide.from, glide.started) {
-        (Some(from), Some(started)) => {
-            let progress =
-                crate::motion::Curve::new(STEP).progress(now.saturating_duration_since(started));
-            if progress >= 1. {
-                glide.from = None;
-                glide.started = None;
-                target
-            } else {
-                window.request_animation_frame();
-                fuju::Size::new(
-                    from.width + (target.width - from.width) * progress,
-                    from.height + (target.height - from.height) * progress,
-                )
-            }
-        }
-        _ => target,
-    };
-    glide.drawn = Some(size);
-    PageSize {
-        size: Some(size),
-        ahead: fuju::Size::new(
+    #[cfg(target_os = "windows")]
+    fn lead(&self, frame: Option<fuju::Size>) -> fuju::Size {
+        let target = self.target();
+        let size = frame.unwrap_or(target);
+        fuju::Size::new(
             (target.width - size.width).max(0.),
             (target.height - size.height).max(0.),
-        ),
-        area,
+        )
+    }
+
+    fn frame(
+        &self,
+        canvas: Option<(u32, u32)>,
+        window: &mut Surface,
+        cx: &ClientUi,
+    ) -> Option<fuju::Size> {
+        let size = canvas.map(|(w, h)| fuju::Size::new(w as f32, h as f32));
+        let now = cx.clock().now();
+        if self.canvas.replace(size) != size {
+            self.transition
+                .set(self.drawn.get().map(|from| (from, now)));
+        }
+        if let Some((from, started)) = self.transition.get() {
+            let progress =
+                crate::motion::Curve::STEP.progress(now.saturating_duration_since(started));
+            if progress < 1. && !cx.reduce_motion() {
+                let target = self.target();
+                window.request_animation_frame();
+                return Some(fuju::Size::new(
+                    from.width + (target.width - from.width) * progress,
+                    from.height + (target.height - from.height) * progress,
+                ));
+            }
+            self.transition.set(None);
+        }
+        size
     }
 }

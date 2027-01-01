@@ -8,17 +8,27 @@ use wayland_nest::modifier;
 
 #[test]
 fn a_webkit_page_on_the_nest() {
+    // SAFETY: This test runs in its own process before starting GTK or the compositor.
+    unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
     let mut page = Page::open();
 
+    place(&page.nest, 2);
+    page.until_shown(
+        "the 2x CSS pixel marker",
+        WIDTH - 12,
+        HEIGHT - 12,
+        |shown| shown == [0, 0, 255],
+    );
+
     let below_select = (60, 120);
-    page.session.click(60, 24);
+    page.click(60, 24);
     page.until_shown(
         "the select's menu",
         below_select.0,
         below_select.1,
         |shown| shown != BACKGROUND,
     );
-    page.session.click(700, 500);
+    page.click(700, 500);
     page.until_shown(
         "the menu to close",
         below_select.0,
@@ -27,7 +37,7 @@ fn a_webkit_page_on_the_nest() {
     );
 
     let middle = (WIDTH / 2, HEIGHT / 2);
-    page.session.click(40, 410);
+    page.click(40, 410);
     page.until_shown("the file chooser", middle.0, middle.1, |shown| {
         shown != BACKGROUND
     });
@@ -69,6 +79,11 @@ fn a_webkit_page_on_the_nest() {
         "keys: {}",
         state["keys"]
     );
+
+    place(&page.nest, 1);
+    page.until_shown("the 1x page again", WIDTH - 12, HEIGHT - 12, |shown| {
+        shown == BACKGROUND
+    });
 
     page.clipboard = Some("pasted ✓".into());
     page.press(&[modifier::CONTROL], "a");

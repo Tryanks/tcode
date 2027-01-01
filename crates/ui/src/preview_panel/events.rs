@@ -283,25 +283,19 @@ impl PageEvents {
     }
 
     pub(crate) fn stopped(&mut self, now: Instant) -> Outcome {
-        let mut outcome = Outcome {
-            changed: self.navigating,
-            ..Outcome::default()
-        };
-        self.navigating = false;
-        self.flush(&mut outcome, now);
-        outcome
+        self.handle(Event::Finished, now)
     }
 
     pub(crate) fn handle(&mut self, event: Event, now: Instant) -> Outcome {
+        let navigating = self.navigating;
         let mut outcome = Outcome::default();
         match event {
             Event::Started => {
-                outcome.changed = self.load_error.take().is_some() || !self.navigating;
+                outcome.changed = self.load_error.take().is_some();
                 self.navigating = true;
                 self.console = Console::default();
             }
             Event::Finished => {
-                outcome.changed = self.navigating;
                 self.navigating = false;
                 self.flush(&mut outcome, now);
             }
@@ -342,6 +336,7 @@ impl PageEvents {
             Event::Unavailable(_) => {}
             Event::NewWindow(_) => {}
         }
+        outcome.changed |= navigating != self.navigating;
         outcome
     }
 
@@ -855,6 +850,22 @@ mod tests {
         let _ = page.handle(ready("d1", url), at());
         let _ = page.handle(Event::Finished, at());
         page
+    }
+
+    #[test]
+    fn loading_controls_are_notified_when_either_ready_or_finished_arrives_first() {
+        for [first, second] in [
+            [ready("d2", "http://localhost/b"), Event::Finished],
+            [Event::Finished, ready("d2", "http://localhost/b")],
+        ] {
+            let mut page = page_on("http://localhost/a");
+            assert!(page.handle(Event::Started, at()).changed);
+            assert!(page.navigating());
+            assert!(page.handle(first, at()).changed);
+            assert!(!page.navigating());
+            assert!(!page.handle(second, at()).changed);
+            assert!(page.settled());
+        }
     }
 
     #[test]

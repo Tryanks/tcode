@@ -378,6 +378,11 @@ impl BrowserLifecycle {
         let size = canvas.or(self.panel_size).or(own).unwrap_or(fallback);
         #[cfg(target_os = "windows")]
         view.stage(size);
+        #[cfg(target_os = "linux")]
+        if let Some(view) = view.nested() {
+            view.stage(size);
+            return;
+        }
         #[cfg(not(target_os = "windows"))]
         let rect = wry::Rect {
             position: wry::dpi::LogicalPosition::new(-20000., -20000.).into(),
@@ -1220,7 +1225,9 @@ mod platform {
                 page_agent::install(webview.read(cx).raw(), events, &nonce);
                 lifecycle.watch_page(id, receiver, cx);
                 #[cfg(target_os = "linux")]
-                trap_gdk_x_errors();
+                if webview.read(cx).nested().is_none() {
+                    trap_gdk_x_errors();
+                }
                 #[cfg(target_os = "ios")]
                 super::super::ios::adopt(webview.read(cx).raw());
                 #[cfg(target_os = "macos")]

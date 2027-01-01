@@ -341,6 +341,7 @@ impl Driver {
     pub(crate) fn clipboard_text(&self) -> Option<String> {
         self.clipboard.clone()
     }
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(crate) fn clipboard_png(&self) -> Option<&[u8]> {
         self.clipboard_image.as_deref()
     }

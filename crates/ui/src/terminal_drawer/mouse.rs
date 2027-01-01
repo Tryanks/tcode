@@ -308,11 +308,10 @@ impl TerminalDrawer {
                     cx,
                 )
                 .flatten()
+                && cx.has_global::<fuju::native::Clipboard>()
             {
-                if cx.has_global::<fuju::native::Clipboard>() {
-                    cx.global_mut::<fuju::native::Clipboard>()
-                        .write_primary(text);
-                }
+                cx.global_mut::<fuju::native::Clipboard>()
+                    .write_primary(text);
             }
         }
         cx.changed();

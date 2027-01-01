@@ -273,6 +273,12 @@ impl Component for Overlays {
                     .margin_top(seam.top + inset)
                     .margin_right(seam.right + inset)
             });
+        #[cfg(all(
+            preview_backend,
+            not(any(target_os = "windows", target_os = "android"))
+        ))]
+        let toasts = toasts
+            .on_layout(|bounds, _, cx| crate::preview_panel::document::notice_bounds(bounds, cx));
         let toasts = if self.notifications.read(cx).is_empty() {
             toasts.child(self.notifications.clone()).widget()
         } else {
