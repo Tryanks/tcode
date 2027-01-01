@@ -59,25 +59,27 @@ impl Component for Root {
             .fg(cx)
             .font_family(cx.theme().font_family.clone());
         surface.style().text.fallbacks = Some(crate::i18n::cjk_font_fallbacks());
-        let tips = self.tips.clone();
         surface
-            .on_input(true, move |event, _, _, cx| {
-                if matches!(
-                    event,
-                    fuju::Event::PointerDown { .. }
-                        | fuju::Event::Scroll { .. }
-                        | fuju::Event::Touch {
-                            phase: fuju::Touch::Start,
-                            ..
-                        }
-                ) {
-                    tips.update(cx, |host, cx| host.hide(cx));
-                }
-            })
+            .on_input(true, hide_tooltip)
             .child((self.content)())
             .child(self.overlays.clone())
             .child(self.tips.clone())
             .child(self.ghosts.clone())
+    }
+}
+
+fn hide_tooltip(event: &fuju::Event, _: fuju::EventInfo, window: &mut Surface, cx: &mut ClientUi) {
+    if matches!(
+        event,
+        fuju::Event::PointerDown { .. }
+            | fuju::Event::Scroll { .. }
+            | fuju::Event::Touch {
+                phase: fuju::Touch::Start,
+                ..
+            }
+    ) && let Some(tips) = TooltipHost::of(window, cx)
+    {
+        tips.update(cx, |host, cx| host.hide(cx));
     }
 }
 
@@ -110,11 +112,25 @@ pub(crate) fn modal(
             fuju::Placement::At(fuju::Point::ZERO),
         ))
         .focus_target(&focus)
+        .on_input(true, hide_tooltip)
         .on_cancel(move |w, cx| close(w, cx))
         .map_view(crate::shell::AppShell::swipe_back_stack)
-        .child(backdrop)
+        .child(
+            backdrop.when_some(close_backdrop.clone(), |backdrop, dismiss| {
+                backdrop
+                    .on_input(false, |event, _, _, cx| {
+                        if matches!(event, fuju::Event::Pan { .. }) {
+                            cx.stop_propagation();
+                        }
+                    })
+                    .on_activate(move |_, w, cx| dismiss(w, cx))
+            }),
+        )
         .child(panel.widget().decorate(move |panel, _, _| {
             panel.on_press_outside(move |event, w, cx| {
+                if event.pointer == fuju::PointerKind::Touch {
+                    return;
+                }
                 if event.button == fuju::Button::Primary
                     && let Some(dismiss) = &close_backdrop
                 {

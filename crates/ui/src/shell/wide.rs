@@ -161,6 +161,15 @@ impl AppShell {
                 .child(vstack().id("hosts").fill().child(page))
                 .widget();
         }
+        if let Some(column) = &self.column
+            && column.sidebar_overlay_visible
+        {
+            let bounds = fuju::Rect {
+                width: column.sidebar_width.get(),
+                ..window.viewport_size().into()
+            };
+            self.update_sidebar_overlay(bounds, window, cx);
+        }
         let page = self.render_page_dialog(window, cx);
         let palette_open = self.window_state.read(cx).palette_mounted();
         let fullscreen = window.is_fullscreen();

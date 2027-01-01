@@ -90,6 +90,7 @@ pub(crate) struct Split {
     state: Model<SplitState>,
     first: Pane,
     second: Option<Pane>,
+    overlay: bool,
     reset: Option<Change>,
     resized: Option<Change>,
 }
@@ -108,9 +109,14 @@ impl Split {
             state: state.clone(),
             first,
             second,
+            overlay: false,
             reset: None,
             resized: None,
         }
+    }
+    pub(crate) fn overlay_second(mut self) -> Self {
+        self.overlay = true;
+        self
     }
     pub(crate) fn on_reset(
         mut self,
@@ -136,6 +142,7 @@ impl Control for Split {
             state,
             first,
             second,
+            overlay,
             reset,
             resized,
         } = self;
@@ -160,7 +167,12 @@ impl Control for Split {
         let button = state.clone();
         let reset_resize = resized.clone();
         group
-            .child(block().fill().clip().child(second.content))
+            .child(
+                block()
+                    .fill()
+                    .when(!overlay, |slot| slot.clip())
+                    .child(second.content),
+            )
             .child(grip(
                 "split-grip",
                 axis,

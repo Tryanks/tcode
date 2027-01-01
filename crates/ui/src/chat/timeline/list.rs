@@ -313,6 +313,7 @@ impl TimelineView {
                                             ),
                                     )
                                 })), kids!(block()
+                            .id("turn-body")
                             .full_min()
                             .max_width(CONTENT_MAX_WIDTH)
                             .vertical(), ..unreadable

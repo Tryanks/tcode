@@ -1150,8 +1150,7 @@ impl Component for CommandPalette {
             )
         };
         if !open {
-            self.opened = false;
-            if self.focus_handle.contains_focused(window, cx) {
+            if std::mem::take(&mut self.opened) && self.focus_handle.contains_focused(window, cx) {
                 window.blur(cx);
             }
         } else if !self.opened {

@@ -30,6 +30,8 @@ pub(crate) fn content_column(
         cx,
     );
     hstack()
+        .items_start()
+        .fixed()
         .fill_width()
         .justify_center()
         .pad_x(inset)

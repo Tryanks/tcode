@@ -2,7 +2,9 @@ use crate::dsl::StyledUiExt as _;
 use std::rc::Rc;
 
 use crate::overlay::{TooltipBuilder, TooltipHost, TooltipOwner};
-use crate::scene::{Container, Decorate, Interactive, IntoWidget, Skin, ViewKey, Widget, block};
+use crate::scene::{
+    Build as _, Container, Decorate, Interactive, IntoWidget, Skin, ViewKey, Widget, block,
+};
 use crate::session::{ClientUi, Model, Surface};
 use crate::{theme::ActiveTheme as _, typography::TextRole as _};
 use fuju::Rect;
@@ -101,15 +103,14 @@ pub trait TooltipTrigger: Container + Interactive + Sized {
                         .then(|| (0, bounds.get(), build.clone()));
                     track_part(&owner, part, w, cx);
                 })
-                .on_input(false, move |e, _, w, cx| {
-                    if tap
-                        && matches!(e, fuju::Event::PointerUp { .. })
-                        && let Some(host) = TooltipHost::of(w, cx)
-                    {
-                        host.update(cx, |host, cx| {
-                            host.show_for_tap(&tap_owner, area.get(), tapped.clone(), w, cx)
-                        });
-                    }
+                .when(tap, |base| {
+                    base.on_activate(move |_, w, cx| {
+                        if let Some(host) = TooltipHost::of(w, cx) {
+                            host.update(cx, |host, cx| {
+                                host.show_for_tap(&tap_owner, area.get(), tapped.clone(), w, cx)
+                            });
+                        }
+                    })
                 })
         })
     }

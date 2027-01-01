@@ -94,8 +94,8 @@ fn a_pending_delivery_shows_only_in_its_threads_pane() {
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     keys("secondary-d", cx);
-    serve_thread(&host, "thread-2");
     keys("secondary-2", cx);
+    serve_thread(&host, "thread-2");
     await_restore_update(&shell, cx, |s, cx| {
         s.is_thread_open("thread-2") && !s.chat_loading_for(Some("thread-2"), cx)
     });

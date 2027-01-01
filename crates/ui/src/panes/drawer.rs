@@ -495,6 +495,7 @@ impl Drawer {
             ),
             slot,
         )
+        .overlay_second()
         .on_reset(|state, cx| {
             state.update(cx, |state, cx| {
                 state.clear();

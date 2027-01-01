@@ -219,8 +219,8 @@ fn a_subagent_card_opens_its_thread_beside_its_lead() {
     mirror.native_subagent = Some("spawn-1".into());
     index.sessions.push(mirror);
     host.send1(topic, ServerEvent::IndexSnapshot(index));
-    serve_spawning(&host, "thread-1", &["spawn-1"]);
     cx.keys("secondary-1");
+    serve_spawning(&host, "thread-1", &["spawn-1"]);
     await_restore_update(&shell, cx, |store, cx| {
         store.thread_meta("mirror").is_some() && !store.chat_loading_for(Some("thread-1"), cx)
     });
@@ -1314,9 +1314,9 @@ fn an_unasked_thread_takes_only_a_keyboard_nothing_holds() {
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
-    serve_thread(&host, "thread-2");
     cx.update(|w, cx| w.blur(cx));
     store.update(cx, |s, cx| s.put_back_thread("thread-2".into(), cx));
+    serve_thread(&host, "thread-2");
     await_loaded(&shell, "thread-2", cx);
     draw(cx);
     assert_eq!(typed_reaches(&host, cx), ["thread-2"], "nothing held it");

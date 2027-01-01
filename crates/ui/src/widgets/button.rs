@@ -487,6 +487,15 @@ impl Control for Button {
                 }
             })
             .child(content)
+            .map_view(|this| {
+                if self.explains {
+                    block()
+                        .fixed()
+                        .child(this.pointer_events(fuju::PointerEvents::None))
+                } else {
+                    this
+                }
+            })
             .when_some(self.tooltip, |this, text| {
                 this.with_tooltip_on(self.explains, move |_, _| super::Tooltip::new(text.clone()))
             });

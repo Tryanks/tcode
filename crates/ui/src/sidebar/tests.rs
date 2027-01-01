@@ -1180,11 +1180,11 @@ fn an_open_shelfs_header_stays_in_reach_until_its_threads_have_passed() {
         };
         click(cx, "settled-first");
         scroll(cx, 200.);
-        let header = cx.bounds("settled-first").unwrap();
+        let header = cx.visible_bounds("settled-first").unwrap();
         assert_eq!(header.y, area.y, "compact={compact}");
 
         click(cx, "settled-first");
-        let header = cx.bounds("settled-first").unwrap();
+        let header = cx.visible_bounds("settled-first").unwrap();
         assert!(area.contains(header.center()), "compact={compact}");
         let first = if compact {
             "compact-row-old-0"
@@ -1195,8 +1195,10 @@ fn an_open_shelfs_header_stays_in_reach_until_its_threads_have_passed() {
 
         click(cx, "settled-first");
         scroll(cx, 10_000.);
-        assert!(cx.bounds("settled-first").is_none(), "compact={compact}");
+        assert!(cx.visible_bounds("settled-first").is_none(), "compact={compact}");
         scroll(cx, -10_000.);
+        let header = cx.visible_bounds("settled-first").unwrap();
+        assert!(area.contains(header.center()), "compact={compact}");
         click(cx, "settled-first");
     }
 }

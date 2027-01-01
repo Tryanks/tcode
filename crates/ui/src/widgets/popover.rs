@@ -781,6 +781,7 @@ mod tests {
                         .child(
                             block()
                                 .id("covered-row")
+                                .fixed()
                                 .height(1000.)
                                 .fill_width()
                                 .context_menu(move |menu, _, _| {

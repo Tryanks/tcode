@@ -212,7 +212,7 @@ impl Surface {
     pub(crate) fn enter(&mut self, name: Option<&ViewKey>) -> Option<ViewKey> {
         let parent = self.locals.prefix.clone();
         if let Some(name) = name {
-            self.locals.prefix = Some(self.key(name.clone()));
+            self.locals.prefix = Some(self.scoped_key(name.clone()));
         }
         parent
     }
@@ -221,7 +221,7 @@ impl Surface {
         self.locals.prefix = parent;
     }
 
-    fn key(&self, name: ViewKey) -> ViewKey {
+    pub(crate) fn scoped_key(&self, name: ViewKey) -> ViewKey {
         if let Some(parent) = &self.locals.prefix {
             (parent.clone(), name).into()
         } else {
@@ -230,7 +230,7 @@ impl Surface {
     }
 
     pub(crate) fn remember<T: Clone + Default + 'static>(&mut self, name: impl Into<ViewKey>) -> T {
-        let key = (self.key(name.into()), TypeId::of::<(T,)>());
+        let key = (self.scoped_key(name.into()), TypeId::of::<(T,)>());
         let Locals { used, previous, .. } = &mut self.locals;
         let entry = used
             .entry(key.clone())
@@ -247,7 +247,7 @@ impl Surface {
         cx: &mut ClientUi,
         build: impl FnOnce(&mut Surface, &mut ModelCx<T>) -> T,
     ) -> Model<T> {
-        let key = (self.key(name.into()), TypeId::of::<T>());
+        let key = (self.scoped_key(name.into()), TypeId::of::<T>());
         if !self.locals.used.contains_key(&key) {
             let owner = self
                 .locals

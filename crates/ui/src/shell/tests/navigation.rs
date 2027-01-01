@@ -475,6 +475,7 @@ fn a_tablet_turning_compact_keeps_its_thread_draft_link_and_split_width() {
         assert_eq!(a.split.read(cx).sizes()[0], 300.);
         assert_eq!(a.sidebar_width.get(), 300.);
     });
+    settle(cx);
     tap_composer_field(cx);
     cx.type_text("half a thought");
     draw(cx);
@@ -506,6 +507,7 @@ fn a_tablet_turning_compact_keeps_its_thread_draft_link_and_split_width() {
             "resizing must not detach or reconnect: {p:?}"
         );
     }
+    settle(cx);
     tap_composer_field(cx);
     keys("enter", cx);
     draw(cx);

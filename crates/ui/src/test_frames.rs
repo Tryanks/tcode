@@ -347,6 +347,11 @@ impl Driver {
         self.app.find(selector).and_then(|id| self.app.bounds(id))
     }
 
+    pub(crate) fn visible_bounds(&self, selector: &str) -> Option<Rect> {
+        let rect = self.app.geometry(self.app.find(selector)?)?.visible;
+        (!rect.is_empty()).then_some(rect)
+    }
+
     pub(crate) fn resize(&mut self, size: Size) {
         self.app.resize(size, self.app.scale());
         self.flush();

@@ -500,6 +500,7 @@ fn destructive_challenge_lists_uninstalls_and_accept_answers_it() {
         }]
     );
     replicate(&host, pending, cx);
+    crate::test_frames::draw_settled(cx);
     assert!(cx.bounds("plugin-challenge-accept").is_none());
 }
 

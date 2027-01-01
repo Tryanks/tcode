@@ -63,7 +63,7 @@ pub(crate) fn reveal(handle: &Focus, window: &mut Surface, cx: &mut ClientUi) ->
 pub(crate) fn handle(id: &ViewKey, window: &mut Surface, _: &mut ClientUi) -> Focus {
     let owner = window.owner;
     let previous = window.focused.as_ref().and_then(WeakFocus::upgrade);
-    let tag = (owner, id.clone());
+    let tag = (owner, window.scoped_key(id.clone()));
     let mut focus = window.remember::<Focus>(super::child_id(id, "focus"));
     if let Some(previous) = previous
         && previous.key().as_ref() == Some(&tag)

@@ -376,7 +376,13 @@ impl SessionsSidebar {
             .iter()
             .map(|machine| self.machine_cell(strip, machine, window, cx))
             .collect();
-        let selected = strip.selected_index();
+        if matches!(self.strip_reveal, Some(StripReveal::Pending)) {
+            let selected = strip.selected_index();
+            let sidebar = cx.weak();
+            cx.after_requests(move |_, cx| {
+                let _ = sidebar.update(cx, |this, cx| this.reveal_in_strip(selected, cx));
+            });
+        }
         let this_machine = strip
             .this_machine
             .as_ref()
@@ -390,8 +396,7 @@ impl SessionsSidebar {
                 .height(20.0)
                 .margin_x(5.)
                 .background(cx.theme().border),
-            kids!(
-                block().grow().min_width(0.0),
+            block().grow().min_width(0.0).child(
                 hstack()
                     .id("compact-machine-strip")
                     .fill_width()
@@ -402,9 +407,6 @@ impl SessionsSidebar {
                     .track_scroll(&self.strip_scroll)
                     .edge_fades(crate::material::content_surface(cx), 0.)
                     .children(cells),
-                block().absolute().size(0.).on_layout(
-                    cx.processor(move |this, _, _, cx| this.reveal_in_strip(selected, cx))
-                )
             ),
             ..this_machine
         )
