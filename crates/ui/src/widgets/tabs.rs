@@ -17,7 +17,11 @@ use crate::{
 };
 use fuju::{Color, Rect};
 use smol_str::SmolStr;
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 
 type ClickHandler = Rc<dyn Fn(&Activation, &mut Surface, &mut ClientUi)>;
 type MenuBuilder = Rc<dyn Fn(PopupMenu, &mut Surface, &mut ModelCx<PopupMenu>) -> PopupMenu>;
@@ -202,7 +206,32 @@ struct TabBounds {
 type Places = Model<TabBounds>;
 type Place = Box<dyn Fn(&SmolStr, Rect, Rect) -> Rect>;
 
+#[derive(Default)]
+struct TabReveal {
+    item: Cell<Option<fuju::Read<fuju::Geometry>>>,
+    size: Cell<Option<(f32, f32, f32)>>,
+}
+
+impl TabReveal {
+    fn shift(&self, frame: fuju::Geometry, item: fuju::Geometry) -> Option<f32> {
+        if !frame.arranged || !item.arranged || frame.size.width <= 0. || item.size.width <= 0. {
+            return None;
+        }
+        let x = frame.local(item.bounds.origin())?.x;
+        let size = (frame.size.width, frame.max_scroll.x, item.size.width);
+        if self.size.replace(Some(size)) == Some(size) {
+            return None;
+        }
+        let left = x - TRACK_INSET;
+        let right = x + item.size.width + TRACK_INSET - frame.size.width;
+        let delta = right.max(0.).min(left);
+        (delta != 0.).then_some(delta)
+    }
+}
+
 pub(crate) struct Glide {
+    selected: Option<SmolStr>,
+    reveal: Rc<TabReveal>,
     places: Places,
     weights: Vec<(SmolStr, f32)>,
 }
@@ -212,6 +241,7 @@ struct Selection {
     from: Vec<(SmolStr, f32)>,
     to: Option<SmolStr>,
     change: u64,
+    reveal: Rc<TabReveal>,
 }
 
 impl Glide {
@@ -239,7 +269,8 @@ impl Glide {
             };
             state.update(cx, |state, _| {
                 state.from = from;
-                state.to = selected;
+                state.to.clone_from(&selected);
+                state.reveal = Rc::default();
                 state.change += 1;
             });
         }
@@ -256,6 +287,8 @@ impl Glide {
             state.update(cx, |state, _| state.from.clear());
         }
         Self {
+            selected,
+            reveal: state.read(cx).reveal.clone(),
             places: window.local((id.clone(), "tab-measures"), cx, |_, _| {
                 TabBounds::default()
             }),
@@ -263,7 +296,40 @@ impl Glide {
         }
     }
 
-    pub(crate) fn measure<E: Interactive>(&self, key: SmolStr, el: E) -> E {
+    pub(crate) fn follow(&self, mut viewport: ScrollArea<Block>) -> ScrollArea<Block> {
+        let reveal = self.reveal.clone();
+        viewport.input().handlers.push(Box::new(move |_, mut view| {
+            let frame = view.geometry();
+            let target = view.target();
+            let read = reveal.clone();
+            view.effect(
+                move |rx| {
+                    (
+                        frame.get(rx),
+                        read.item
+                            .get()
+                            .and_then(|item| item.try_with(rx, |g| *g).ok()),
+                    )
+                },
+                move |cx, (frame, item)| {
+                    if let Some(delta) = item.and_then(|item| reveal.shift(frame, item)) {
+                        target.scroll_by(cx, fuju::Point::new(delta, 0.));
+                    }
+                },
+            );
+            view
+        }));
+        viewport
+    }
+
+    pub(crate) fn measure<E: Interactive>(&self, key: SmolStr, mut el: E) -> E {
+        if self.selected.as_ref() == Some(&key) {
+            let reveal = self.reveal.clone();
+            el.input().handlers.push(Box::new(move |_, mut view| {
+                reveal.item.set(Some(view.geometry()));
+                view
+            }));
+        }
         let places = self.places.clone();
         el.on_layout(move |bounds, _, cx| {
             places.update(cx, |measures, cx| {
@@ -546,7 +612,8 @@ impl Control for TabBar {
                     .height(m.bar)
                     .overflow_x_scroll_area()
                     .wheel_sideways()
-                    .child(tabs.followed_by(underline).render(list));
+                    .child(tabs.followed_by(underline).render(list))
+                    .map_view(|viewport| glide.follow(viewport));
                 crate::kids!(block()
                     .test_id(|| id.to_string())
 
@@ -565,7 +632,8 @@ impl Control for TabBar {
             }
             Form::Segmented => {
                 let list = tabs.render(segment_list(list));
-                segmented_track(id.clone(), list, compact, cx)
+                glide
+                    .follow(segmented_track(id.clone(), list, compact, cx))
                     .test_id(|| id.to_string())
                     .refine_style(&style)
                     .widget()
@@ -592,6 +660,7 @@ impl Control for TabBar {
                         viewport.edge_fades(surface, 0.)
                     })
                     .child(tabs.render(list))
+                    .map_view(|viewport| glide.follow(viewport))
                     .test_id(|| id.to_string())
                     .refine_style(&style)
                     .widget()

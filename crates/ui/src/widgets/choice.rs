@@ -108,12 +108,19 @@ impl Control for ChoiceGroup {
             ..radios
         );
         if outlined {
-            return outlined_track(id.clone(), group, compact, cx)
+            return glide
+                .follow(outlined_track(id.clone(), group, compact, cx))
                 .dbg(id.to_string())
                 .refine_style(&style)
                 .widget();
         }
-        segmented_track(id.clone(), segment_list(group), compact, cx)
+        glide
+            .follow(segmented_track(
+                id.clone(),
+                segment_list(group),
+                compact,
+                cx,
+            ))
             .dbg(id.to_string())
             .refine_style(&style)
             .widget()

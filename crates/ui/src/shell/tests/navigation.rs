@@ -554,7 +554,7 @@ fn compact_preview_release_and_navigation() {
     await_restore_update(&shell, cx, |s, cx| {
         s.preview_key_for("thread-a", cx).is_some()
     });
-    cx.resize(fuju::Size::new(393., 852.));
+    cx.resize(fuju::Size::new(320., 852.));
     draw(cx);
     let state = shell.read_with(cx, |s, _| s.window_state());
     let page_pane = shell.read_with(cx, |s, _| s.column.as_ref().unwrap().current_pane.clone());
@@ -564,6 +564,26 @@ fn compact_preview_release_and_navigation() {
     shell.update(cx, |shell, cx| shell.show_panel("preview", cx));
     render_preview_here(&host, "thread-a", cx);
     settle(cx);
+    let preview_tab = |cx: &crate::test_frames::Driver| {
+        let tab = cx.bounds("compact-panel-preview").unwrap();
+        let shown = cx
+            .visible_bounds("compact-panel-preview")
+            .expect("the selected panel tab is visible");
+        assert!(
+            (tab.width - shown.width).abs() < 0.5,
+            "{tab:?} vs {shown:?}"
+        );
+        tab
+    };
+    let tab = preview_tab(cx);
+    cx.wheel(tab.center(), fuju::Point::new(-500., 0.), None);
+    settle(cx);
+    assert!(cx.visible_bounds("compact-panel-terminal").is_some());
+    cx.resize(fuju::Size::new(600., 320.));
+    settle(cx);
+    cx.resize(fuju::Size::new(320., 600.));
+    settle(cx);
+    preview_tab(cx);
     assert!(cx.access(&tr!("preview.url_placeholder"), fuju::AccessAction::Focus));
     cx.type_text("https://example.com/");
     assert!(cx.text_input().is_some());
@@ -576,7 +596,8 @@ fn compact_preview_release_and_navigation() {
         Some("https://example.com/")
     );
     state.update(cx, |s, cx| s.go(Destination::Panel, cx));
-    draw(cx);
+    settle(cx);
+    preview_tab(cx);
     cx.update(|w, cx| {
         let preview = page_pane.update(cx, |p, cx| p.drawer_preview(w, cx));
         preview.update(cx, |p, cx| {
