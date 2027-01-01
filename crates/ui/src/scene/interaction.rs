@@ -198,8 +198,8 @@ pub struct Input {
     area: Option<SmolStr>,
     pub(crate) handlers: Vec<Connect>,
     pub(crate) setup: Vec<Setup>,
-    scroll: Option<Scroller>,
-    pub(super) scroll_owner: Option<crate::session::ModelId>,
+    pub(super) scroll: Option<Scroller>,
+    pub(super) scroll_owner: Option<Rc<crate::session::Projection>>,
     positioned: Vec<LayoutHandler>,
     children: Option<ChildLayout>,
     intercept: bool,
@@ -277,9 +277,9 @@ impl Input {
                         scroll.scroll_to_item(index);
                     }
                     if (scrolled || old != geometry)
-                        && let Some(owner) = owner
+                        && let Some(owner) = &owner
                     {
-                        page.event(cx, |_, client| client.redraw(owner));
+                        owner.signal.invalidate(cx);
                     }
                 }
                 if !handlers.is_empty() {

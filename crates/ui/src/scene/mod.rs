@@ -3,6 +3,7 @@ mod list;
 mod measure;
 mod picture;
 pub use fuju::ListPosition;
+pub(crate) use list::list_by;
 pub use list::{RowList, list};
 pub use picture::{Frames, PictureSource, picture};
 mod keys;
@@ -204,7 +205,7 @@ impl Widget {
         move_to: impl FnMut(&mut fuju::Arrangement, &mut Surface, &mut ClientUi) + 'static,
     ) -> Self {
         self.decorate(move |mut block, surface, _| {
-            let owner = surface.owner;
+            let projection = surface.projection.clone();
             block.input.handlers.insert(
                 0,
                 Box::new(move |page, view| {
@@ -212,9 +213,10 @@ impl Widget {
                     let move_to = RefCell::new(move_to);
                     view.place(move |at| {
                         page.update(|surface, cx| {
-                            let previous = std::mem::replace(&mut surface.owner, owner);
+                            let previous =
+                                std::mem::replace(&mut surface.projection, projection.clone());
                             move_to.borrow_mut()(at, surface, cx);
-                            surface.owner = previous;
+                            surface.projection = previous;
                         })
                     })
                 }),
@@ -236,9 +238,11 @@ impl Widget {
         self.expand(surface, cx);
         if let Contents::Box(block) = &mut self.0 {
             let scope = surface.enter(block.input.id.as_ref());
-            block.input.scroll_owner = surface.owner;
             for setup in std::mem::take(&mut block.input.setup) {
                 **block = setup(std::mem::take(block.as_mut()), surface, cx);
+            }
+            if block.input.scroll.is_some() {
+                block.input.scroll_owner = surface.projection.clone();
             }
             if let Some(mut ring) = block.input.ring
                 && let Some(id) = block.input.id.as_ref()
@@ -400,12 +404,13 @@ pub(crate) fn mount_view(
     text: Read<Typography>,
     view: impl Fn(&mut Surface, &mut ClientUi) -> Widget + 'static,
 ) {
+    let projection = crate::session::Projection::new(id);
     let local = RefCell::new(Default::default());
     let app = page.clone();
     let target = page.clone();
     let source = move |rx: &fuju::Rx| {
         let typography = text.cloned(rx);
-        let widget = app.project(rx, id, |surface, cx| {
+        let widget = app.project(rx, &projection, |surface, cx| {
             surface.begin(&mut local.borrow_mut());
             let mut widget = view(surface, cx);
             widget.resolve(surface, cx);

@@ -110,8 +110,8 @@ impl Focus {
         self.target().is_some()
     }
     pub fn is_focused(&self, surface: &Surface) -> bool {
-        if surface.owner.is_some() {
-            self.0.viewer.set(surface.owner);
+        if let Some(view) = &surface.projection {
+            self.0.viewer.set(Some(view.owner));
         }
         self.0.focused.get()
     }

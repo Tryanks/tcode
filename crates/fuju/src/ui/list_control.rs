@@ -31,12 +31,14 @@ pub struct ListInfo {
     pub following_tail: bool,
     pub offset: f64,
     pub max_offset: f64,
+    pub layout_range: Range<usize>,
     pub rows: Vec<ListRow>,
 }
 impl ListInfo {
     pub fn same_layout(&self, other: &Self) -> bool {
         let geometry = |r: &ListRow| (r.index, r.bounds, r.visible);
         self.count == other.count
+            && self.layout_range == other.layout_range
             && self.top == other.top
             && self.following_tail == other.following_tail
             && self.offset == other.offset
@@ -182,8 +184,8 @@ impl Tree {
     pub(crate) fn list_info(&self, id: NodeId) -> Option<ListInfo> {
         let n = self.nodes.get(id)?;
         let control = &n.list.as_ref()?.control;
+        let mut next = control.first;
         let rows = if n.layout.visible {
-            let mut next = control.first;
             n.children[1..n.children.len() - 1]
                 .iter()
                 .map(|&child| {
@@ -211,6 +213,7 @@ impl Tree {
             following_tail: control.following,
             offset: control.offset,
             max_offset: control.max_offset,
+            layout_range: control.first..next,
             rows,
         })
     }

@@ -109,7 +109,7 @@ impl Control for Scrollbar {
                 bounds.width
             }
         };
-        let owner = window.current_view();
+        let owner = window.current_projection().clone();
         let clock = Clock::from(self.owner.as_ref());
         let state: Rc<Cell<State>> = clock.keep((self.id.clone(), "state"), window, cx);
         let port = self.port;
@@ -136,6 +136,7 @@ impl Control for Scrollbar {
             current.timer = true;
             let wait = cx.clock().sleep(IDLE - age);
             let saved = Rc::downgrade(&state);
+            let owner = owner.clone();
             cx.spawn(async move |cx| {
                 wait.await;
                 if let Some(state) = saved.upgrade() {
@@ -143,7 +144,7 @@ impl Control for Scrollbar {
                         timer: false,
                         ..state.get()
                     });
-                    cx.update(|cx| cx.redraw(owner));
+                    cx.update(|cx| owner.redraw(cx));
                 }
             })
             .detach();
@@ -182,6 +183,7 @@ impl Control for Scrollbar {
         };
         let rail = Rail::new(track, viewport, limit.max(1.), offset);
         let measure = state.clone();
+        let layout = owner.clone();
         let bar = block()
             .id(self.id)
             .absolute()
@@ -198,7 +200,7 @@ impl Control for Scrollbar {
                         bounds,
                         ..measure.get()
                     });
-                    cx.redraw(owner);
+                    layout.redraw(cx);
                 }
             });
         if limit <= 0. || viewport <= 0. {
@@ -278,7 +280,7 @@ impl Control for Scrollbar {
                 }
                 current.last = Some(cx.clock().now());
                 state.set(current);
-                cx.redraw(owner);
+                owner.redraw(cx);
                 if !matches!(event, Event::Hover(_)) {
                     cx.stop_propagation();
                 }

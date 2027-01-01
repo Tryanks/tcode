@@ -263,6 +263,46 @@ fn an_anchor_link_opens_its_thread_at_the_anchored_turn() {
 }
 
 #[test]
+fn a_new_paragraph_glides_into_the_followed_reply() {
+    use agent::test_support::{ev, item};
+
+    let driver = &mut crate::test_frames::Driver::new();
+    let mut events = qa_turns(18, 1);
+    events.extend([
+        ev::turn_started("live"),
+        ev::user("last", "Continue"),
+        ev::started(item::assistant("reply", "First paragraph.")),
+    ]);
+    let mut thread = ScriptedThread::new(driver, events, 0, true);
+    driver.set_reduce_motion(false);
+    let (view, cx) = thread.open(driver);
+    thread.deliver(cx);
+    draw_settled(cx);
+    let list = view.read_with(cx, |chat, _| chat.list_state.clone());
+    let height = || list.bounds_for_item(list.len() - 1).unwrap().height;
+    let start = height();
+    thread.stream(vec![ev::delta(
+        "reply",
+        agent::DeltaKind::AssistantText,
+        "\n\nSecond paragraph.",
+    )]);
+    thread.deliver(cx);
+    let frames = (0..30)
+        .map(|_| {
+            cx.frame();
+            height()
+        })
+        .collect::<Vec<_>>();
+    let end = height();
+    assert!(
+        frames.iter().any(|&h| start < h && h < end),
+        "{start} -> {frames:?}"
+    );
+    assert!(list.following());
+    assert_eq!(list.offset(), list.limit());
+}
+
+#[test]
 fn a_streaming_reply_is_followed_until_the_reader_scrolls_up() {
     let cx = &mut crate::test_frames::Driver::new();
     use crate::test_frames::Driver;

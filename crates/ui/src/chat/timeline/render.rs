@@ -471,11 +471,12 @@ impl TimelineView {
         let motion = self.motion.scope(format!("turn-{number}"));
         let gap_above = (!segments.is_empty() && !hollow).then_some(SEGMENT_GAP * trailer_gap);
 
-        let (changes, completeness) = self.workspace_store.read(cx).chat_turn_changes_for(
-            self.session_id.as_deref(),
-            index,
-            cx,
-        );
+        let (changes, completeness) = turn
+            .changes
+            .as_ref()
+            .map_or((&[][..], agent::ChangeCompleteness::Partial), |set| {
+                (set.changes.as_slice(), set.completeness)
+            });
         let changes_fold = motion
             .shown(
                 "changed-files-fold",
@@ -509,7 +510,7 @@ impl TimelineView {
                 components::changed_files::changed_files(
                     index,
                     cwd,
-                    &changes,
+                    changes,
                     completeness,
                     show_all,
                     handlers,

@@ -123,7 +123,7 @@ impl TimelineView {
         read: impl FnOnce(&[Arc<TimelineEntry>]) -> R,
         cx: &ClientUi,
     ) -> Option<R> {
-        self.workspace_store.read(cx).with_timeline_for(
+        self.workspace_store.read(cx).with_entries_for(
             self.session_id.as_deref(),
             |timeline| {
                 let entries = &timeline.entries;
@@ -164,7 +164,7 @@ impl TimelineView {
         let store = self.workspace_store.read(cx);
         let harness = store.harness_name_for(self.session_id.as_deref(), cx);
         store
-            .with_timeline_for(
+            .with_entries_for(
                 self.session_id.as_deref(),
                 |timeline| {
                     let (mode, failure) =
@@ -430,7 +430,7 @@ impl TimelineView {
         let lines = self
             .workspace_store
             .read(cx)
-            .with_timeline_for(
+            .with_entries_for(
                 self.session_id.as_deref(),
                 |timeline| {
                     timeline
@@ -477,7 +477,7 @@ impl TimelineView {
         let session_id = self.session_id.as_deref();
         let meta = session_id.and_then(|id| store.thread_meta(id));
         let (provider, latest) = store
-            .with_timeline_for(
+            .with_entries_for(
                 session_id,
                 |timeline| {
                     let at = timeline

@@ -121,13 +121,13 @@ impl Frames {
         if !waiting {
             play.set((index, true));
             let play = Rc::downgrade(&play);
-            let owner = window.current_view();
+            let owner = window.current_projection().clone();
             let wait = cx.clock().sleep(*delay);
             cx.spawn(async move |cx| {
                 wait.await;
                 if let Some(play) = play.upgrade() {
                     play.set(((index + 1) % count, false));
-                    cx.update(|cx| cx.redraw(owner));
+                    cx.update(|cx| owner.redraw(cx));
                 }
             })
             .detach();

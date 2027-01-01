@@ -86,7 +86,6 @@ pub(crate) struct TimelineView {
     pub(in crate::chat) next_md_build_generation: u64,
     pub(in crate::chat) markdown_visible_rows: Range<usize>,
     pub(in crate::chat) markdown_scroll_top: Option<usize>,
-    pub(in crate::chat) painted_rows: Rc<Cell<Option<(usize, usize)>>>,
     pub(in crate::chat) painted_tail_start: Option<usize>,
     pub(in crate::chat) expanded: HashSet<String>,
     /// Cards whose clamped body was drawn taller than the clamp.
@@ -218,7 +217,6 @@ impl TimelineView {
             next_md_build_generation: 0,
             markdown_visible_rows: 0..0,
             markdown_scroll_top: None,
-            painted_rows: Rc::default(),
             painted_tail_start: None,
             expanded: HashSet::new(),
             overflowing: HashSet::new(),
@@ -345,7 +343,7 @@ impl TimelineView {
         store.timeline_settled_for(session_id)
             && !self.timeline_stale
             && store.timeline_revision_for(Some(session_id), cx) == self.timeline_revision
-            && (self.rows.is_empty() || self.painted_rows.get().is_some())
+            && (self.rows.is_empty() || self.list_state.layout_range().is_some())
             && self.pending_md_builds.is_empty()
             && !self
                 .md_states
@@ -384,7 +382,6 @@ impl Component for TimelineView {
                 self.list_state.remeasure_rows(row..row + 1);
             }
         }
-        self.painted_rows.set(None);
         self.shared.begin_frame(self.list_state.viewport(), cx);
         if self.carried_anchor {
             self.carried_anchor = !settle_carried_anchor(&self.list_state);
@@ -499,11 +496,10 @@ impl TimelineView {
             is_draft,
             ..
         } = self.layout;
-        let cwd = cwd.clone();
         if compact && is_draft && self.rows.is_empty() {
-            return self.render_compact_draft_empty(&cwd, cx);
+            return self.render_compact_draft_empty(cwd, cx);
         }
-        let timeline = self.render_timeline_list(&cwd, cx);
+        let timeline = self.render_timeline_list(cx);
         vstack()
             .grow_min_h()
             .when(overhang > 0., |timeline| timeline.width(width + overhang))
@@ -623,7 +619,6 @@ impl TimelineView {
         let list = self.list_state.clone();
         let glide = self.list_scroll.clone();
         let view = cx.owner().downgrade();
-        let painted = self.painted_rows.clone();
         block()
             .absolute()
             .fill()
@@ -636,15 +631,16 @@ impl TimelineView {
                         let _ = view.update(cx, |_, cx| cx.changed());
                     });
                 }
-                let painted = painted.get();
                 let view = view.clone();
                 window.defer(cx, move |_, cx| {
                     let Some(view) = view.upgrade() else {
                         return;
                     };
                     let timeline = view.read(cx);
-                    if let Some(turn) =
-                        painted.and_then(|(start, end)| timeline.turn_being_read(start..end))
+                    let painted = timeline.list_state.layout_range();
+                    if let Some(turn) = painted
+                        .clone()
+                        .and_then(|range| timeline.turn_being_read(range))
                     {
                         timeline
                             .spine
@@ -653,8 +649,7 @@ impl TimelineView {
                     }
                     let timeline = view.read(cx);
                     let panels = timeline.command_panels.borrow_mut().settle();
-                    let painted =
-                        painted.and_then(|(start, end)| timeline.painted_rows_change(start..end));
+                    let painted = painted.and_then(|range| timeline.painted_rows_change(range));
                     if panels.is_empty() && painted.is_none() {
                         return;
                     }
@@ -892,7 +887,6 @@ impl TimelineView {
             .as_deref()
             .and_then(|session_id| self.workspace_store.read(cx).pending_chat_turn(session_id));
         if session_changed {
-            self.painted_rows.set(None);
             self.md_states.clear();
             self.visuals.clear();
             self.pending_md_builds.clear();

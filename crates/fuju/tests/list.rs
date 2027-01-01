@@ -730,6 +730,12 @@ fn a_focused_row_keeps_its_composition_without_mounting_the_interval_to_it() {
         assert_eq!(state.max_offset, initial.max_offset);
         assert_eq!(state.top.unwrap().index, index);
         assert_eq!(state.row(index).unwrap().bounds.y, 0.);
+        assert!(state.layout_range.contains(&index));
+        assert_eq!(state.layout_range.contains(&500), index == 500);
+        assert_eq!(
+            state.layout_range.len() + usize::from(index != 500),
+            state.rows.len()
+        );
         assert_eq!(state.row(500).unwrap().id, row);
         assert_eq!(state.row(500).unwrap().visible.is_empty(), index != 500);
         assert_eq!(app.focused(), Some(field));

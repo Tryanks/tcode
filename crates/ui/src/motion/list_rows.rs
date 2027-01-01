@@ -486,7 +486,7 @@ impl Control for RowGlide {
             .owner
             .as_ref()
             .map_or_else(|| window.remember(self.id.clone()), |o| o.measured.clone());
-        let owner = window.current_view();
+        let owner = window.current_projection().clone();
         let height = match self.glide {
             Glide::Rest => None,
             Glide::Height { .. } if cx.reduce_motion() => None,
@@ -588,7 +588,7 @@ impl Control for RowGlide {
                 state.height = Some(actual);
                 measured.set(state);
                 if moved && height.is_some() {
-                    cx.redraw(owner);
+                    owner.redraw(cx);
                 }
             })
             .widget();

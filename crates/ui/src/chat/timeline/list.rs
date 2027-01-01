@@ -2,13 +2,23 @@ use super::*;
 
 const HISTORY_ACTIVITY_HEIGHT: f32 = 24.;
 
+#[derive(PartialEq)]
+struct Context {
+    layout: TimelineLayout,
+    latest: (Option<String>, Option<String>),
+    highlighted_turn: Option<usize>,
+    following: bool,
+    reservation: f32,
+    history_wanted: bool,
+    activity_top: f32,
+}
+
 impl TimelineView {
     pub(in crate::chat) fn render_timeline_list(
         &mut self,
-        cwd: &Path,
         cx: &mut ModelCx<Self>,
     ) -> crate::scene::Block {
-        let (last_user_id, last_assistant_id) = self
+        let latest = self
             .workspace_store
             .read(cx)
             .with_timeline_for(
@@ -25,8 +35,6 @@ impl TimelineView {
                 .absolute_turn_for(self.session_id.as_deref(), 0);
             turn.checked_sub(first)
         });
-        let item_count = self.rows.len();
-        let item_cwd = cwd.to_path_buf();
         let following = self.list_state.following();
         let reservation = self.history_placeholder_height;
         let history_wanted = self.session_id.as_deref().is_some_and(|session_id| {
@@ -47,9 +55,21 @@ impl TimelineView {
                 foot
             }
         };
-        list(
+        let context = Rc::new(Context {
+            layout: self.layout.clone(),
+            latest,
+            highlighted_turn,
+            following,
+            reservation,
+            history_wanted,
+            activity_top,
+        });
+        crate::scene::list_by(
             self.list_state.clone(),
+            Some(context.clone()),
             cx.processor(move |this, index: usize, window, cx| {
+                let item_cwd = &context.layout.cwd;
+                let (last_user_id, last_assistant_id) = &context.latest;
                 let Some(row) = this.rows.get(index).cloned() else {
                     return crate::empty();
                 };
@@ -57,7 +77,7 @@ impl TimelineView {
                     RowPart::WorkLogHeader { run } => run.clone(),
                     _ => row.entry_range.clone(),
                 };
-                let Some((turn, own, trailer)) = this.workspace_store.read(cx).with_timeline_for(
+                let Some((turn, own, trailer)) = this.workspace_store.read(cx).with_entries_for(
                     this.session_id.as_deref(),
                     |timeline| {
                         let entries = &timeline.entries;
@@ -80,6 +100,11 @@ impl TimelineView {
                     return crate::empty();
                 };
                 let now = cx.clock().now();
+                let motion = window.remember_with(("row-motion", row.identity), || {
+                    crate::motion::owned::Owned::in_scene(&this.scene)
+                });
+                motion.sweep();
+                let parent = std::mem::replace(&mut this.motion, motion);
                 let (above, below) = this.rows_motion.leaving(row.identity, now);
                 let gone = |left: Vec<crate::motion::list_rows::Left<'_, LeftRow>>| {
                     left.into_iter()
@@ -103,7 +128,7 @@ impl TimelineView {
                             (
                                 &left.row,
                                 &left.turn,
-                                &item_cwd,
+                                item_cwd,
                                 &left.own,
                                 &[],
                                 1.,
@@ -148,7 +173,7 @@ impl TimelineView {
                     (
                         &row,
                         &turn,
-                        &item_cwd,
+                        item_cwd,
                         &own,
                         &trailer,
                         trailer_gap,
@@ -163,7 +188,7 @@ impl TimelineView {
                         .then(|| this.rows_motion.entering(row.identity, now))
                         .flatten()
                 };
-                let revealing = (moving && following)
+                let revealing = (moving && context.following)
                     .then(|| own.last().and_then(|entry| this.md_states.get(&entry.id)))
                     .flatten()
                     .and_then(|md| md.state.read(cx).unrevealed(now));
@@ -173,7 +198,7 @@ impl TimelineView {
                     .and_then(arrival)
                     .filter(|(next, _)| next.arrival == Arrival::Appended)
                     .map(|(_, progress)| progress);
-                if entering.is_some() || below_arrival.is_some() {
+                if entering.is_some() || below_arrival.is_some() || revealing.is_some() {
                     window.request_animation_frame();
                 }
                 let glide = match entering {
@@ -181,8 +206,8 @@ impl TimelineView {
                     None if revealing.is_some()
                         || moving
                             && turn.running
-                            && following
-                            && (index + 1 == item_count || below_arrival.is_some()) =>
+                            && context.following
+                            && (index + 1 == this.rows.len() || below_arrival.is_some()) =>
                     {
                         Glide::Tail {
                             content: row.content,
@@ -230,7 +255,7 @@ impl TimelineView {
                     )
                     .owned(&this.motion)
                 });
-                let highlighted = highlighted_turn == Some(row.turn);
+                let highlighted = context.highlighted_turn == Some(row.turn);
                 let highlight = cx.theme().list_active;
                 let highlight = this.motion.transition(
                     format!("timeline-highlight-{}", row.identity),
@@ -244,7 +269,7 @@ impl TimelineView {
                 );
                 let history_activity = (index == 0)
                     .then(|| {
-                        let loading = history_wanted
+                        let loading = context.history_wanted
                             || this
                                 .workspace_store
                                 .read(cx)
@@ -256,20 +281,11 @@ impl TimelineView {
                 let unreadable = (index == 0)
                     .then(|| this.compose_unreadable_banner(row.turn, cx))
                     .flatten();
-                let painted = this.painted_rows.clone();
                 let (left, right) = this.column_insets(cx);
                 let overhang = this.layout.overhang;
-                kids!(vstack()
+                let item = kids!(vstack()
                     .id(("timeline-row", row.identity))
                     .test_id(move || format!("timeline-row-{index}"))
-                    .on_layout(move |_, _, _| {
-                        painted.set(Some(
-                            painted.get().map_or((index, index + 1), |(start, end)| {
-                                (start.min(index), end.max(index + 1))
-                            }),
-                        ));
-                    })
-
                     .fill_width()
                     .items_center()
                     .pad_left(left)
@@ -292,9 +308,9 @@ impl TimelineView {
                         )
                     })
                     .when(index == 0, |item| item.pad_top(TIMELINE_EDGE_PADDING))
-                    .pad_bottom(padding * edge), if index == 0 && reservation > 0. => block()
+                    .pad_bottom(padding * edge), if index == 0 && context.reservation > 0. => block()
                                 .fill_width()
-                                .height(reservation)
+                                .height(context.reservation)
                                 .fixed()
 
                                 .children(history_activity.map(|shown| {
@@ -302,7 +318,7 @@ impl TimelineView {
                                         block()
                                             .id("history-activity")
                                             .absolute()
-                                            .top(activity_top)
+                                            .top(context.activity_top)
                                             .fill_width()
                                             .height(HISTORY_ACTIVITY_HEIGHT)
                                             .center()
@@ -324,7 +340,9 @@ impl TimelineView {
                                 )
                                 .withheld(revealing.map_or(0., |(height, _)| height))
                                 .owned(&this.motion), ..below, ..trailer))
-                    .widget()
+                    .widget();
+                this.motion = parent;
+                item
             }),
         )
         .grow_min_h()

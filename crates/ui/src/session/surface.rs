@@ -4,8 +4,10 @@ use crate::scene::ViewKey;
 use fuju::{Cx, Dependency, Point, Rect, Size, WindowHandle, WindowInfo};
 use std::{
     any::{Any, TypeId},
-    collections::{HashMap, HashSet},
+    cell::Cell,
+    collections::HashMap,
     mem,
+    rc::Rc,
 };
 
 #[derive(Default)]
@@ -15,11 +17,32 @@ pub(crate) struct Locals {
     previous: HashMap<(ViewKey, TypeId), Box<dyn Any>>,
 }
 
+pub(crate) struct Projection {
+    pub owner: ModelId,
+    pub signal: Dependency,
+    queued: Cell<bool>,
+}
+
+impl Projection {
+    pub fn redraw(self: &Rc<Self>, cx: &mut ClientUi) {
+        let view = self.clone();
+        cx.request(move |_, cx| view.signal.invalidate(cx));
+    }
+
+    pub fn new(owner: ModelId) -> Rc<Self> {
+        Rc::new(Self {
+            owner,
+            signal: Dependency::default(),
+            queued: Cell::new(false),
+        })
+    }
+}
+
 pub struct Surface {
     pub info: WindowInfo,
-    pub fonts: std::rc::Rc<dyn fuju::TextSystem>,
+    pub fonts: Rc<dyn fuju::TextSystem>,
     pub(super) environment: Dependency,
-    pub(crate) owner: Option<ModelId>,
+    pub(crate) projection: Option<Rc<Projection>>,
     window: WindowHandle,
     environment_changed: bool,
     pub(crate) mouse: Point,
@@ -30,7 +53,7 @@ pub struct Surface {
     locals: Locals,
     pub(crate) focused: Option<super::WeakFocus>,
     title: Option<String>,
-    repaint: HashSet<ModelId>,
+    repaint: Vec<Rc<Projection>>,
     next: Vec<Work>,
     frame_requested: bool,
 }
@@ -39,13 +62,13 @@ impl Surface {
     pub(super) fn new(
         info: WindowInfo,
         window: WindowHandle,
-        fonts: std::rc::Rc<dyn fuju::TextSystem>,
+        fonts: Rc<dyn fuju::TextSystem>,
     ) -> Self {
         Self {
             info,
             fonts,
             environment: Dependency::default(),
-            owner: None,
+            projection: None,
             window,
             environment_changed: false,
             mouse: Point::ZERO,
@@ -56,7 +79,7 @@ impl Surface {
             locals: Locals::default(),
             focused: None,
             title: None,
-            repaint: HashSet::new(),
+            repaint: Vec::new(),
             next: Vec::new(),
             frame_requested: false,
         }
@@ -100,11 +123,12 @@ impl Surface {
             let page = client.page();
             cx.next_window_frame(move |cx| {
                 if let Some(page) = page.0.upgrade() {
+                    for view in page.borrow_mut().surface.repaint.drain(..) {
+                        view.queued.set(false);
+                        view.signal.invalidate(cx);
+                    }
                     super::Page(page).event(cx, |surface, client| {
                         surface.frame_requested = false;
-                        for id in surface.repaint.drain() {
-                            client.invalidate(id);
-                        }
                         for f in mem::take(&mut surface.next) {
                             f(surface, client);
                         }
@@ -115,7 +139,13 @@ impl Surface {
     }
 
     pub(crate) fn current_view(&self) -> ModelId {
-        self.owner.expect("a mounted view owns this control")
+        self.current_projection().owner
+    }
+
+    pub(crate) fn current_projection(&self) -> &Rc<Projection> {
+        self.projection
+            .as_ref()
+            .expect("a mounted view owns this control")
     }
     pub fn viewport_size(&self) -> Size {
         self.info.size
@@ -177,8 +207,10 @@ impl Surface {
     }
 
     pub fn request_animation_frame(&mut self) {
-        if let Some(owner) = self.owner {
-            self.repaint.insert(owner);
+        if let Some(view) = &self.projection {
+            if !view.queued.replace(true) {
+                self.repaint.push(view.clone());
+            }
         } else {
             self.next.push(Box::new(|surface, _| surface.refresh()))
         }
@@ -230,11 +262,19 @@ impl Surface {
     }
 
     pub(crate) fn remember<T: Clone + Default + 'static>(&mut self, name: impl Into<ViewKey>) -> T {
+        self.remember_with(name, T::default)
+    }
+
+    pub(crate) fn remember_with<T: Clone + 'static>(
+        &mut self,
+        name: impl Into<ViewKey>,
+        initial: impl FnOnce() -> T,
+    ) -> T {
         let key = (self.scoped_key(name.into()), TypeId::of::<(T,)>());
         let Locals { used, previous, .. } = &mut self.locals;
         let entry = used
             .entry(key.clone())
-            .or_insert_with(|| previous.remove(&key).unwrap_or_else(|| Box::<T>::default()));
+            .or_insert_with(|| previous.remove(&key).unwrap_or_else(|| Box::new(initial())));
         entry
             .downcast_ref::<T>()
             .expect("typed local state")

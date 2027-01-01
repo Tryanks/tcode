@@ -280,7 +280,7 @@ impl WorkspaceStore {
         cx: &ClientUi,
     ) -> Option<MessageSource> {
         let held = self
-            .watched(session_id, Part::Timeline, cx)?
+            .watched(session_id, Part::Entries, cx)?
             .history
             .as_ref()?;
         let attribution = &held.attribution;
@@ -368,7 +368,7 @@ impl WorkspaceStore {
         entry_id: &str,
         cx: &ClientUi,
     ) -> Option<MessageDelivery> {
-        self.watched(session_id, Part::Timeline, cx)?
+        self.watched(session_id, Part::Entries, cx)?
             .history
             .as_ref()?
             .attribution
@@ -383,7 +383,7 @@ impl WorkspaceStore {
         message_id: &str,
         cx: &ClientUi,
     ) -> Option<history::Receipt> {
-        self.watched(session_id, Part::Timeline, cx)?
+        self.watched(session_id, Part::Entries, cx)?
             .history
             .as_ref()?
             .attribution
@@ -399,7 +399,7 @@ impl WorkspaceStore {
         cx: &ClientUi,
     ) -> Option<Arrival> {
         let held = self
-            .watched(session_id, Part::Timeline, cx)?
+            .watched(session_id, Part::Entries, cx)?
             .history
             .as_ref()?;
         if let Some(entry_id) = held.attribution.arrivals.get(message_id) {
@@ -636,30 +636,11 @@ impl WorkspaceStore {
             return status.requested_model.clone();
         };
         let owner = self
-            .thread_timeline(session_id, cx)?
+            .watched(session_id, Part::Entries, cx)?
+            .timeline
+            .as_ref()?
             .dual_role_at(&pair.id, turn);
         dual_seat(dual, owner).model.clone()
-    }
-
-    pub fn chat_turn_changes_for(
-        &self,
-        session_id: Option<&str>,
-        turn: usize,
-        cx: &ClientUi,
-    ) -> (Vec<agent::FileChange>, agent::ChangeCompleteness) {
-        self.with_timeline_for(
-            session_id,
-            |timeline| {
-                timeline
-                    .turns
-                    .get(turn)
-                    .and_then(|turn| turn.changes.as_ref())
-                    .map(|changes| (changes.changes.clone(), changes.completeness))
-            },
-            cx,
-        )
-        .flatten()
-        .unwrap_or((Vec::new(), agent::ChangeCompleteness::Partial))
     }
 
     pub fn chat_rewind_target_for(
@@ -674,7 +655,7 @@ impl WorkspaceStore {
             .filter(|_| !self.view_only)?;
         let mut rewind = status.rewind.clone()?;
         let absolute = self.absolute_turn_for(session_id, turn);
-        let (checkpoint_id, later_turns, started, returns, undo_open) = self.with_timeline_for(
+        let (checkpoint_id, later_turns, started, returns, undo_open) = self.with_entries_for(
             session_id,
             |timeline| {
                 let undo_open = timeline.entries.iter().any(|entry| {
@@ -808,7 +789,7 @@ impl WorkspaceStore {
             .thread_status(session_id, cx)
             .filter(|_| !self.view_only)?
             .fork_at?;
-        let checkpoint_id = self.with_timeline_for(
+        let checkpoint_id = self.with_entries_for(
             session_id,
             |timeline| {
                 if fork.left_only && timeline.left_session(turn).is_none() {

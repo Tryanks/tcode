@@ -95,7 +95,7 @@ pub(crate) fn page_viewport<H: ScrollPort + Clone>(
             pull.set(if amount.abs() < 0.5 { 0. } else { amount * 0.8 });
             window.request_animation_frame();
         }
-        let owner = window.current_view();
+        let owner = window.current_projection().clone();
         block()
             .id(id)
             .fill()
@@ -112,7 +112,7 @@ pub(crate) fn page_viewport<H: ScrollPort + Clone>(
                 if y <= 0. && wheel.delta.y < 0. || y >= handle.limit().y && wheel.delta.y > 0. {
                     let bound = (handle.viewport().height * 0.16).min(72.);
                     pull.set((pull.get() - wheel.delta.y * 0.42).clamp(-bound, bound));
-                    cx.redraw(owner);
+                    owner.redraw(cx);
                     cx.stop_propagation();
                 }
             })

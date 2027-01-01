@@ -476,7 +476,11 @@ impl TimelineView {
 
     pub(in crate::chat) fn sync_markdown_scroll_position(&mut self, cx: &mut ModelCx<Self>) {
         let row_count = self.rows.len();
-        let scroll_top = self.list_state.top().index.min(row_count);
+        let scroll_top = if self.list_state.following() {
+            row_count
+        } else {
+            self.list_state.top().index.min(row_count)
+        };
         if self.markdown_scroll_top == Some(scroll_top) {
             return;
         }

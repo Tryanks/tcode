@@ -1,5 +1,5 @@
 use super::{Block, Container, Decorate, Key, ListPosition, Typography, Widget, block};
-use crate::session::{ClientUi, ModelId, Page, Surface};
+use crate::session::{ClientUi, Page, Projection, Surface};
 use fuju::{Addr, Cx, Keyed, ListAlign, ListInfo, ListMetrics, Read, Rect, Target, Ui};
 use std::{
     cell::{Cell, RefCell},
@@ -37,6 +37,12 @@ struct Pending {
     remeasure: Vec<Range<usize>>,
     follow: Option<bool>,
     scroll: Option<Jump>,
+}
+
+impl Pending {
+    fn changes_position(&self) -> bool {
+        self.scroll.is_some() || self.follow.is_some() || self.replace || !self.edits.is_empty()
+    }
 }
 
 struct Splice {
@@ -102,6 +108,10 @@ impl RowList {
     }
     pub fn set_dragging(&self, dragging: bool) {
         self.0.dragging.set(dragging);
+    }
+    pub(crate) fn layout_range(&self) -> Option<Range<usize>> {
+        let info = self.0.info.borrow();
+        (!info.layout_range.is_empty()).then(|| info.layout_range.clone())
     }
     pub fn bounds_for_item(&self, index: usize) -> Option<Rect> {
         self.0.info.borrow().row(index).map(|row| row.bounds)
@@ -233,6 +243,11 @@ impl RowList {
         self.restore(position);
     }
     pub fn reset(&self, count: usize) {
+        {
+            let mut info = self.0.info.borrow_mut();
+            info.rows.clear();
+            info.layout_range = 0..0;
+        }
         self.splice(0..self.len(), count);
         if !self.following() {
             self.restore(ListPosition::default());
@@ -309,6 +324,18 @@ impl RowList {
         }
         let leading = self.0.leading.get();
         let mut first = pending.replace;
+        if !pending.replace && !pending.remeasure.is_empty() {
+            for row in &self.0.info.borrow().rows {
+                if pending
+                    .remeasure
+                    .iter()
+                    .any(|range| range.contains(&row.index))
+                    && let Some(&key) = keys.get(row.index)
+                {
+                    items.insert(cx, key, row.index);
+                }
+            }
+        }
         for mut range in pending.remeasure {
             if leading > 0. && range.contains(&0) {
                 first = true;
@@ -331,14 +358,22 @@ impl RowList {
         }
     }
 
-    fn mount(&self, ui: &mut Ui, frame: Read<Frame>, page: Page, owner: ModelId) {
+    fn mount<T: 'static>(
+        &self,
+        ui: &mut Ui,
+        frame: Read<Frame<T>>,
+        page: Page,
+        parent: Rc<Projection>,
+    ) {
         let items = ui.keyed::<u64, usize>();
         let list = self.clone();
+        let owner = parent.owner;
         let rows = page.clone();
         let mut view = ui
             .list(items, move |ui, key, index| {
                 let key = *key;
                 let list = list.clone();
+                let row = Projection::new(owner);
                 let local = RefCell::new(Default::default());
                 let app = rows.clone();
                 let target = rows.clone();
@@ -349,7 +384,7 @@ impl RowList {
                             return None;
                         }
                         frame.with(rx, |frame| {
-                            let widget = app.project(rx, owner, |surface, cx| {
+                            let widget = app.project(rx, &row, |surface, cx| {
                                 surface.begin(&mut local.borrow_mut());
                                 let mut widget = (frame.draw.borrow_mut())(index, surface, cx);
                                 widget.resolve(surface, cx);
@@ -403,13 +438,15 @@ impl RowList {
             move |rx| frame.with(rx, |_| ()),
             move |cx, ()| list.sync(cx, items, target),
         );
-        let app = page.clone();
         let list = self.clone();
         let mut width = 0.;
         view.effect(
             move |rx| (geometry.get(rx), info.cloned(rx)),
             move |cx, (geom, snapshot)| {
-                if !geom.arranged || snapshot.count != list.len() || list.0.scheduled.get() {
+                if !geom.arranged
+                    || snapshot.count != list.len()
+                    || list.0.pending.borrow().changes_position()
+                {
                     return;
                 }
                 let moved = list.0.viewport.replace(geom.bounds) != geom.bounds;
@@ -423,7 +460,7 @@ impl RowList {
                 let changed = !list.0.info.borrow().same_layout(&snapshot);
                 list.0.info.replace(snapshot);
                 if moved || changed {
-                    app.event(cx, |_, client| client.redraw(owner));
+                    parent.signal.invalidate(cx);
                 }
             },
         );
@@ -446,7 +483,8 @@ impl RowList {
     }
 }
 
-struct Frame {
+struct Frame<T> {
+    input: Option<T>,
     text: Typography,
     draw: RefCell<DrawRow>,
 }
@@ -455,20 +493,29 @@ pub fn list(
     list: RowList,
     draw: impl FnMut(usize, &mut Surface, &mut ClientUi) -> Widget + 'static,
 ) -> Block {
+    list_by(list, None::<()>, draw)
+}
+
+pub(crate) fn list_by<T: PartialEq + 'static>(
+    list: RowList,
+    input: Option<T>,
+    draw: impl FnMut(usize, &mut Surface, &mut ClientUi) -> Widget + 'static,
+) -> Block {
     block().fill().child(Widget::build(move |surface, _| {
-        let owner = surface.current_view();
+        let parent = surface.current_projection().clone();
         Widget::retained(
             Some(Key::List(Rc::as_ptr(&list.0) as usize)),
             move |branch, key, page, text| {
                 let frame = Frame {
+                    input,
                     text: text.clone(),
                     draw: RefCell::new(Box::new(draw)),
                 };
                 branch.bind_by(
                     key,
                     frame,
-                    |_, _| false,
-                    move |ui, frame| list.mount(ui, frame, page.clone(), owner),
+                    |a, b| a.input.is_some() && a.input == b.input && a.text == b.text,
+                    move |ui, frame| list.mount(ui, frame, page.clone(), parent),
                 );
             },
         )

@@ -7,6 +7,7 @@ mod surface;
 
 pub use model::{Access, Emits, Model, ModelCx, ModelId, Subscription, SurfaceAccess, WeakModel};
 pub use smol::Task;
+pub(crate) use surface::Projection;
 pub use surface::Surface;
 
 use crate::time::Clock;
@@ -256,10 +257,10 @@ impl Page {
         result
     }
 
-    pub fn project<R>(
+    pub(crate) fn project<R>(
         &self,
         rx: &Rx,
-        owner: ModelId,
+        view: &Rc<Projection>,
         build: impl FnOnce(&mut Surface, &mut ClientUi) -> R,
     ) -> R {
         let mut session = self.0.borrow_mut();
@@ -267,9 +268,10 @@ impl Page {
             surface, client, ..
         } = &mut *session;
         surface.environment.track(rx);
-        let previous = surface.owner.replace(owner);
-        let result = client.track(rx, owner, |cx| build(surface, cx));
-        surface.owner = previous;
+        view.signal.track(rx);
+        let previous = surface.projection.replace(view.clone());
+        let result = client.track(rx, view.owner, |cx| build(surface, cx));
+        surface.projection = previous;
         session.schedule();
         result
     }
