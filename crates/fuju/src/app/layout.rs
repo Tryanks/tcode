@@ -139,7 +139,12 @@ impl Node {
             }
             c.fill_brush(rect, corners, gradient.brush(rect));
         }
-        if color.a > 0 || self.border != Edges::ZERO {
+        if self.dashed && self.border != Edges::ZERO {
+            if color.a > 0 {
+                c.panel(rect, color, corners, Edges::ZERO, Color::TRANSPARENT);
+            }
+            c.dashed_border(rect, corners, self.border, self.border_color);
+        } else if color.a > 0 || self.border != Edges::ZERO {
             c.panel(rect, color, corners, self.border, self.border_color);
         }
         if let Some(image) = &self.image {
@@ -397,27 +402,20 @@ impl Tree {
         for i in 0..self.overlays.len() {
             let id = self.overlays[i];
             let node = &self.nodes[id];
-            if self.layout_parent(id).is_some_and(|n| !n.layout.visible) {
+            let parent = self.layout_parent(id);
+            if parent.is_some_and(|n| !n.layout.visible) {
                 continue;
             }
+            let anchor =
+                |n: &Node| (n.layout.visible && !n.viewport.is_empty()).then_some(n.bounds);
             let l = node.layout.result;
-            let mut popup = node.overlay.unwrap();
-            if let Placement::Parent(side) = popup.options.placement {
-                popup.options.placement = Placement::Relative {
-                    bounds: self.layout_parent(id).map(|parent| parent.bounds),
-                    side,
-                };
-            }
-            let Some(p) =
-                popup
-                    .options
-                    .position(size, Size::new(l.size.width, l.size.height), |id| {
-                        self.nodes
-                            .get(id)
-                            .filter(|n| n.layout.visible && !n.viewport.is_empty())
-                            .map(|n| n.bounds)
-                    })
-            else {
+            let popup = node.overlay.unwrap();
+            let Some(p) = popup.options.position_in(
+                size,
+                Size::new(l.size.width, l.size.height),
+                parent.and_then(anchor),
+                |id| self.nodes.get(id).and_then(anchor),
+            ) else {
                 continue;
             };
             let x = p.x - l.location.x;

@@ -70,7 +70,9 @@ fn serve_page(
             && let Some(page) = &mut page
         {
             page.wake();
-            page.send(&mut socket)?;
+            if page.send_and_close_if_ended(&mut socket)? {
+                return Ok(());
+            }
         }
         // Drain readiness, including an initial message coalesced with Upgrade.
         loop {
@@ -99,12 +101,10 @@ fn serve_page(
                     },
                 )?);
             }
-            if let Some(page) = &mut page {
-                page.send(&mut socket)?;
-                if page.ended {
-                    let _ = socket.close(None);
-                    return Ok(());
-                }
+            if let Some(page) = &mut page
+                && page.send_and_close_if_ended(&mut socket)?
+            {
+                return Ok(());
             }
         }
         let needed = if pending(socket.flush())? {
@@ -224,12 +224,18 @@ impl Session {
         page.request();
         page
     }
-    fn send(&mut self, socket: &mut WebSocket<mio::net::TcpStream>) -> io::Result<()> {
+    fn send_and_close_if_ended(
+        &mut self,
+        socket: &mut WebSocket<mio::net::TcpStream>,
+    ) -> io::Result<bool> {
         for bytes in self.take_messages() {
             // WouldBlock leaves the frame queued in tungstenite.
             pending(socket.write(Message::Binary(bytes.into())))?;
         }
-        Ok(())
+        if self.ended {
+            let _ = socket.close(None);
+        }
+        Ok(self.ended)
     }
     fn request(&mut self) {
         if self.requested {
@@ -242,7 +248,7 @@ impl Session {
         self.dom.messages.push(msg);
     }
     fn schedule(&mut self) {
-        if self.requested {
+        if self.ended || self.requested {
             return;
         }
         let Some(delay) = self.app.next_wake() else {
@@ -264,7 +270,7 @@ impl Session {
     fn present(&mut self) {
         self.app.tick();
         self.dom.focused = self.app.focused();
-        self.app.paint(&mut self.dom);
+        self.app.paint_current(&mut self.dom);
         self.dom
             .fields
             .sync_shortcuts(&self.app, &mut self.dom.messages);

@@ -60,6 +60,7 @@ pub(super) fn update(app: &App, title: &str) -> TreeUpdate {
                 Role::Heading => NativeRole::Heading,
                 Role::Navigation => NativeRole::Navigation,
                 Role::Main => NativeRole::Main,
+                Role::Complementary => NativeRole::Complementary,
                 Role::Region => NativeRole::Region,
                 Role::Status => NativeRole::Status,
                 Role::Alert => NativeRole::Alert,
@@ -80,6 +81,9 @@ pub(super) fn update(app: &App, title: &str) -> TreeUpdate {
             node.set_value(entry.name)
         } else if !entry.name.is_empty() {
             node.set_label(entry.name)
+        }
+        if let Some(active) = entry.active_descendant {
+            node.set_active_descendant(NodeId(active.to_u64()));
         }
         let info = entry.info;
         if !info.description.is_empty() {

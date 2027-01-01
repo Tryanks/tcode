@@ -50,6 +50,8 @@ pub enum Role {
     Heading,
     Navigation,
     Main,
+    /// Supporting content such as a sidebar alongside the main document.
+    Complementary,
     Region,
     Status,
     Alert,
@@ -156,6 +158,7 @@ pub struct Accessibility {
     pub required: bool,
     pub read_only: bool,
     pub multiselect: bool,
+    pub active_option: bool,
     pub invalid: bool,
     /// Excludes this subtree from the accessibility tree.
     pub hidden: bool,
@@ -163,6 +166,7 @@ pub struct Accessibility {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SemanticNode {
+    pub active_descendant: Option<NodeId>,
     pub id: NodeId,
     pub parent: Option<NodeId>,
     pub role: Role,
@@ -259,7 +263,24 @@ impl App {
             if modal {
                 parent = Some(t.root);
             }
+            if info.active_option && n.role == Role::Option {
+                let mut ancestor = parent;
+                while let Some(key) = ancestor {
+                    if t.nodes[key].role == Role::ListBox {
+                        if let Some(list) = result
+                            .iter_mut()
+                            .rev()
+                            .find(|list: &&mut SemanticNode| list.id == key)
+                        {
+                            list.active_descendant = Some(id);
+                        }
+                        break;
+                    }
+                    ancestor = t.nodes[key].parent;
+                }
+            }
             result.push(SemanticNode {
+                active_descendant: None,
                 id,
                 parent,
                 role: n.role,

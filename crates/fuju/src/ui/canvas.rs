@@ -149,6 +149,64 @@ impl Canvas<'_> {
             self.draw(Paint::Vector(vector));
         }
     }
+    pub(crate) fn dashed_border(
+        &mut self,
+        rect: Rect,
+        corners: Corners,
+        edge: Edges,
+        color: Color,
+    ) {
+        let stroke = |width: f32| Stroke {
+            width,
+            dash: vec![width * 3., width * 2.],
+            ..Stroke::default()
+        };
+        if edge.uniform() {
+            let w = edge.left;
+            let bounds = Rect::new(
+                rect.x + w / 2.,
+                rect.y + w / 2.,
+                rect.width - w,
+                rect.height - w,
+            );
+            let [a, b, c, d] = corners.values().map(|r| (r - w / 2.).max(0.));
+            let mut path = Path::new();
+            path.rounded_rect(bounds, Corners::new(a, b, c, d));
+            self.stroke_path(path, color, stroke(w));
+        } else {
+            let p = Point::new;
+            for (width, from, to) in [
+                (
+                    edge.top,
+                    p(rect.x, rect.y + edge.top / 2.),
+                    p(rect.right(), rect.y + edge.top / 2.),
+                ),
+                (
+                    edge.bottom,
+                    p(rect.x, rect.bottom() - edge.bottom / 2.),
+                    p(rect.right(), rect.bottom() - edge.bottom / 2.),
+                ),
+                (
+                    edge.left,
+                    p(rect.x + edge.left / 2., rect.y),
+                    p(rect.x + edge.left / 2., rect.bottom()),
+                ),
+                (
+                    edge.right,
+                    p(rect.right() - edge.right / 2., rect.y),
+                    p(rect.right() - edge.right / 2., rect.bottom()),
+                ),
+            ] {
+                if width <= 0. {
+                    continue;
+                }
+                let mut path = Path::new();
+                path.move_to(from).line_to(to);
+                self.stroke_path(path, color, stroke(width));
+            }
+        }
+    }
+
     pub fn fill_brush(&mut self, rect: Rect, corners: Corners, brush: impl Into<Brush>) {
         match brush.into() {
             Brush::Solid(c) => self.panel(rect, c, corners, Edges::ZERO, Color::TRANSPARENT),

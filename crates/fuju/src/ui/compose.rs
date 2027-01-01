@@ -29,6 +29,7 @@ pub struct Presentation {
     pub opacity: f32,
     pub border: Edges,
     pub border_color: Color,
+    pub dashed: bool,
     pub corners: Corners,
     pub shadows: Vec<BoxShadow>,
     pub text: Option<Arc<str>>,
@@ -78,6 +79,7 @@ impl Default for Presentation {
             pressed: None,
             opacity: 1.,
             border: Edges::ZERO,
+            dashed: false,
             border_color: Color::TRANSPARENT,
             corners: Corners::ZERO,
             shadows: Vec::new(),
@@ -199,6 +201,7 @@ impl Presentation {
             || n.opacity != self.opacity
             || n.border != self.border
             || n.border_color != self.border_color
+            || n.dashed != self.dashed
             || n.corners != self.corners
             || n.shadows != self.shadows
             || n.image_options != self.image_options
@@ -273,6 +276,7 @@ impl Presentation {
         n.opacity = self.opacity;
         n.border = self.border;
         n.border_color = self.border_color;
+        n.dashed = self.dashed;
         n.corners = self.corners;
         n.shadows = self.shadows;
         n.image = self.image;

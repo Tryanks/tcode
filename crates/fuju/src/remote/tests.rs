@@ -435,3 +435,37 @@ fn a_delayed_enter_cannot_submit_a_different_field_or_an_expired_binding() {
     page.callback(key()).unwrap();
     assert_eq!(page.app.field(first).unwrap().text, "sent");
 }
+
+#[test]
+fn a_background_page_can_process_inbox_work_and_close_without_a_frame() {
+    let (send, receive) = std::sync::mpsc::channel();
+    let mut session = Session::accept(
+        &handshake(),
+        "Waiting",
+        move |ui| {
+            let window = ui.window();
+            let port = ui.inbox(move |cx, message: Option<String>| {
+                if let Some(title) = message {
+                    window.title(cx, title);
+                } else {
+                    window.close(cx);
+                }
+            });
+            send.send(port).unwrap();
+        },
+        || {},
+    )
+    .unwrap();
+    session.take_messages(); // No animation tick from the page.
+    let port = receive.recv().unwrap();
+    for _ in 0..3 {
+        port.send(Some("Ready".into())).unwrap();
+        session.wake();
+        let out = session.take_messages();
+        assert_eq!(out.iter().map(|m| m[0]).collect::<Vec<_>>(), [7]);
+    }
+    port.send(None).unwrap();
+    session.wake();
+    assert!(session.is_closed());
+    assert_eq!(session.take_messages().last().unwrap()[0], 11);
+}

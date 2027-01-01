@@ -28,13 +28,15 @@ pub enum Placement {
     Center,
     /// Top left in window coordinates, for example a context menu.
     At(Point),
+    /// Follow the nearest enclosing layout box, including its transform.
+    /// A fully clipped parent hides this popup until it returns.
+    Parent(Side),
     /// Anchor to a caret, selection or other rectangle in window coordinates.
     /// None hides the popup until the anchor is available.
     Relative {
         bounds: Option<Rect>,
         side: Side,
     },
-    Parent(Side),
     Below(NodeId),
     Above(NodeId),
     Left(NodeId),
@@ -88,11 +90,24 @@ impl Default for PopupOptions {
 
 impl PopupOptions {
     /// Use the opposite side when the requested side would overflow
-    /// and the opposite side offers more room.
+    /// and the opposite side offers more room. A parent-relative popup
+    /// needs a parent rectangle supplied through [Self::position_in].
     pub fn position(
         self,
         window: Size,
         size: Size,
+        anchor: impl FnOnce(NodeId) -> Option<Rect>,
+    ) -> Option<Point> {
+        self.position_in(window, size, None, anchor)
+    }
+
+    /// Position a popup in a custom host. Provide the parent's full bounds
+    /// in window coordinates when at least part of that box is visible.
+    pub fn position_in(
+        self,
+        window: Size,
+        size: Size,
+        parent: Option<Rect>,
         anchor: impl FnOnce(NodeId) -> Option<Rect>,
     ) -> Option<Point> {
         let area = self.area(window);
@@ -149,7 +164,7 @@ impl PopupOptions {
                     )
             }
             Placement::At(p) => p,
-            Placement::Parent(_) => return None,
+            Placement::Parent(side) => adjacent(parent?, side),
             Placement::Relative { bounds, side } => adjacent(bounds?, side),
             Placement::Below(id) => adjacent(anchor(id)?, Side::Bottom),
             Placement::Above(id) => adjacent(anchor(id)?, Side::Top),

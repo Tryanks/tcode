@@ -168,11 +168,11 @@ impl App {
     }
     pub fn tick(&mut self) {
         self.rt.tick();
-        self.flush()
+        self.settle(false)
     }
     pub fn advance(&mut self, dt: std::time::Duration) {
         self.rt.advance(dt);
-        self.flush()
+        self.settle(false)
     }
     fn layout(&mut self) {
         let mut t = self.tree.borrow_mut();
@@ -191,11 +191,18 @@ impl App {
         }
         t.place_all(self.fonts.as_ref(), self.size);
     }
+    /// Receive one batch, then resolve bindings, geometry and visible rows.
+    /// New inbox messages wait for the next turn, regardless of how many
+    /// layout passes this batch requires.
     pub fn flush(&mut self) {
+        self.settle(true)
+    }
+
+    fn settle(&mut self, receive: bool) {
         let mut settling = false;
-        for _ in 0..32 {
+        for pass in 0..32 {
             self.publish_input();
-            self.rt.flush();
+            self.rt.settle(receive && pass == 0);
             if self.tree.borrow().changed {
                 self.layout();
                 settling = true;
@@ -222,7 +229,7 @@ impl App {
         }
         // Last-pass virtualization may have removed nodes from the old paint order.
         // Defer further row changes, but always publish a valid layout to the host.
-        self.rt.flush();
+        self.rt.settle(false);
         self.layout();
         self.release_inactive_targets();
         self.tree.borrow_mut().changed = true;
@@ -255,7 +262,13 @@ impl App {
     }
     /// Paint a primary frame and acknowledge the window's redraw request.
     pub fn paint(&mut self, target: &mut dyn PaintTarget) {
-        self.paint_snapshot(target);
+        self.flush();
+        self.paint_current(target);
+    }
+    /// A built-in host already settled the frame in tick. A second input
+    /// batch here could even move focus after the host sampled its target.
+    pub(crate) fn paint_current(&mut self, target: &mut dyn PaintTarget) {
+        self.draw(target);
         self.redraw_pending = false;
         self.rt.frame_finished();
     }
@@ -263,6 +276,9 @@ impl App {
     /// This does not advance animation time or deliver frame callbacks.
     pub fn paint_snapshot(&mut self, target: &mut dyn PaintTarget) {
         self.flush();
+        self.draw(target);
+    }
+    fn draw(&mut self, target: &mut dyn PaintTarget) {
         let mut t = self.tree.borrow_mut();
         let tree = &mut *t;
         target.begin(self.clear);

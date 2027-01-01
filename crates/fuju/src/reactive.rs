@@ -665,10 +665,16 @@ impl Runtime {
     /// Handles queued input in order, then settles local updates. Messages
     /// posted during this call wake the following turn, avoiding starvation.
     pub fn flush(&mut self) {
-        if self.flushing || !self.has_pending() {
+        self.settle(true)
+    }
+
+    pub(crate) fn settle(&mut self, receive: bool) {
+        if self.flushing || self.is_failed() || !self.is_alive(self.root) {
             return;
         }
-        self.enter(Self::flush_pending)
+        if self.mailbox.begin_turn(receive) || self.rx.graph.has_jobs() {
+            self.enter(Self::flush_pending)
+        }
     }
 
     fn flush_pending(&mut self) {

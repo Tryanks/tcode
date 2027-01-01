@@ -513,3 +513,54 @@ fn a_wrapped_inline_child_occupies_the_replaced_range_and_fits_its_line() {
         .y >= child.bottom()
     );
 }
+
+#[test]
+fn active_options_follow_a_mounted_list_through_reordering_and_removal() {
+    use fuju::{Accessibility, Role};
+    let mut choices = None;
+    let mut app = App::new(|ui| {
+        let rows = ui.state((vec![1, 2, 3], 2));
+        choices = Some(rows);
+        ui.column(|ui| {
+            ui.compose(
+                move |rx| rows.cloned(rx),
+                |branch, (entries, active)| {
+                    for entry in entries {
+                        let props = Presentation {
+                            role: Role::Option,
+                            test_id: format!("choice-{entry}"),
+                            selected: entry == active,
+                            access: Some(
+                                Accessibility {
+                                    active_option: entry == active,
+                                    ..Default::default()
+                                }
+                                .into(),
+                            ),
+                            ..Default::default()
+                        };
+                        branch.node(entry, props, |_, _| {}, |_| {});
+                    }
+                },
+            );
+        })
+        .role(Role::ListBox);
+    });
+    app.flush();
+    let rows = choices.unwrap();
+    let active = |app: &App| {
+        app.semantics()
+            .into_iter()
+            .find(|s| s.role == Role::ListBox)
+            .unwrap()
+            .active_descendant
+    };
+    let second = app.find("choice-2").unwrap();
+    assert_eq!(active(&app), Some(second));
+    app.update(|cx| rows.set(cx, (vec![3, 2, 1], 2)));
+    assert_eq!(active(&app), Some(second));
+    app.update(|cx| rows.set(cx, (vec![3, 1], 2)));
+    assert_eq!(active(&app), None);
+    app.update(|cx| rows.set(cx, (vec![3, 1], 1)));
+    assert_eq!(active(&app), app.find("choice-1"));
+}

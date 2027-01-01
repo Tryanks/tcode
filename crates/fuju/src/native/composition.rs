@@ -216,7 +216,7 @@ impl Stack {
         renderer: &mut Renderer,
         base: &mut Scene,
     ) -> Result<(), String> {
-        app.paint(&mut Plan {
+        app.paint_current(&mut Plan {
             base,
             segments: &mut self.segments,
             next: 0,

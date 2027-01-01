@@ -364,7 +364,7 @@ impl Surface {
         self.composition
             .paint(app, &self.window, &mut self.renderer, &mut self.scene)?;
         #[cfg(not(all(feature = "composition", not(target_os = "android"))))]
-        app.paint(&mut self.scene);
+        app.paint_current(&mut self.scene);
         self.renderer.render(&self.scene, app.size(), app.scale())
     }
 

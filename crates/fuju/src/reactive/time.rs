@@ -299,6 +299,9 @@ impl Runtime {
                 ready.push((id, elapsed))
             }
         }
+        if ready.is_empty() {
+            return;
+        }
         // New callbacks scheduled by another callback wait for the next turn.
         for (id, dt) in ready {
             self.run_timer(id, dt);
@@ -366,10 +369,16 @@ impl Cx<'_> {
     pub fn clock(&self) -> Clock {
         self.tx.runtime.clock(self.scope)
     }
-    fn once(&mut self, phase: Phase, delay: Duration, f: impl FnOnce(&mut Cx) + 'static) -> Timer {
+    fn once(
+        &mut self,
+        scope: ScopeId,
+        phase: Phase,
+        delay: Duration,
+        f: impl FnOnce(&mut Cx) + 'static,
+    ) -> Timer {
         let mut run = Some(f);
         self.tx.runtime.schedule(
-            self.scope,
+            scope,
             phase,
             delay,
             Box::new(move |cx, _| {
@@ -380,14 +389,17 @@ impl Cx<'_> {
     }
     /// Run once after a delay, on this owner's UI thread.
     pub fn after(&mut self, delay: Duration, f: impl FnOnce(&mut Cx) + 'static) -> Timer {
-        self.once(Phase::Tick, delay, f)
+        self.once(self.scope, Phase::Tick, delay, f)
+    }
+    pub fn next_window_frame(&mut self, f: impl FnOnce(&mut Cx) + 'static) -> Timer {
+        self.once(self.tx.runtime.root(), Phase::Tick, Duration::ZERO, f)
     }
     pub fn next_frame(&mut self, f: impl FnOnce(&mut Cx) + 'static) -> Timer {
         self.after(Duration::ZERO, f)
     }
     /// Run on the next turn after the primary paint finishes.
     pub fn after_frame(&mut self, f: impl FnOnce(&mut Cx) + 'static) -> Timer {
-        self.once(Phase::Paint, Duration::ZERO, f)
+        self.once(self.scope, Phase::Paint, Duration::ZERO, f)
     }
     /// Return true to request another frame. The interval is measured from
     /// registration on the first frame and from the last callback thereafter.

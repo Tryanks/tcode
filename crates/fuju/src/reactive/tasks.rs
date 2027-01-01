@@ -180,6 +180,18 @@ impl Mailbox {
         !self.dispatch.queue.lock().unwrap().ready.is_empty()
     }
 
+    /// A layout pass may settle local subscriptions without consuming the
+    /// next input batch. Keep its wakeup if and only if work remains queued.
+    pub(super) fn begin_turn(&mut self, receive: bool) -> bool {
+        let mut queue = self.dispatch.queue.lock().unwrap();
+        if receive && !queue.ready.is_empty() {
+            debug_assert!(self.draining.is_empty());
+            std::mem::swap(&mut queue.ready, &mut self.draining);
+        }
+        queue.requested = !queue.ready.is_empty();
+        !self.draining.is_empty()
+    }
+
     pub(super) fn request(&self) {
         if self.dispatch.closed.load(Ordering::Acquire) {
             return;
@@ -260,11 +272,6 @@ impl Runtime {
     }
 
     pub(super) fn drain_mailbox(&mut self) {
-        {
-            let mut queue = self.mailbox.dispatch.queue.lock().unwrap();
-            queue.requested = false;
-            std::mem::swap(&mut queue.ready, &mut self.mailbox.draining);
-        }
         while let Some(work) = self.mailbox.draining.pop_front() {
             match work {
                 Work::Delivery(key, value) => {

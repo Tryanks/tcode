@@ -757,3 +757,76 @@ fn the_keyboard_keeps_a_visible_caret_in_view_until_the_user_scrolls_away() {
     app.event(Event::Text("拼".into()));
     assert!(app.caret().unwrap().bottom() <= 75.01);
 }
+
+#[test]
+fn observing_geometry_does_not_drain_the_next_batch_while_placing_a_frame() {
+    let mut start = None;
+    let mut app = App::new(|ui| {
+        let height = ui.state(10.);
+        let mut view = ui.column(|_| {}).height(height);
+        let geometry = view.geometry();
+        ui.text(geometry.select(|g| g.size.height.to_string()));
+        let next = ui.inbox(move |cx, ()| {
+            height.set(cx, 30.);
+        });
+        start = Some(ui.inbox(move |cx, ()| {
+            height.set(cx, 20.);
+            next.send(()).unwrap();
+        }));
+    });
+    app.scene();
+    start.unwrap().send(()).unwrap();
+    app.flush();
+    assert!(app.semantics().iter().any(|entry| entry.name == "20"));
+    app.flush();
+    assert!(app.semantics().iter().any(|entry| entry.name == "30"));
+}
+
+#[test]
+fn a_parent_anchored_popup_tracks_the_enclosing_box_across_a_fragment() {
+    let mut app = App::new(|ui| {
+        ui.scroll(|ui| {
+            ui.column(|ui| {
+                ui.show(true, |ui| {
+                    let open = ui.state(true);
+                    ui.popup_with(
+                        open,
+                        PopupOptions {
+                            mode: PopupMode::NonModal,
+                            placement: Placement::Parent(Side::Bottom),
+                            align: PopupAlign::End,
+                            gap: 2.5,
+                            ..Default::default()
+                        },
+                        |ui| {
+                            ui.column(|_| {}).size(40., 20.).test_id("popup");
+                        },
+                    );
+                });
+            })
+            .size(100., 37.)
+            .transform(Affine::translate(7.25, 3.75))
+            .test_id("parent");
+            ui.column(|_| {}).height(400.);
+        })
+        .height(100.)
+        .test_id("scroller");
+    });
+    app.resize(Size::new(280., 200.), 1.5);
+    app.flush();
+    let parent = app.find("parent").unwrap();
+    let scroller = app.find("scroller").unwrap();
+    let popup = app.find("popup").unwrap();
+    for dy in [0., 7.75, 80., 2.] {
+        app.scroll_to(scroller, Point::new(0., dy));
+        app.flush();
+        let rect = app.bounds(parent).unwrap();
+        if rect.bottom() <= 0. {
+            assert!(app.bounds(popup).is_none());
+        } else {
+            let placed = app.bounds(popup).unwrap();
+            assert_eq!(placed.right(), rect.right());
+            assert_eq!(placed.y, rect.bottom() + 2.5);
+        }
+    }
+}

@@ -116,6 +116,7 @@ impl Mirror {
             Role::Heading => "heading",
             Role::Navigation => "navigation",
             Role::Main => "main",
+            Role::Complementary => "complementary",
             Role::Region => "region",
             Role::Status => "status",
             Role::Alert => "alert",
@@ -130,6 +131,12 @@ impl Mirror {
         };
         let info = &n.info;
         let mut attrs = json!({"role":role});
+        if info.active_option {
+            attrs["id"] = json!(format!("fuju-option-{id}"));
+        }
+        if let Some(active) = n.active_descendant {
+            attrs["aria-activedescendant"] = json!(format!("fuju-option-{}", active.to_u64()));
+        }
         if !n.name.is_empty() && n.role != Role::Text {
             attrs["aria-label"] = json!(n.name);
         }

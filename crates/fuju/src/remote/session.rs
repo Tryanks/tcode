@@ -74,12 +74,20 @@ impl Session {
         })
     }
 
-    /// Schedule the next UI frame after a wake callback. Network-only
-    /// service requests can drain without waking the display.
+    /// Process a batch after a wake callback. The client controls animation
+    /// and presentation, so receiving work never requires a visible tab.
+    /// Check [Self::is_closed] and drain any final messages afterwards.
     pub fn wake(&mut self) {
-        if !self.ended {
-            self.schedule();
+        if self.ended {
+            return;
         }
+        // A failed callback closes this page via enter, just like receive.
+        let _ = self.enter(|s| {
+            s.app.flush();
+            s.apply_requests();
+            s.schedule();
+            Ok(())
+        });
     }
 
     /// Run a host action between messages. This can also install a custom
