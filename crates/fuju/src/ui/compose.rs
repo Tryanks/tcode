@@ -1,9 +1,4 @@
 use super::*;
-use std::{
-    any::{Any, TypeId},
-    collections::{HashMap, VecDeque},
-};
-
 #[derive(Clone, Debug)]
 pub struct Presentation {
     pub layout: Style,
@@ -94,7 +89,7 @@ impl Default for Presentation {
 }
 
 impl Presentation {
-    fn update(mut self, tree: &mut Tree, id: NodeId) {
+    pub(super) fn update(mut self, tree: &mut Tree, id: NodeId) {
         if let Some(options) = self.popup {
             self.layout.position = taffy::Position::Absolute;
             if options.mode == PopupMode::Passive {
@@ -252,178 +247,6 @@ impl Presentation {
         n.image = self.image;
         n.image_options = self.image_options;
         tree.change(id, layout)
-    }
-}
-
-struct Slot<K> {
-    id: NodeId,
-    scope: ScopeId,
-    children: VecDeque<(K, Slot<K>)>,
-    mount: Option<Box<dyn Any>>,
-}
-
-pub struct Branch<'a, K> {
-    rt: &'a mut Runtime,
-    tree: &'a TreeRef,
-    parent: NodeId,
-    old: VecDeque<(K, Slot<K>)>,
-    moved: HashMap<K, VecDeque<Slot<K>>>,
-    next: &'a mut VecDeque<(K, Slot<K>)>,
-}
-
-impl Ui<'_> {
-    pub fn compose<K: Eq + Hash + 'static, T: 'static>(
-        &mut self,
-        input: impl Input<T>,
-        mut build: impl FnMut(&mut Branch<K>, T) + 'static,
-    ) {
-        let v = self.add().modify(|n| n.fragment = true);
-        let mut roots = VecDeque::new();
-        v.rt.structure_input(v.scope, input, move |rt, data| {
-            Branch::patch(rt, &v.tree, v.id, &mut roots, |branch| build(branch, data));
-        });
-    }
-}
-
-impl<K: Eq + Hash> Branch<'_, K> {
-    fn patch(
-        rt: &mut Runtime,
-        tree: &TreeRef,
-        parent: NodeId,
-        nodes: &mut VecDeque<(K, Slot<K>)>,
-        f: impl FnOnce(&mut Branch<K>),
-    ) {
-        let mut branch = Branch {
-            rt,
-            tree,
-            parent,
-            old: std::mem::take(nodes),
-            moved: HashMap::new(),
-            next: nodes,
-        };
-        f(&mut branch);
-        let order = branch.next.iter().map(|(_, entry)| entry.id).collect();
-        list::reorder(tree, parent, order);
-        for slot in branch
-            .old
-            .into_iter()
-            .map(|(_, v)| v)
-            .chain(branch.moved.into_values().flatten())
-        {
-            list::unmount(rt, tree, slot.id, true);
-        }
-    }
-
-    fn take(&mut self, key: &K) -> Option<Slot<K>> {
-        if let Some(slot) = self.moved.get_mut(key).and_then(VecDeque::pop_front) {
-            return Some(slot);
-        }
-        while let Some((k, slot)) = self.old.pop_front() {
-            if k == *key {
-                return Some(slot);
-            }
-            self.moved.entry(k).or_default().push_back(slot);
-        }
-        None
-    }
-
-    fn retain(&mut self, key: &K, kind: Option<TypeId>) -> (Slot<K>, bool) {
-        if let Some(slot) = self.take(key) {
-            if slot.mount.as_deref().map(Any::type_id) == kind {
-                return (slot, false);
-            }
-            list::unmount(self.rt, self.tree, slot.id, false);
-        }
-        let id = list::mount(self.rt, self.tree, self.parent, kind.is_some(), |_| {});
-        let scope = self.tree.borrow().nodes[id].scope;
-        (
-            Slot {
-                id,
-                scope,
-                children: VecDeque::new(),
-                mount: None,
-            },
-            true,
-        )
-    }
-
-    pub fn node(
-        &mut self,
-        key: K,
-        properties: Presentation,
-        configure: impl FnOnce(View<'_>, bool),
-        contents: impl FnOnce(&mut Branch<K>),
-    ) {
-        let (mut slot, fresh) = self.retain(&key, None);
-        let (id, scope) = (slot.id, slot.scope);
-        properties.update(&mut self.tree.borrow_mut(), id);
-        configure(
-            View {
-                tree: self.tree.clone(),
-                rt: self.rt,
-                scope,
-                id,
-            },
-            fresh,
-        );
-        Self::patch(self.rt, self.tree, id, &mut slot.children, contents);
-        self.next.push_back((key, slot));
-    }
-
-    pub fn once(&mut self, key: K, build: impl FnOnce(&mut Ui)) {
-        let (mut slot, fresh) = self.retain(&key, Some(TypeId::of::<()>()));
-        if fresh {
-            slot.mount = Some(Box::new(()));
-            build(&mut Ui {
-                rt: self.rt,
-                tree: self.tree.clone(),
-                scope: slot.scope,
-                parent: slot.id,
-            });
-        }
-        self.next.push_back((key, slot));
-    }
-
-    pub fn bind<T: 'static>(&mut self, key: K, value: T, build: impl FnOnce(&mut Ui, Read<T>)) {
-        self.bind_by(key, value, |_, _| false, build)
-    }
-
-    pub fn bind_by<T: 'static>(
-        &mut self,
-        key: K,
-        value: T,
-        same: impl FnOnce(&T, &T) -> bool,
-        build: impl FnOnce(&mut Ui, Read<T>),
-    ) {
-        let (mut slot, fresh) = self.retain(&key, Some(TypeId::of::<State<T>>()));
-        if fresh {
-            let state = self.rt.state(slot.scope, value);
-            slot.mount = Some(Box::new(state));
-            build(
-                &mut Ui {
-                    rt: self.rt,
-                    tree: self.tree.clone(),
-                    scope: slot.scope,
-                    parent: slot.id,
-                },
-                state.read(),
-            );
-        } else {
-            let state = *slot
-                .mount
-                .as_ref()
-                .unwrap()
-                .downcast_ref::<State<T>>()
-                .unwrap();
-            if !self
-                .rt
-                .peek(|rx| state.with(rx, |previous| same(previous, &value)))
-            {
-                self.rt
-                    .run(slot.scope, |cx| state.update(cx, |item| *item = value));
-            }
-        }
-        self.next.push_back((key, slot));
     }
 }
 

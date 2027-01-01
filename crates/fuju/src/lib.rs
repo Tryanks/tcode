@@ -43,8 +43,8 @@ pub mod prelude {
     pub use crate::Typeface;
     pub use crate::{
         AccessAction, Accessibility, ActionBinding, Affine, Affinity, App, Arrangement, BoxShadow,
-        Brush, Button, Canvas, ChildGeometry, ClipShape, ClipboardFormat, Clock, CloseDecision,
-        Color, ColorScheme, Corners, Cursor, Cx, DragData, DragPhase, Easing, Edges,
+        Branch, Brush, Button, Canvas, ChildGeometry, ClipShape, ClipboardFormat, Clock,
+        CloseDecision, Color, ColorScheme, Corners, Cursor, Cx, DragData, DragPhase, Easing, Edges,
         EditingConvention, Element, Event, FieldOptions, FillRule, Font, FontFeature, Geometry,
         GradientStop, Image, ImageFit, ImageOptions, Input, InputDevice, InputPurpose, InputStatus,
         Invalidate, KeyInput, KeyMatch, Keyed, LayoutChildren, Limits, LineCap, LineJoin,

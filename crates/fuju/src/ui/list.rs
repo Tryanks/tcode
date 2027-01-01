@@ -23,6 +23,16 @@ pub(super) fn mount(
     fragment: bool,
     build: impl FnOnce(&mut Ui),
 ) -> NodeId {
+    mount_child(rt, tree, parent, fragment, build).0
+}
+
+pub(super) fn mount_child<R>(
+    rt: &mut Runtime,
+    tree: &TreeRef,
+    parent: NodeId,
+    fragment: bool,
+    build: impl FnOnce(&mut Ui) -> R,
+) -> (NodeId, R) {
     let scope = rt.child(tree.borrow().nodes[parent].scope);
     let id = {
         let mut t = tree.borrow_mut();
@@ -34,13 +44,13 @@ pub(super) fn mount(
         }
         id
     };
-    build(&mut Ui {
+    let result = build(&mut Ui {
         rt,
         tree: tree.clone(),
         parent: id,
         scope,
     });
-    id
+    (id, result)
 }
 
 pub(super) fn unmount(rt: &mut Runtime, tree: &TreeRef, id: NodeId, detached: bool) {
@@ -152,13 +162,11 @@ impl Ui<'_> {
                     }
                     (id, state)
                 } else {
-                    let mut item = None;
-                    let id = mount(rt, &tree, parent, true, |ui| {
+                    mount_child(rt, &tree, parent, true, |ui| {
                         let state = ui.state(value);
-                        item = Some(state);
                         build(ui, &k, state.read());
-                    });
-                    (id, item.unwrap())
+                        state
+                    })
                 };
                 next.insert(k, (id, state));
                 order.push(id);

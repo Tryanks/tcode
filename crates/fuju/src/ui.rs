@@ -182,7 +182,12 @@ pub(crate) struct FieldVersion {
 }
 pub(crate) type Handler = Box<dyn FnMut(&mut Cx, &Event) -> bool>;
 type Adjustment = Box<dyn Fn(&mut Arrangement)>;
+mod properties;
+use properties::{Properties, Property};
+
 pub(crate) struct Node {
+    properties: Properties,
+    pub font_size: Option<f32>,
     #[cfg(all(feature = "composition", not(target_os = "android")))]
     pub native_layer: Option<crate::native::composition::Factory>,
     #[cfg(feature = "webview")]
@@ -332,6 +337,8 @@ impl Tree {
             ..Default::default()
         };
         let id = self.nodes.insert(Node {
+            properties: Properties::default(),
+            font_size: None,
             #[cfg(all(feature = "composition", not(target_os = "android")))]
             native_layer: None,
             #[cfg(feature = "webview")]
@@ -791,15 +798,17 @@ impl View<'_> {
         self.prop(input, true, move |n, value| set(&mut n.style, value))
     }
     pub fn width(self, w: impl Input<f32>) -> Self {
-        self.prop(w, true, |n, v| n.style.size.width = length(v))
+        self.property(Property::Width, w, |n, v| n.style.size.width = length(v))
     }
     pub fn height(self, h: impl Input<f32>) -> Self {
-        self.prop(h, true, |n, v| n.style.size.height = length(v))
+        self.property(Property::Height, h, |n, v| n.style.size.height = length(v))
     }
     pub fn size(self, w: f32, h: f32) -> Self {
         self.width(w).height(h)
     }
-    pub fn fill(self) -> Self {
+    pub fn fill(mut self) -> Self {
+        self.replace(Property::Width);
+        self.replace(Property::Height);
         self.layout(|s| {
             s.size = taffy::Size {
                 width: percent(1.),
@@ -819,7 +828,7 @@ impl View<'_> {
         })
     }
     pub fn gap(self, gap: impl Input<f32>) -> Self {
-        self.prop(gap, true, |n, v| {
+        self.property(Property::Gap, gap, |n, v| {
             n.style.gap = taffy::Size {
                 width: length(v),
                 height: length(v),
@@ -827,7 +836,7 @@ impl View<'_> {
         })
     }
     pub fn padding(self, p: impl Input<f32>) -> Self {
-        self.prop(p, true, |n, v| {
+        self.property(Property::Padding, p, |n, v| {
             n.style.padding = taffy::Rect {
                 left: length(v),
                 right: length(v),
@@ -838,7 +847,7 @@ impl View<'_> {
     }
     /// Independent logical insets, for example the safe area of a window.
     pub fn padding_edges(self, edges: impl Input<Edges>) -> Self {
-        self.prop(edges, true, |n, e| {
+        self.property(Property::Padding, edges, |n, e| {
             n.style.padding = taffy::Rect {
                 left: length(e.left),
                 right: length(e.right),
@@ -847,7 +856,8 @@ impl View<'_> {
             }
         })
     }
-    pub fn padding_xy(self, x: f32, y: f32) -> Self {
+    pub fn padding_xy(mut self, x: f32, y: f32) -> Self {
+        self.replace(Property::Padding);
         self.layout(|s| {
             s.padding = taffy::Rect {
                 left: length(x),
@@ -864,18 +874,18 @@ impl View<'_> {
         })
     }
     pub fn position(self, p: impl Input<Point>) -> Self {
-        self.prop(p, true, |n, v| {
+        self.property(Property::Position, p, |n, v| {
             n.style.position = taffy::Position::Absolute;
             n.style.inset.left = length(v.x);
             n.style.inset.top = length(v.y)
         })
     }
     pub fn background(self, c: impl Input<Color>) -> Self {
-        self.prop(c, false, |n, c| n.bg = c)
+        self.property(Property::Background, c, |n, c| n.bg = c)
     }
     /// A size-relative background above the solid base and below the border.
     pub fn gradient(self, gradient: impl Input<LinearGradient>) -> Self {
-        self.prop(gradient, false, |n, v| n.gradient = Some(v))
+        self.property(Property::Gradient, gradient, |n, v| n.gradient = Some(v))
     }
     pub fn hover(self, c: Color) -> Self {
         self.modify(|n| n.hot = Some(c))
@@ -884,22 +894,35 @@ impl View<'_> {
         self.modify(|n| n.active = Some(c))
     }
     pub fn color(self, c: impl Input<Color>) -> Self {
-        self.prop(c, true, |n, c| n.color = Some(c))
+        self.property(Property::Color, c, |n, c| n.color = Some(c))
     }
     pub fn font(self, font: impl Input<Font>) -> Self {
-        self.prop(font, true, |n, f| n.font = Some(f))
+        self.property(Property::Font, font, |n, f| n.font = Some(f))
     }
     pub fn font_size(self, px: impl Input<f32>) -> Self {
-        self.prop(px, true, |n, v| {
-            n.font.get_or_insert_default().size = v.max(0.1)
+        self.property(Property::FontSize, px, |n, v| {
+            n.font_size = Some(v.max(0.1))
         })
     }
     /// Apply styles to ranges of the text in UTF-8 bytes.
     pub fn spans(self, spans: impl Input<Vec<TextSpan>>) -> Self {
-        self.prop(spans, true, |n, spans| n.spans = spans)
+        self.property(Property::Spans, spans, |n, spans| n.spans = spans)
     }
     pub fn text_options(self, options: impl Input<TextOptions>) -> Self {
-        self.prop(options, true, |n, options| {
+        self.property(Property::TextOptions, options, |n, mut options| {
+            if n.properties.line_height {
+                options.line_height = n.text_options.line_height;
+            }
+            if n.properties.align {
+                options.align = n.text_options.align;
+            }
+            if n.properties.wrap {
+                options.wrap = true;
+            }
+            if n.properties.clamp {
+                options.ellipsis = true;
+                options.max_lines = n.text_options.max_lines;
+            }
             n.text_options = options;
             if options.wrap || options.ellipsis {
                 n.style.flex_shrink = 1.;
@@ -908,35 +931,37 @@ impl View<'_> {
         })
     }
     pub fn line_height(self, px: impl Input<f32>) -> Self {
-        self.prop(px, true, |n, height| {
+        self.property(Property::LineHeight, px, |n, height| {
             n.text_options.line_height = Some(height)
         })
     }
     pub fn text_align(self, align: impl Input<TextAlign>) -> Self {
-        self.prop(align, true, |n, align| n.text_options.align = align)
+        self.property(Property::TextAlign, align, |n, align| {
+            n.text_options.align = align
+        })
     }
     /// Show up to this many wrapped lines and truncate the rest with an ellipsis.
     pub fn line_clamp(self, count: usize) -> Self {
         self.wrap().modify(|n| {
+            n.properties.clamp = true;
             n.text_options.ellipsis = true;
             n.text_options.max_lines = count;
         })
     }
     pub fn wrap(self) -> Self {
         self.modify(|n| {
+            n.properties.wrap = true;
             n.text_options.wrap = true;
             n.style.flex_shrink = 1.;
             n.style.min_size.width = length(0.)
         })
     }
     pub fn border(self, w: f32, c: Color) -> Self {
-        self.modify(|n| {
-            n.border = Edges::all(w);
-            n.border_color = c
-        })
+        self.borders(Edges::all(w), c)
     }
     pub fn shadow(self, offset: Point, blur: f32, c: Color) -> Self {
         self.modify(|n| {
+            n.properties.appended_shadows += 1;
             n.shadows.push(BoxShadow {
                 offset,
                 blur,
@@ -946,48 +971,52 @@ impl View<'_> {
         })
     }
     pub fn corners(self, value: impl Input<Corners>) -> Self {
-        self.prop(value, false, |n, c| n.corners = c)
+        self.property(Property::Corners, value, |n, c| n.corners = c)
     }
     pub fn borders(self, widths: impl Input<Edges>, color: impl Input<Color>) -> Self {
-        self.prop(widths, false, |n, w| n.border = w)
-            .prop(color, false, |n, c| n.border_color = c)
+        self.property(Property::Border, widths, |n, w| n.border = w)
+            .property(Property::BorderColor, color, |n, c| n.border_color = c)
     }
     pub fn shadows(self, value: impl Input<Vec<BoxShadow>>) -> Self {
-        self.prop(value, false, |n, s| n.shadows = s)
+        self.property(Property::Shadows, value, |n, mut s| {
+            let suffix = n.shadows.len() - n.properties.appended_shadows;
+            s.extend_from_slice(&n.shadows[suffix..]);
+            n.shadows = s;
+        })
     }
     pub fn image_options(self, value: impl Input<ImageOptions>) -> Self {
-        self.prop(value, true, |n, o| n.image_options = o)
+        self.property(Property::ImageOptions, value, |n, o| n.image_options = o)
     }
     pub fn radius(self, r: impl Input<f32>) -> Self {
-        self.prop(r, false, |n, v| n.corners = Corners::all(v))
+        self.property(Property::Corners, r, |n, v| n.corners = Corners::all(v))
     }
     pub fn opacity(self, v: impl Input<f32>) -> Self {
-        self.prop(v, false, |n, v| n.opacity = v.clamp(0., 1.))
+        self.property(Property::Opacity, v, |n, v| n.opacity = v.clamp(0., 1.))
     }
     pub fn transform(self, m: impl Input<Affine>) -> Self {
-        self.prop(m, false, |n, v| n.transform = v)
+        self.property(Property::Transform, m, |n, v| n.transform = v)
     }
     pub fn clip(self) -> Self {
         self.modify(|n| n.clip = true)
     }
     pub fn visible(self, v: impl Input<bool>) -> Self {
-        self.prop(v, true, |n, v| n.hidden = !v)
+        self.property(Property::Visible, v, |n, v| n.hidden = !v)
     }
     pub fn selected(self, v: impl Input<bool>) -> Self {
-        self.prop(v, false, |n, v| n.selected = v)
+        self.property(Property::Selected, v, |n, v| n.selected = v)
     }
     pub fn enabled(self, v: impl Input<bool>) -> Self {
-        self.prop(v, false, |n, v| n.enabled = v)
+        self.property(Property::Enabled, v, |n, v| n.enabled = v)
     }
     pub fn cursor(self, cursor: impl Input<Cursor>) -> Self {
-        self.prop(cursor, false, |n, c| n.cursor = Some(c))
+        self.property(Property::Cursor, cursor, |n, c| n.cursor = Some(c))
     }
     pub fn pointer_events(self, mode: impl Input<PointerEvents>) -> Self {
-        self.prop(mode, false, |n, m| n.pointer_events = m)
+        self.property(Property::PointerEvents, mode, |n, m| n.pointer_events = m)
     }
     /// Disable user scrolling while allowing programmatic movement.
     pub fn user_scroll(self, enabled: impl Input<bool>) -> Self {
-        self.prop(enabled, false, |n, b| n.user_scroll = b)
+        self.property(Property::UserScroll, enabled, |n, b| n.user_scroll = b)
     }
     /// Positive indices precede ordinary tab stops. Negative indices opt out
     /// of tab traversal while remaining focusable by code.
@@ -1002,7 +1031,9 @@ impl View<'_> {
     }
     /// Metadata for the platform accessibility tree. The visual layout is unchanged.
     pub fn accessibility(self, info: impl Input<Accessibility>) -> Self {
-        self.prop(info, false, |n, info| n.access = Some(Arc::new(info)))
+        self.property(Property::Accessibility, info, |n, info| {
+            n.access = Some(Arc::new(info))
+        })
     }
     pub fn on_access(
         self,
@@ -1017,15 +1048,15 @@ impl View<'_> {
         self.modify(|n| n.role = r)
     }
     pub fn name(self, label: impl TextInput) -> Self {
-        let (tree, id) = (self.tree.clone(), self.id);
-        self.rt.bind_text(self.scope, label, move |v| {
-            let mut tree = tree.borrow_mut();
-            if let Some(n) = tree.nodes.get_mut(id) {
-                n.name = v;
-                tree.change(id, false)
-            }
-        });
-        self
+        self.assign(Property::Name, |rt, scope, tree, id| {
+            rt.bind_text(scope, label, move |v| {
+                let mut tree = tree.borrow_mut();
+                if let Some(n) = tree.nodes.get_mut(id) {
+                    n.name = v;
+                    tree.change(id, false)
+                }
+            });
+        })
     }
     pub fn test_id(self, id: impl Into<String>) -> Self {
         self.modify(|n| n.key = id.into())
@@ -1034,9 +1065,12 @@ impl View<'_> {
         self.modify(|n| n.edit_listener = Some(Box::new(listener)))
     }
     pub fn field_options(self, options: impl Input<FieldOptions>) -> Self {
-        self.prop(options, true, |n, options| {
+        self.property(Property::FieldOptions, options, |n, mut options| {
             if let Some(e) = &n.editor {
                 let mut e = e.edit();
+                if n.properties.read_only {
+                    options.read_only = e.options.read_only;
+                }
                 if options.read_only || options.purpose != e.options.purpose {
                     e.apply(&TextEdit::Cancel);
                 }
@@ -1045,7 +1079,7 @@ impl View<'_> {
         })
     }
     pub fn read_only(self, read_only: impl Input<bool>) -> Self {
-        self.prop(read_only, false, |n, read_only| {
+        self.property(Property::ReadOnly, read_only, |n, read_only| {
             if let Some(e) = &n.editor {
                 let mut e = e.edit();
                 e.options.read_only = read_only;
@@ -1121,9 +1155,11 @@ impl View<'_> {
     }
 }
 mod compose;
-pub use compose::{Branch, Presentation};
+pub use compose::Presentation;
 mod canvas;
 pub(crate) use canvas::LocalPaint;
+mod branch;
+pub use branch::Branch;
 mod list;
 mod list_control;
 pub use list::ListMetrics;

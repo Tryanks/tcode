@@ -229,18 +229,16 @@ impl Tree {
             self.collect_overlays(self.nodes[id].children[i])
         }
     }
-    fn prepare(&mut self, id: NodeId, font: Font, color: Color, in_stack: bool) -> bool {
+    fn prepare(&mut self, id: NodeId, font: Font, in_stack: bool) -> bool {
         let n = &mut self.nodes[id];
-        let font = n.font.clone().unwrap_or(font);
-        let color = n.color.unwrap_or(color);
+        let mut font = n.font.clone().unwrap_or(font);
+        if let Some(size) = n.font_size {
+            font.size = size;
+        }
         if n.inherited_font != font {
             n.inherited_font = font.clone();
             n.text_width = f32::NAN;
             n.dirty = true;
-            n.redraw = true
-        }
-        if n.inherited_color != color {
-            n.inherited_color = color;
             n.redraw = true
         }
         let mut dirty = n.dirty;
@@ -261,7 +259,7 @@ impl Tree {
         let custom = n.layout.placed.is_some();
         let fragment = n.fragment;
         for i in 0..n.children.len() {
-            dirty |= self.prepare(self.nodes[id].children[i], font.clone(), color, stacked);
+            dirty |= self.prepare(self.nodes[id].children[i], font.clone(), stacked);
         }
         if !fragment && (self.structure || (dirty && custom)) {
             let mut children = Vec::new();
@@ -303,7 +301,7 @@ impl Tree {
             root.style.size = dims;
             root.dirty = true
         }
-        self.prepare(self.root, Font::default(), Color::BLACK, false);
+        self.prepare(self.root, Font::default(), false);
         engine::compute(self, fonts, size);
         self.structure = false;
         self.layout_dirty = false;
@@ -385,6 +383,7 @@ impl Tree {
     ) {
         let parent = self.layout_parent(id);
         let skipped = parent.is_some_and(|n| n.skip_input);
+        let color = parent.map_or(Color::BLACK, |n| n.inherited_color);
         let inherited = if self.nodes[id].overlay.is_none() {
             parent.map(|n| n.clips.clone()).unwrap_or_default()
         } else {
@@ -408,6 +407,11 @@ impl Tree {
         }
         let mut precise_clip = None;
         if !n.fragment {
+            let color = n.color.unwrap_or(color);
+            if n.inherited_color != color {
+                n.inherited_color = color;
+                n.redraw = true;
+            }
             let l = n.layout.result;
             n.layout.visible = true;
             let size = Size::new(l.size.width, l.size.height);

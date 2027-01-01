@@ -682,3 +682,28 @@ impl<T> From<State<T>> for Read<T> {
         value.0
     }
 }
+
+/// A property input can install zero (a constant), one, or several observers.
+/// Their generational IDs also remain in the owning scope for normal disposal.
+#[derive(Clone, Copy)]
+pub(crate) struct PropertyObserver(ObserverId);
+
+impl Runtime {
+    pub(crate) fn install_property(
+        &mut self,
+        scope: ScopeId,
+        install: impl FnOnce(&mut Runtime),
+    ) -> impl Iterator<Item = PropertyObserver> + '_ {
+        let start = self.scopes[scope.key].observers.len();
+        install(self);
+        self.scopes[scope.key].observers[start..]
+            .iter()
+            .copied()
+            .filter(|&id| self.rx.graph.is_property(id))
+            .map(PropertyObserver)
+    }
+
+    pub(crate) fn unbind(&mut self, observer: PropertyObserver) {
+        self.rx.graph.remove(observer.0);
+    }
+}

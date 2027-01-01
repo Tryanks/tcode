@@ -450,3 +450,94 @@ fn virtual_row_offsets_reuse_measured_heights_across_a_prepend_and_jump() {
         Some(position)
     );
 }
+
+#[test]
+fn nested_sibling_keys_move_a_live_composition_and_revoke_removed_children() {
+    struct Label(String);
+
+    let mut model = None;
+    let disposed = Rc::new(Cell::new(0));
+    let mut app = App::new(|ui| {
+        let step = ui.state(0);
+        model = Some(step);
+        let disposed = disposed.clone();
+        ui.compose(
+            move |rx| step.get(rx),
+            move |out, i| {
+                if i == 3 {
+                    // Same key, incompatible kind. The old group's children must die.
+                    out.once("main", |ui| {
+                        ui.text("done");
+                    });
+                    return;
+                }
+                if i > 0 {
+                    out.bind("label", i, |ui, v| {
+                        ui.text(v.select(|v| format!("Step {v}")));
+                    });
+                }
+                out.group(
+                    "main",
+                    i != 0,
+                    |ui, large| {
+                        ui.column(|_| {})
+                            .width(large.select(|l| if *l { 200. } else { 120. }))
+                            .test_id("pane")
+                    },
+                    |nested| {
+                        let label = |out: &mut Branch<&'static str>| {
+                            out.bind_by(
+                                "label",
+                                Label(i.to_string()),
+                                |a, b| a.0 == b.0,
+                                |ui, text| {
+                                    ui.text(text.select(|v| v.0.clone())).test_id("label");
+                                },
+                            );
+                        };
+                        if i > 0 {
+                            label(nested);
+                        }
+                        let disposed = disposed.clone();
+                        nested.once("edit", |ui| {
+                            let draft = ui.state(String::new());
+                            ui.on_dispose(move || disposed.set(disposed.get() + 1));
+                            ui.text_field(draft).height(24.).test_id("edit");
+                        });
+                        if i == 0 {
+                            label(nested);
+                        }
+                    },
+                );
+            },
+        );
+    });
+    app.flush();
+    let field = app.find("edit").unwrap();
+    let label = app.find("label").unwrap();
+    let pane = app.find("pane").unwrap();
+    assert!(app.bounds(field).unwrap().y < app.bounds(label).unwrap().y);
+    app.focus(Some(field));
+    assert!(app.apply_edit(
+        field,
+        TextEdit::Mark {
+            range: None,
+            text: "pin".into(),
+            selection: None,
+        }
+    ));
+    for i in 1..=2 {
+        app.update(|cx| model.unwrap().set(cx, i));
+        assert_eq!(app.focused(), Some(field));
+        assert_eq!(app.text_input(field).unwrap().marked, Some(0..3));
+        assert_eq!(app.find("label"), Some(label));
+        assert_eq!(app.bounds(pane).unwrap().width, 200.);
+        assert!(app.bounds(field).unwrap().y > app.bounds(label).unwrap().y);
+        assert_eq!(labels(&app), [format!("Step {i}"), i.to_string()]);
+    }
+    app.update(|cx| model.unwrap().set(cx, 3));
+    assert_eq!(disposed.get(), 1);
+    assert_eq!(app.focused(), None);
+    assert_eq!(labels(&app), ["done"]);
+    assert!(app.bounds(field).is_none());
+}

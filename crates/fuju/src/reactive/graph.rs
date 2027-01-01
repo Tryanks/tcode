@@ -162,6 +162,18 @@ impl Graph {
         })
     }
 
+    pub(super) fn is_property(&self, id: ObserverId) -> bool {
+        self.observers.get(id).is_some_and(|o| {
+            matches!(
+                o.work,
+                Work::Job {
+                    phase: Phase::Property,
+                    ..
+                }
+            )
+        })
+    }
+
     pub(super) fn remove(&mut self, id: ObserverId) {
         if let Some(obs) = self.observers.remove(id) {
             for dep in obs.inputs.into_inner() {

@@ -169,3 +169,105 @@ fn a_secondary_capture_crops_local_clips_without_consuming_the_pending_frame() {
     assert!(!app.needs_frame());
     assert_eq!(runs.get(), 1);
 }
+
+#[test]
+fn component_defaults_cannot_overwrite_later_application_properties() {
+    let mut handles = None;
+    let mut app = App::new(|ui| {
+        let base = ui.state(20.);
+        let family = ui.state(Font {
+            family: "First".into(),
+            weight: 660,
+            ..Font::default()
+        });
+        let fields = ui.state(FieldOptions::default());
+        let style = ui.state(TextOptions::default());
+        let value = ui.state("abc".to_owned());
+        ui.column(|ui| {
+            ui.text_field(value)
+                .width(base)
+                .width(115.)
+                .name(bind(move |rx| format!("inner {}", base.get(rx))))
+                .name("Outer")
+                .font_size(18.)
+                .field_options(fields)
+                .read_only(true)
+                .text_options(style)
+                .text_align(TextAlign::Center)
+                .line_height(33.)
+                .test_id("subject");
+        })
+        .font(family);
+        handles = Some((base, family, fields, style));
+    });
+    app.scene();
+    let (base, family, fields, style) = handles.unwrap();
+    let id = app.find("subject").unwrap();
+    app.update(|cx| base.set(cx, 204.));
+    assert_eq!(app.bounds(id).unwrap().width, 115.);
+    assert!(
+        app.semantics()
+            .iter()
+            .any(|n| n.id == id && n.name == "Outer")
+    );
+    assert!(!app.needs_frame());
+    app.update(|cx| {
+        family.update(cx, |f| f.family = "Second".into());
+        fields.update(cx, |f| f.purpose = InputPurpose::Email);
+        style.update(cx, |s| s.wrap = true);
+    });
+    let field = app.field(id).unwrap();
+    assert!(field.options.read_only);
+    assert_eq!(field.options.purpose, InputPurpose::Email);
+    assert_eq!(field.line_height, 33.);
+    assert_eq!(field.align, TextAlign::Center);
+    assert_eq!(field.font.family.as_ref(), "Second");
+    assert_eq!(field.font.weight, 660);
+    assert_eq!(field.font.size, 18.);
+}
+
+#[test]
+fn a_fade_and_transform_reuse_local_paint_and_tint_keeps_text_measurements() {
+    struct Metrics(Rc<Cell<usize>>);
+    impl TextSystem for Metrics {
+        fn measure(&self, text: &str, font: &Font) -> fuju::TextMetrics {
+            self.0.set(self.0.get() + 1);
+            fuju::TestFonts.measure(text, font)
+        }
+    }
+    let measures = Rc::new(Cell::new(0));
+    let paints = Rc::new(Cell::new(0));
+    let mut signals = None;
+    let mut app = App::with_text_system(Metrics(measures.clone()), |ui| {
+        let progress = ui.state(1.);
+        let ink = ui.state(Color::BLACK);
+        ui.element(Dial(paints.clone()))
+            .size(42., 38.)
+            .opacity(progress)
+            .transform(progress.select(|p| Affine::translate(12.75 * p, 4.)));
+        ui.column(|ui| {
+            ui.text("Slide");
+        })
+        .color(ink);
+        signals = Some((progress, ink));
+    });
+    app.scene();
+    let first = measures.get();
+    let (progress, ink) = signals.unwrap();
+    app.update(|cx| {
+        progress.set(cx, 0.5);
+        ink.set(cx, Color::WHITE);
+    });
+    let scene = app.scene();
+    assert_eq!(scene.items[1].opacity, 0.5);
+    assert_eq!(scene.items[1].transform.tx, 6.375);
+    assert!(scene.items.iter().any(|i| matches!(
+        &i.paint,
+        Paint::Text {
+            color: Color::WHITE,
+            ..
+        }
+    )));
+    assert_eq!(paints.get(), 1);
+    assert_eq!(measures.get(), first);
+}

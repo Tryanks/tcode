@@ -9,31 +9,34 @@ fn reordering_keeps_the_editor_selection_scroll_and_focus_until_removal() {
     let mut app = App::new(|ui| {
         let rows = ui.state(vec![1, 2, 3]);
         order = Some(rows);
-        ui.compose(rows, |branch, rows: Vec<i32>| {
-            for row in rows {
-                let mut item = Presentation {
-                    test_id: format!("item-{row}"),
-                    clip: true,
-                    ..Default::default()
-                };
-                item.layout.size.height = length(60.);
-                item.layout.overflow.y = taffy::Overflow::Scroll;
-                branch.node(
-                    row,
-                    item,
-                    |_, _| {},
-                    |children| {
-                        children.once(0, |ui| {
-                            let draft = ui.state(String::new());
-                            ui.text_field(draft)
-                                .size(120., 35.)
-                                .test_id(format!("edit-{row}"));
-                            ui.text(format!("Response {row}")).height(180.);
-                        });
-                    },
-                );
-            }
-        });
+        ui.compose(
+            move |rx| rows.cloned(rx),
+            |branch, rows: Vec<i32>| {
+                for row in rows {
+                    let mut item = Presentation {
+                        test_id: format!("item-{row}"),
+                        clip: true,
+                        ..Default::default()
+                    };
+                    item.layout.size.height = length(60.);
+                    item.layout.overflow.y = taffy::Overflow::Scroll;
+                    branch.node(
+                        row,
+                        item,
+                        |_, _| {},
+                        |children| {
+                            children.once(0, |ui| {
+                                let draft = ui.state(String::new());
+                                ui.text_field(draft)
+                                    .size(120., 35.)
+                                    .test_id(format!("edit-{row}"));
+                                ui.text(format!("Response {row}")).height(180.);
+                            });
+                        },
+                    );
+                }
+            },
+        );
     });
     let order = order.unwrap();
     app.flush();
@@ -97,27 +100,30 @@ fn measuring_a_tab_strip_reports_its_final_children_in_visual_order() {
     let mut app = App::new(|ui| {
         let tabs = ui.state(vec![84, 40]);
         order = Some(tabs);
-        ui.compose(tabs, move |branch, widths: Vec<u32>| {
-            let sink = sink.clone();
-            let mut track = Presentation::default();
-            track.layout.flex_direction = taffy::FlexDirection::Row;
-            branch.node(
-                0,
-                track,
-                |mut view, _| {
-                    view.observe_children(move |_, bounds| {
-                        *sink.borrow_mut() = bounds.iter().map(|r| (r.x, r.width)).collect();
-                    });
-                },
-                |branch| {
-                    for width in widths {
-                        branch.once(width, |ui| {
-                            ui.text("tab").width(width as f32);
+        ui.compose(
+            move |rx| tabs.cloned(rx),
+            move |branch, widths: Vec<u32>| {
+                let sink = sink.clone();
+                let mut track = Presentation::default();
+                track.layout.flex_direction = taffy::FlexDirection::Row;
+                branch.node(
+                    0,
+                    track,
+                    |mut view, _| {
+                        view.observe_children(move |_, bounds| {
+                            *sink.borrow_mut() = bounds.iter().map(|r| (r.x, r.width)).collect();
                         });
-                    }
-                },
-            );
-        });
+                    },
+                    |branch| {
+                        for width in widths {
+                            branch.once(width, |ui| {
+                                ui.text("tab").width(width as f32);
+                            });
+                        }
+                    },
+                );
+            },
+        );
     });
     app.flush();
     assert_eq!(&*boxes.borrow(), &[(0., 84.), (84., 40.)]);
@@ -135,33 +141,36 @@ fn a_moving_control_exposes_only_its_visible_destination_to_pointer_and_screen_r
     let mut app = App::new(|ui| {
         let x = ui.state(0.);
         shift = Some(x);
-        ui.compose(x, move |branch, x: f32| {
-            let clicks = out.clone();
-            let mut props = Presentation {
-                role: Role::Button,
-                clickable: true,
-                name: "Move".into(),
-                test_id: "move".into(),
-                ..Default::default()
-            };
-            props.layout.size.width = length(44.);
-            props.layout.size.height = length(32.);
-            branch.node(
-                0,
-                props,
-                move |view, _| {
-                    view.place(move |layout| layout.translate(Point::new(x, 0.)))
-                        .on_event(move |_, event| {
-                            if *event != Event::Activate {
-                                return false;
-                            }
-                            clicks.set(clicks.get() + 1);
-                            true
-                        });
-                },
-                |_| {},
-            );
-        });
+        ui.compose(
+            move |rx| x.cloned(rx),
+            move |branch, x: f32| {
+                let clicks = out.clone();
+                let mut props = Presentation {
+                    role: Role::Button,
+                    clickable: true,
+                    name: "Move".into(),
+                    test_id: "move".into(),
+                    ..Default::default()
+                };
+                props.layout.size.width = length(44.);
+                props.layout.size.height = length(32.);
+                branch.node(
+                    0,
+                    props,
+                    move |view, _| {
+                        view.place(move |layout| layout.translate(Point::new(x, 0.)))
+                            .on_event(move |_, event| {
+                                if *event != Event::Activate {
+                                    return false;
+                                }
+                                clicks.set(clicks.get() + 1);
+                                true
+                            });
+                    },
+                    |_| {},
+                );
+            },
+        );
     });
     let id = app.find("move").unwrap();
     app.update(|cx| shift.unwrap().set(cx, 80.));
@@ -206,32 +215,35 @@ fn editing_an_inline_link_preserves_source_offsets_and_history() {
     let mounted = buffer.clone();
     let mut app = App::new(|ui| {
         let refreshed = ui.state(0);
-        ui.compose(refreshed, move |branch, _generation: i32| {
-            let mut props = Presentation {
-                editor: Some(mounted.clone()),
-                test_id: "draft".into(),
-                ..Default::default()
-            };
-            props.layout.size.width = length(160.);
-            props.layout.size.height = length(30.);
-            if mounted.read().text().get(1..1 + link.len()) == Some(link) {
-                props.spans.push(TextSpan {
-                    range: 1..1 + link.len(),
-                    style: TextStyle {
-                        object_width: Some(56.),
-                        ..Default::default()
+        ui.compose(
+            move |rx| refreshed.cloned(rx),
+            move |branch, _generation: i32| {
+                let mut props = Presentation {
+                    editor: Some(mounted.clone()),
+                    test_id: "draft".into(),
+                    ..Default::default()
+                };
+                props.layout.size.width = length(160.);
+                props.layout.size.height = length(30.);
+                if mounted.read().text().get(1..1 + link.len()) == Some(link) {
+                    props.spans.push(TextSpan {
+                        range: 1..1 + link.len(),
+                        style: TextStyle {
+                            object_width: Some(56.),
+                            ..Default::default()
+                        },
+                    });
+                }
+                branch.node(
+                    0,
+                    props,
+                    move |view, _| {
+                        view.on_edit(move |cx| refreshed.update(cx, |i| *i += 1));
                     },
-                });
-            }
-            branch.node(
-                0,
-                props,
-                move |view, _| {
-                    view.on_edit(move |cx| refreshed.update(cx, |i| *i += 1));
-                },
-                |_| {},
-            );
-        });
+                    |_| {},
+                );
+            },
+        );
     });
     app.flush();
     let id = app.find("draft").unwrap();
@@ -261,51 +273,54 @@ fn dismissing_a_menu_consumes_its_release_even_when_recomposed_before_up() {
         let open = ui.state(true);
         let ups = ui.state(0);
         releases = Some(ups);
-        ui.compose(open, move |branch, visible: bool| {
-            let mut area = Presentation::default();
-            area.layout.size.width = length(320.);
-            area.layout.size.height = length(210.);
-            branch.node(
-                0,
-                area,
-                move |view, _| {
-                    view.on_event(move |cx, event| {
-                        if matches!(event, Event::PointerUp { .. }) {
-                            ups.update(cx, |n| *n += 1);
-                        }
-                        false
-                    });
-                },
-                |_| {},
-            );
-            if visible {
-                let mut menu = Presentation {
-                    test_id: "popup".into(),
-                    popup: Some(PopupOptions {
-                        mode: PopupMode::NonModal,
-                        placement: Placement::Relative {
-                            side: Side::Bottom,
-                            bounds: Some(fuju::Rect::new(0., 0., 30., 30.)),
-                        },
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                };
-                menu.layout.size.width = length(110.);
-                menu.layout.size.height = length(60.);
+        ui.compose(
+            move |rx| open.cloned(rx),
+            move |branch, visible: bool| {
+                let mut area = Presentation::default();
+                area.layout.size.width = length(320.);
+                area.layout.size.height = length(210.);
                 branch.node(
-                    1,
-                    menu,
+                    0,
+                    area,
                     move |view, _| {
-                        view.on_pointer_down_outside(move |cx, _, _| {
-                            open.set(cx, false);
-                            true
+                        view.on_event(move |cx, event| {
+                            if matches!(event, Event::PointerUp { .. }) {
+                                ups.update(cx, |n| *n += 1);
+                            }
+                            false
                         });
                     },
                     |_| {},
                 );
-            }
-        });
+                if visible {
+                    let mut menu = Presentation {
+                        test_id: "popup".into(),
+                        popup: Some(PopupOptions {
+                            mode: PopupMode::NonModal,
+                            placement: Placement::Relative {
+                                side: Side::Bottom,
+                                bounds: Some(fuju::Rect::new(0., 0., 30., 30.)),
+                            },
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    };
+                    menu.layout.size.width = length(110.);
+                    menu.layout.size.height = length(60.);
+                    branch.node(
+                        1,
+                        menu,
+                        move |view, _| {
+                            view.on_pointer_down_outside(move |cx, _, _| {
+                                open.set(cx, false);
+                                true
+                            });
+                        },
+                        |_| {},
+                    );
+                }
+            },
+        );
     });
     let releases = releases.unwrap();
     app.flush();
@@ -333,25 +348,28 @@ fn tab_stays_inside_a_local_scope_until_it_is_removed() {
     let mut app = App::new(|ui| {
         let local = ui.state(true);
         trapped = Some(local);
-        ui.compose(local, |branch, tab_scope| {
-            branch.node(
-                0,
-                Presentation {
-                    tab_scope,
-                    ..Default::default()
-                },
-                |_, _| {},
-                |branch| {
-                    branch.once(1, |ui| {
-                        ui.text("first").focusable().test_id("first");
-                        ui.text("last").focusable().test_id("last");
-                    });
-                },
-            );
-            branch.once(1, |ui| {
-                ui.text("outside").focusable().test_id("outside");
-            });
-        });
+        ui.compose(
+            move |rx| local.cloned(rx),
+            |branch, tab_scope| {
+                branch.node(
+                    0,
+                    Presentation {
+                        tab_scope,
+                        ..Default::default()
+                    },
+                    |_, _| {},
+                    |branch| {
+                        branch.once(1, |ui| {
+                            ui.text("first").focusable().test_id("first");
+                            ui.text("last").focusable().test_id("last");
+                        });
+                    },
+                );
+                branch.once(1, |ui| {
+                    ui.text("outside").focusable().test_id("outside");
+                });
+            },
+        );
     });
     app.flush();
     let first = app.find("first").unwrap();
