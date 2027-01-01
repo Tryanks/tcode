@@ -101,6 +101,33 @@ pub struct Slider {
 }
 
 impl Slider {
+    pub(crate) fn read_only(range: ValueRange, theme: &crate::theme::Theme) -> Block {
+        let share = if range.max > range.min {
+            ((range.value - range.min) / (range.max - range.min)).clamp(0., 1.) as f32
+        } else {
+            0.
+        };
+        Self::range(range)
+            .disabled(true)
+            .height(8.)
+            .pill()
+            .background(theme.muted)
+            .clip()
+            .child(
+                block()
+                    .fill_height()
+                    .width(fraction(share))
+                    .pill()
+                    .background(theme.primary),
+            )
+    }
+
+    fn range(range: ValueRange) -> Block {
+        let mut slider = block().role(Role::Slider);
+        slider.accessibility().range = Some(range);
+        slider
+    }
+
     pub(crate) fn new(state: &Model<SliderState>) -> Self {
         Self {
             state: state.clone(),
@@ -195,14 +222,8 @@ impl Control for Slider {
         let layout = self.state.clone();
         let state = self.state;
         let focus = crate::motion::focus_ring::handle(&entity_id.into(), window, cx);
-        let mut slider = block().id(entity_id).role(Role::Slider);
-        slider.accessibility().range = Some(ValueRange {
-            min: 0.,
-            max: steps as f64,
-            value: value as f64,
-            step: 1.,
-        });
-        let slider = slider
+        let slider = Self::range(ValueRange::new(0., steps as f64, value as f64, 1.))
+            .id(entity_id)
             .on_layout(move |bounds, _, cx| layout.update(cx, |state, _| state.bounds = bounds))
             .when(!self.disabled, |this| {
                 this.focus_target(&focus)

@@ -527,6 +527,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn form_controls_in_a_visual_announce_their_values_without_taking_input() {
+        let cx = &mut Driver::new();
+        let (_, cx) = show(
+            r#"<input type="radio" checked aria-label="Standard">
+               <input type="range" min="-5" max="5" value="1.25" step="0.25" aria-label="Gain">"#,
+            cx,
+        );
+        let nodes = cx.semantics();
+        let radio = nodes.iter().find(|n| n.name == "Standard").unwrap();
+        assert_eq!(radio.role, fuju::Role::RadioButton);
+        assert_eq!(radio.info.checked, Some(fuju::Toggle::On));
+        let gain = nodes.iter().find(|n| n.name == "Gain").unwrap();
+        assert_eq!(gain.role, fuju::Role::Slider);
+        assert_eq!(
+            gain.info.range,
+            Some(fuju::ValueRange::new(-5., 5., 1.25, 0.25))
+        );
+        for node in [radio, gain] {
+            assert!(node.disabled && !node.focusable);
+        }
+    }
+
+    #[test]
     fn a_full_width_rule_and_a_second_column_caption_leave_the_next_row_intact() {
         let cx = &mut crate::test_frames::Driver::new();
         let html = r#"<div style="display:grid;grid-template-columns:max-content 1fr">

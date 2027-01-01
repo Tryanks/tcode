@@ -1,11 +1,14 @@
 use crate::dsl::{DbgExt as _, StyledUiExt as _};
 use crate::scene::Interactive as _;
 use crate::scene::{
-    Build, Container as _, Control, Decorate as _, IntoWidget, ViewKey, Widget, block,
+    Block, Build, Container as _, Control, Decorate as _, IntoWidget, ViewKey, Widget, block,
 };
 use crate::scene::{hstack, vstack};
 use crate::session::{ClientUi, Surface};
-use crate::{theme::ActiveTheme as _, typography::TextRole as _};
+use crate::{
+    theme::{ActiveTheme as _, Theme},
+    typography::TextRole as _,
+};
 use smol_str::SmolStr;
 use std::rc::Rc;
 
@@ -97,6 +100,23 @@ impl Control for RadioList {
     }
 }
 
+pub(crate) fn indicator(theme: &Theme, border: fuju::Color, dot: f32) -> Block {
+    block()
+        .fixed()
+        .size(INDICATOR)
+        .pill()
+        .border(1.)
+        .border_color(border)
+        .background(theme.background)
+        .center()
+        .child(
+            block()
+                .size(INDICATOR / 2. * (0.4 + 0.6 * dot))
+                .pill()
+                .background(theme.primary.opacity(dot)),
+        )
+}
+
 fn option_row(
     option: RadioOption,
     (index, size): (usize, usize),
@@ -126,20 +146,7 @@ fn option_row(
     );
     let focus = crate::motion::focus_ring::handle(&id, window, cx);
     let indicator = crate::motion::focus_ring::Ringed::new(
-        block()
-            .fixed()
-            .size(INDICATOR)
-            .pill()
-            .border(1.)
-            .border_color(border)
-            .background(cx.theme().background)
-            .center()
-            .child(
-                block()
-                    .size(INDICATOR / 2. * (0.4 + 0.6 * dot))
-                    .pill()
-                    .background(primary.opacity(dot)),
-            ),
+        indicator(cx.theme(), border, dot),
         &focus,
         fuju::Corners::all(INDICATOR / 2.),
         cx,

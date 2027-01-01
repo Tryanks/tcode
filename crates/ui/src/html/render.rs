@@ -715,51 +715,42 @@ fn render_static_input(
 ) -> Widget {
     let kind = el.attr("type").unwrap_or("text").to_ascii_lowercase();
     let checked = el.attr("checked").is_some();
+    let label = el.attr("aria-label").or_else(|| el.attr("title"));
     let number = |name: &str| el.attr(name).and_then(super::css::number);
     match kind.as_str() {
         "checkbox" => Checkbox::new(("html-checkbox", node_id))
             .checked(checked)
+            .when_some(label, |field, name| field.aria_label(name.to_owned()))
             .disabled(true)
             .widget(),
-        "radio" => block()
-            .size(16.0)
-            .fixed()
-            .pill()
-            .border(1.)
-            .border_color(if checked {
+        "radio" => crate::widgets::radio::indicator(
+            ctx.theme,
+            if checked {
                 ctx.theme.primary
             } else {
                 ctx.theme.input
-            })
-            .background(ctx.theme.background)
-            .opacity(0.5)
-            .center()
-            .children(checked.then(|| block().size(8.0).pill().background(ctx.theme.primary)))
-            .widget(),
-        // Gap: `widgets::slider` is a stepped control over a `SliderState`
-        // entity, with a dot for every step and a thumb that snaps to one; a
-        // continuous range of a hundred steps has no form there. This is its
-        // track, filled to the value.
+            },
+            if checked { 1. } else { 0. },
+        )
+        .role(fuju::Role::RadioButton)
+        .checked(checked)
+        .when_some(label, |field, name| field.aria_label(name))
+        .disabled(true)
+        .opacity(0.5)
+        .widget(),
         "range" => {
-            let min = number("min").unwrap_or(0.0);
-            let max = number("max").filter(|n| *n > min).unwrap_or(min + 100.0);
-            let value = number("value").unwrap_or((min + max) * 0.5);
-            let mut track = block()
-                .width(120.0)
-                .height(8.0)
-                .pill()
-                .background(ctx.theme.muted)
-                .clip();
+            let min = number("min").unwrap_or(0.) as f64;
+            let max = (number("max").unwrap_or(100.) as f64).max(min);
+            let value = number("value")
+                .map_or((min + max) * 0.5, f64::from)
+                .clamp(min, max);
+            let step = number("step").filter(|step| *step > 0.).unwrap_or(1.);
+            let range = fuju::ValueRange::new(min, max, value, step.into());
+            let mut track = crate::widgets::Slider::read_only(range, ctx.theme)
+                .width(120.)
+                .when_some(label, |field, name| field.aria_label(name));
             style.apply_to(track.style(), ctx.viewport_width);
-            track
-                .child(
-                    block()
-                        .fill_height()
-                        .width(fraction(((value - min) / (max - min)).clamp(0.0, 1.0)))
-                        .pill()
-                        .background(ctx.theme.primary),
-                )
-                .widget()
+            track.widget()
         }
         _ => {
             let value = el
