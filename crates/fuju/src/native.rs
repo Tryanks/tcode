@@ -1,4 +1,5 @@
 use crate::*;
+const CARET_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
 mod accessibility;
 mod clipboard;
 mod images;
@@ -133,6 +134,7 @@ impl WindowSpec {
     }
     fn mount(title: impl Into<String>, fonts: Fonts, build: impl FnOnce(&mut Ui)) -> Self {
         let mut app = App::with_text_system(fonts.clone(), |_| {});
+        app.system_caret_blink(CARET_INTERVAL);
         #[cfg(target_vendor = "apple")]
         app.set_editing_convention(EditingConvention::Apple);
         App::mount(&mut app, build);

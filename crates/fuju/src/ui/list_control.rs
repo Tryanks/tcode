@@ -136,6 +136,7 @@ impl Target {
     pub fn scroll_to_row(self, cx: &mut Cx, index: usize, align: ListAlign) {
         self.list(cx, ListRequest::Row(index, align))
     }
+    /// Ask a virtual list to restore a saved row anchor and its offset.
     pub fn restore_position(self, cx: &mut Cx, position: ListPosition) {
         self.list(cx, ListRequest::Position(position))
     }
@@ -249,9 +250,12 @@ impl Tree {
 }
 
 impl App {
+    /// Return current scroll estimates and mounted row positions for a virtual list.
     pub fn list_info(&self, id: NodeId) -> Option<ListInfo> {
         self.tree.borrow().list_info(id)
     }
+    /// Ask a virtual list to align a zero-based row in its viewport and flush the resulting
+    /// layout.
     pub fn scroll_to_row(&mut self, id: NodeId, index: usize, align: ListAlign) {
         self.tree
             .borrow_mut()

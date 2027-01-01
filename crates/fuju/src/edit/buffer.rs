@@ -51,6 +51,7 @@ impl Document {
             return;
         };
         let mut e = self.editor.borrow_mut();
+        e.history.end_group();
         e.cancel_mark();
         e.drag = None;
         e.goal = None;

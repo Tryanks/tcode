@@ -20,6 +20,7 @@ members = [
     "crates/visualize-mcp",
     "crates/terminal-mcp",
     "crates/fuju",
+    "crates/fuju/support/portable-text",
     "crates/ui",
     "crates/app",
     "crates/ios",

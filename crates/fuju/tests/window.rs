@@ -1184,3 +1184,221 @@ fn keyboard_insets_can_arrive_before_a_scroll_view_shrinks() {
     resize(&mut app, 140.);
     assert_eq!(app.scroll_offset(panel).unwrap().y, 12.);
 }
+
+#[test]
+fn keyboard_scrolling_runs_after_actions_and_hands_edges_to_the_outer_view() {
+    let changes = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let presses = Rc::new(Cell::new(0));
+    let mut scrolling = None;
+    let mut app = App::new(|ui| {
+        let enabled = ui.state(true);
+        scrolling = Some(enabled);
+        ui.scroll(|ui| {
+            let presses = presses.clone();
+            let log = changes.clone();
+            ui.scroll(|ui| {
+                ui.text("Open")
+                    .height(20.)
+                    .on_activate(move |_| presses.set(presses.get() + 1))
+                    .test_id("button");
+                ui.text("body").height(300.);
+            })
+            .size(160., 80.)
+            .layout(|s| s.flex_shrink = 0.)
+            .user_scroll(enabled)
+            .on_event(move |_, event| {
+                if let Event::Scrolled { offset, source } = event {
+                    log.borrow_mut().push((offset.y, *source));
+                }
+                matches!(event, Event::Key { key, .. } if key=="ArrowDown")
+            })
+            .test_id("inner");
+            ui.text("end").height(320.);
+        })
+        .size(160., 120.)
+        .test_id("outer");
+    });
+    let inner = app.find("inner").unwrap();
+    let outer = app.find("outer").unwrap();
+    app.focus(app.find("button"));
+    let offset = |app: &App, id| app.scroll_offset(id).unwrap().y;
+    assert!(app.event(key(" ")));
+    assert_eq!(presses.get(), 1);
+    assert!(app.event(key("ArrowDown")));
+    assert_eq!(offset(&app, inner), 0.);
+    assert_eq!(offset(&app, outer), 0.);
+    assert!(app.event(key("PageDown")));
+    assert_eq!(offset(&app, inner), 70.);
+    assert_eq!(&*changes.borrow(), &[(70., ScrollSource::Keyboard)]);
+    assert!(app.event(key("PageUp")));
+    assert_eq!(offset(&app, inner), 0.);
+    assert!(app.event(key("End")));
+    assert_eq!(offset(&app, inner), 240.);
+    assert!(app.event(key("PageDown")));
+    assert_eq!(offset(&app, outer), 105.);
+    assert!(app.event(key("Home")));
+    assert_eq!(offset(&app, inner), 0.);
+    assert!(app.event(key("Home")));
+    assert_eq!(offset(&app, outer), 0.);
+    assert!(!app.event(key("Home")));
+    app.update(|cx| scrolling.unwrap().set(cx, false));
+    assert!(app.event(key("PageDown")));
+    assert_eq!(offset(&app, inner), 0.);
+    assert_eq!(offset(&app, outer), 105.);
+}
+
+#[test]
+fn typing_spaces_in_a_scroller_does_not_turn_the_page() {
+    let mut app = App::new(|ui| {
+        ui.scroll(|ui| {
+            let v = ui.state(String::new());
+            ui.text_field(v).height(30.).test_id("draft");
+            ui.text("tail").height(500.);
+        })
+        .size(200., 80.)
+        .test_id("page");
+    });
+    let page = app.find("page").unwrap();
+    let field = app.find("draft").unwrap();
+    app.focus(Some(field));
+    assert!(!app.event(key(" ")));
+    assert!(app.event(Event::Text(" ".into())));
+    assert_eq!(app.field(field).unwrap().text, " ");
+    assert_eq!(app.scroll_offset(page).unwrap().y, 0.);
+    assert!(app.event(key("PageDown")));
+    assert_eq!(app.scroll_offset(page).unwrap().y, 70.);
+}
+
+#[test]
+fn horizontal_key_scrolls_follow_direction_and_respect_modifiers() {
+    let mut app = App::new(|ui| {
+        ui.scroll_x(|ui| {
+            ui.text("wide").size(560., 40.).test_id("wide");
+        })
+        .size(160., 40.)
+        .layout(|s| s.direction = taffy::Direction::Rtl)
+        .focusable()
+        .test_id("strip");
+    });
+    let strip = app.find("strip").unwrap();
+    app.focus(Some(strip));
+    let x = |app: &App| app.scroll_offset(strip).unwrap().x;
+    let child = app.find("wide").unwrap();
+    let check = |app: &App, offset: f32| {
+        assert_eq!(x(app), offset);
+        let geometry = app.geometry(strip).unwrap();
+        let item = app.child_geometry(strip).unwrap()[0];
+        assert_eq!(item.layout.x, 0.);
+        assert_eq!(app.bounds(child).unwrap().x, -offset);
+        assert_eq!(
+            geometry.content_to_window(item.layout.origin()),
+            item.geometry.bounds.origin()
+        );
+        assert_eq!(app.hit_test(Point::new(20., 20.)), Some(child));
+    };
+    check(&app, 400.);
+    assert!(app.event(key("ArrowLeft")));
+    check(&app, 360.);
+    assert!(app.event(key(" ")));
+    check(&app, 220.);
+    let mut control = key("End");
+    if let Event::Key { modifiers, .. } = &mut control {
+        modifiers.ctrl = true;
+    }
+    assert!(!app.event(control));
+    check(&app, 220.);
+    let mut shift_space = key("Space");
+    if let Event::Key { modifiers, .. } = &mut shift_space {
+        modifiers.shift = true;
+    }
+    assert!(app.event(shift_space));
+    check(&app, 360.);
+    assert!(app.event(key("ArrowRight")));
+    check(&app, 400.);
+    assert!(app.event(key("End")));
+    check(&app, 0.);
+    assert!(app.event(key("Home")));
+    check(&app, 400.);
+}
+
+#[test]
+fn queued_host_work_cannot_reenter_an_app_after_a_panicking_callback() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    let mut app = App::new(|ui| {
+        ui.text("exit")
+            .test_id("exit")
+            .on_activate(|_| panic!("callback failed"));
+        ui.on_close_requested(|_| panic!("late close request"));
+        ui.canvas(|_| panic!("late paint")).size(100., 20.);
+    });
+    let button = app.find("exit").unwrap();
+    app.focus(Some(button));
+    assert!(catch_unwind(AssertUnwindSafe(|| app.event(key("Enter")))).is_err());
+    app.flush();
+    app.tick();
+    app.advance(Duration::from_millis(500));
+    assert_eq!(app.next_wake(), None);
+    assert!(!app.event(key("Enter")));
+    assert!(!app.activate(button));
+    assert!(!app.wheel(
+        Point::ZERO,
+        Point::new(0., 40.),
+        Modifiers::default(),
+        true,
+        None
+    ));
+    assert!(app.scene().items.is_empty());
+    assert!(app.snapshot().items.is_empty());
+    assert!(app.allow_close());
+}
+
+#[test]
+fn a_late_child_observes_the_live_container_through_structural_branches() {
+    let mut app = App::new(|_| {});
+    let (rows, open) = app.mount(|ui| {
+        let rows = ui.keyed::<i32, ()>();
+        let open = ui.state(false);
+        ui.row(|ui| {
+            ui.text("label").height(24.);
+            ui.show(open, move |ui| {
+                ui.each(rows, |ui, _, _| {
+                    let mut row = ui.parent();
+                    let over = row.interaction();
+                    let geometry = row.geometry();
+                    let target = row.target();
+                    ui.show(over.select(|s| s.hovered), move |ui| {
+                        ui.text(geometry.select(|g| format!("{}", g.size.width)))
+                            .test_id("more")
+                            .on_activate(move |cx| target.focus(cx));
+                    });
+                });
+            });
+        })
+        .size(200., 40.)
+        .focusable()
+        .test_id("row");
+        (rows, open)
+    });
+    app.event(Event::PointerMove(Point::new(10., 10.)));
+    app.update(|cx| {
+        rows.insert(cx, 1, ());
+        open.set(cx, true);
+    });
+    let more = app.find("more").unwrap();
+    assert!(
+        app.semantics()
+            .iter()
+            .any(|s| s.id == more && s.name == "200")
+    );
+    assert!(app.activate(more));
+    assert_eq!(app.focused(), app.find("row"));
+    app.update(|cx| open.set(cx, false));
+    assert!(app.find("more").is_none());
+    app.event(Event::PointerLeave);
+    app.update(|cx| open.set(cx, true));
+    assert!(app.find("more").is_none());
+    app.event(Event::PointerMove(Point::new(10., 10.)));
+    assert!(app.find("more").is_some());
+    app.event(Event::PointerLeave);
+    assert!(app.find("more").is_none());
+}

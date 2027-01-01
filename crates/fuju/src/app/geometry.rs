@@ -274,7 +274,12 @@ impl Tree {
             let l = node.layout.result;
             Some(ChildGeometry {
                 id,
-                layout: Rect::new(l.location.x, l.location.y, l.size.width, l.size.height),
+                layout: Rect::new(
+                    l.location.x + parent.content_shift_x(),
+                    l.location.y,
+                    l.size.width,
+                    l.size.height,
+                ),
                 geometry: node.geometry(),
             })
         })
@@ -300,6 +305,8 @@ impl App {
         self.tree.borrow().nodes.get(id).map(Node::geometry)
     }
 
+    /// Collect direct child placements from the most recent layout. A missing parent returns
+    /// `None`.
     pub fn child_geometry(&self, id: NodeId) -> Option<Vec<ChildGeometry>> {
         let tree = self.tree.borrow();
         tree.nodes.get(id)?;

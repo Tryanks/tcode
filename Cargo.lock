@@ -2911,6 +2911,7 @@ dependencies = [
  "cc",
  "clipboard-win",
  "cosmic-text",
+ "fuju-portable-text",
  "futures-channel",
  "futures-lite",
  "gdkx11",
@@ -2948,6 +2949,13 @@ dependencies = [
  "winit",
  "wry",
  "zbus 5.19.0",
+]
+
+[[package]]
+name = "fuju-portable-text"
+version = "0.1.0"
+dependencies = [
+ "cosmic-text",
 ]
 
 [[package]]

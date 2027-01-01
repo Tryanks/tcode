@@ -1,4 +1,4 @@
-use super::{Phase, Read, Runtime, Rx, ScopeId, State};
+use super::{Read, Runtime, Rx, ScopeId, State};
 use std::{marker::PhantomData, rc::Rc, sync::Arc};
 
 /// A typed calculation accepted by a property. The result type is explicit
@@ -49,12 +49,11 @@ impl<T: 'static, F: Fn(&Rx) -> T + 'static> Input<T> for Formula<T, F> {
         structural: bool,
         apply: impl FnMut(&mut Runtime, T) + 'static,
     ) {
-        let phase = if structural {
-            Phase::Structure
+        if structural {
+            runtime.structure(scope, self.f, apply);
         } else {
-            Phase::Property
-        };
-        runtime.register(scope, phase, self.f, apply);
+            runtime.property(scope, self.f, apply);
+        }
     }
 }
 
@@ -162,7 +161,7 @@ impl<T: AsRef<str> + 'static, F: Fn(&Rx) -> T + 'static> TextInput for Formula<T
         scope: ScopeId,
         mut apply: impl FnMut(String) + 'static,
     ) {
-        runtime.register(scope, Phase::Property, self.f, move |_, mut value| {
+        runtime.property(scope, self.f, move |_, mut value| {
             let text = match (&mut value as &mut dyn std::any::Any).downcast_mut::<String>() {
                 Some(owned) => std::mem::take(owned),
                 None => value.as_ref().to_owned(),

@@ -19,6 +19,7 @@ native = [
     "dep:arboard",
     "dep:clipboard-win",
     "dep:wgpu",
+    "dep:fuju-portable-text",
     "dep:swash",
     "dep:windows",
     "dep:windows-core",
@@ -38,7 +39,7 @@ native = [
 ]
 composition = ["native", "dep:wayland-client", "dep:wayland-protocols", "dep:rustix", "windows?/Win32_Graphics_DirectComposition", "windows?/Win32_Graphics_Direct2D_Common"]
 webview = ["native", "dep:wry", "dep:gtk", "dep:gdkx11", "dep:serde_json", "dep:webkit2gtk", "dep:cairo-rs", "dep:webview2-com", "dep:http"]
-remote-web = ["dep:ttf-parser", "dep:futures-channel", "dep:tungstenite", "dep:mio", "dep:getrandom", "dep:serde_json", "dep:cosmic-text"]
+remote-web = ["dep:ttf-parser", "dep:futures-channel", "dep:tungstenite", "dep:mio", "dep:getrandom", "dep:serde_json", "dep:cosmic-text", "dep:fuju-portable-text"]
 svg = ["dep:resvg"]
 
 [dependencies]
@@ -95,7 +96,7 @@ ndk-sys = { version = "0.6", optional = true, features = ["bitmap"] }
 image = { version = "0.25", default-features = false, optional = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
-cosmic-text = "0.19"
+fuju-portable-text = { path = "support/portable-text", version = "0.1.0", optional = true }
 swash = { version = "0.2", default-features = false, features = ["scale"], optional = true }
 wgpu = { version = "30", default-features = false, features = ["std", "vulkan", "gles", "wgsl"], optional = true }
 pollster = { version = "0.4", optional = true }

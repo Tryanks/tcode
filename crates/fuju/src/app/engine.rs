@@ -8,8 +8,9 @@ use taffy::{
 
 #[derive(Default)]
 pub(crate) struct LayoutNode {
+    pub(crate) style: Style,
     pub(super) children: Vec<Id>,
-    pub(super) style: Style,
+    pub(super) override_style: Option<Box<Style>>,
     pub(super) result: Layout,
     pub(super) cache: taffy::Cache,
     measured_parent_height: Option<f32>,
@@ -19,6 +20,24 @@ pub(crate) struct LayoutNode {
     placement_index: usize,
     pub(crate) placed: Option<Vec<(NodeId, Option<Rect>)>>,
     grid: Option<taffy::DetailedLayoutInfo>,
+}
+
+impl LayoutNode {
+    pub(crate) fn new(style: Style) -> Self {
+        Self {
+            style,
+            ..Self::default()
+        }
+    }
+}
+
+impl Node {
+    pub(super) fn layout_style(&self) -> &Style {
+        self.layout
+            .override_style
+            .as_deref()
+            .unwrap_or(&self.layout.style)
+    }
 }
 
 pub(super) fn node(key: Id) -> NodeId {
@@ -218,7 +237,7 @@ impl LayoutChildren<'_> {
         let output = self
             .engine
             .compute_child_layout(child.to_u64().into(), input);
-        let css = &self.engine.nodes[child].layout.style;
+        let css = self.engine.nodes[child].layout_style();
         let resolve = |_, _| 0.;
         let width = input.parent_size.width;
         let layout = Layout {
@@ -324,7 +343,7 @@ impl Engine<'_> {
 
     fn leaf(&mut self, key: Id, input: LayoutInput, container: bool) -> LayoutOutput {
         let id = node(key);
-        let style = self.nodes[id].layout.style.clone();
+        let style = self.nodes[id].layout_style().clone();
         let width = input.parent_size.width;
         let padding = style.padding.resolve_or_zero(width, |_, _| 0.);
         let border = style.border.resolve_or_zero(width, |_, _| 0.);
@@ -411,8 +430,9 @@ impl Engine<'_> {
         input: LayoutInput,
         block: Option<&mut taffy::BlockContext<'_>>,
     ) -> LayoutOutput {
-        let l = &self.nodes[node(key)].layout;
-        let mut output = match l.style.display {
+        let n = &self.nodes[node(key)];
+        let l = &n.layout;
+        let mut output = match n.layout_style().display {
             Display::None => return taffy::compute_hidden_layout(self, key),
             _ if l.placed.is_some() => self.leaf(key, input, true),
             _ if l.children.is_empty() => self.leaf(key, input, false),
@@ -450,7 +470,7 @@ impl LayoutPartialTree for Engine<'_> {
     where
         Self: 'a;
     fn get_core_container_style(&self, key: Id) -> &Style {
-        &self.nodes[node(key)].layout.style
+        self.nodes[node(key)].layout_style()
     }
     fn set_unrounded_layout(&mut self, key: Id, layout: &Layout) {
         self.nodes[node(key)].layout.result = *layout

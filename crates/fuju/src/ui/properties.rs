@@ -125,8 +125,9 @@ impl View<'_> {
                         // Placement and semantics are applied to retained draws.
                         Transform | Opacity | Selected | Enabled | Cursor | PointerEvents
                         | UserScroll | MiddleScroll | Accessibility | Name => tree.changed = true,
-                        Color | Corners | Background | Gradient | Border | BorderColor
-                        | Shadows => tree.change(id, false),
+                        // Color is inherited. Corners affect descendant clips.
+                        Color | Corners => tree.change(id, false),
+                        Background | Gradient | Border | BorderColor | Shadows => tree.repaint(id),
                         Width | Height | Position | Gap | Padding | Font | FontSize | Spans
                         | InlineAt | TextOptions | LineHeight | TextAlign | ImageOptions
                         | Visible | FieldOptions | ReadOnly => tree.change(id, true),

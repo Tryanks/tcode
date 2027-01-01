@@ -24,6 +24,13 @@ impl Node {
             }
         }
     }
+    pub(crate) fn publish_editing(&self, rt: &mut Runtime) -> bool {
+        let Some(state) = self.editing else {
+            return false;
+        };
+        let input = self.layout.visible.then(|| self.input_state()).flatten();
+        rt.run(self.scope, |cx| state.set(cx, input))
+    }
     pub(super) fn input_state(&self) -> Option<TextInputState> {
         if let Some(e) = &self.editor {
             Some(e.borrow().input_state())
@@ -33,6 +40,7 @@ impl Node {
     }
 }
 impl App {
+    /// Set the keyboard editing rules for this window and its built-in fields.
     pub fn set_editing_convention(&mut self, convention: EditingConvention) {
         self.update_window(|w| w.convention = convention);
     }
@@ -48,6 +56,7 @@ impl App {
             }
         }
     }
+    /// Return the active text navigation and shortcut conventions.
     pub fn editing_convention(&self) -> EditingConvention {
         self.tree.borrow().editing_convention
     }
@@ -66,7 +75,9 @@ impl App {
     /// Apply an operation to this particular mounted client. This also
     /// works for application elements that consume Event::Edit.
     pub fn apply_edit(&mut self, id: NodeId, edit: TextEdit) -> bool {
-        self.flush();
+        if !self.begin_input() {
+            return false;
+        }
         let accepted = self.apply_edit_inner(id, edit);
         self.flush();
         accepted
@@ -86,6 +97,7 @@ impl App {
             n.input_state().is_some_and(|s| s.marked.is_some())
         }
     }
+    /// Get the keyboard purpose of the focused editable client, if any.
     pub fn input_purpose(&self) -> Option<InputPurpose> {
         let t = self.tree.borrow();
         let n = t.nodes.get(self.focus?)?;
@@ -126,6 +138,8 @@ impl App {
             g.selection(range).collect()
         }
     }
+    /// Resolve a window point to a UTF-8 byte position and caret affinity using the last
+    /// placement.
     pub fn text_position(&self, id: NodeId, point: Point) -> Option<TextHit> {
         let t = self.tree.borrow();
         let n = t.nodes.get(id).filter(|n| n.layout.visible)?;

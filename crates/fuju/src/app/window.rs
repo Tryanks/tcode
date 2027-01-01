@@ -159,6 +159,7 @@ impl WindowHandle {
             requests,
         }
     }
+    /// Observe window size, scale, focus, insets and host preferences together.
     pub fn info(self) -> Read<WindowInfo> {
         self.info.read()
     }
@@ -185,6 +186,7 @@ impl WindowHandle {
     pub fn text_system(self) -> Read<Rc<dyn TextSystem>> {
         self.fonts.read()
     }
+    /// Observe the language tag supplied by the host. An empty tag means none was supplied.
     pub fn language(self) -> Read<String> {
         self.language.read()
     }
@@ -206,6 +208,7 @@ impl WindowHandle {
         self.requests
             .update(cx, |q| q.push(ui::Request::After(Box::new(f))));
     }
+    /// Queue a window operation for the host after the current callback returns.
     pub fn request(self, cx: &mut Cx, request: WindowRequest) {
         self.requests
             .update(cx, |q| q.push(ui::Request::Window(request)));
@@ -222,6 +225,8 @@ impl WindowHandle {
             },
         );
     }
+    /// Offer plain text and optional HTML. The host reports success to `done` if the caller's
+    /// scope still lives.
     pub fn write_clipboard(
         self,
         cx: &mut Cx,
@@ -250,6 +255,7 @@ impl WindowHandle {
         let reply = cx.reply(done);
         self.request(cx, WindowRequest::WriteClipboardPng { png, reply });
     }
+    /// Request text in the specified format. The reply is `None` if that format is unavailable.
     pub fn read_clipboard(
         self,
         cx: &mut Cx,
@@ -259,12 +265,15 @@ impl WindowHandle {
         let reply = cx.reply(done);
         self.request(cx, WindowRequest::ReadClipboard { format, reply });
     }
+    /// Request a new window title from the host.
     pub fn title(self, cx: &mut Cx, title: impl Into<String>) {
         self.request(cx, WindowRequest::Title(title.into()));
     }
+    /// Ask the host to enter or leave full screen. Observe [Self::info] for the actual result.
     pub fn fullscreen(self, cx: &mut Cx, enabled: bool) {
         self.request(cx, WindowRequest::Fullscreen(enabled));
     }
+    /// Start a normal close request, including any registered close guards.
     pub fn request_close(self, cx: &mut Cx) {
         self.request(cx, WindowRequest::RequestClose);
     }
@@ -282,6 +291,7 @@ pub(crate) struct WindowHost {
 }
 
 impl Ui<'_> {
+    /// Get a handle to observe this window and queue requests to its host.
     pub fn window(&self) -> WindowHandle {
         self.tree.borrow().window
     }
@@ -303,6 +313,7 @@ impl Ui<'_> {
 }
 
 impl App {
+    /// Get a handle for observing and addressing this window from application code.
     pub fn window(&self) -> WindowHandle {
         self.tree.borrow().window
     }
@@ -325,6 +336,7 @@ impl App {
             w.drag.set(cx, drag);
         });
     }
+    /// Read the latest window metrics, preferences and host flags.
     pub fn window_info(&self) -> WindowInfo {
         let info = self.window().info();
         self.peek(|rx| info.get(rx))
@@ -332,6 +344,9 @@ impl App {
     /// Publish host changes together. Use resize for a size-only update.
     /// Changes are visible to bindings on the next flush.
     pub fn update_window(&mut self, update: impl FnOnce(&mut WindowInfo)) {
+        if self.rt.is_failed() {
+            return;
+        }
         let old = self.window_info();
         let mut next = old;
         update(&mut next);
@@ -373,19 +388,26 @@ impl App {
         self.publish_info(next);
         if next.focused != old.focused {
             self.event(Event::WindowFocus(next.focused));
+        } else if next.occluded != old.occluded || next.suspended != old.suspended {
+            // A hidden window may not get a further draw to retire its timer.
+            self.sync_caret(false);
         }
     }
     pub(super) fn publish_info(&mut self, next: WindowInfo) {
         let info = self.window().info;
         self.rt.run(self.rt.root(), |cx| info.set(cx, next));
     }
+    /// Publish the host's language tag to observers of [WindowHandle::language].
     pub fn set_language(&mut self, language: impl Into<String>) {
         let value = self.window().language;
         self.rt
             .run(self.rt.root(), |cx| value.set(cx, language.into()));
     }
+    /// Ask close guards from newest to oldest. The first refusal stops the close.
     pub fn allow_close(&mut self) -> bool {
-        self.flush();
+        if !self.begin_input() {
+            return true;
+        }
         let guards = self.tree.borrow().host.guards.clone();
         let allowed = guards.borrow().iter().rev().all(|(scope, guard)| {
             self.rt.run(*scope, |cx| guard.borrow_mut()(cx)) == CloseDecision::Allow
@@ -393,6 +415,7 @@ impl App {
         self.flush();
         allowed
     }
+    /// Drain the operations ready for the host, in request order.
     pub fn take_window_requests(&mut self) -> Vec<WindowRequest> {
         let mut t = self.tree.borrow_mut();
         std::mem::take(&mut t.host.requests)
@@ -400,6 +423,7 @@ impl App {
     pub(super) fn queue_window_request(&mut self, request: WindowRequest) {
         self.tree.borrow_mut().host.requests.push(request);
     }
+    /// Check whether any host operations are ready to drain.
     pub fn has_window_requests(&self) -> bool {
         !self.tree.borrow().host.requests.is_empty()
     }

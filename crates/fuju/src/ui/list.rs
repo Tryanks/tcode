@@ -678,6 +678,7 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
         let pad = f64::from(node.padding.y - clipped.y);
         let viewport = f64::from(node.content_size.height);
         let gap = node
+            .layout
             .style
             .gap
             .height
@@ -858,11 +859,11 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
 // A missing spacer must take up no gap either.
 fn spacer(t: &mut Tree, id: NodeId, height: f32, hidden: bool) -> bool {
     let n = &mut t.nodes[id];
-    if n.hidden == hidden && n.style.size.height == length(height) {
+    if n.hidden == hidden && n.layout.style.size.height == length(height) {
         return false;
     }
     n.hidden = hidden;
-    n.style.size.height = length(height);
+    n.layout.style.size.height = length(height);
     t.change(id, true);
     true
 }

@@ -251,10 +251,10 @@ impl Editor {
         self.composition.is_some()
     }
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+        self.history.can_undo()
     }
     pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
+        self.history.can_redo()
     }
 
     pub fn set_filter(&mut self, accept: impl Fn(&str) -> bool + 'static) {
@@ -272,11 +272,17 @@ impl Editor {
             return false;
         }
         if text != self.current.text {
-            self.before_edit();
+            self.history
+                .buffer(&self.current, &text, selection, self.is_composing());
+            self.revision = self.revision.wrapping_add(1);
+            self.composition = None;
             self.current.text = text;
+            self.checked_single_line = !self.multiline;
+        } else if selection != self.presented_selection() {
+            self.history.end_group();
         }
         self.cancel_mark();
-        self.select(selection.anchor, selection.cursor);
+        self.set_selection(selection.anchor, selection.cursor);
         true
     }
     pub(super) fn cancel_mark(&mut self) {
@@ -299,6 +305,15 @@ impl Editor {
         text: &str,
         mark: Option<TextSelection>,
     ) -> bool {
+        self.splice(range, text, mark, Kind::Single)
+    }
+    pub(super) fn splice(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        mark: Option<TextSelection>,
+        kind: Kind,
+    ) -> bool {
         if self.options.read_only {
             return false;
         }
@@ -311,6 +326,9 @@ impl Editor {
         }
         let start = range.start;
         let end = start + text.len();
+        if mark.is_none() && !self.is_composing() {
+            return self.commit_range(range, text, kind);
+        }
         let mut next = current.into_owned();
         next.replace_range(range, text);
         if let Some(selection) = mark {
@@ -326,9 +344,56 @@ impl Editor {
         }
         self.submit(next, TextSelection::caret(end))
     }
+    fn commit_range(&mut self, range: Range<usize>, text: &str, kind: Kind) -> bool {
+        let end = range.start + text.len();
+        if self.text()[range.clone()] == *text {
+            self.select(end, end);
+            return true;
+        }
+        // A filter or a length limit must see a valid candidate before
+        // the document and journal change. Ordinary typing edits in place.
+        let candidate = if self.filter.is_some() || self.options.max_length != 0 {
+            let mut next = self.text().to_owned();
+            next.replace_range(range.clone(), text);
+            if !self.allowed(&next) {
+                return false;
+            }
+            Some(next)
+        } else {
+            // Imported text and undo can bring in line breaks. Once checked,
+            // only the inserted slice needs inspection on the next keystroke.
+            let breaks = ['\n', '\r', '\u{2028}', '\u{2029}'];
+            if !self.multiline
+                && (text.contains(breaks)
+                    || !self.checked_single_line
+                        && (self.text()[..range.start].contains(breaks)
+                            || self.text()[range.end..].contains(breaks)))
+            {
+                return false;
+            }
+            None
+        };
+        self.history.record(
+            &self.current,
+            range.clone(),
+            text,
+            TextSelection::caret(end),
+            kind,
+        );
+        if let Some(next) = candidate {
+            self.current.text = next;
+        } else {
+            self.current.text.replace_range(range, text);
+        }
+        self.checked_single_line = !self.multiline;
+        self.revision = self.revision.wrapping_add(1);
+        self.set_selection(end, end);
+        true
+    }
     fn mark(&mut self, text: String, selection: TextSelection, range: Range<usize>) {
         self.revision = self.revision.wrapping_add(1);
         self.follow = true;
+        self.history.end_group();
         self.composition = Some(Composition {
             text,
             selection,

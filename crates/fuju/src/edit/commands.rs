@@ -403,7 +403,12 @@ impl Editor {
                     range = p.min(self.cursor())..p.max(self.cursor());
                 }
                 if !range.is_empty() {
-                    self.replace_range(Some(range), "", None);
+                    let kind = match by {
+                        Backward => Kind::Backspace,
+                        Forward => Kind::Delete,
+                        _ => Kind::Single,
+                    };
+                    self.splice(Some(range), "", None, kind);
                 }
             }
             SelectAll => {

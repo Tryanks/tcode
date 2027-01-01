@@ -74,9 +74,12 @@ impl Node {
     }
 }
 impl App {
+    /// Get a snapshot of the last arranged paragraph and its transform and clipping in window
+    /// coordinates.
     pub fn text_geometry(&self, id: NodeId) -> Option<TextGeometry> {
         self.tree.borrow().nodes.get(id)?.text_geometry()
     }
+    /// Borrow the current text measurer and shaper for this window.
     pub fn text_system(&self) -> &dyn TextSystem {
         self.fonts.as_ref()
     }

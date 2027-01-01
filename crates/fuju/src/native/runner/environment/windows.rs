@@ -7,8 +7,9 @@ use ::windows::{
             Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SystemParametersInfoW,
-                WM_NCDESTROY, WM_SETTINGCHANGE,
+                GetCaretBlinkTime, GetSystemMetrics, SM_CARETBLINKINGENABLED,
+                SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SYSTEM_METRICS_INDEX,
+                SystemParametersInfoW, WM_NCDESTROY, WM_SETTINGCHANGE,
             },
         },
     },
@@ -57,6 +58,19 @@ unsafe extern "system" fn changed(
 }
 
 pub(super) fn refresh(app: &mut App) {
+    // Both calls read process-independent user settings and take no pointers.
+    let interval = unsafe {
+        if GetSystemMetrics(SYSTEM_METRICS_INDEX(SM_CARETBLINKINGENABLED as i32)) == 0 {
+            Duration::ZERO
+        } else {
+            match GetCaretBlinkTime() {
+                u32::MAX => Duration::ZERO,
+                0 => CARET_INTERVAL,
+                ms => Duration::from_millis(ms.min(10_000).into()),
+            }
+        }
+    };
+    app.system_caret_blink(interval);
     let mut contrast = HIGHCONTRASTW {
         cbSize: size_of::<HIGHCONTRASTW>() as u32,
         ..Default::default()

@@ -17,11 +17,16 @@ pub enum Button {
     Other(u16),
 }
 
+/// Host input and notifications delivered to [crate::View] handlers.
+/// Pass logical window coordinates to [crate::App::event]. During routing,
+/// positions are local to each receiver except where a variant states otherwise.
+/// [crate::Cx::event_info] retains the window position and original target.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// A presented popup closed due to its dismissal policy. Update the
     /// source model to remove it from the next presentation.
     Dismiss,
+    /// A mouse, pen or synthesized touch button press.
     PointerDown {
         position: Point,
         button: Button,
@@ -33,15 +38,21 @@ pub enum Event {
         button: Button,
         modifiers: Modifiers,
     },
+    /// A button release, routed to the captured view when applicable.
     PointerUp {
         position: Point,
         button: Button,
         modifiers: Modifiers,
     },
+    /// A pointer moved. The point is local to the receiving view.
     PointerMove(Point),
+    /// The pointer left the window. Use [Self::Hover] for a view boundary.
     PointerLeave,
+    /// Cancel a pending press or drag without activating the target.
     PointerCancel,
+    /// The host reported a new set of held modifier keys.
     ModifiersChanged(Modifiers),
+    /// One phase of a contact. The same ID identifies all phases of that contact.
     Touch {
         id: u64,
         phase: Touch,
@@ -62,47 +73,60 @@ pub enum Event {
         scale: f32,
         rotation: f32,
     },
-    LongPress {
-        position: Point,
-    },
-    Scrolled {
-        offset: Point,
-        source: ScrollSource,
-    },
+    /// A contact stayed within the movement threshold for the long press interval.
+    LongPress { position: Point },
+    /// A viewport's offset changed. The source distinguishes user input from a programmatic
+    /// move.
+    Scrolled { offset: Point, source: ScrollSource },
+    /// Keyboard focus entered or left this subtree.
     FocusWithin(bool),
-    Scroll {
-        position: Point,
-        delta: Point,
-    },
+    /// Request scrolling by a logical delta at a point. [Self::Scrolled] reports the resulting
+    /// position.
+    Scroll { position: Point, delta: Point },
+    /// A logical key was pressed or released. Use [crate::Cx::key_input] for physical key
+    /// details.
     Key {
         key: String,
         down: bool,
         modifiers: Modifiers,
         repeat: bool,
     },
+    /// Insert committed text from the keyboard or input method.
     Text(String),
+    /// Apply an exact text edit or selection change to the receiving client.
     Edit(crate::TextEdit),
+    /// Perform an editing operation such as moving one word or deleting a selection.
     TextCommand(crate::TextCommand),
+    /// Update uncommitted IME text. Selection offsets are UTF-8 bytes within the composition.
     Preedit {
         text: String,
         selection: Option<Range<usize>>,
     },
+    /// Insert text supplied by the clipboard.
     Paste(String),
+    /// Offer the selection to the clipboard without removing it.
     Copy,
+    /// Copy the selection and remove it if the write succeeds.
     Cut,
+    /// A payload entered, moved across or left a target, or was dropped on it.
     Drag {
         phase: crate::DragPhase,
         position: Point,
         data: crate::DragData,
     },
-    DragFinished {
-        accepted: bool,
-    },
+    /// Notify the drag source whether a target accepted the drop.
+    DragFinished { accepted: bool },
+    /// Host file paths offered when a file drop has no accepting drag handler.
     Files(Vec<std::path::PathBuf>),
+    /// The host window gained or lost input focus.
     WindowFocus(bool),
+    /// This view gained or lost keyboard focus.
     Focus(bool),
+    /// The pointer entered or left this view's hover path.
     Hover(bool),
+    /// Invoke the view's primary action, independent of the input device.
     Activate,
+    /// An assistive technology requested an action on this view.
     Access(crate::AccessAction),
 }
 

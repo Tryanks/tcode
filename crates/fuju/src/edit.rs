@@ -5,13 +5,15 @@ use unicode_segmentation::UnicodeSegmentation;
 mod buffer;
 pub use buffer::EditBuffer;
 pub(crate) use buffer::SharedEditor;
+mod history;
+use history::{History, Kind};
 mod commands;
 pub use commands::*;
 mod input;
 pub use input::*;
 type Filter = std::rc::Rc<dyn Fn(&str) -> bool>;
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Snapshot {
     text: String,
     anchor: usize,
@@ -21,8 +23,8 @@ struct Snapshot {
 #[derive(Default)]
 pub struct Editor {
     current: Snapshot,
-    undo: Vec<Snapshot>,
-    redo: Vec<Snapshot>,
+    history: History,
+    checked_single_line: bool,
     pub multiline: bool,
     pub convention: EditingConvention,
     pub viewport: Size,
@@ -74,12 +76,17 @@ impl Editor {
         a.min(b)..a.max(b)
     }
     pub fn select(&mut self, anchor: usize, cursor: usize) {
+        self.history.end_group();
+        self.set_selection(anchor, cursor);
+    }
+    fn set_selection(&mut self, anchor: usize, cursor: usize) {
         self.goal = None;
         self.follow = true;
         self.affinity = Affinity::Downstream;
         self.current.anchor = floor(self.text(), anchor);
         self.current.cursor = floor(self.text(), cursor);
     }
+    /// Replace the document from an external model, discarding local history if it differs.
     pub fn sync(&mut self, text: &str) {
         if self.text() == text {
             return;
@@ -88,22 +95,14 @@ impl Editor {
         self.current.text = text.to_owned();
         self.select(self.current.anchor, self.cursor());
         self.composition = None;
-        self.undo.clear();
-        self.redo.clear();
-    }
-    fn before_edit(&mut self) {
-        self.revision = self.revision.wrapping_add(1);
-        if self.undo.len() >= 100 {
-            self.undo.remove(0);
-        }
-        self.undo.push(self.current.clone());
-        self.redo.clear();
-        self.composition = None;
+        self.history = History::default();
+        self.checked_single_line = false;
     }
     pub fn replace(&mut self, s: &str) {
         self.replace_range(None, s, None);
     }
     fn restored(&mut self) {
+        self.checked_single_line = false;
         self.revision = self.revision.wrapping_add(1);
         self.composition = None;
         self.follow = true;
@@ -111,18 +110,12 @@ impl Editor {
         self.goal = None;
     }
     pub fn undo(&mut self) {
-        if !self.options.read_only
-            && let Some(v) = self.undo.pop()
-        {
-            self.redo.push(std::mem::replace(&mut self.current, v));
+        if !self.options.read_only && self.history.undo(&mut self.current) {
             self.restored();
         }
     }
     pub fn redo(&mut self) {
-        if !self.options.read_only
-            && let Some(v) = self.redo.pop()
-        {
-            self.undo.push(std::mem::replace(&mut self.current, v));
+        if !self.options.read_only && self.history.redo(&mut self.current) {
             self.restored();
         }
     }
@@ -236,6 +229,7 @@ impl Editor {
                 }
             }
             Event::Focus(false) => {
+                self.history.end_group();
                 self.cancel_mark();
                 self.drag = None;
                 return false;
@@ -247,7 +241,13 @@ impl Editor {
                     } else {
                         s.replace(['\n', '\r', '\u{2028}', '\u{2029}'], "")
                     };
-                    if !s.is_empty() && !self.replace_range(None, &s, None) {
+                    let kind =
+                        if matches!(event, Event::Text(_)) && s.graphemes(true).nth(1).is_none() {
+                            Kind::Type
+                        } else {
+                            Kind::Single
+                        };
+                    if !s.is_empty() && !self.splice(None, &s, None, kind) {
                         self.cancel_mark();
                     }
                 }

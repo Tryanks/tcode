@@ -286,6 +286,8 @@ impl Ui<'_> {
 }
 
 impl View<'_> {
+    /// Set the initial browser options on a view created by [Ui::webview]. Panics on other
+    /// views.
     pub fn web_options(self, options: WebOptions) -> Self {
         self.tree.borrow_mut().nodes[self.id]
             .webview
@@ -349,6 +351,7 @@ impl View<'_> {
         self
     }
 
+    /// Get a handle for controlling the embedded browser. Panics if this view has no WebView.
     pub fn webview_handle(&self) -> WebViewHandle {
         self.tree.borrow().nodes[self.id]
             .webview

@@ -631,3 +631,136 @@ fn a_replaced_range_keeps_its_text_but_moves_and_deletes_as_one_unit() {
     app.event(Event::TextCommand(TextCommand::Delete(Movement::Forward)));
     assert_eq!(app.field(id).unwrap().text, "ab");
 }
+
+#[test]
+fn a_custom_selection_is_published_even_when_only_paint_changes() {
+    struct Client {
+        cursor: State<usize>,
+        editor: Editor,
+    }
+    impl Element for Client {
+        fn update(&mut self, rx: &Rx, inv: &mut Invalidate) {
+            let at = self.cursor.get(rx);
+            self.editor.select(at, at);
+            inv.paint();
+        }
+        fn text_input(&self) -> Option<TextInputState> {
+            Some(self.editor.input_state())
+        }
+    }
+    let mut handles = None;
+    let mut app = App::new(|ui| {
+        let cursor = ui.state(0);
+        let mut client = ui
+            .element(Client {
+                cursor,
+                editor: Editor::new("hello".into()),
+            })
+            .size(120., 20.);
+        handles = Some((cursor, client.target(), client.editing()));
+    });
+    let (cursor, target, editing) = handles.unwrap();
+    app.scene();
+    assert_eq!(
+        app.peek(|rx| editing.cloned(rx)).unwrap().selection.cursor,
+        0
+    );
+    app.update(|cx| cursor.set(cx, 5));
+    let input = app.text_input(target.id()).unwrap();
+    assert_eq!(input.selection, TextSelection::caret(5));
+    assert_eq!(app.peek(|rx| editing.cloned(rx)), Some(input));
+}
+
+#[test]
+fn typing_groups_words_and_consecutive_deletions_keep_their_direction() {
+    let mut e = Editor::default();
+    let layout = TextLayout::default();
+    let type_text = |e: &mut Editor, text: &str| {
+        for ch in text.chars() {
+            assert!(e.handle(&Event::Text(ch.to_string()), &layout, &mut None));
+        }
+    };
+    type_text(&mut e, "hello world");
+    e.undo();
+    assert_eq!(e.text(), "hello ");
+    e.undo();
+    assert_eq!(e.text(), "");
+    e.redo();
+    e.redo();
+    e.select(5, 5);
+    for by in [Movement::Backward, Movement::Forward] {
+        for _ in 0..2 {
+            assert!(e.handle(
+                &Event::TextCommand(TextCommand::Delete(by)),
+                &layout,
+                &mut None
+            ));
+        }
+    }
+    assert_eq!(e.text(), "helorld");
+    e.undo();
+    assert_eq!((e.text(), e.cursor()), ("hel world", 3));
+    e.undo();
+    assert_eq!((e.text(), e.cursor()), ("hello world", 5));
+    e.select(11, 0);
+    type_text(&mut e, "👋");
+    assert!(!e.can_redo());
+    e.undo();
+    assert_eq!(e.presented_selection(), TextSelection::new(11, 0));
+    e.redo();
+    assert_eq!(e.presented_selection(), TextSelection::caret("👋".len()));
+    type_text(&mut e, &"文".repeat(250));
+    e.undo();
+    assert_eq!(e.text(), "👋");
+}
+
+#[test]
+fn focus_changes_paste_and_composition_separate_undo_steps() {
+    let mut app = App::new(|ui| {
+        let draft = ui.state(String::new());
+        ui.text_field(draft)
+            .filter_edit(|s| !s.contains('!'))
+            .test_id("draft");
+    });
+    let id = app.find("draft").unwrap();
+    app.focus(Some(id));
+    app.event(Event::Text("a".into()));
+    app.event(Event::Text("b".into()));
+    app.focus(None);
+    app.focus(Some(id));
+    app.event(Event::Text("c".into()));
+    app.event(Event::Paste("de".into()));
+    for mark in ["h", "hao"] {
+        app.event(Event::Preedit {
+            text: mark.into(),
+            selection: None,
+        });
+    }
+    app.event(Event::Text("好".into()));
+    app.event(Event::Text("!".into()));
+    app.event(Event::Text("f".into()));
+    for expected in ["abcde好", "abcde", "abc", "ab", ""] {
+        assert!(app.apply_edit(id, TextEdit::Undo));
+        assert_eq!(app.field(id).unwrap().text, expected);
+    }
+    assert!(!app.apply_edit(id, TextEdit::Undo));
+}
+
+#[test]
+fn native_buffer_edits_group_at_the_actual_caret_in_repeated_text() {
+    let mut e = Editor::new("🌲🌲".into());
+    e.select(4, 4);
+    for (text, caret) in [("🌲🌲🌲", 8), ("🌲🌲🌲🌲", 12), ("🌲🌲🌲", 8), ("🌲🌲", 4)]
+    {
+        assert!(e.apply(&TextEdit::Buffer {
+            text: text.into(),
+            selection: TextSelection::caret(caret),
+            marked: None,
+        }));
+    }
+    e.undo();
+    assert_eq!((e.text(), e.cursor()), ("🌲🌲🌲🌲", 12));
+    e.undo();
+    assert_eq!((e.text(), e.cursor()), ("🌲🌲", 4));
+    assert!(!e.can_undo());
+}

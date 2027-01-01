@@ -374,6 +374,7 @@ impl Runtime {
 }
 
 impl Cx<'_> {
+    /// Borrow the frame clock through a weak handle scoped to this callback's owner.
     pub fn clock(&self) -> Clock {
         self.tx.runtime.clock(self.scope)
     }
@@ -399,6 +400,7 @@ impl Cx<'_> {
     pub fn after(&mut self, delay: Duration, f: impl FnOnce(&mut Cx) + 'static) -> Timer {
         self.once(self.scope, Phase::Tick, delay, f)
     }
+    /// Run once on the next clock tick if the current scope is still alive.
     pub fn next_frame(&mut self, f: impl FnOnce(&mut Cx) + 'static) -> Timer {
         self.after(Duration::ZERO, f)
     }

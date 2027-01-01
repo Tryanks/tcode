@@ -207,6 +207,9 @@ impl App {
     /// Nodes in paint order, with parents preceding children. Virtual rows
     /// are indexed against the full collection, including unmounted rows.
     pub fn semantics(&self) -> Vec<SemanticNode> {
+        if self.rt.is_failed() {
+            return vec![];
+        }
         let t = self.tree.borrow();
         let mut result = Vec::with_capacity(t.order.len());
         let mut omitted = HashSet::new();
@@ -323,7 +326,9 @@ impl App {
     /// Apply a request to a mounted accessible element. Requests from an
     /// obsolete frame cannot address a later occupant of the same slot.
     pub fn access(&mut self, id: NodeId, action: AccessAction) -> bool {
-        self.flush();
+        if !self.begin_input() {
+            return false;
+        }
         let Some(entry) = self.semantics().into_iter().find(|s| s.id == id) else {
             return false;
         };

@@ -2,6 +2,17 @@ use super::*;
 use taffy::prelude::length;
 
 impl Node {
+    // Taffy lays overflowing RTL children out to the left of the viewport.
+    // Fuju's geometry, access actions and scroll offsets count from the
+    // physical left edge of the whole content on both writing directions.
+    pub(super) fn content_shift_x(&self) -> f32 {
+        if self.scrollable && self.editor.is_none() && self.layout.style.direction.is_rtl() {
+            self.scroll_max.x
+        } else {
+            0.
+        }
+    }
+
     pub(super) fn typeset(&mut self, fonts: &dyn TextSystem, width: f32) {
         let width = width.max(0.);
         if self.text_width == width {
@@ -108,6 +119,7 @@ impl Node {
         fonts: &dyn TextSystem,
         widths: &mut crate::text::CanvasWidths,
         focused: bool,
+        caret_visible: bool,
         native: bool,
     ) {
         self.redraw = false;
@@ -132,11 +144,12 @@ impl Node {
                 shadow,
             });
         }
-        let over = if self.pressed { self.active } else { None }.or(if self.hover {
-            self.hot
+        let over = if self.input.pressed {
+            self.active
         } else {
             None
-        });
+        }
+        .or(if self.input.hovered { self.hot } else { None });
         let mut color = over.unwrap_or(self.bg);
         if let Some(gradient) = &self.gradient
             && over.is_none()
@@ -232,7 +245,7 @@ impl Node {
                         );
                     }
                 }
-                if focused && !e.options.read_only {
+                if focused && caret_visible && !e.options.read_only {
                     c.fill(
                         self.text_layout.caret_rect(e.caret_hit()).offset(p),
                         e.options.caret_color.unwrap_or(color),
@@ -285,7 +298,7 @@ impl Tree {
         }
     }
     fn collect_overlays(&mut self, id: NodeId) {
-        if self.nodes[id].hidden || self.nodes[id].style.display == taffy::Display::None {
+        if self.nodes[id].hidden || self.nodes[id].layout.style.display == taffy::Display::None {
             return;
         }
         if self.nodes[id].overlay.is_some() {
@@ -308,17 +321,25 @@ impl Tree {
             n.dirty = true;
             n.redraw = true
         }
-        let mut dirty = n.dirty;
+        // Most boxes hand their style directly to the layout engine. Only
+        // allocate a second copy when the parent or visibility overrides it.
+        let stack_item = in_stack && n.overlay.is_none() && !n.fragment;
+        let overridden = stack_item || n.hidden;
+        let mut dirty = n.dirty || overridden != n.layout.override_style.is_some();
         if dirty {
             n.arrange = true;
-            let style = &mut n.layout.style;
-            style.clone_from(&n.style);
-            if in_stack && n.overlay.is_none() {
-                style.grid_row = taffy::prelude::line(1);
-                style.grid_column = taffy::prelude::line(1);
-            }
-            if n.hidden {
-                style.display = taffy::Display::None
+            if overridden {
+                let style = n.layout.override_style.get_or_insert_default();
+                style.as_mut().clone_from(&n.layout.style);
+                if stack_item {
+                    style.grid_row = taffy::prelude::line(1);
+                    style.grid_column = taffy::prelude::line(1);
+                }
+                if n.hidden {
+                    style.display = taffy::Display::None;
+                }
+            } else {
+                n.layout.override_style = None;
             }
             n.dirty = false;
         }
@@ -335,7 +356,7 @@ impl Tree {
             }
             if custom {
                 children.retain(|&key| {
-                    self.nodes[engine::node(key)].layout.style.display != taffy::Display::None
+                    self.nodes[engine::node(key)].layout_style().display != taffy::Display::None
                 });
             }
             if id == self.root {
@@ -364,8 +385,8 @@ impl Tree {
             width: length(size.width),
             height: length(size.height),
         };
-        if root.style.size != dims {
-            root.style.size = dims;
+        if root.layout.style.size != dims {
+            root.layout.style.size = dims;
             root.dirty = true
         }
         self.prepare(self.root, Font::default(), false);
@@ -373,17 +394,10 @@ impl Tree {
         self.structure = false;
         self.layout_dirty = false;
     }
-    // A structural fragment owns a scope but has no layout box. A custom
-    // layout can place its flattened children without visiting the fragment.
     fn layout_parent(&self, id: NodeId) -> Option<&Node> {
-        let mut parent = self.nodes[id].parent;
-        while let Some(node) = parent.map(|id| &self.nodes[id]) {
-            if !node.fragment {
-                return Some(node);
-            }
-            parent = node.parent;
-        }
-        None
+        self.nodes[id]
+            .parent
+            .map(|parent| &self.nodes[self.containing_box(parent)])
     }
 
     pub(super) fn place_all(&mut self, fonts: &dyn TextSystem, size: Size) {
@@ -465,7 +479,7 @@ impl Tree {
             inherited
         };
         n.skip_input = skipped || n.pointer_events == PointerEvents::None;
-        if n.hidden || n.style.display == taffy::Display::None {
+        if n.hidden || n.layout.style.display == taffy::Display::None {
             return;
         }
         let mut precise_clip = None;
@@ -552,24 +566,31 @@ impl Tree {
             n.effective_opacity = opacity;
             n.effective_enabled = enabled;
             if n.scrollable && n.editor.is_none() {
+                let at_start = n.layout.style.direction.is_rtl()
+                    && n.scroll_source == ScrollSource::Layout
+                    && n.scroll.x == n.scroll_max.x;
                 n.scroll_max = Point::new(
-                    if n.style.overflow.x == taffy::Overflow::Scroll {
+                    if n.layout.style.overflow.x == taffy::Overflow::Scroll {
                         l.scroll_width().max(0.)
                     } else {
                         0.
                     },
                     if n.list.is_some() {
                         n.scroll_max.y
-                    } else if n.style.overflow.y == taffy::Overflow::Scroll {
+                    } else if n.layout.style.overflow.y == taffy::Overflow::Scroll {
                         l.scroll_height().max(0.)
                     } else {
                         0.
                     },
                 );
-                n.scroll.x = n.scroll.x.clamp(0., n.scroll_max.x);
+                n.scroll.x = if at_start {
+                    n.scroll_max.x
+                } else {
+                    n.scroll.x.clamp(0., n.scroll_max.x)
+                };
                 n.scroll.y = n.scroll.y.clamp(0., n.scroll_max.y);
                 let y = if n.list.is_some() { 0. } else { n.scroll.y };
-                world = world * Affine::translate(-n.scroll.x, -y)
+                world = world * Affine::translate(n.content_shift_x() - n.scroll.x, -y)
             }
             self.order.push(id);
             self.paint_order.push((id, false));

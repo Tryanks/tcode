@@ -1,5 +1,7 @@
 //! The native window and its accessibility preferences can change independently.
 use super::*;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use std::time::Duration;
 
 #[cfg(target_vendor = "apple")]
 mod apple;

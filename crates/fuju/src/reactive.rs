@@ -22,7 +22,7 @@ use slotmap::{SlotMap, new_key_type};
 use std::{
     any::Any,
     cell::{Cell, OnceCell},
-    collections::HashSet,
+    collections::BTreeSet,
     fmt,
     hash::{Hash, Hasher},
     marker::PhantomData,
@@ -55,12 +55,14 @@ type Cleanup = Box<dyn FnOnce(&mut Tx)>;
 #[derive(Default)]
 struct Scope {
     parent: Option<OwnerId>,
-    children: HashSet<OwnerId>,
+    // Teardown can run user destructors. Iteration by slot key keeps
+    // identical scope histories reproducible even when slots are reused.
+    children: BTreeSet<OwnerId>,
     values: Vec<ValueId>,
     observers: Vec<ObserverId>,
-    tasks: HashSet<TaskId>,
+    tasks: BTreeSet<TaskId>,
     clock_owner: OnceCell<Rc<()>>,
-    inboxes: Vec<InboxId>,
+    inboxes: BTreeSet<InboxId>,
     cleanup: Vec<Cleanup>,
 }
 
@@ -80,7 +82,7 @@ struct Value {
     payload: Box<dyn Any>,
     signal: OnceCell<Rc<Signal>>,
     derived: Option<ObserverId>,
-    on_remove: Option<fn(&mut Rx, &dyn Any)>,
+    on_remove: Option<fn(&mut Runtime, &dyn Any)>,
 }
 
 impl Value {
@@ -362,9 +364,11 @@ impl Cx<'_> {
     pub fn prevent_default(&mut self) {
         self.prevent = true
     }
+    /// Check whether the default behavior of the current event has been suppressed.
     pub fn default_prevented(&self) -> bool {
         self.prevent
     }
+    /// Return the owner of this callback and the resources it creates.
     pub fn scope(&self) -> ScopeId {
         self.scope
     }
@@ -531,19 +535,25 @@ impl Runtime {
             });
         }
         for key in data.values {
-            if let Some(value) = self.rx.values.remove(key) {
-                if let Some(on_remove) = value.on_remove {
-                    on_remove(&mut self.rx, &*value.payload);
-                }
-                if let Some(signal) = value.signal.get() {
-                    self.changed(signal);
-                }
-            }
+            self.remove_value(key);
         }
         for f in data.cleanup.into_iter().rev() {
             f(&mut Tx { runtime: self })
         }
         true
+    }
+
+    // An observer can hold a weak read of one entry without ever
+    // subscribing to its collection. Wake it just as for ordinary state.
+    fn remove_value(&mut self, key: ValueId) {
+        if let Some(value) = self.rx.values.remove(key) {
+            if let Some(on_remove) = value.on_remove {
+                on_remove(self, &*value.payload);
+            }
+            if let Some(signal) = value.signal.get() {
+                self.changed(signal);
+            }
+        }
     }
 
     fn add_value<T: 'static>(&mut self, scope: ScopeId, value: T) -> Read<T> {
@@ -636,6 +646,15 @@ impl Runtime {
         apply: impl FnMut(&mut Runtime, T) + 'static,
     ) {
         self.register(scope, Phase::Structure, compute, apply);
+    }
+
+    pub(crate) fn property<T: 'static>(
+        &mut self,
+        scope: ScopeId,
+        compute: impl Fn(&Rx) -> T + 'static,
+        apply: impl FnMut(&mut Runtime, T) + 'static,
+    ) {
+        self.register(scope, Phase::Property, compute, apply);
     }
 
     /// Side effects run after structure and property bindings. Only reads in

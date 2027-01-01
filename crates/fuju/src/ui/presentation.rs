@@ -154,7 +154,7 @@ impl Presentation {
             || self.layout.overflow.y == taffy::Overflow::Scroll;
         let clip = self.clip || scrollable;
         let inline = !self.inline_offsets.is_empty();
-        let reflow = n.style != self.layout
+        let reflow = n.layout.style != self.layout
             || n.hidden != self.hidden
             || n.overlay.map(|o| o.options) != self.popup
             || n.custom.is_some()
@@ -221,7 +221,7 @@ impl Presentation {
             watch.reset();
         }
         n.custom = None;
-        n.style = self.layout;
+        n.layout.style = self.layout;
         n.hidden = self.hidden;
         n.opacity = self.opacity.clamp(0., 1.);
         n.transform = self.transform;

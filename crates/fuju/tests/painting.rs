@@ -322,3 +322,175 @@ fn repeated_canvas_runs_share_width_until_shaping_inputs_or_fonts_change() {
     assert_eq!(widths(&mut app), [15., 19.]);
     assert_eq!(count.get(), 4);
 }
+
+#[test]
+fn a_local_paint_change_wakes_the_window_without_repeating_placement() {
+    let placements = Rc::new(Cell::new(0));
+    let mut app = App::new(|_| {});
+    let color = app.mount(|ui| {
+        let color = ui.state(Color::BLACK);
+        ui.column(|_| {}).size(20., 20.).background(color);
+        let count = placements.clone();
+        ui.column(|_| {})
+            .size(20., 20.)
+            .place(move |_| count.set(count.get() + 1));
+        color
+    });
+    app.scene();
+    let first = placements.get();
+    assert!(first > 0);
+    app.update(|cx| color.set(cx, Color::WHITE));
+    assert!(app.needs_frame());
+    let mut snapshot = fuju::Scene::default();
+    app.paint_snapshot(&mut snapshot);
+    assert!(matches!(
+        snapshot.items[0].paint,
+        Paint::Quad {
+            color: Color::WHITE,
+            ..
+        }
+    ));
+    assert!(app.needs_frame());
+    let scene = app.scene();
+    assert_eq!(scene.items, snapshot.items);
+    assert!(!app.needs_frame());
+    assert_eq!(placements.get(), first);
+}
+
+#[test]
+fn only_the_painted_caret_blinks_and_every_edit_starts_it_lit() {
+    use std::time::Duration;
+    const HALF: Duration = Duration::from_millis(500);
+    let placements = Rc::new(Cell::new(0));
+    let mut app = App::new(|_| {});
+    let id = app.mount(|ui| {
+        let count = placements.clone();
+        ui.column(|_| {})
+            .size(10., 10.)
+            .place(move |_| count.set(count.get() + 1));
+        let text = ui.state("hello".to_string());
+        ui.text_field(text).size(220., 30.).id()
+    });
+    app.focus(Some(id));
+    app.advance(Duration::ZERO);
+    let lit = app.scene();
+    let caret = app.caret().unwrap();
+    let paints_caret = |scene: &fuju::Scene| {
+        scene.items.iter().any(|item| {
+            item.node == id
+                && matches!(item.paint, Paint::Quad {rect, ..} if item.transform.bounds(rect) == caret)
+        })
+    };
+    assert!(paints_caret(&lit));
+    assert_eq!(app.next_wake(), None);
+    app.set_caret_blink(Some(HALF));
+    let first = placements.get();
+    app.scene();
+    assert_eq!(app.next_wake(), Some(HALF));
+    app.advance(HALF / 2);
+    assert_eq!(app.next_wake(), Some(HALF / 2));
+    app.advance(HALF / 2);
+    assert!(app.needs_frame());
+    let dim = app.scene();
+    assert!(!paints_caret(&dim));
+    assert_eq!(dim.items.len() + 1, lit.items.len());
+    assert_eq!(app.caret(), Some(caret));
+    assert_eq!(app.text_rects(id, 0..0), [caret]);
+    assert_eq!(app.next_wake(), Some(HALF));
+    app.advance(HALF);
+    assert_eq!(app.scene().items, lit.items);
+    assert_eq!(placements.get(), first);
+    app.advance(HALF);
+    app.apply_edit(id, TextEdit::Select(TextSelection::caret(2)));
+    assert_eq!(app.scene().items.len(), lit.items.len());
+    app.advance(HALF);
+    app.apply_edit(
+        id,
+        TextEdit::Replace {
+            range: None,
+            text: "A".into(),
+        },
+    );
+    assert_eq!(app.scene().items.len(), lit.items.len());
+    app.advance(HALF);
+    app.apply_edit(
+        id,
+        TextEdit::Mark {
+            range: None,
+            text: "ni".into(),
+            selection: None,
+        },
+    );
+    app.scene();
+    assert_eq!(app.next_wake(), None);
+    app.apply_edit(id, TextEdit::Cancel);
+    assert_eq!(app.scene().items.len(), lit.items.len());
+    assert_eq!(app.next_wake(), Some(HALF));
+    app.advance(HALF);
+    app.set_caret_blink(None);
+    assert_eq!(app.scene().items.len(), lit.items.len());
+    assert_eq!(app.next_wake(), None);
+}
+
+#[test]
+fn a_caret_only_wakes_an_active_window_in_sight_and_ready_to_type() {
+    use std::time::Duration;
+    const HALF: Duration = Duration::from_millis(500);
+    let mut app = App::new(|_| {});
+    let (read_only, visible, port) = app.mount(|ui| {
+        let read_only = ui.state(false);
+        let visible = ui.state(true);
+        let port = ui
+            .scroll(|ui| {
+                let text = ui.state("visible".to_string());
+                ui.text_field(text)
+                    .size(140., 24.)
+                    .read_only(read_only)
+                    .visible(visible)
+                    .test_id("edit");
+                ui.column(|_| {}).size(140., 400.);
+            })
+            .size(160., 66.)
+            .id();
+        (read_only, visible, port)
+    });
+    app.advance(Duration::ZERO);
+    app.set_caret_blink(Some(HALF));
+    let idle = |app: &mut App| {
+        app.scene();
+        assert_eq!(app.next_wake(), None);
+    };
+    idle(&mut app);
+    let id = app.find("edit").unwrap();
+    app.focus(Some(id));
+    let lit = app.scene();
+    assert_eq!(app.next_wake(), Some(HALF));
+    for blocked in [
+        |w: &mut WindowInfo, v: bool| w.focused = !v,
+        |w: &mut WindowInfo, v: bool| w.occluded = v,
+        |w: &mut WindowInfo, v: bool| w.suspended = v,
+    ] {
+        app.advance(HALF);
+        app.scene();
+        app.update_window(|w| blocked(w, true));
+        idle(&mut app);
+        app.update_window(|w| blocked(w, false));
+        assert_eq!(app.scene().items, lit.items);
+        assert_eq!(app.next_wake(), Some(HALF));
+    }
+    app.apply_edit(id, TextEdit::SelectAll);
+    idle(&mut app);
+    app.apply_edit(id, TextEdit::Select(TextSelection::caret(0)));
+    app.scroll_to(port, Point::new(0., 130.));
+    idle(&mut app);
+    app.scroll_to(port, Point::ZERO);
+    app.scene();
+    assert_eq!(app.next_wake(), Some(HALF));
+    app.update(|cx| read_only.set(cx, true));
+    idle(&mut app);
+    app.update(|cx| read_only.set(cx, false));
+    app.scene();
+    assert_eq!(app.next_wake(), Some(HALF));
+    app.update(|cx| visible.set(cx, false));
+    idle(&mut app);
+}

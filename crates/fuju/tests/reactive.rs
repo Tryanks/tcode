@@ -548,3 +548,57 @@ fn a_window_frame_outlives_the_view_requesting_it() {
     rt.tick();
     assert!(rt.peek(|rx| done.get(rx)));
 }
+
+#[test]
+fn retiring_a_collection_wakes_a_window_that_only_observes_an_entry() {
+    let mut rt = Runtime::new();
+    let root = rt.root();
+    let child = rt.child(root);
+    let rows = rt.keyed(child);
+    let item = rt.run(root, |cx| rows.insert(cx, 12, "draft"));
+    let rendered = Rc::new(Cell::new(None));
+    let output = rendered.clone();
+    rt.effect(
+        root,
+        move |rx| item.try_with(rx, |v| *v).ok(),
+        move |_, v| output.set(v),
+    );
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let count = wakes.clone();
+    rt.set_waker(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+    });
+    assert_eq!(rendered.get(), Some("draft"));
+    rt.dispose(child);
+    assert_eq!(wakes.load(Ordering::SeqCst), 1);
+    rt.flush();
+    assert_eq!(rendered.get(), None);
+    assert!(!rt.has_pending());
+}
+
+#[test]
+fn the_last_sender_releases_its_callback_after_the_last_delivery() {
+    let mut rt = Runtime::new();
+    let root = rt.root();
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let log = calls.clone();
+    let captured = Rc::new(());
+    let weak = Rc::downgrade(&captured);
+    let address = rt.inbox(root, move |_, n: u32| {
+        let _keep = &captured;
+        log.borrow_mut().push(n);
+    });
+    let other = address.clone();
+    address.send(1).unwrap();
+    drop(address);
+    rt.flush();
+    assert!(weak.upgrade().is_some());
+    std::thread::spawn(move || other.send(2).unwrap())
+        .join()
+        .unwrap();
+    rt.flush();
+    assert_eq!(*calls.borrow(), [1, 2]);
+    assert!(weak.upgrade().is_none());
+    assert!(!rt.has_pending());
+    assert!(rt.is_alive(root));
+}

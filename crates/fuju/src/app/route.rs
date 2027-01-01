@@ -210,6 +210,9 @@ impl App {
     /// Whether the current, flushed UI has a system Back destination.
     /// A host can use this to register a platform callback only when needed.
     pub fn can_go_back(&self) -> bool {
+        if self.rt.is_failed() {
+            return false;
+        }
         self.top_popup().is_some()
             || self.window_info().fullscreen
             || self.has_handler::<ui::NavigateBack>()
@@ -218,7 +221,9 @@ impl App {
     /// Offer system Back to the top popup, full screen, then the focus path.
     /// False leaves navigation to the host.
     pub fn go_back(&mut self) -> bool {
-        self.flush();
+        if !self.begin_input() {
+            return false;
+        }
         let taken = self.back_inner();
         self.flush();
         taken
@@ -246,13 +251,19 @@ impl App {
 
     /// Menu and command invocations follow the same logical focus chain as keys.
     pub fn action<A: 'static>(&mut self, action: A) -> bool {
-        self.flush();
+        if !self.begin_input() {
+            return false;
+        }
         let handled = self.action_inner(self.action_target(), &action);
         self.flush();
         handled
     }
+    /// Dispatch a typed action starting at this view. Returns false when the target is
+    /// unavailable or no handler consumes it.
     pub fn action_at<A: 'static>(&mut self, id: NodeId, action: A) -> bool {
-        self.flush();
+        if !self.begin_input() {
+            return false;
+        }
         let handled = self.available(id) && self.in_scope(id) && self.action_inner(id, &action);
         self.flush();
         handled
@@ -266,7 +277,9 @@ impl App {
     /// Whether a handler for this type exists along the current focus path.
     /// A handler may still decline a particular value.
     pub fn has_action<A: 'static>(&mut self) -> bool {
-        self.flush();
+        if !self.begin_input() {
+            return false;
+        }
         self.has_handler::<A>()
     }
     fn has_handler<A: 'static>(&self) -> bool {
@@ -363,7 +376,12 @@ impl App {
         }
         ids
     }
+    /// Locate the frontmost eligible view at a logical window position using the latest
+    /// placement.
     pub fn hit_test(&self, p: Point) -> Option<NodeId> {
+        if self.rt.is_failed() {
+            return None;
+        }
         let t = self.tree.borrow();
         t.order.iter().rev().copied().find(|&id| {
             let n = &t.nodes[id];
@@ -390,18 +408,17 @@ impl App {
         let within = self.window_focused && self.path(self.focus).contains(&id);
         let mut t = self.tree.borrow_mut();
         let Some(n) = t.nodes.get_mut(id) else { return };
-        n.pressed = self.pressed == Some(id);
+        // A child can start observing its parent after the pointer entered.
+        // Retain the current state even before anyone subscribes.
+        n.input = Interaction {
+            hovered: n.input.hovered,
+            pressed: self.pressed == Some(id),
+            focused: self.window_focused && self.focus == Some(id),
+            focus_within: within,
+            focus_visible: self.pointer.keyboard && self.window_focused && self.focus == Some(id),
+        };
         if let Some(state) = n.interaction {
-            let value = Interaction {
-                hovered: n.hover,
-                pressed: n.pressed,
-                focused: self.window_focused && self.focus == Some(id),
-                focus_within: within,
-                focus_visible: self.pointer.keyboard
-                    && self.window_focused
-                    && self.focus == Some(id),
-            };
-            self.rt.run(n.scope, |cx| state.set(cx, value));
+            self.rt.run(n.scope, |cx| state.set(cx, n.input));
         }
         if n.hot.is_some() || n.active.is_some() || n.editor.is_some() {
             t.change(id, false)
@@ -595,7 +612,7 @@ impl App {
                 let Some(n) = tree.nodes.get_mut(id) else {
                     continue;
                 };
-                n.hover = value;
+                n.input.hovered = value;
                 drop(tree);
                 self.interaction(id);
                 self.send(id, &Event::Hover(value), false);
@@ -668,8 +685,12 @@ impl App {
             }
         }
     }
+    /// Move keyboard focus to an available focusable target in the current scope. Pass `None` to
+    /// clear it.
     pub fn focus(&mut self, target: Option<NodeId>) {
-        self.flush();
+        if !self.begin_input() {
+            return;
+        }
         if let Some(id) = target
             && (!self.in_scope(id)
                 || !self.available(id)
@@ -807,8 +828,11 @@ impl App {
             }
         }
     }
+    /// Route [Event::Activate] to the given view and return whether it was handled.
     pub fn activate(&mut self, id: NodeId) -> bool {
-        self.flush();
+        if !self.begin_input() {
+            return false;
+        }
         if !self.available(id) || !self.in_scope(id) {
             return false;
         }
@@ -858,6 +882,8 @@ impl App {
             self.send(id, &Event::PointerCancel, false);
         }
     }
+    /// Dispatch input and settle resulting UI changes. Hosts with a system clipboard should use
+    /// [Self::event_with_clipboard].
     pub fn event(&mut self, event: Event) -> bool {
         let mut copied = None;
         let handled = self.event_with_clipboard(event, |text| {
@@ -909,6 +935,8 @@ impl App {
         handled
     }
 
+    /// Route a key with its physical and logical details. The writer must report success before
+    /// a cut deletes any text.
     pub fn key_input_with_clipboard(
         &mut self,
         input: KeyInput,
@@ -923,7 +951,9 @@ impl App {
         input: Option<KeyInput>,
         write: impl FnOnce(String) -> bool,
     ) -> bool {
-        self.flush();
+        if !self.begin_input() {
+            return false;
+        }
         self.key = input.map(std::rc::Rc::new);
         let paste = matches!(&event, Event::Key { key, modifiers, down: true, .. }
             if self.editing_convention().command(key, *modifiers) == Some(TextCommand::Paste));
@@ -1218,15 +1248,14 @@ impl App {
                 if key == "Tab" && !modifiers.ctrl && !modifiers.meta {
                     return self.tab(modifiers.shift);
                 }
-                if !repeat
-                    && matches!(key.as_str(), "Enter" | " " | "Space")
+                if matches!(key.as_str(), "Enter" | " " | "Space")
                     && self
                         .focus
                         .is_some_and(|id| self.tree.borrow().nodes[id].clickable)
                 {
-                    return self.route(&path, &Event::Activate);
+                    return !repeat && self.route(&path, &Event::Activate);
                 }
-                false
+                self.scroll_key(&path, key, *modifiers)
             }
             _ => self.route(&path, &event),
         }

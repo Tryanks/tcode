@@ -17,16 +17,35 @@ pub(super) fn language(app: &mut App) {
 }
 
 const APPEARANCE: &str = "org.freedesktop.appearance";
+const INTERFACE: &str = "org.gnome.desktop.interface";
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(in crate::native) struct Desktop {
     colors: Option<Option<ColorScheme>>,
     contrast: Option<bool>,
     reduced: Option<bool>,
+    blink: Option<bool>,
+    cycle: Option<Duration>,
 }
 
 impl Desktop {
-    fn set(&mut self, key: &str, value: OwnedValue) {
+    fn set(&mut self, section: &str, key: &str, value: OwnedValue) {
+        if section == INTERFACE {
+            match key {
+                "cursor-blink" => self.blink = bool::try_from(value).ok(),
+                "cursor-blink-time" => {
+                    self.cycle = i32::try_from(value)
+                        .ok()
+                        .filter(|&ms| ms > 0)
+                        .map(|ms| Duration::from_millis(ms as u64))
+                }
+                _ => {}
+            }
+            return;
+        }
+        if section != APPEARANCE {
+            return;
+        }
         let Ok(n) = u32::try_from(value) else { return };
         match key {
             "color-scheme" => {
@@ -47,6 +66,12 @@ impl Desktop {
             preference
                 .or_else(|| s.window.theme().map(host::colors))
                 .unwrap_or_default()
+        });
+        // GNOME reports the length of a full on/off cycle.
+        s.spec.app.system_caret_blink(if self.blink == Some(false) {
+            Duration::ZERO
+        } else {
+            self.cycle.map_or(CARET_INTERVAL, |d| d / 2)
         });
         s.spec.app.update_window(|w| {
             if let Some(value) = colors {
@@ -99,26 +124,29 @@ async fn listen(proxy: EventLoopProxy<HostEvent>) -> zbus::Result<()> {
         "org.freedesktop.portal.Settings",
     )
     .await?;
-    let mut stream = settings
-        .receive_signal_with_args("SettingChanged", &[(0, APPEARANCE)])
-        .await?;
+    let mut stream = settings.receive_signal("SettingChanged").await?;
     type Section = HashMap<String, HashMap<String, OwnedValue>>;
-    let mut values: Section = settings.call("ReadAll", &(vec![APPEARANCE],)).await?;
+    let values: Section = settings
+        .call("ReadAll", &(vec![APPEARANCE, INTERFACE],))
+        .await?;
     let mut desktop = Desktop::default();
-    for (key, value) in values.remove(APPEARANCE).unwrap_or_default() {
-        desktop.set(&key, value);
+    for (section, entries) in values {
+        for (key, value) in entries {
+            desktop.set(&section, &key, value);
+        }
     }
     let notify = |d| proxy.send_event(HostEvent(Message::Preferences(d))).is_ok();
     if !notify(desktop) {
         return Ok(());
     }
     while let Some(message) = stream.next().await {
-        let Ok((_, key, value)) = message.body().deserialize::<(String, String, OwnedValue)>()
+        let Ok((section, key, value)) =
+            message.body().deserialize::<(String, String, OwnedValue)>()
         else {
             continue;
         };
         let old = desktop;
-        desktop.set(&key, value);
+        desktop.set(&section, &key, value);
         if old != desktop && !notify(desktop) {
             break;
         }
