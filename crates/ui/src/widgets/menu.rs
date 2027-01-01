@@ -225,7 +225,6 @@ fn settle_items(items: &mut Vec<MenuItem>, place: &impl Fn(&mut MenuItem) -> boo
     }
 }
 
-// upstream: #1340
 pub struct PopupMenu {
     touch: bool,
     listing: Option<f32>,
@@ -593,11 +592,6 @@ impl PopupMenu {
             .filter_map(|(index, item)| item.chooseable().then_some(index))
             .collect()
     }
-    pub(crate) fn covers(&self, position: Point) -> bool {
-        self.levels[1..]
-            .iter()
-            .any(|level| level.bounds.get().contains(position))
-    }
     pub(crate) fn dismiss(&mut self, cx: &mut ModelCx<Self>) {
         if !std::mem::replace(&mut self.dismissed, true) {
             self.turning = None;
@@ -849,7 +843,7 @@ impl Component for PopupMenu {
                 cx,
             )
         })
-        .on_action(|action: &RevealPath, _, cx| crate::host_file::reveal(Path::new(&action.0), cx));
+        .on_action(|action: &RevealPath, _, cx| cx.reveal_path(Path::new(&action.0)));
         if self.touch {
             root.child(self.touch_rows(window, cx))
         } else {
@@ -1227,15 +1221,6 @@ where
                 }
             }
         })
-        .spares({
-            let menu_state = menu_state.clone();
-            move |position, cx| {
-                menu_state
-                    .read(cx)
-                    .current()
-                    .is_some_and(|menu| menu.read(cx).covers(position))
-            }
-        })
         .trigger_with(move |open, toggle, _, _| {
             trigger(open)
                 .when_some(toggle, |trigger, toggle| {
@@ -1443,10 +1428,7 @@ impl<T: Interactive + Container + Decorate + IntoWidget + 'static> Control for C
             let surface = if closing {
                 surface.child(block().absolute().inset(0.0).intercept_pointer())
             } else {
-                surface.on_press_outside(move |event, window, cx| {
-                    if menu.read(cx).covers(event.position) {
-                        return;
-                    }
+                surface.on_press_outside(move |_, window, cx| {
                     crate::overlay::dismiss_outside(window, cx);
                     menu.update(cx, |menu, cx| menu.dismiss(cx));
                 })
@@ -1546,10 +1528,17 @@ mod tests {
         fn view(&mut self, _: &mut Surface, _: &mut ModelCx<Self>) -> impl IntoWidget {
             block()
                 .id("actions")
+                .width(160.)
+                .height(36.)
                 .role(fuju::Role::Button)
                 .aria_label("Actions for #716")
                 .child("Actions")
-                .dropdown_menu(|menu, _, _| menu.menu("Choose", Cancel))
+                .dropdown_menu(|menu, _, _| {
+                    menu.submenu("Choose", |menu| {
+                        menu.menu("Copy", CopyText("choice".into()))
+                            .menu("Other", Cancel)
+                    })
+                })
         }
     }
     #[test]
@@ -1557,11 +1546,24 @@ mod tests {
         let cx = &mut crate::test_frames::Driver::new();
         cx.with_client(crate::test_client::init);
         let (_view, cx) = cx.mount(|_, _| AccessibleDropdown);
+        cx.resize(fuju::Size::new(1024., 768.));
         crate::test_frames::draw(cx);
         assert!(cx.bounds("tcode-popup-menu").is_none());
         assert!(cx.access("Actions for #716", fuju::AccessAction::Click));
         crate::test_frames::draw(cx);
         assert!(cx.bounds("tcode-popup-menu").is_some());
+        draw_settled(cx);
+        let parent = cx
+            .visible_bounds("menu-item-0")
+            .expect("menu row visible")
+            .center();
+        glide(cx, parent);
+        rest(cx);
+        let choice = cx.bounds("menu-item-0-0").unwrap().center();
+        cx.click_at(choice, Default::default());
+        draw_settled(cx);
+        assert_eq!(copied(cx).as_deref(), Some("choice"));
+        assert!(cx.bounds("tcode-popup-menu").is_none());
     }
 
     struct MoreMenu(Rc<Cell<bool>>);

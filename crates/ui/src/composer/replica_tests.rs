@@ -687,8 +687,17 @@ fn composer_history_survives_submission_and_destination_switches() {
     focus_composer(&composer, cx);
     cx.type_text("Keep this prompt");
     paint(cx);
-    let send = cx.bounds("send-message").expect("send button");
-    cx.click_at(send.center(), Modifiers::default());
+    cx.keys(if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    });
+    assert_eq!(
+        cx.text_input().unwrap().selection.range(),
+        0.."Keep this prompt".len()
+    );
+    cx.keys("enter");
+    paint(cx);
     focus_composer(&composer, cx);
     assert_eq!(sent_texts(&host), ["Keep this prompt"]);
     cx.keys(if cfg!(target_os = "macos") {
@@ -765,8 +774,7 @@ fn a_send_during_dictation_goes_with_the_recognizers_last_words() {
     }
 
     draw_settled(cx);
-    let send = cx.bounds("send-message").expect("send button");
-    cx.click_at(send.center(), Modifiers::default());
+    cx.keys("enter");
     cx.flush();
     assert!(
         sent_texts(&host).is_empty(),

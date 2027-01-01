@@ -320,10 +320,13 @@ impl Driver {
         }
     }
 
-    pub(crate) fn access(&mut self, name: &str, action: fuju::AccessAction) -> bool {
+    pub(crate) fn semantics(&mut self) -> Vec<fuju::SemanticNode> {
         self.flush();
+        self.app.semantics()
+    }
+
+    pub(crate) fn access(&mut self, name: &str, action: fuju::AccessAction) -> bool {
         let node = self
-            .app
             .semantics()
             .into_iter()
             .find(|n| n.name == name)

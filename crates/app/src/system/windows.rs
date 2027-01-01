@@ -188,10 +188,62 @@ pub(super) fn bell() {
     let _ = unsafe { MessageBeep(MB_OK) };
 }
 
+fn shell_path(path: &Path) -> std::path::PathBuf {
+    use std::path::{Component, PathBuf, Prefix};
+
+    let mut components = path.components();
+    let plain_prefix = match components.next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::VerbatimDisk(disk) => Some(format!("{}:", char::from(disk)).into()),
+            Prefix::VerbatimUNC(server, share) => {
+                let mut prefix = std::ffi::OsString::from(r"\\");
+                prefix.push(server);
+                prefix.push(r"\");
+                prefix.push(share);
+                Some(prefix)
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    let path = match plain_prefix {
+        Some(mut plain) => {
+            plain.push(components.as_path());
+            PathBuf::from(plain)
+        }
+        None => path.to_path_buf(),
+    };
+    std::path::absolute(&path)
+        .unwrap_or(path)
+        .components()
+        .collect()
+}
+
 pub(super) fn reveal(path: &Path) -> io::Result<()> {
+    let path = shell_path(path);
+    if path.parent().is_none() {
+        return open::that_detached(path);
+    }
     tcode_services::process::command("explorer.exe")
         .arg("/select,")
         .arg(path)
         .spawn()
         .map(drop)
+}
+
+#[test]
+fn explorer_receives_a_shell_path_for_a_worktree_or_a_tool_link() {
+    for (path, shell) in [
+        ("C:/work/src/../a file.rs", r"C:\work\a file.rs"),
+        (r"\\?\C:\work\.\file.rs", r"C:\work\file.rs"),
+        (
+            r"\\?\UNC\server\share\folder\..\b.rs",
+            r"\\server\share\b.rs",
+        ),
+    ] {
+        assert_eq!(
+            shell_path(Path::new(path)).as_os_str(),
+            std::ffi::OsStr::new(shell)
+        );
+    }
 }

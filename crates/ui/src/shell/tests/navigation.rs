@@ -626,8 +626,35 @@ fn compact_preview_release_and_navigation() {
 fn back_unwinds_overlays_then_the_history_and_stops_at_the_root() {
     let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
-    let (shell, _host, cx) = mount_mobile(cx);
-    show(&shell, "thread-1", cx);
+    let (shell, host, cx) = mount_mobile(cx);
+    let rows = (1..=80)
+        .map(|i| codex_meta("/project", &format!("thread-{i:02}"), 100 - i))
+        .collect();
+    host.send([
+        ev_index(rows, vec![project("p", "Example", "/project", 1)]),
+        ev_settings(Default::default()),
+    ]);
+    settle(cx);
+    let label = tr!("sidebar.thread", title = "thread-01");
+    let row = |cx: &mut Driver| {
+        let nodes = cx.semantics();
+        let mut ids = std::collections::HashSet::new();
+        for node in &nodes {
+            assert!(ids.insert(node.id), "duplicate accessible node {node:?}");
+        }
+        nodes
+            .into_iter()
+            .find(|n| n.clickable && n.name.starts_with(label.as_ref()))
+            .expect("accessible thread row")
+    };
+    cx.set_scale(2.);
+    settle(cx);
+    let first = row(cx);
+    cx.set_scale(1.);
+    settle(cx);
+    assert_eq!(row(cx).bounds, first.bounds);
+    assert!(cx.access(&first.name, fuju::AccessAction::Click));
+    settle(cx);
     shell.read_with(cx, |s, cx| {
         assert_eq!(s.destination(cx), Destination::Thread)
     });
@@ -644,6 +671,9 @@ fn back_unwinds_overlays_then_the_history_and_stops_at_the_root() {
         assert_eq!(s.destination(cx), Destination::Threads);
         assert!(s.column.is_some(), "still attached");
     });
+    settle(cx);
+    let returned = row(cx);
+    assert_eq!(returned.name, first.name);
     assert!(
         !back_consumed(&shell, cx),
         "the root belongs to the platform"

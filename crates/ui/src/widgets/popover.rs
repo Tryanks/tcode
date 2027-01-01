@@ -115,7 +115,6 @@ pub struct Popover {
     style: Skin,
     mouse_button: PointerButton,
     overlay_closable: bool,
-    spares: Option<Spares>,
     appearance: bool,
     hover: bool,
     on_open_change: Option<super::ToggleHandler>,
@@ -123,7 +122,6 @@ pub struct Popover {
 
 type TriggerBuilder = Box<dyn FnOnce(bool, Option<SheetToggle>, &Surface, &ClientUi) -> Widget>;
 pub(crate) type SheetToggle = Rc<dyn Fn(&mut Surface, &mut ClientUi)>;
-type Spares = Rc<dyn Fn(fuju::Point, &ClientUi) -> bool>;
 type ContentBuilder =
     Box<dyn FnOnce(&mut PopoverState, &mut Surface, &mut ModelCx<PopoverState>) -> Widget>;
 
@@ -142,7 +140,6 @@ impl Popover {
             style: Skin::default(),
             mouse_button: PointerButton::Primary,
             overlay_closable: true,
-            spares: None,
             appearance: true,
             hover: false,
             on_open_change: None,
@@ -170,14 +167,6 @@ impl Popover {
     crate::builders!(some => pub open(bool));
     crate::builders!(set => pub open_on_hover: hover = true);
     crate::builders!(rc => pub on_open_change(impl Fn(&bool, &mut Surface, &mut ClientUi) + 'static));
-    // upstream: #1340
-    pub(crate) fn spares(
-        mut self,
-        spares: impl Fn(fuju::Point, &ClientUi) -> bool + 'static,
-    ) -> Self {
-        self.spares = Some(Rc::new(spares));
-        self
-    }
     pub fn track_focus(mut self, focus: &Focus) -> Self {
         self.tracked_focus = Some(focus.clone());
         self
@@ -275,15 +264,8 @@ impl Control for Popover {
                 .content
                 .map(|builder| model.update(cx, |state, cx| builder(state, window, cx)));
             if open && self.overlay_closable {
-                let spared = self.spares;
                 let close = model.clone();
-                root = root.on_press_outside(move |event, w, cx| {
-                    if spared
-                        .as_ref()
-                        .is_some_and(|spare| spare(event.position, cx))
-                    {
-                        return;
-                    }
+                root = root.on_press_outside(move |_, w, cx| {
                     crate::overlay::dismiss_outside(w, cx);
                     close.update(cx, |state, cx| state.dismiss(w, cx));
                 });
