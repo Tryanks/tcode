@@ -937,7 +937,7 @@ mod tests {
             RAN,
         );
         let bounds = |cx: &mut Driver, selector: String| {
-            cx.bounds(selector.clone().leak())
+            cx.bounds(&selector)
                 .unwrap_or_else(|| panic!("{selector} is drawn"))
         };
         let stopped = bounds(cx, "rail-command-call_1".into());

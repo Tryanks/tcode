@@ -202,10 +202,10 @@ fn working_tree_refresh_keeps_the_reading_position() {
         draw(cx);
     }
     settle(cx);
-    let selector = |line: u32| -> &'static str { format!("diff-line-new-long.rs-{line}").leak() };
+    let selector = |line: u32| format!("diff-line-new-long.rs-{line}");
     let (line, top) = (1..=100)
         .find_map(|line| {
-            cx.bounds(selector(line))
+            cx.bounds(&selector(line))
                 .filter(|b| b.y >= body.y)
                 .map(|b| (line, b.y))
         })
@@ -229,7 +229,7 @@ fn working_tree_refresh_keeps_the_reading_position() {
         "the new file just below the reading position has arrived"
     );
     let after = cx
-        .bounds(selector(line))
+        .bounds(&selector(line))
         .expect("the line read before the refresh is still on screen");
     assert!(
         (after.y - top).abs() < 1.,

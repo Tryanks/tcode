@@ -2167,7 +2167,7 @@ mod tests {
     }
 
     fn click(selector: String, cx: &mut Driver) {
-        crate::test_frames::click_draw(cx, selector.leak());
+        crate::test_frames::click_draw(cx, &selector);
         draw(cx);
     }
 

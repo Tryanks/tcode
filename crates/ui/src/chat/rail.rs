@@ -729,7 +729,7 @@ mod tests {
     }
 
     fn bounds(cx: &mut Driver, selector: &str) -> Option<Rect> {
-        cx.bounds(selector.to_owned().leak())
+        cx.bounds(selector)
     }
 
     #[test]

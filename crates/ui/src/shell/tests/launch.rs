@@ -693,7 +693,7 @@ fn unreadable_device_files_are_reported_and_left_as_they_are() {
     draw(cx);
     for said in said {
         assert!(
-            cx.bounds(format!("toast-says-{said}").leak()).is_some(),
+            cx.bounds(&format!("toast-says-{said}")).is_some(),
             "the window says {said}"
         );
     }

@@ -405,7 +405,7 @@ fn saved_machines_open_and_close_with_the_list_and_leave_the_scope_alone() {
     assert_eq!(store_on(&shell, "solo", cx), solo);
 }
 
-fn click_on_machines(shell: &Model<AppShell>, row: &'static str, cx: &mut Driver) {
+fn click_on_machines(shell: &Model<AppShell>, row: &str, cx: &mut Driver) {
     ws_upd(shell, cx, |s, cx| s.go(Destination::Hosts, cx));
     settle(cx);
     click_settle(row, cx);
@@ -516,11 +516,10 @@ fn a_machine_hidden_here_is_not_linked_until_it_is_shown_again() {
     let toggle = |cx: &mut Driver| {
         click_on_machines(&shell, "host-menu-host-b-group", cx);
         let item = (0..8)
-            .map(|index| &*format!("menu-item-{index}").leak())
-            .filter(|item| bound(item, cx))
-            .last()
+            .map(|index| format!("menu-item-{index}"))
+            .rfind(|item| bound(item, cx))
             .expect("the machine's menu");
-        click_settle(item, cx);
+        click_settle(&item, cx);
     };
     toggle(cx);
     assert_eq!(linked(&shell, cx), ["host-a", "host-b"].map(remote));
@@ -788,10 +787,10 @@ fn a_bare_link_beside_belongs_to_its_conversations_machine_and_is_copied_with_it
     cx.release(chip.center(), PointerButton::Secondary, Default::default());
     settle(cx);
     let last = (0..8)
-        .filter(|index| cx.bounds(format!("menu-item-{index}").leak()).is_some())
+        .filter(|index| cx.bounds(&format!("menu-item-{index}")).is_some())
         .last()
         .expect("the chip's menu");
-    click(format!("menu-item-{last}").leak(), cx);
+    click(&format!("menu-item-{last}"), cx);
     settle(cx);
     let copied = cx.clipboard_text().expect("a copied link");
     assert_eq!(copied, "tcode-thread://thread-2@host-b");
@@ -929,8 +928,7 @@ fn the_palette_lists_each_hosts_threads_under_its_name_and_acts_on_that_host() {
     search_palette(&shell, "thread-2", cx);
     for caption in ["Threads on host-a", "Threads on host-b"] {
         assert!(
-            cx.bounds(format!("palette-caption-{caption}").leak())
-                .is_some(),
+            cx.bounds(&format!("palette-caption-{caption}")).is_some(),
             "{caption}"
         );
     }
@@ -981,8 +979,7 @@ fn a_message_search_asks_every_host_and_opens_a_hit_on_its_own() {
     settle(cx);
     for caption in ["Messages on host-a", "Messages on host-b"] {
         assert!(
-            cx.bounds(format!("palette-caption-{caption}").leak())
-                .is_some(),
+            cx.bounds(&format!("palette-caption-{caption}")).is_some(),
             "{caption}"
         );
     }
@@ -1032,8 +1029,7 @@ fn a_hosts_toast_names_it_and_its_operations_stay_its_own() {
     let (_shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1200.);
     crate::set_locale(crate::LANGUAGE_ENGLISH);
     let (key_a, key_b) = two_host_keys();
-    let says =
-        |cx: &mut Driver, text: &str| cx.bounds(format!("toast-says-{text}").leak()).is_some();
+    let says = |cx: &mut Driver, text: &str| cx.bounds(&format!("toast-says-{text}")).is_some();
     send_toast(
         &hosts[&key_b].host,
         RuntimeToast::ProviderUpdatesAvailable {
@@ -1159,13 +1155,10 @@ fn a_hosts_tcode_update_toast_opens_its_about_page_and_stays_away_while_that_sho
             )),
         );
         settle(cx);
-        cx.bounds(
-            format!(
-                "toast-says-{}: Tcode {version} available",
-                if host == &key_a { "host-a" } else { "host-b" }
-            )
-            .leak(),
-        )
+        cx.bounds(&format!(
+            "toast-says-{}: Tcode {version} available",
+            if host == &key_a { "host-a" } else { "host-b" }
+        ))
         .is_some()
     };
     assert!(says(&key_b, "9.0.0", cx));
@@ -1704,10 +1697,10 @@ fn a_bare_link_in_a_brief_beside_is_copied_with_its_conversations_machine() {
     cx.release(chip.center(), PointerButton::Secondary, Default::default());
     settle(cx);
     let last = (0..8)
-        .filter(|index| cx.bounds(format!("menu-item-{index}").leak()).is_some())
+        .filter(|index| cx.bounds(&format!("menu-item-{index}")).is_some())
         .last()
         .expect("the chip's menu");
-    click(format!("menu-item-{last}").leak(), cx);
+    click(&format!("menu-item-{last}"), cx);
     settle(cx);
     assert_eq!(
         cx.clipboard_text(),

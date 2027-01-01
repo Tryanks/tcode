@@ -161,11 +161,11 @@ impl ToolThread {
 }
 
 fn click(cx: &mut Driver, selector: &str) {
-    click_draw(cx, selector.to_owned().leak());
+    click_draw(cx, selector);
 }
 
 fn shows(cx: &mut Driver, selector: &str) -> bool {
-    cx.bounds(selector.to_owned().leak()).is_some()
+    cx.bounds(selector).is_some()
 }
 
 fn numbered(lines: usize) -> String {
@@ -208,7 +208,7 @@ fn copied_between(from_bounds: fuju::Rect, to_bounds: fuju::Rect, cx: &mut Drive
 
 fn copied_output(id: &str, cx: &mut Driver) -> String {
     let output = cx
-        .bounds(format!("command-output-{id}").leak())
+        .bounds(&format!("command-output-{id}"))
         .expect("the output's grid");
     copied_between(output, output, cx)
 }
@@ -479,7 +479,7 @@ fn a_failed_desktop_step_shows_its_message_on_its_own_row() {
     click(cx, "activity-row-run-act");
     click(cx, "activity-row-act");
     let [worked, failed, not_run] = [0, 1, 2].map(|step| {
-        let selector = format!("tool-step-act-{step}").leak();
+        let selector = &format!("tool-step-act-{step}");
         cx.bounds(selector).expect("a step").height
     });
     assert!(failed > worked && failed > not_run);

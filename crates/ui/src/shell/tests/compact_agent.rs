@@ -47,9 +47,7 @@ fn serve_agent(host: &MountedShell, id: &str) {
     );
 }
 
-fn agent_brief(id: &str) -> &'static str {
-    format!("callback-card-message-{id}-ask").leak()
-}
+const AGENT_BRIEF: &str = "callback-card-message-agent-1-ask";
 
 fn swipe_edge(cx: &mut Driver) {
     touch_drag(
@@ -65,15 +63,14 @@ fn swipe_edge(cx: &mut Driver) {
     settle(cx);
 }
 
-#[derive(Clone, Copy, Debug)]
 struct Reading {
-    question: &'static str,
+    question: String,
     top: f32,
 }
 
 impl Reading {
     fn assert_kept(&self, cx: &mut Driver) {
-        let question = bounds(self.question, cx);
+        let question = bounds(&self.question, cx);
         assert_eq!(question.y, self.top, "the lead's scroll position");
     }
 }
@@ -95,8 +92,8 @@ fn mount_lead_scrolled(cx: &mut Driver) -> (Model<AppShell>, MountedShell, &mut 
     settle(cx);
     let (question, top) = (0..24)
         .find_map(|index| {
-            let selector: &'static str = format!("user-bubble-message-{index}").leak();
-            let bounds = cx.bounds(selector)?;
+            let selector = format!("user-bubble-message-{index}");
+            let bounds = cx.bounds(&selector)?;
             (bounds.y >= viewport.y && bounds.bottom() < viewport.bottom())
                 .then_some((selector, bounds.y))
         })
@@ -132,10 +129,10 @@ fn an_edge_swipe_from_an_agent_lands_on_its_lead_where_it_was_left() {
     let _g = locale();
     let (shell, host, cx, reading) = mount_lead_scrolled(cx);
     open_agent_served(&shell, &host, "agent-1", cx);
-    assert!(cx.bounds(agent_brief("agent-1")).is_some());
+    assert!(cx.bounds(AGENT_BRIEF).is_some());
     swipe_edge(cx);
     assert_eq!(focused(&shell, cx).as_deref(), Some("thread-1"));
-    assert!(cx.bounds(agent_brief("agent-1")).is_none());
+    assert!(cx.bounds(AGENT_BRIEF).is_none());
     reading.assert_kept(cx);
     store_of(&shell, cx).read_with(cx, |s, _| {
         assert!(!s.is_thread_open("agent-1"));
@@ -174,7 +171,7 @@ fn an_agent_opened_from_the_panels_stands_on_its_lead() {
     shell.update(cx, |s, cx| s.go(Destination::Panel, cx));
     settle(cx);
     open_agent_served(&shell, &host, "agent-1", cx);
-    assert!(bound(agent_brief("agent-1"), cx));
+    assert!(bound(AGENT_BRIEF, cx));
     swipe_edge(cx);
     assert_eq!(page_id(&shell, cx).as_deref(), Some("thread-1"));
     reading.assert_kept(cx);

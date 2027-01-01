@@ -103,8 +103,8 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
         standing(cx),
         [("agent@host-b".to_owned(), SubThreadState::Stalled)]
     );
-    assert!(bound(format!("thread-card-{START}").leak(), cx));
-    assert!(!bound(format!("thread-card-notes-{START}").leak(), cx));
+    assert!(bound(&format!("thread-card-{START}"), cx));
+    assert!(!bound(&format!("thread-card-notes-{START}"), cx));
 
     hosts[&key_b]
         .host
@@ -130,7 +130,7 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
         standing(cx),
         [("agent@host-b".to_owned(), SubThreadState::Unreachable)]
     );
-    assert!(bound(format!("thread-card-notes-{START}").leak(), cx));
+    assert!(bound(&format!("thread-card-notes-{START}"), cx));
 }
 
 #[test]
@@ -219,13 +219,13 @@ fn a_remote_childs_approval_is_answered_on_the_leads_card_unless_its_machine_onl
         cx.flush();
         settle(cx);
         let card = "orchestrate-callback-ask-0";
-        let allow: &'static str = format!("callback-approval-{card}-option-allow").leak();
+        let allow = &format!("callback-approval-{card}-option-allow");
         if view_only {
             assert!(
                 !bound(allow, cx),
                 "a machine that only lets this device view it"
             );
-            assert!(bound(format!("callback-card-elsewhere-{card}").leak(), cx));
+            assert!(bound(&format!("callback-card-elsewhere-{card}"), cx));
             continue;
         }
         let _ = sent(&hosts[&key_b].host);

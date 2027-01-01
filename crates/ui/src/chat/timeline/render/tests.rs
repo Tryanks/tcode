@@ -224,7 +224,7 @@ fn a_hand_over_is_one_row_with_or_without_a_move() {
     ]
     .concat();
     let (_, _, cx) = open_recorded(cx, vec![(thread_meta(None), log)]);
-    let shows = |selector: &str| cx.bounds(selector.to_owned().leak()).is_some();
+    let shows = |selector: &str| cx.bounds(selector).is_some();
     assert!(shows("relay-brief-moved"));
     assert!(!shows("relay-brief-after-move"), "the note is told twice");
     assert!(shows("relay-brief-alone"));
@@ -307,12 +307,11 @@ fn a_message_another_thread_put_in_stays_short_until_shown_in_full() {
 
     for id in ["brief", "later"] {
         assert!(
-            cx.bounds(format!("callback-card-message-{id}").leak())
-                .is_some(),
+            cx.bounds(&format!("callback-card-message-{id}")).is_some(),
             "{id} is not a message card"
         );
         assert!(
-            cx.bounds(format!("user-bubble-{id}").leak()).is_none(),
+            cx.bounds(&format!("user-bubble-{id}")).is_none(),
             "{id} is drawn as the user's own message"
         );
     }
@@ -414,22 +413,21 @@ fn only_control_actions_no_other_row_tells_are_drawn() {
     };
     let told = entry_of(&id, tcode_core::control::action::SEND_QUEUED);
     assert!(
-        cx.bounds(format!("activity-{told}").leak()).is_none(),
+        cx.bounds(&format!("activity-{told}")).is_none(),
         "a thread's own send is told twice"
     );
     let untold = entry_of(&id, tcode_core::control::action::INTERRUPT);
     assert!(
-        cx.bounds(format!("activity-{untold}").leak()).is_some(),
+        cx.bounds(&format!("activity-{untold}")).is_some(),
         "a thread's own action no row tells is hidden"
     );
     assert!(
-        cx.bounds(format!("activity-actor-{untold}").leak())
-            .is_none(),
+        cx.bounds(&format!("activity-actor-{untold}")).is_none(),
         "a thread's own action names the thread as someone else"
     );
     let lost = entry_of("peer", tcode_core::control::action::SEND_QUEUED);
     assert!(
-        cx.bounds(format!("activity-lost-{lost}").leak()).is_some(),
+        cx.bounds(&format!("activity-lost-{lost}")).is_some(),
         "a message that never arrived is not reported"
     );
 }
@@ -707,12 +705,12 @@ fn open_chat(
 fn hover_and_click(window: &mut crate::test_frames::Driver, hover: &str, click: &str) {
     use fuju::Modifiers;
     let target = window
-        .bounds(hover.to_owned().leak())
+        .bounds(hover)
         .unwrap_or_else(|| panic!("missing {hover}"));
     window.move_to(target.center(), Modifiers::default());
     draw_settled(window);
     let trigger = window
-        .bounds(click.to_owned().leak())
+        .bounds(click)
         .unwrap_or_else(|| panic!("missing {click}"));
     window.click_at(trigger.center(), Modifiers::default());
     draw_settled(window);
@@ -745,11 +743,7 @@ fn shown_rewind_modes(window: &mut crate::test_frames::Driver) -> Vec<agent::Rew
         RewindMode::Files,
     ]
     .into_iter()
-    .filter(|mode| {
-        window
-            .bounds(format!("rewind-option-{mode:?}").leak())
-            .is_some()
-    })
+    .filter(|mode| window.bounds(&format!("rewind-option-{mode:?}")).is_some())
     .collect()
 }
 
@@ -1073,7 +1067,7 @@ fn a_childs_requests_are_answered_on_its_leads_cards() {
         )
     });
     cx.resize(fuju::Size::new(1_024., 800.));
-    let callback = |nth: usize, cx: &mut crate::test_frames::Driver| -> Option<&'static str> {
+    let callback = |nth: usize, cx: &mut crate::test_frames::Driver| -> Option<String> {
         store
             .read_with(cx, |store, cx| {
                 store.with_timeline_for(
@@ -1095,14 +1089,13 @@ fn a_childs_requests_are_answered_on_its_leads_cards() {
                 )
             })
             .flatten()
-            .map(|key| &*key.leak())
     };
     live.driver
         .settle_until(cx, "the child's approval in the lead", |cx| {
             callback(0, cx).is_some()
         });
     let card = callback(0, cx).unwrap();
-    let option: &'static str = format!("callback-approval-{card}-option-allow").leak();
+    let option = &format!("callback-approval-{card}-option-allow");
     live.driver
         .settle_until(cx, "the child's approval on the lead's card", |cx| {
             cx.bounds(option).is_some()
@@ -1122,7 +1115,7 @@ fn a_childs_requests_are_answered_on_its_leads_cards() {
             break;
         }
     }
-    let settled: &'static str = format!("callback-card-settled-{card}").leak();
+    let settled = &format!("callback-card-settled-{card}");
     live.driver.settle_until(cx, "the approval answered", |cx| {
         cx.bounds(settled).is_some()
     });
@@ -1161,7 +1154,7 @@ fn a_childs_requests_are_answered_on_its_leads_cards() {
             callback(1, cx).is_some()
         });
     let card = callback(1, cx).unwrap();
-    let rust: &'static str = format!("callback-card-option-{card}-0").leak();
+    let rust = &format!("callback-card-option-{card}-0");
     live.driver
         .settle_until(cx, "the child's question on the lead's card", |cx| {
             cx.bounds(rust).is_some()
@@ -1188,7 +1181,7 @@ fn a_childs_requests_are_answered_on_its_leads_cards() {
             answers,
         })
         .unwrap();
-    let settled: &'static str = format!("callback-card-settled-{card}").leak();
+    let settled = &format!("callback-card-settled-{card}");
     live.driver.settle_until(cx, "the question answered", |cx| {
         cx.bounds(settled).is_some()
     });
@@ -1270,11 +1263,11 @@ fn a_finished_turn_offers_its_fork_beside_the_answer() {
             session_id.clone(),
         );
         let bubble = window
-            .bounds(format!("user-bubble-{user}").leak())
+            .bounds(&format!("user-bubble-{user}"))
             .expect("the user bubble is drawn");
         window.move_to(bubble.center(), Modifiers::default());
         draw_settled(window);
-        assert!(window.bounds(format!("fork-{user}").leak()).is_none());
+        assert!(window.bounds(&format!("fork-{user}")).is_none());
         if let Some(copy) = window.bounds("copy-assistant:assistant-1") {
             window.move_to(copy.center(), Modifiers::default());
             draw_settled(window);
@@ -1403,20 +1396,18 @@ fn a_rewind_divider_offers_what_its_harness_keeps() {
             .flatten()
             .expect("the rewind's divider");
         let toggle = window
-            .bounds(format!("rewound-toggle-{divider}").leak())
+            .bounds(&format!("rewound-toggle-{divider}"))
             .unwrap_or_else(|| panic!("{later_history:?}: the removed turn can be read"));
         for action in ["rewound-undo", "rewound-return", "rewound-open-branch"] {
             assert_eq!(
-                window
-                    .bounds(format!("{action}-{divider}").leak())
-                    .is_some(),
+                window.bounds(&format!("{action}-{divider}")).is_some(),
                 undo == Some(action),
                 "{later_history:?}: {action}"
             );
         }
         assert!(
             window
-                .bounds(format!("rewound-removed-{divider}").leak())
+                .bounds(&format!("rewound-removed-{divider}"))
                 .is_none(),
             "the removed turn is folded"
         );
@@ -1424,7 +1415,7 @@ fn a_rewind_divider_offers_what_its_harness_keeps() {
         draw_settled(window);
         assert!(
             window
-                .bounds(format!("rewound-removed-{divider}").leak())
+                .bounds(&format!("rewound-removed-{divider}"))
                 .is_some()
         );
     }
@@ -1573,7 +1564,7 @@ fn control_records(thread: &ScriptedThread, cx: &crate::test_frames::Driver) -> 
 }
 
 fn drawn(cx: &mut crate::test_frames::Driver, selector: String) -> bool {
-    cx.bounds(selector.leak()).is_some()
+    cx.bounds(&selector).is_some()
 }
 
 fn replace_status(thread: &ScriptedThread, cx: &mut crate::test_frames::Driver) {
@@ -1648,7 +1639,7 @@ fn an_interactive_terminals_link_opens_the_panel_on_its_tab() {
         cx,
     );
     let id = control_records(&thread, cx).remove(0);
-    let show: &'static str = format!("activity-open-{id}").leak();
+    let show = &format!("activity-open-{id}");
     let terminal_commands = |thread: &ScriptedThread| {
         thread
             .commands()
@@ -1711,7 +1702,7 @@ fn show_terminal_on_a_run_card_opens_the_command_beside_the_chat() {
         cx,
     );
     let id = control_records(&thread, cx).remove(0);
-    let show: &'static str = format!("terminal-run-show-{id}").leak();
+    let show = &format!("terminal-run-show-{id}");
     click(cx, show);
     assert!(drawn(cx, "terminal-window-7".into()));
     assert!(
@@ -1751,8 +1742,8 @@ fn a_typed_record_is_a_line_of_its_own_with_its_text() {
         assert!(drawn(cx, format!("activity-{id}")), "{id} has its line");
         assert!(drawn(cx, format!("activity-detail-{id}")));
     }
-    click(cx, format!("activity-{long}").leak());
-    click(cx, format!("received-{long}-copy").leak());
+    click(cx, &format!("activity-{long}"));
+    click(cx, &format!("received-{long}-copy"));
     assert_eq!(cx.clipboard_text().as_deref(), Some("cd src\\r\nls\\r"));
 }
 

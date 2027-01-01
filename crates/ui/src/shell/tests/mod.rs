@@ -515,20 +515,20 @@ fn search_palette(shell: &Model<AppShell>, query: &str, cx: &mut Driver) {
     draw(cx);
 }
 
-fn bounds(selector: &'static str, cx: &mut Driver) -> fuju::Rect {
+fn bounds(selector: &str, cx: &mut Driver) -> fuju::Rect {
     cx.bounds(selector)
         .unwrap_or_else(|| panic!("no {selector}"))
 }
 
-fn bound(selector: &'static str, cx: &mut Driver) -> bool {
+fn bound(selector: &str, cx: &mut Driver) -> bool {
     cx.bounds(selector).is_some()
 }
 
-fn click(selector: &'static str, cx: &mut Driver) {
+fn click(selector: &str, cx: &mut Driver) {
     tap(bounds(selector, cx).center(), cx);
 }
 
-fn click_settle(selector: &'static str, cx: &mut Driver) {
+fn click_settle(selector: &str, cx: &mut Driver) {
     tap_settle(bounds(selector, cx).center(), cx);
 }
 
@@ -912,7 +912,7 @@ fn ack_draft(host: &MountedShell, draft: &str) {
 fn open_beside_from_list(
     shell: &Model<AppShell>,
     host: &MountedShell,
-    row: &'static str,
+    row: &str,
     id: &str,
     cx: &mut Driver,
 ) {
@@ -952,7 +952,7 @@ fn drag_point(from: fuju::Point, to: fuju::Point, release: bool, cx: &mut Driver
     }
 }
 
-fn drag_row(row: &'static str, to: fuju::Point, cx: &mut Driver) {
+fn drag_row(row: &str, to: fuju::Point, cx: &mut Driver) {
     drag_point(bounds(row, cx).center(), to, false, cx);
 }
 
@@ -1466,7 +1466,7 @@ fn drain_git_queries(
 fn draw_until(
     cx: &mut Driver,
     host: &MountedShell,
-    selector: &'static str,
+    selector: &str,
     git_diff: Option<&tcode_protocol::GitDiffResult>,
 ) -> usize {
     let mut git_diff_reads = 0;
@@ -1552,7 +1552,7 @@ fn mount_thread_with(
 fn top_row(cx: &mut Driver) -> Option<usize> {
     let top = cx.bounds("chat-timeline")?.y;
     (0..1_000).find(|row| {
-        cx.bounds(format!("timeline-row-{row}").leak())
+        cx.bounds(&format!("timeline-row-{row}"))
             .is_some_and(|bounds| bounds.bottom() > top)
     })
 }

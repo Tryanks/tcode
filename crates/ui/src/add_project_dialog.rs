@@ -1591,7 +1591,7 @@ mod tests {
     }
 
     fn shown(cx: &mut Driver, row: &str) -> bool {
-        cx.bounds(row.to_owned().leak()).is_some()
+        cx.bounds(row).is_some()
     }
 
     fn type_text(cx: &mut Driver, text: &str) {

@@ -772,15 +772,7 @@ mod tests {
     }
 
     fn painted_markdown_block(cx: &mut crate::test_frames::Driver) -> Option<fuju::Rect> {
-        static SELECTORS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
-        SELECTORS
-            .get_or_init(|| {
-                (0..256)
-                    .map(|ix| &*format!("markdown-block-{ix}").leak())
-                    .collect()
-            })
-            .iter()
-            .find_map(|selector| cx.bounds(selector))
+        (0..256).find_map(|ix| cx.bounds(&format!("markdown-block-{ix}")))
     }
 
     fn large_markdown(marker: &str) -> String {

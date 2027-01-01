@@ -472,7 +472,7 @@ mod tests {
     }
 
     fn drawn(cx: &mut Driver, agent: &str) -> bool {
-        cx.bounds(format!("run-agent-{agent}").leak()).is_some()
+        cx.bounds(&format!("run-agent-{agent}")).is_some()
     }
 
     #[test]
@@ -615,7 +615,7 @@ mod tests {
         });
         let mut listed: Vec<_> = (1..=4)
             .map(|index| {
-                let selector = format!("run-agent-run:{index}").leak();
+                let selector = &format!("run-agent-run:{index}");
                 (cx.bounds(selector).expect(selector).y, index)
             })
             .collect();

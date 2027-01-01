@@ -962,7 +962,7 @@ fn a_page_that_moves_an_item_or_reuses_ids_keeps_the_reader_in_place() {
         let on_screen = |cx: &mut Driver| {
             (6..TURNS)
                 .filter_map(|turn| {
-                    let bounds = cx.bounds(format!("user-bubble-user-{turn}").leak())?;
+                    let bounds = cx.bounds(&format!("user-bubble-user-{turn}"))?;
                     bounds
                         .intersects(list.viewport())
                         .then_some((turn, bounds.y))

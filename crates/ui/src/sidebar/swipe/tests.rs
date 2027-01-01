@@ -66,7 +66,7 @@ impl Phone {
     }
 
     fn try_row(&self, cx: &mut Driver, index: usize) -> Option<Rect> {
-        cx.bounds(format!("compact-row-swipe-{index}").leak())
+        cx.bounds(&format!("compact-row-swipe-{index}"))
     }
 
     fn settled(&self, cx: &Driver, index: usize) -> bool {
@@ -142,10 +142,10 @@ impl Phone {
 
     fn uncovers(&mut self, cx: &mut Driver, shown: &str, not: &str) {
         let what = format!("the row to show {shown}");
-        let at = |label: &str| &*format!("row-swipe-shows-{label}-swipe-0").leak();
+        let at = |label: &str| format!("row-swipe-shows-{label}-swipe-0");
         let (shown, not) = (at(shown), at(not));
         self.until(cx, &what, |_, cx| {
-            cx.bounds(shown).is_some() && cx.bounds(not).is_none()
+            cx.bounds(&shown).is_some() && cx.bounds(&not).is_none()
         });
     }
 

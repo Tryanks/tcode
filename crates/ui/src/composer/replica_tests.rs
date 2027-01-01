@@ -1830,10 +1830,7 @@ fn dragging_a_queued_row_moves_it_in_the_host_queue() {
     let (_composer, cx) = composer_view(&host.store, session_id, cx);
     let left = crate::scene::PointerButton::Primary;
     let drag = |cx: &mut Driver, id: u64, to: fuju::Point| {
-        let start = cx
-            .bounds(format!("queued-row-{id}").leak())
-            .unwrap()
-            .center();
+        let start = cx.bounds(&format!("queued-row-{id}")).unwrap().center();
         cx.press(start, left, Modifiers::default());
         cx.move_to(start + fuju::Point::new(0., 8.), Modifiers::default());
         draw(cx);

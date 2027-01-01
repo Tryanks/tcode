@@ -338,12 +338,9 @@ fn a_lead_row_names_its_waiting_agent_after_a_whole_verb() {
             "sidebar-thread"
         };
         for lead in ["lead-short", "lead-long", "lead-native", "lead-run"] {
-            assert!(cx.bounds(format!("{row_prefix}-{lead}").leak()).is_some());
-            assert!(
-                cx.bounds(format!("row-status-verb-{lead}").leak())
-                    .is_some()
-            );
-            assert!(cx.bounds(format!("row-model-{lead}").leak()).is_some());
+            assert!(cx.bounds(&format!("{row_prefix}-{lead}")).is_some());
+            assert!(cx.bounds(&format!("row-status-verb-{lead}")).is_some());
+            assert!(cx.bounds(&format!("row-model-{lead}")).is_some());
         }
     }
     sidebar.read_with(cx, |sidebar, _| {
@@ -398,10 +395,7 @@ fn listed(host: &LiveHost, cx: &Driver) -> Vec<String> {
 fn assert_tops(selectors: &[&str], cx: &mut Driver) {
     let mut prev = None;
     for sel in selectors {
-        let top = cx
-            .bounds((*sel).to_owned().leak())
-            .unwrap_or_else(|| panic!("{sel} is drawn"))
-            .y;
+        let top = cx.bounds(sel).unwrap_or_else(|| panic!("{sel} is drawn")).y;
         assert!(prev.is_none_or(|p| p < top), "{selectors:?} out of order");
         prev = Some(top);
     }
@@ -446,7 +440,7 @@ fn assert_row_order(
             "sidebar-thread"
         };
         let top = cx
-            .bounds(format!("{prefix}-{id}").leak())
+            .bounds(&format!("{prefix}-{id}"))
             .unwrap_or_else(|| panic!("missing visible row {id} (compact={compact})"))
             .y;
         assert!(
@@ -868,7 +862,7 @@ fn a_flat_thread_menu_reaches_its_projects_menu() {
     let (_, cx) = sidebar_root(vec![host.store.clone()], &window_state, cx);
     resize(cx, 900., 900.);
     draw_settled(cx);
-    let open_last = |row: &'static str, cx: &mut Driver| {
+    let open_last = |row: &str, cx: &mut Driver| {
         let row = cx.bounds(row).expect(row).center();
         cx.press(
             row,
@@ -1046,13 +1040,13 @@ fn settled_shelf_pages_without_expanding_for_selection_and_navigation_matches_ro
     cx.resize(fuju::Size::new(393., 6000.));
     for compact in [false, true] {
         switch_compact(window_state, sidebar, compact, true, cx);
-        let selector = |id: &str| -> &'static str {
+        let selector = |id: &str| {
             let prefix = if compact {
                 "compact-row"
             } else {
                 "sidebar-thread"
             };
-            format!("{prefix}-{id}").leak()
+            format!("{prefix}-{id}")
         };
         let verify = |cx: &mut Driver, limit: usize| {
             let expected: Vec<String> = (0..8)
@@ -1063,13 +1057,13 @@ fn settled_shelf_pages_without_expanding_for_selection_and_navigation_matches_ro
             assert_row_order(sidebar, &expected, compact, cx);
         };
         verify(cx, 0);
-        assert!(cx.bounds(selector("settled-0")).is_none());
+        assert!(cx.bounds(&selector("settled-0")).is_none());
         click_draw(cx, "settled-recent");
         verify(cx, 10);
-        assert!(cx.bounds(selector("settled-10")).is_none());
+        assert!(cx.bounds(&selector("settled-10")).is_none());
         click_draw(cx, "settled-more-recent");
         verify(cx, 35);
-        assert!(cx.bounds(selector("settled-35")).is_none());
+        assert!(cx.bounds(&selector("settled-35")).is_none());
         click_draw(cx, "settled-recent");
         verify(cx, 0);
         click_draw(cx, "settled-recent");
@@ -1406,15 +1400,14 @@ fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen() {
 
     for (compact, id) in [(false, "thread-30"), (true, "thread-40")] {
         switch_compact(&window_state, &sidebar, compact, false, cx);
-        let selector: &'static str = format!(
+        let selector = &format!(
             "{}-{id}",
             if compact {
                 "compact-row"
             } else {
                 "sidebar-thread"
             }
-        )
-        .leak();
+        );
         let list = sidebar.read_with(cx, |sidebar, _| {
             if compact {
                 sidebar.compact_list_state.clone()
@@ -1560,7 +1553,7 @@ fn pinned_rows_lead_and_a_drag_or_undo_writes_their_keys() {
     }
     switch_compact(&window_state, &sidebar, false, false, cx);
 
-    let row = |cx: &mut Driver, id: &str| cx.bounds(format!("sidebar-thread-{id}").leak()).unwrap();
+    let row = |cx: &mut Driver, id: &str| cx.bounds(&format!("sidebar-thread-{id}")).unwrap();
     let (from, target) = (row(cx, "fresh").center(), row(cx, "busy"));
     drag_point(cx, from, fuju::Point::new(target.center().x, target.y + 4.));
     assert_eq!(
@@ -1683,7 +1676,7 @@ fn a_machine_that_lets_this_device_only_view_it_starts_no_thread() {
             .read_with(cx, |store, _| store.projects()[0].id.clone())
     };
     let (project_a, project_b) = (project(&a, cx), project(&b, cx));
-    let drawn = |selector: String, cx: &mut Driver| cx.bounds(selector.leak()).is_some();
+    let drawn = |selector: String, cx: &mut Driver| cx.bounds(&selector).is_some();
     assert!(drawn(format!("project-header-host-a/{project_a}"), cx));
     assert!(
         !drawn(format!("new-thread-host-a/{project_a}"), cx),
@@ -1714,7 +1707,7 @@ fn two_hosts_list_their_projects_and_threads_under_their_captions() {
             .read_with(cx, |store, _| store.projects()[0].id.clone())
     };
     let (project_a, project_b) = (project(&a, cx), project(&b, cx));
-    let drawn = |selector: &str, cx: &mut Driver| cx.bounds(selector.to_owned().leak());
+    let drawn = |selector: &str, cx: &mut Driver| cx.bounds(selector);
     let order = [
         "host-caption-host-a".to_owned(),
         format!("project-header-host-a/{project_a}"),
@@ -1786,7 +1779,7 @@ fn a_thread_carried_over_another_hosts_row_lands_among_its_own() {
         800.,
     );
     let row = |id: &str, cx: &mut Driver| {
-        cx.bounds(format!("sidebar-thread-{id}").leak())
+        cx.bounds(&format!("sidebar-thread-{id}"))
             .unwrap_or_else(|| panic!("{id} is drawn"))
     };
     let drawn = |cx: &mut Driver| {
@@ -2229,8 +2222,7 @@ fn a_selected_machine_stays_in_sight_when_the_strip_overflows() {
         panic!("the menu asks for a machine: {picked:?}");
     };
     assert!(
-        cx.bounds(format!("sidebar-strip-{picked}").leak())
-            .is_none(),
+        cx.bounds(&format!("sidebar-strip-{picked}")).is_none(),
         "the menu holds the machines the strip does not draw"
     );
 

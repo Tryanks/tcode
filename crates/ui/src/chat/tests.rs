@@ -160,7 +160,7 @@ pub(in crate::chat) fn command_open(
     cx: &mut crate::test_frames::Driver,
     id: &str,
 ) -> Option<fuju::Rect> {
-    cx.bounds(format!("command-output-{id}").leak())
+    cx.bounds(&format!("command-output-{id}"))
 }
 
 pub(in crate::chat) fn at_turn(mut entry: Arc<TimelineEntry>, turn: usize) -> Arc<TimelineEntry> {

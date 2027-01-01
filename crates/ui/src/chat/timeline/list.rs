@@ -581,7 +581,7 @@ mod tests {
         let index = panes.read_with(cx, |panes, cx| {
             rows_of_turn(&panes.chat.read(cx).timeline.read(cx).rows, turn).start
         });
-        cx.bounds(format!("timeline-row-{index}").leak())
+        cx.bounds(&format!("timeline-row-{index}"))
             .expect("the turn's first row is on screen")
     }
 
@@ -888,7 +888,7 @@ mod tests {
 
         draw_settled(cx);
         let bubble = cx
-            .bounds(format!("user-bubble-user-{turn}").leak())
+            .bounds(&format!("user-bubble-user-{turn}"))
             .expect("the turn jumped to stays on screen");
         cx.click_at(bubble.center(), Modifiers::default());
         draw_settled(cx);
