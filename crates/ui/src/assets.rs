@@ -11,27 +11,32 @@ pub fn bundled_fonts() -> std::io::Result<Vec<fuju::Typeface>> {
     .collect()
 }
 
-pub const DM_SANS: &[u8] = include_bytes!("../../../assets/fonts/DMSans[wght].ttf");
-pub const LILEX_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/lilex/Lilex-Regular.ttf");
-pub const LILEX_BOLD: &[u8] = include_bytes!("../../../assets/fonts/lilex/Lilex-Bold.ttf");
-pub const LILEX_ITALIC: &[u8] = include_bytes!("../../../assets/fonts/lilex/Lilex-Italic.ttf");
-pub const LILEX_BOLD_ITALIC: &[u8] =
-    include_bytes!("../../../assets/fonts/lilex/Lilex-BoldItalic.ttf");
+macro_rules! font {
+    ($name:ident, $path:literal) => {
+        pub const $name: &[u8] = {
+            static DATA: [u8; include_bytes!(concat!("../../../assets/fonts/", $path)).len()] =
+                *include_bytes!(concat!("../../../assets/fonts/", $path));
+            &DATA
+        };
+    };
+}
+
+font!(DM_SANS, "DMSans[wght].ttf");
+font!(LILEX_REGULAR, "lilex/Lilex-Regular.ttf");
+font!(LILEX_BOLD, "lilex/Lilex-Bold.ttf");
+font!(LILEX_ITALIC, "lilex/Lilex-Italic.ttf");
+font!(LILEX_BOLD_ITALIC, "lilex/Lilex-BoldItalic.ttf");
+font!(TERMINAL_SYMBOLS, "nerd-symbols/TcodeTerminalSymbols.ttf");
+
 #[cfg(target_os = "ios")]
-pub const NOTO_SANS_SC: &[u8] =
-    include_bytes!("../../../assets/fonts/noto-sans-sc/NotoSansSC-GB2312.otf");
+font!(NOTO_SANS_SC, "noto-sans-sc/NotoSansSC-GB2312.otf");
 
 #[cfg(feature = "browser")]
 pub mod noto {
-    pub const SANS: &[u8] = include_bytes!("../../../assets/fonts/noto-sans/NotoSans-Regular.ttf");
-    pub const SANS_SC: &[u8] =
-        include_bytes!("../../../assets/fonts/noto-sans/NotoSansSC-Regular.otf");
-    pub const SANS_JP: &[u8] =
-        include_bytes!("../../../assets/fonts/noto-sans/NotoSansJP-Regular.otf");
+    font!(SANS, "noto-sans/NotoSans-Regular.ttf");
+    font!(SANS_SC, "noto-sans/NotoSansSC-Regular.otf");
+    font!(SANS_JP, "noto-sans/NotoSansJP-Regular.otf");
 }
-
-pub const TERMINAL_SYMBOLS: &[u8] =
-    include_bytes!("../../../assets/fonts/nerd-symbols/TcodeTerminalSymbols.ttf");
 
 macro_rules! include_icons {
     ($($name:literal),* $(,)?) => {
