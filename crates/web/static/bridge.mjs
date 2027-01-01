@@ -30,6 +30,10 @@ function httpUrl(value) {
   return url;
 }
 
+async function deliver(signal, send, bytes) {
+  while (!signal.aborted && !send(bytes)) await new Promise(resolve => setTimeout(resolve, 16));
+}
+
 async function image({ id, url }, signal, send) {
   const response = await fetch(httpUrl(url), { credentials: 'omit', referrerPolicy: 'no-referrer', signal });
   if (!response.ok || !response.body) throw new Error('HTTP ' + response.status);
@@ -39,14 +43,16 @@ async function image({ id, url }, signal, send) {
     const { value, done } = await reader.read();
     if (done) break;
     received += value.length;
-    if (received > 128 * 1024 * 1024) throw new Error('Image too large');
+    if (received > 128 * 1024 * 1024) {
+      await reader.cancel();
+      throw new Error('Image too large');
+    }
     for (let i = 0; i < value.length; i += 65536) {
-      const part = packet(1, id, value.subarray(i, i + 65536));
-      while (!signal.aborted && !send(part)) await new Promise(resolve => setTimeout(resolve, 16));
+      await deliver(signal, send, packet(1, id, value.subarray(i, i + 65536)));
       if (signal.aborted) return;
     }
   }
-  send(packet(2, id, new Uint8Array()));
+  await deliver(signal, send, packet(2, id, new Uint8Array()));
 }
 
 async function microphone(id, signal, send) {
@@ -55,31 +61,48 @@ async function microphone(id, signal, send) {
   }
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   let context;
+  let node;
   const stop = () => {
     for (const track of stream.getTracks()) track.stop();
+    node?.port.close();
     context?.close().catch(() => {});
   };
   if (signal.aborted) return stop();
   signal.addEventListener('abort', stop, { once: true });
-  context = new AudioContext();
-  await context.resume();
-  await context.audioWorklet.addModule(new URL('./microphone.js', import.meta.url));
-  if (signal.aborted) return;
-  const node = new AudioWorkletNode(context, 'tcode-microphone');
-  const rate = new Uint8Array(4);
-  new DataView(rate.buffer).setUint32(0, context.sampleRate, true);
-  send(packet(4, id, rate));
-  node.port.onmessage = event => {
-    if (!signal.aborted) send(packet(5, id, new Uint8Array(event.data.buffer)));
-  };
-  for (const track of stream.getTracks()) {
-    track.addEventListener('ended', () => send(packet(6, id, text.encode('NotFoundError'))));
+  try {
+    context = new AudioContext();
+    await context.resume();
+    await context.audioWorklet.addModule(new URL('./microphone.js', import.meta.url));
+    if (signal.aborted) return;
+    node = new AudioWorkletNode(context, 'tcode-microphone');
+    const rate = new Uint8Array(4);
+    new DataView(rate.buffer).setUint32(0, context.sampleRate, true);
+    await deliver(signal, send, packet(4, id, rate));
+    if (signal.aborted) return;
+    await new Promise((resolve, reject) => {
+      signal.addEventListener('abort', resolve, { once: true });
+      node.port.onmessage = event => {
+        if (!signal.aborted && !send(packet(5, id, new Uint8Array(event.data.buffer)))) {
+          reject(new Error('Microphone buffer full'));
+        }
+      };
+      node.onprocessorerror = () => reject(new Error('Microphone processor stopped'));
+      for (const track of stream.getTracks()) {
+        if (track.readyState === 'ended') return reject(new Error('NotFoundError'));
+        track.addEventListener('ended', () => reject(new Error('NotFoundError')), { once: true });
+      }
+      context.createMediaStreamSource(stream).connect(node);
+      node.connect(context.destination);
+    });
+  } finally {
+    if (!signal.aborted) {
+      signal.removeEventListener('abort', stop);
+      stop();
+    }
   }
-  context.createMediaStreamSource(stream).connect(node);
-  node.connect(context.destination);
 }
 
-export function attachBridge(host, socket) {
+export function attachBridge(host, socket, saveNavigation) {
   const active = new Map();
   const notices = new Map();
   let post;
@@ -90,6 +113,23 @@ export function attachBridge(host, socket) {
     active.get(id)?.abort();
     active.delete(id);
   };
+  async function transfer(request) {
+    const { type, id } = request;
+    const controller = new AbortController();
+    const { signal } = controller;
+    active.set(id, controller);
+    try {
+      if (type === 'image') await image(request, signal, send);
+      else await microphone(id, signal, send);
+    } catch (error) {
+      const audio = type === 'microphone';
+      const message = audio && error.name && error.name !== 'Error' ? error.name : error.message ?? String(error);
+      const reason = text.encode(message.slice(0, 16384));
+      await deliver(signal, send, packet(audio ? 6 : 3, id, reason));
+    } finally {
+      active.delete(id);
+    }
+  }
   socket.addEventListener('close', () => {
     for (const id of active.keys()) stop(id);
     for (const notice of notices.values()) notice.close();
@@ -101,17 +141,8 @@ export function attachBridge(host, socket) {
     try {
       switch (type) {
         case 'image':
-        case 'microphone': {
-          const controller = new AbortController();
-          active.set(id, controller);
-          if (type === 'image') {
-            await image(request, controller.signal, send);
-            active.delete(id);
-          } else {
-            await microphone(id, controller.signal, send);
-          }
-          break;
-        }
+        case 'microphone': await transfer(request); break;
+        case 'navigation': saveNavigation(request.value); break;
         case 'cancel': stop(id); break;
         case 'open': window.open(httpUrl(request.url), '_blank', 'noopener,noreferrer'); break;
         case 'haptic': navigator.vibrate?.(10); break;
@@ -142,14 +173,7 @@ export function attachBridge(host, socket) {
         }
       }
     } catch (error) {
-      if (id !== undefined) {
-        if (!active.has(id)) return;
-        stop(id);
-        if (type === 'microphone') send(packet(6, id, text.encode(error.name === 'Error' ? error.message : error.name)));
-        else send(packet(3, id, text.encode(String(error))));
-      } else {
-        console.warn('Browser action failed', error);
-      }
+      console.warn('Browser action failed', error);
     }
   });
 }

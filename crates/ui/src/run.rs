@@ -171,7 +171,11 @@ impl ClientWindow {
         mut setup: ShellSetup,
     ) -> Model<AppShell> {
         self.open(window, cx, title, move |window, cx| {
-            setup.restore_navigation |= crate::window_seam::is_mobile(cx);
+            if crate::window_seam::is_mobile(cx) {
+                setup
+                    .navigation
+                    .get_or_insert(crate::NavigationStore::Device);
+            }
             let state = cx.model(|_| WindowState::for_window(glass));
             let shell = cx.model(|cx| AppShell::new(state, setup, window, cx));
             crate::shell::set_back_target(&shell, cx);

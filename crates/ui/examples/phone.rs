@@ -72,7 +72,7 @@ fn main() {
                 setup: ShellSetup {
                     initial: local.then_some(tcode_ui::remote::AttachmentTarget::Local),
                     local: local_transport,
-                    restore_navigation: true,
+                    navigation: Some(tcode_ui::NavigationStore::Device),
                     ..Default::default()
                 },
                 ..Default::default()

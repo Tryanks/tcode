@@ -164,7 +164,7 @@ fn mount_restored_with_outbox<'a>(
         AppShell::new(
             state,
             ShellSetup {
-                restore_navigation: true,
+                navigation: Some(NavigationStore::Device),
                 ..Default::default()
             },
             window,
@@ -318,7 +318,7 @@ fn mount_workspace(
         AppShell::new(
             window_state,
             ShellSetup {
-                restore_navigation: true,
+                navigation: Some(NavigationStore::Device),
                 ..Default::default()
             },
             window,

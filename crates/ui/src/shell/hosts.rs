@@ -45,23 +45,21 @@ impl AppShell {
         if navigation.scheduled.as_ref() == Some(&snapshot) {
             return;
         }
+        let store = navigation.store.clone();
         navigation.scheduled = Some(snapshot.clone());
         navigation.task = Some(cx.spawn(async move |_, cx| {
             cx.clock().sleep(Duration::from_millis(150)).await;
-            if let Ok(snapshot) = serde_json::to_value(snapshot) {
-                cx.update(|cx| DevicePreferences::save_navigation(snapshot, cx));
-            }
+            cx.update(|cx| store.save(snapshot, cx));
         }));
     }
 
     fn withhold_arriving_thread(&mut self, cx: &mut ModelCx<Self>) {
-        let Some(pending) = &self.pending_navigation_restore else {
+        let (Some(pending), Some(navigation)) =
+            (&self.pending_navigation_restore, &self.navigation)
+        else {
             return;
         };
-        if pending.withheld
-            || self.navigation.is_none()
-            || self.page_thread(cx).as_ref() != Some(&pending.thread)
-        {
+        if pending.withheld || self.page_thread(cx).as_ref() != Some(&pending.thread) {
             return;
         }
         let Some(link) = self.link_of(&pending.thread.host) else {
@@ -77,9 +75,7 @@ impl AppShell {
         }
         let mut checkpoint = self.navigation_snapshot(cx);
         checkpoint.without_thread();
-        if let Ok(checkpoint) = serde_json::to_value(checkpoint) {
-            DevicePreferences::save_navigation(checkpoint, cx);
-        }
+        navigation.store.save(checkpoint, cx);
         if let Some(pending) = &mut self.pending_navigation_restore {
             pending.withheld = true;
         }

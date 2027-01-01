@@ -99,7 +99,7 @@ impl Channel {
                     _ => SpeechError::Input("Invalid microphone response".into()),
                 };
                 if opened.try_send(Err(error.clone())).is_err() {
-                    let _ = audio.try_send(Err(error));
+                    let _ = audio.force_send(Err(error));
                 }
                 let _ = self.send(json!({"type":"cancel","id":id}));
             }
@@ -117,6 +117,7 @@ impl Bridge {
             active: RefCell::new(HashMap::new()),
         }))
     }
+
     pub fn listen(&self, ui: &mut Ui, page: Page) {
         let channel = self.0.clone();
         let receiver = ui.inbox(move |cx, packet: Vec<u8>| {
@@ -135,6 +136,19 @@ impl Bridge {
             log::warn!("Browser channel unavailable: {error}");
         }
     }
+
+    pub fn navigation(&self, saved: Option<Value>) -> tcode_ui::NavigationStore {
+        let channel = self.0.clone();
+        tcode_ui::NavigationStore::Window {
+            saved,
+            save: Rc::new(move |value| {
+                if let Err(error) = channel.send(json!({"type":"navigation","value":value})) {
+                    log::warn!("Could not save the browser navigation: {error}");
+                }
+            }),
+        }
+    }
+
     pub fn system(&self, request: SystemRequest) {
         let message = match request {
             SystemRequest::Url(url) => json!({"type":"open","url":url}),
@@ -150,6 +164,7 @@ impl Bridge {
             log::warn!("Browser action failed: {error}");
         }
     }
+
     fn start(&self, transfer: Transfer, mut message: Value) -> Result<Request, String> {
         let id = self.0.next.get();
         self.0.next.set(id.wrapping_add(1));
@@ -161,6 +176,7 @@ impl Bridge {
             channel: self.0.clone(),
         })
     }
+
     pub async fn download(&self, url: String) -> Result<Vec<u8>, String> {
         let (done, reply) = async_channel::bounded(1);
         let _request = self.start(
@@ -204,4 +220,51 @@ impl Microphone for Bridge {
             })
         })
     }
+}
+
+#[test]
+fn a_slow_recognizer_gets_an_error_instead_of_a_truncated_recording() {
+    use futures_lite::future::{block_on, poll_once};
+
+    let mut hello = vec![1, 5, 0, 0, 0, 0, 0];
+    for n in [800_f64, 600., 800., 600., 1.] {
+        hello.extend(n.to_le_bytes());
+    }
+    let mut opening = None;
+    let mut tab = fuju::remote::Session::accept_with(
+        &hello,
+        "Recorder",
+        |ui, browser| {
+            let bridge = Bridge::new(browser, true);
+            let page = Page::attach(ui);
+            bridge.listen(ui, page);
+            opening = Some(bridge.open());
+        },
+        || {},
+    )
+    .unwrap();
+    let mut opening = opening.unwrap();
+    assert!(block_on(poll_once(&mut opening)).is_none());
+    let request = tab
+        .take_messages()
+        .into_iter()
+        .find(|message| message.first() == Some(&128))
+        .unwrap();
+    let request: Value = serde_json::from_slice(&request[1..]).unwrap();
+    assert_eq!(request["type"], "microphone");
+    let id = u32::try_from(request["id"].as_u64().unwrap()).unwrap();
+    let mut send = |kind, bytes: [u8; 4]| {
+        let mut packet = vec![128, kind];
+        packet.extend(id.to_le_bytes());
+        packet.extend(bytes);
+        tab.receive(&packet).unwrap();
+    };
+    send(4, 48000_u32.to_le_bytes());
+    let recording = block_on(poll_once(opening)).unwrap().unwrap();
+    for _ in 0..=recording.audio.capacity().unwrap() {
+        send(5, 0.25_f32.to_le_bytes());
+    }
+    assert!(recording.audio.is_closed());
+    let last = std::iter::from_fn(|| recording.audio.try_recv().ok()).last();
+    assert!(matches!(last, Some(Err(SpeechError::Input(_)))));
 }

@@ -46,15 +46,7 @@ fn pending_outbox_overrides_desktop_launch_without_a_snapshot() {
     attach_remote_client(client, cx);
     let (shell, cx) = open_shell_window(None, cx, |window, cx| {
         let state = cx.model(|_| WindowState::default());
-        AppShell::new(
-            state,
-            ShellSetup {
-                restore_navigation: false,
-                ..Default::default()
-            },
-            window,
-            cx,
-        )
+        AppShell::new(state, ShellSetup::default(), window, cx)
     });
     cx.resize(fuju::Size::new(1024., 700.));
     draw(cx);
@@ -130,6 +122,50 @@ fn a_pending_delivery_shows_only_in_its_threads_pane() {
     }
 }
 
+fn open_local(setup: ShellSetup, cx: &mut Driver) -> (Model<AppShell>, &mut Driver) {
+    let (shell, cx) = open_shell_window(Some(1200.), cx, move |window, cx| {
+        let state = cx.model(|_| WindowState::default());
+        AppShell::new(state, setup, window, cx)
+    });
+    draw(cx);
+    (shell, cx)
+}
+
+#[test]
+fn a_browser_tab_resumes_its_thread_without_changing_the_device_preferences() {
+    let cx = &mut crate::test_frames::Driver::new();
+    let _g = locale();
+    cx.with_client(crate::test_client::init);
+    let (transport, host) = MountedShell::pair();
+    let transport = RefCell::new(Some(transport));
+    let saved = Rc::new(RefCell::new(serde_json::Value::Null));
+    let tab = saved.clone();
+    let (shell, cx) = open_local(
+        ShellSetup {
+            local: Some(Rc::new(move |_| Ok(transport.take().unwrap()))),
+            navigation: Some(NavigationStore::Window {
+                saved: Some(serde_json::json!({
+                    "history": ["threads","thread"],
+                    "thread": {"host": "local", "session_id": "thread-a"}
+                })),
+                save: Rc::new(move |place| *tab.borrow_mut() = place),
+            }),
+            ..Default::default()
+        },
+        cx,
+    );
+    restore_index(&shell, &host, true, cx);
+    assert_eq!(page_id(&shell, cx).as_deref(), Some("thread-a"));
+    show(&shell, "thread-b", cx);
+    cx.advance(Duration::from_millis(151));
+    draw(cx);
+    assert_eq!(saved.borrow()["thread"]["session_id"], "thread-b");
+    assert!(
+        cx.with_client(|cx| DevicePreferences::navigation(cx))
+            .is_none()
+    );
+}
+
 #[test]
 fn a_reopened_window_is_where_the_closed_one_was() {
     let cx = &mut crate::test_frames::Driver::new();
@@ -142,16 +178,7 @@ fn a_reopened_window_is_where_the_closed_one_was() {
         let transports = transports.clone();
         Rc::new(move |_| Ok(transports.borrow_mut().remove(0)))
     };
-    fn open(setup: ShellSetup, cx: &mut Driver) -> (Model<AppShell>, &mut Driver) {
-        let (shell, cx) = open_shell_window(Some(1200.), cx, move |window, cx| {
-            let state = cx.model(|_| WindowState::default());
-            AppShell::new(state, setup, window, cx)
-        });
-        draw(cx);
-        (shell, cx)
-    }
-
-    let (closed, closed_cx) = open(
+    let (closed, closed_cx) = open_local(
         ShellSetup {
             local: Some(local.clone()),
             ..Default::default()
@@ -168,7 +195,7 @@ fn a_reopened_window_is_where_the_closed_one_was() {
     let place = closed.read_with(cx, |s, cx| s.current_place(cx));
     closed.update(cx, |s, cx| s.close_links(cx));
 
-    let (reopened, reopened_cx) = open(
+    let (reopened, reopened_cx) = open_local(
         ShellSetup {
             local: Some(local),
             reopen: Some(place),

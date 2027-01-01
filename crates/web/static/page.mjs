@@ -62,7 +62,9 @@ async function start() {
       }
       socket.send(JSON.stringify({ id, result: storageReply(localStorage, storage) }));
     });
+    const place = history.state?.tcode;
     socket.send(JSON.stringify({
+      navigation: place?.host === reply.host_id && place.device === device_id ? place.navigation : null,
       device_id, device_name: device.name, platform: device.platform, host_id: reply.host_id,
       language: navigator.language, secure: window.isSecureContext, coarse: matchMedia("(pointer: coarse)").matches,
       preferences: localStorage.getItem('tcode.preferences'),
@@ -76,7 +78,10 @@ async function start() {
     host.addEventListener('fuju:first-frame', () => { document.body.dataset.tcodeReady = 'true'; });
     host.fujuDeferredFonts = new Set(['Noto Sans SC', 'Noto Sans JP', 'Tcode Terminal Symbols']);
     host.fujuSocket = socket;
-    attachBridge(host, socket);
+    attachBridge(host, socket, navigation => {
+      const tcode = { host: reply.host_id, device: device_id, navigation };
+      history.replaceState({ ...history.state, tcode }, '');
+    });
     await import('./fuju_remote.js');
     if (socket.readyState !== WebSocket.OPEN) throw new Error('The host closed the connection during startup.');
   } catch (error) {

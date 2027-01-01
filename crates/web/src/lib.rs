@@ -65,7 +65,7 @@ fn run(page: BrowserPage) -> io::Result<()> {
         host,
         storage,
     } = page;
-    let settings: host::Settings = serde_json::from_str(&settings)?;
+    let mut settings: host::Settings = serde_json::from_str(&settings)?;
     let Ok(hello) = incoming.recv_blocking() else {
         return Ok(());
     };
@@ -93,6 +93,7 @@ fn run(page: BrowserPage) -> io::Result<()> {
             bridge.listen(ui, page.clone());
             let locale = settings.language.clone();
             let own = host.clone();
+            let navigation = bridge.navigation(settings.navigation.take());
             let client = Rc::new(host::WebHost::new(
                 ui, browser, bridge, host, storage, settings,
             ));
@@ -104,6 +105,7 @@ fn run(page: BrowserPage) -> io::Result<()> {
                     system_locale: Some(locale),
                     theme_json: Cow::Owned(tcode_ui::flattened_theme_json()),
                     setup: ShellSetup {
+                        navigation: Some(navigation),
                         local: Some(Rc::new(move |_| Ok(own.local()))),
                         ..Default::default()
                     },

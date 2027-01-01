@@ -18,6 +18,7 @@ use tcode_traverse::browser::{PageHost, PageStorage};
 #[derive(serde::Deserialize)]
 pub struct Settings {
     pub language: String,
+    pub navigation: Option<serde_json::Value>,
     pub secure: bool,
     pub coarse: bool,
     device_id: String,

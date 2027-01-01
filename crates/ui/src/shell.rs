@@ -596,7 +596,7 @@ pub struct ShellSetup {
     pub initial: Option<AttachmentTarget>,
     pub initial_pairing_error: Option<String>,
     pub local_settings: Option<tcode_core::settings::Settings>,
-    pub restore_navigation: bool,
+    pub navigation: Option<NavigationStore>,
     pub reopen: Option<ShellPlace>,
 }
 
@@ -605,7 +605,36 @@ pub struct ShellPlace {
     navigation: NavigationSnapshot,
 }
 
+#[derive(Clone)]
+pub enum NavigationStore {
+    Device,
+    Window {
+        saved: Option<serde_json::Value>,
+        save: Rc<dyn Fn(serde_json::Value)>,
+    },
+}
+
+impl NavigationStore {
+    fn load(&mut self, cx: &ClientUi) -> Option<NavigationSnapshot> {
+        let value = match self {
+            Self::Device => DevicePreferences::navigation(cx),
+            Self::Window { saved, .. } => saved.take(),
+        };
+        value.and_then(NavigationSnapshot::from_preferences)
+    }
+
+    fn save(&self, snapshot: NavigationSnapshot, cx: &mut ClientUi) {
+        if let Ok(value) = serde_json::to_value(snapshot) {
+            match self {
+                Self::Device => DevicePreferences::save_navigation(value, cx),
+                Self::Window { save, .. } => save(value),
+            }
+        }
+    }
+}
+
 struct NavigationPersistence {
+    store: NavigationStore,
     scheduled: Option<NavigationSnapshot>,
     task: Option<Task<()>>,
 }
@@ -744,12 +773,7 @@ impl AppShell {
                 returning = place.host;
                 Some(place.navigation)
             }
-            None => setup
-                .restore_navigation
-                .then(|| {
-                    DevicePreferences::navigation(cx).and_then(NavigationSnapshot::from_preferences)
-                })
-                .flatten(),
+            None => setup.navigation.as_mut().and_then(|store| store.load(cx)),
         };
         if let Some(thread) = restored
             .as_ref()
@@ -823,7 +847,8 @@ impl AppShell {
             page_back: None,
             changing: None,
             panel_shows_terminal: false,
-            navigation: setup.restore_navigation.then_some(NavigationPersistence {
+            navigation: setup.navigation.take().map(|store| NavigationPersistence {
+                store,
                 scheduled: None,
                 task: None,
             }),
