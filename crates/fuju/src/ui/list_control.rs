@@ -62,8 +62,11 @@ impl ListInfo {
     }
 
     pub fn row(&self, index: usize) -> Option<&ListRow> {
-        let offset = index.checked_sub(self.rows.first()?.index)?;
-        self.rows.get(offset).filter(|row| row.index == index)
+        let offset = self
+            .rows
+            .binary_search_by_key(&index, |row| row.index)
+            .ok()?;
+        Some(&self.rows[offset])
     }
     pub fn visible(&self) -> impl Iterator<Item = &ListRow> {
         self.rows.iter().filter(|r| !r.visible.is_empty())
@@ -83,8 +86,17 @@ pub(crate) enum ListRequest {
     Remeasure(Range<usize>, Option<f32>),
 }
 
+/// The row holding keyboard focus can be separate from the scrolling range.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct RetainedRow {
+    pub id: NodeId,
+    pub index: usize,
+    pub top: f64,
+}
+
 #[derive(Default)]
 pub(super) struct ListControl {
+    pub retained: Option<RetainedRow>,
     pub requests: Vec<ListRequest>,
     pub first: usize,
     pub count: usize,
@@ -193,13 +205,19 @@ impl Tree {
         let n = self.nodes.get(id)?;
         let control = &n.list.as_ref()?.control;
         let rows = if n.layout.visible {
+            let mut next = control.first;
             n.children[1..n.children.len() - 1]
                 .iter()
-                .enumerate()
-                .map(|(offset, &child)| {
+                .map(|&child| {
                     let row = &self.nodes[child];
+                    let index = if let Some(r) = control.retained.filter(|r| r.id == child) {
+                        r.index
+                    } else {
+                        next += 1;
+                        next - 1
+                    };
                     ListRow {
-                        index: control.first + offset,
+                        index,
                         id: child,
                         bounds: row.bounds,
                         visible: row.viewport,

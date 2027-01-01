@@ -1,5 +1,5 @@
 //! Keyed children and a vertical list with measured row heights.
-use super::list_control::{Jump, ListControl};
+use super::list_control::{Jump, ListControl, RetainedRow};
 use super::*;
 use std::collections::HashMap;
 use taffy::util::ResolveOrZero;
@@ -180,8 +180,10 @@ impl Ui<'_> {
     }
 
     /// A scrolling column that mounts the visible range and a margin around
-    /// it. Rows leaving that range lose their local state. Keep persistent
-    /// state in the model. Give the list a bounded height or use [View::grow].
+    /// it. A row with keyboard focus stays mounted until it loses focus or
+    /// leaves the collection. Other rows lose local state when scrolled out
+    /// of range. Keep persistent state in the model. Give the list a bounded
+    /// height or use [View::grow].
     pub fn list<K: Eq + Hash + Clone + 'static, T: 'static>(
         &mut self,
         items: Keyed<K, T>,
@@ -242,6 +244,7 @@ trait Rows {
         id: NodeId,
         opts: &mut Options,
         control: &mut ListControl,
+        focused: Option<NodeId>,
     ) -> bool;
     fn heights(&self) -> Option<std::cell::Ref<'_, Heights>>;
 }
@@ -256,8 +259,10 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
         id: NodeId,
         opts: &mut Options,
         control: &mut ListControl,
+        focused: Option<NodeId>,
     ) -> bool {
-        self.borrow_mut().refresh(rt, tree, id, opts, control)
+        self.borrow_mut()
+            .refresh(rt, tree, id, opts, control, focused)
     }
     fn heights(&self) -> Option<std::cell::Ref<'_, Heights>> {
         let window = self.try_borrow().ok()?;
@@ -275,7 +280,12 @@ pub(crate) struct ListState {
 }
 
 impl ListState {
-    /// First mounted row in viewport coordinates, before padding.
+    pub(crate) fn retained_origin(&self) -> Option<(NodeId, f64)> {
+        self.control
+            .retained
+            .map(|r| (r.id, r.top - self.control.offset))
+    }
+    /// First row of the scrolling range, before padding.
     pub(crate) fn origin_and_gap(&self) -> (f64, f64) {
         (
             self.control.first_top - self.control.offset,
@@ -308,7 +318,7 @@ impl View<'_> {
     }
 }
 
-pub(crate) fn refresh_lists(rt: &mut Runtime, tree: &TreeRef) -> bool {
+pub(crate) fn refresh_lists(rt: &mut Runtime, tree: &TreeRef, focus_path: &[NodeId]) -> bool {
     let mut changed = false;
     let mut cursor = 0;
     loop {
@@ -326,10 +336,19 @@ pub(crate) fn refresh_lists(rt: &mut Runtime, tree: &TreeRef) -> bool {
                 }
             }
         };
+        let focused = focus_path
+            .windows(2)
+            .find(|pair| pair[1] == id)
+            .map(|pair| pair[0]);
         // No tree borrow can span user code, including row disposal.
-        changed |= state
-            .rows
-            .refresh(rt, tree, id, &mut state.options, &mut state.control);
+        changed |= state.rows.refresh(
+            rt,
+            tree,
+            id,
+            &mut state.options,
+            &mut state.control,
+            focused,
+        );
         if let Some(n) = tree.borrow_mut().nodes.get_mut(id) {
             n.list = Some(state)
         }
@@ -565,6 +584,7 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
         parent: NodeId,
         opts: &mut Options,
         control: &mut ListControl,
+        focused: Option<NodeId>,
     ) -> bool {
         let count = self.heights.rows.len();
         let mut force_end = false;
@@ -690,37 +710,49 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
         // Grow a short measured range geometrically while it still fails to
         // fill the viewport. Once covered, trim to the requested overscan.
         if !moved && !self.changed && !self.rows.is_empty() {
-            let first = self.rows.values().map(|row| row.index).min().unwrap();
-            let last = first + self.rows.len();
+            let first = control.first;
+            let length = self.rows.len() - usize::from(control.retained.is_some());
+            let last = first + length;
             if self.heights.span(first, last) < view + overscan * 2. {
                 if start < first && end >= first {
-                    start = start.min(first.saturating_sub(self.rows.len()));
+                    start = start.min(first.saturating_sub(length));
                 }
                 if end > last && start <= last {
-                    end = end.max(last.saturating_add(self.rows.len()).min(count));
+                    end = end.max(last.saturating_add(length).min(count));
                 }
             }
         }
 
+        // Keep a focused editor alive without materializing every row
+        // between it and the viewport. Layout places it at its actual top.
+        let retained = focused.and_then(|id| {
+            let row = self.rows.values().find(|row| row.id == id)?;
+            (!(start..end).contains(&row.index)).then(|| RetainedRow {
+                id,
+                index: row.index,
+                top: self.heights.top(row.index),
+            })
+        });
+        let keep = |row: &Row<T>| {
+            (start..end).contains(&row.index) || retained.is_some_and(|r| r.id == row.id)
+        };
+        let wanted = end - start + usize::from(retained.is_some());
         let mut changed = false;
-        if self.changed
-            || self.rows.len() != end - start
-            || self
-                .rows
-                .values()
-                .any(|row| !(start..end).contains(&row.index))
-        {
+        if self.changed || self.rows.len() != wanted || !self.rows.values().all(keep) {
             self.changed = false;
             self.rows.retain(|_, row| {
-                if (start..end).contains(&row.index) {
+                if keep(row) {
                     return true;
                 }
                 unmount(rt, tree, row.id, false);
                 changed = true;
                 false
             });
-            let mut order = Vec::with_capacity(end - start + 2);
+            let mut order = Vec::with_capacity(wanted + 2);
             order.push(self.leading);
+            if let Some(r) = retained.filter(|r| r.index < start) {
+                order.push(r.id);
+            }
             for index in start..end {
                 let key = rt.peek(|rx| self.items.key_at(rx, index)).unwrap();
                 let row = self.rows.entry(key).or_insert_with_key(|key| {
@@ -731,22 +763,23 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
                 });
                 order.push(row.id);
             }
+            if let Some(r) = retained.filter(|r| r.index >= end) {
+                order.push(r.id);
+            }
             order.push(self.trailing);
             changed |= reorder(tree, parent, order);
         }
         let mut t = tree.borrow_mut();
-        changed |= spacer(
-            &mut t,
-            self.leading,
-            self.heights.span(0, start) as f32,
-            start == 0,
-        );
-        changed |= spacer(
-            &mut t,
-            self.trailing,
-            self.heights.span(end, count) as f32,
-            end == count,
-        );
+        for (id, range) in [(self.leading, 0..start), (self.trailing, end..count)] {
+            let mut height = self.heights.span(range.start, range.end);
+            let mut missing = range.len();
+            if let Some(r) = retained.filter(|r| range.contains(&r.index)) {
+                // Flex already accounts for this row and its gap.
+                height -= self.heights.top(r.index + 1) - r.top;
+                missing -= 1;
+            }
+            changed |= spacer(&mut t, id, height.max(0.) as f32, missing == 0);
+        }
         // Spacers reserve space in the parent flex layout. Never recover
         // row positions from the rounded sum of a spacer and a row height.
         let first_top = self.heights.top(start);
@@ -774,8 +807,11 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
         if !changed {
             self.jump = None;
         }
-        let placed =
-            current != scroll || control.first_top != first_top || control.gap != f64::from(gap);
+        let placed = current != scroll
+            || control.first_top != first_top
+            || control.gap != f64::from(gap)
+            || control.retained != retained;
+        control.retained = retained;
         control.first_top = first_top;
         control.gap = f64::from(gap);
         control.offset = scroll;

@@ -614,15 +614,22 @@ impl Tree {
             // Keep the large leading/trailing boxes out of the transform
             // chain. Only mounted rows need to be painted or hit tested.
             let (mut y, gap) = list.origin_and_gap();
-            y += f64::from(n.padding.y);
+            let padding = f64::from(n.padding.y);
+            let retained = list.retained_origin();
             for i in 1..n.children.len() - 1 {
                 let child = self.nodes[id].children[i];
+                let top = if let Some((_, top)) = retained.filter(|(id, _)| *id == child) {
+                    top
+                } else {
+                    let top = y;
+                    y += f64::from(self.nodes[child].layout.result.size.height) + gap;
+                    top
+                };
                 let placement = ChildPlacement {
                     offset,
-                    list_y: Some(y as f32),
+                    list_y: Some((top + padding) as f32),
                     ..clip.into()
                 };
-                y += f64::from(self.nodes[child].layout.result.size.height) + gap;
                 self.place(child, fonts, world, placement, opacity, enabled);
             }
         } else {

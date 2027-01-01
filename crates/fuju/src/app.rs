@@ -221,7 +221,7 @@ impl App {
             if self.tree.borrow().changed {
                 self.layout();
                 phase = Phase::LaidOut;
-                if ui::refresh_lists(&mut self.rt, &self.tree) {
+                if ui::refresh_lists(&mut self.rt, &self.tree, &self.focus_path) {
                     continue;
                 }
             } else if matches!(phase, Phase::Idle)

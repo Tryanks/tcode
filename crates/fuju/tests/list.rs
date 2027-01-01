@@ -688,3 +688,61 @@ fn a_programmatic_row_jump_overrides_keyboard_follow_without_unmounting_the_edit
     assert_eq!(app.focused(), Some(field));
     assert_eq!(app.scroll_offset(list.id()).unwrap().y, 120.);
 }
+
+#[test]
+fn a_focused_row_keeps_its_composition_without_mounting_the_interval_to_it() {
+    let built = Rc::new(Cell::new(0));
+    let mut out = None;
+    let mut app = App::new(|ui| {
+        let rows = ui.keyed::<usize, ()>();
+        let built = built.clone();
+        let mut list = ui
+            .list(rows, move |ui, &i, _| {
+                built.set(built.get() + 1);
+                if i == 500 {
+                    let draft = ui.state(String::new());
+                    ui.text_field(draft).height(32.5).test_id("field");
+                } else {
+                    ui.column(|_| {}).height(20.5);
+                }
+            })
+            .estimated_row_height(20.5)
+            .gap(1.25)
+            .overscan(0.)
+            .height(100.);
+        out = Some((rows, list.target(), list.list_info()));
+    });
+    let (rows, target, info) = out.unwrap();
+    app.update(|cx| {
+        rows.reconcile(cx, (0..1000).map(|i| (i, ())));
+        target.scroll_to_row(cx, 500, ListAlign::Start);
+    });
+    let field = app.find("field").unwrap();
+    app.focus(Some(field));
+    app.event(Event::Preedit {
+        text: "pin".into(),
+        selection: None,
+    });
+    let initial = app.peek(|rx| info.cloned(rx));
+    let row = initial.row(500).unwrap().id;
+    for index in [0, 970, 500, 0] {
+        app.update(|cx| target.scroll_to_row(cx, index, ListAlign::Start));
+        let state = app.peek(|rx| info.cloned(rx));
+        assert_eq!(state.max_offset, initial.max_offset);
+        assert_eq!(state.top.unwrap().index, index);
+        assert_eq!(state.row(index).unwrap().bounds.y, 0.);
+        assert_eq!(state.row(500).unwrap().id, row);
+        assert_eq!(state.row(500).unwrap().visible.is_empty(), index != 500);
+        assert_eq!(app.focused(), Some(field));
+        assert_eq!(app.text_input(field).unwrap().marked, Some(0..3));
+        assert!(built.get() < 60);
+    }
+    app.update(|cx| rows.move_to(cx, &500, 650));
+    let moved = app.peek(|rx| info.cloned(rx));
+    assert_eq!(moved.row(650).unwrap().id, row);
+    assert!(moved.row(500).is_none());
+    assert_eq!(moved.row(650).unwrap().bounds.y, 650. * 21.75);
+    app.focus(None);
+    assert!(app.find("field").is_none());
+    assert!(app.peek(|rx| info.with(rx, |i| i.row(650).is_none())));
+}

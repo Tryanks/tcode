@@ -517,6 +517,9 @@ fn an_entry_owns_its_draft_across_virtualization_and_retires_it_on_removal() {
     app.event(Event::Text("draft ".into()));
     let list = app.find("list").unwrap();
     app.scroll_to_row(list, 60, ListAlign::Start);
+    assert_eq!(app.focused(), Some(first));
+    assert_eq!(app.find("0"), Some(first));
+    app.focus(None);
     assert_eq!(app.find("0"), None);
     app.update(|cx| old.update(cx, |e| e.select(5, 1)));
     app.scroll_to_row(list, 0, ListAlign::Start);
