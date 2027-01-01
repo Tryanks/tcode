@@ -65,41 +65,19 @@ impl PreviewPanel {
     }
 
     pub(crate) fn native_fade(&self, cx: &ClientUi) -> Option<Widget> {
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        {
-            let lifecycle = self.backend.lifecycle.clone();
-            if !lifecycle.read(cx).has_pages() {
-                return None;
-            }
-            Some(
-                crate::motion::native_fade::NativeFade::new(
-                    crate::scene::ViewKey::Indexed("preview-pages".into(), lifecycle.id().as_u64()),
-                    move |cx| lifecycle.read(cx).native_pages(),
-                )
-                .widget(),
-            )
+        let lifecycle = self.backend.lifecycle.clone();
+        if !lifecycle.read(cx).has_pages() {
+            return None;
         }
-        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-        {
-            let _ = cx;
-            None
-        }
+        Some(super::lifecycle::Fades(lifecycle).widget())
     }
 
     pub(crate) fn observe_native_fade<T: 'static>(
         panel: &crate::session::Model<Self>,
         cx: &mut ModelCx<T>,
     ) -> Option<crate::session::Subscription> {
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        {
-            let lifecycle = panel.read(cx).backend.lifecycle.clone();
-            Some(cx.observe(&lifecycle, |_, _, cx| cx.changed()))
-        }
-        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-        {
-            let _ = (panel, cx);
-            None
-        }
+        let lifecycle = panel.read(cx).backend.lifecycle.clone();
+        Some(cx.observe(&lifecycle, |_, _, cx| cx.changed()))
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]

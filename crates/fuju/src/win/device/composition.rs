@@ -20,6 +20,7 @@ pub(crate) struct Platform {
 pub(crate) struct Layer {
     group: IDCompositionVisual,
     content: IDCompositionVisual,
+    fade: Option<IDCompositionEffectGroup>,
     above: IDCompositionVisual,
     surface: Option<((u32, u32), IDCompositionSurface)>,
 }
@@ -71,6 +72,7 @@ impl Platform {
             Ok(Layer {
                 group,
                 content,
+                fade: None,
                 above,
                 surface: None,
             })
@@ -150,7 +152,7 @@ impl Layer {
     }
     pub(crate) fn place(
         &mut self,
-        _: &mut Platform,
+        platform: &mut Platform,
         placement: Option<LayerPlacement>,
     ) -> Fallible<()> {
         if let Some(p) = placement {
@@ -166,6 +168,19 @@ impl Layer {
                 self.content.SetOffsetX2(r.x as f32).map_err(error)?;
                 self.content.SetOffsetY2(r.y as f32).map_err(error)?;
                 self.content.SetClip2(&clip).map_err(error)?;
+                if p.opacity < 1. {
+                    let fade = match &self.fade {
+                        Some(effect) => effect,
+                        None => {
+                            let effect = platform.device.CreateEffectGroup().map_err(error)?;
+                            self.content.SetEffect(&effect).map_err(error)?;
+                            self.fade.insert(effect)
+                        }
+                    };
+                    fade.SetOpacity2(p.opacity).map_err(error)?;
+                } else if self.fade.take().is_some() {
+                    self.content.SetEffect(None).map_err(error)?;
+                }
             }
         }
         Ok(())
@@ -213,7 +228,7 @@ impl Layer {
 }
 
 #[test]
-fn cropped_visual_can_leave_and_rejoin_the_composition() {
+fn cropped_visual_survives_fading_detachment_and_device_replacement() {
     use crate::{App, Rect};
     use windows::{
         Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_POPUP},
@@ -236,7 +251,7 @@ fn cropped_visual_can_leave_and_rejoin_the_composition() {
         )
         .unwrap()
     };
-    {
+    for _ in 0..2 {
         let mut renderer =
             Renderer::with_window(hwnd, Gpu::create(D3D_DRIVER_TYPE_WARP).unwrap()).unwrap();
         let mut platform = Platform::attach(hwnd, &renderer).unwrap();
@@ -247,11 +262,12 @@ fn cropped_visual_can_leave_and_rejoin_the_composition() {
         app.resize(Size::new(160., 100.), 2.);
         app.set_clear(Color::TRANSPARENT);
         let foreground = app.scene();
-        for x in [-10., -21.] {
+        for (x, opacity) in [(-10., 1.), (-21., 0.6), (-12., 0.3), (-12., 1.)] {
             let placement = LayerPlacement {
                 bounds: Rect::new(x, 20., 180., 90.),
                 viewport: Rect::new(5., 20., 150., 80.),
                 scale: 2.,
+                opacity,
                 enabled: true,
                 focused: false,
             };
@@ -265,10 +281,10 @@ fn cropped_visual_can_leave_and_rejoin_the_composition() {
                     app.scale(),
                 )
                 .unwrap();
-            platform.finish([&layer].into_iter(), true).unwrap();
             renderer
                 .render(&Scene::default(), app.size(), app.scale())
                 .unwrap();
+            platform.finish([&layer].into_iter(), true).unwrap();
             assert!(!platform.removed());
             layer.place(&mut platform, None).unwrap();
             platform.finish(std::iter::empty(), true).unwrap();

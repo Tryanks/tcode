@@ -3,13 +3,18 @@ use crate::android_preview::{Browser, Event as JniEvent, Reply};
 use crate::ui_prelude::*;
 use futures::StreamExt as _;
 use preview_mcp::page::ConsoleEntry;
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 const CONSOLE: i32 = 8;
 const AGENT: i32 = 9;
 
 pub struct RawWebView {
     browser: Browser,
+    frame: Cell<fuju::Rect>,
+    appearance: Cell<(f32, bool)>,
     url: RefCell<String>,
     title: RefCell<String>,
 }
@@ -32,6 +37,8 @@ impl RawWebView {
         Ok((
             Self {
                 browser,
+                frame: Cell::default(),
+                appearance: Cell::default(),
                 url: RefCell::new(initial_url.to_owned()),
                 title: RefCell::new(String::new()),
             },
@@ -145,6 +152,24 @@ impl WebView {
     pub fn visible(&self) -> bool {
         self.visible
     }
+    pub(super) fn bounds(&self) -> fuju::Rect {
+        self.raw.frame.get()
+    }
+    pub(super) fn present(&self, opacity: f32, interactive: bool) {
+        let next = (opacity, interactive);
+        if self.raw.appearance.replace(next) != next {
+            self.raw.browser.command(
+                "present",
+                "",
+                [
+                    (opacity * 255.).round() as i32,
+                    i32::from(interactive),
+                    0,
+                    0,
+                ],
+            );
+        }
+    }
     pub(super) fn set_visible(&mut self, visible: bool) {
         if self.visible != visible {
             self.visible = visible;
@@ -174,6 +199,7 @@ impl Component for WebView {
         let raw = self.raw.clone();
         block().fill().on_geometry(move |geometry, window, _| {
             let bounds = geometry.visible;
+            raw.frame.set(bounds);
             let scale = window.scale_factor();
             let edge = |x: f32| (x * scale).round() as i32;
             let left = edge(bounds.x);

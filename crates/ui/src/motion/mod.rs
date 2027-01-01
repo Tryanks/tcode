@@ -30,8 +30,6 @@ pub(crate) use list_hover::{HoverHold, ListHover};
 pub(crate) use list_scroll::{ListScroll, ScrollTarget};
 pub(crate) use size_glide::{GlideAxes, GlideState, SizeGlide, glide_keyed, size_key};
 pub(crate) mod bounce;
-#[cfg(all(preview_backend, any(target_os = "macos", target_os = "ios")))]
-pub(crate) mod native_fade;
 pub(crate) mod reflow;
 pub(crate) use reflow::reflow;
 pub(crate) mod owned;

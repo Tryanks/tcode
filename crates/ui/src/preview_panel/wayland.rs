@@ -159,6 +159,7 @@ pub(super) fn open(
         host: host.clone(),
         window,
         shown: Cell::new(false),
+        appearance: Cell::default(),
         bounds: Cell::default(),
         cursor: Cell::default(),
         css_cursor: Cell::default(),
@@ -219,6 +220,8 @@ struct Presentation {
     cursor: Cursor,
     caret: Option<Rect>,
     shown: bool,
+    opacity: f32,
+    interactive: bool,
 }
 
 pub(super) struct View {
@@ -226,6 +229,7 @@ pub(super) struct View {
     host: Rc<Host>,
     window: gtk::Window,
     shown: Cell<bool>,
+    appearance: Cell<(f32, bool)>,
     bounds: Cell<Rect>,
     cursor: Cell<Cursor>,
     css_cursor: Cell<Option<Cursor>>,
@@ -274,6 +278,7 @@ impl LayerClient for Layer {
                     height: crop.height as i32,
                 },
                 scale,
+                opacity: pos.opacity,
             }
         });
         if placement.is_none() {
@@ -328,7 +333,18 @@ impl View {
         }
     }
 
+    pub(super) fn present(&self, opacity: f32, interactive: bool) {
+        let next = (opacity, interactive);
+        if self.appearance.replace(next) != next {
+            if !interactive {
+                self.focus(false);
+            }
+            self.changed();
+        }
+    }
+
     fn presentation(&self) -> Presentation {
+        let (opacity, interactive) = self.appearance.get();
         Presentation {
             cursor: self.css_cursor.get().unwrap_or(self.cursor.get()),
             caret: self
@@ -336,6 +352,8 @@ impl View {
                 .get()
                 .map(|r| Rect::new(r.x as f32, r.y as f32, r.width as f32, r.height as f32)),
             shown: self.visible(),
+            opacity,
+            interactive,
         }
     }
 
@@ -363,6 +381,8 @@ impl View {
                 .focusable()
                 .cursor(bind(move |rx| state.get(rx).cursor))
                 .visible(bind(move |rx| state.get(rx).shown))
+                .opacity(bind(move |rx| state.get(rx).opacity))
+                .enabled(bind(move |rx| state.get(rx).interactive))
                 .native_layer(move |target| {
                     let RawWindowHandle::Wayland(handle) = target.surface.as_raw() else {
                         return Err("expected a Wayland surface".into());

@@ -56,6 +56,17 @@ final class TcodeWebView extends WebView {
         else updateAttachment();
     }
 
+    void present(float opacity, boolean interactive) {
+        placement.alpha = opacity;
+        if (interactive) {
+            placement.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        } else {
+            placement.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            releasePreviewFocus();
+        }
+        if (attached) manager.updateViewLayout(container, placement);
+    }
+
     void setPreviewVisible(boolean visible) {
         this.visible = visible;
         updateAttachment();

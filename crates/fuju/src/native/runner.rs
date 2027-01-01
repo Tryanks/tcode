@@ -237,11 +237,15 @@ impl Surface {
     fn paint_once(&mut self) -> Result<(), String> {
         let app = &mut self.spec.app;
         #[cfg(feature = "composition")]
-        self.composition
-            .paint(app, &self.window, &mut self.renderer, &mut self.scene)?;
+        {
+            self.composition
+                .paint(app, &self.window, &mut self.renderer, &mut self.scene)
+        }
         #[cfg(not(feature = "composition"))]
-        app.paint_current(&mut self.scene);
-        self.renderer.render(&self.scene, app.size(), app.scale())
+        {
+            app.paint_current(&mut self.scene);
+            self.renderer.render(&self.scene, app.size(), app.scale())
+        }
     }
 
     fn paint_frame(&mut self) -> Result<(), String> {

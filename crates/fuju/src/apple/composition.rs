@@ -62,7 +62,7 @@ impl Layer {
             let r = p.bounds;
             let v = p.viewport;
             [
-                r.x, r.y, r.width, r.height, v.x, v.y, v.width, v.height, p.scale,
+                r.x, r.y, r.width, r.height, v.x, v.y, v.width, v.height, p.scale, p.opacity,
             ]
         });
         unsafe {

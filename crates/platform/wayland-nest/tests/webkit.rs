@@ -12,7 +12,14 @@ fn a_webkit_page_on_the_nest() {
     unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
     let mut page = Page::open();
 
-    place(&page.nest, 2);
+    place(&page.nest, 2, 0.5);
+    page.until_shown(
+        "the CSS marker halfway through its fade",
+        WIDTH - 12,
+        HEIGHT - 12,
+        |[r, g, b]| (100..=230).contains(&b) && b.saturating_sub(r.max(g)) > 64,
+    );
+    place(&page.nest, 2, 1.);
     page.until_shown(
         "the 2x CSS pixel marker",
         WIDTH - 12,
@@ -80,7 +87,7 @@ fn a_webkit_page_on_the_nest() {
         state["keys"]
     );
 
-    place(&page.nest, 1);
+    place(&page.nest, 1, 1.);
     page.until_shown("the 1x page again", WIDTH - 12, HEIGHT - 12, |shown| {
         shown == BACKGROUND
     });

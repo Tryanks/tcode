@@ -22,6 +22,9 @@ use super::page_agent;
 use super::unavailable_message;
 use crate::store::WorkspaceStore;
 
+mod fade;
+pub(super) use fade::Fades;
+
 pub(super) const STARTING_MESSAGE: &str = "preview is starting; retry the operation shortly";
 
 const CLOSED: &str = "preview browser was closed";
@@ -313,39 +316,26 @@ impl BrowserLifecycle {
     }
 
     pub(super) fn show_for(&mut self, owner: ModelId, key: Option<&str>, cx: &mut ModelCx<Self>) {
-        #[cfg_attr(not(any(target_os = "macos", target_os = "ios")), allow(unused_mut))]
-        let mut fading = self.set_wanted(owner, key);
-        for (candidate, slot) in &self.slots {
-            let Some(view) = slot.ready() else {
-                continue;
-            };
-            let visible = Some(candidate.as_str()) == key;
-            if visible {
-                view.update(cx, |view, _| {
-                    #[cfg(any(target_os = "macos", target_os = "ios"))]
-                    if !view.visible() {
-                        fade::set_alpha(view.raw(), 0.);
-                        fading = true;
-                    }
+        let mut changed = self.set_wanted(owner, key);
+        if let Some(view) = key.and_then(|key| self.ready_view(key)) {
+            view.update(cx, |view, _| {
+                if !view.visible() {
+                    view.present(0., true);
+                    changed = true;
                     set_webview_visible(view, true);
-                });
-            } else if !self.shown.values().any(|shown| shown == candidate) {
-                leave(view, cx);
-            }
+                }
+            });
             #[cfg(not(target_os = "android"))]
-            if visible {
+            {
                 let size = view.read(cx).bounds().size();
                 if size.width > 0. && size.height > 0. {
                     self.panel_size = Some(size);
                 }
             }
         }
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        if fading {
+        if changed {
             cx.changed();
         }
-        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-        let _ = fading;
     }
 
     fn set_wanted(&mut self, owner: ModelId, key: Option<&str>) -> bool {
@@ -406,17 +396,7 @@ impl BrowserLifecycle {
         cx: &mut ModelCx<Self>,
     ) {
         if self.shown.get(&owner).map(String::as_str) != key && self.set_wanted(owner, None) {
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
             cx.changed();
-        }
-        for (candidate, slot) in &self.slots {
-            if Some(candidate.as_str()) == key || self.is_shown(candidate) {
-                continue;
-            }
-            let Some(view) = slot.ready() else {
-                continue;
-            };
-            leave(view, cx);
         }
     }
 
@@ -434,26 +414,8 @@ impl BrowserLifecycle {
         }
     }
 
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub(super) fn has_pages(&self) -> bool {
         !self.slots.is_empty()
-    }
-
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    pub(super) fn native_pages(
-        &self,
-    ) -> Vec<crate::motion::native_fade::NativeEntry<Model<WebView>>> {
-        self.slots
-            .iter()
-            .filter_map(|(key, slot)| {
-                let view = slot.ready()?;
-                Some((
-                    view.id().to_string().into(),
-                    view.clone(),
-                    self.is_shown(key),
-                ))
-            })
-            .collect()
     }
 
     pub(super) fn reconcile_key(
@@ -1078,66 +1040,6 @@ fn evaluate_in_page(
         );
         if result.is_err() {
             let _ = done.try_send(Err("failed to evaluate script in preview".into()));
-        }
-    }
-}
-
-fn leave(view: &Model<WebView>, cx: &mut ClientUi) {
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    let _ = (view, cx);
-    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-    view.update(cx, |view, _| {
-        if view.visible() {
-            set_webview_visible(view, false);
-        }
-    });
-}
-
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-mod fade {
-    use crate::preview_panel::document::WebView;
-    use crate::session::{ClientUi, Model};
-    use fuju::Rect;
-
-    use crate::motion::native_fade::NativeView;
-
-    pub(super) fn set_alpha(raw: &wry::WebView, alpha: f32) {
-        #[cfg(target_os = "macos")]
-        {
-            use wry::WebViewExtMacOS as _;
-            raw.webview().setAlphaValue(f64::from(alpha));
-        }
-        #[cfg(target_os = "ios")]
-        {
-            use wry::WebViewExtIOS as _;
-            raw.webview().setAlpha(f64::from(alpha));
-        }
-    }
-
-    impl NativeView for Model<WebView> {
-        fn shown(&self, cx: &ClientUi) -> bool {
-            self.read(cx).visible()
-        }
-
-        fn hide(&self, cx: &mut ClientUi) {
-            self.update(cx, |view, _| super::set_webview_visible(view, false));
-        }
-
-        fn set_alpha(&self, alpha: f32, cx: &ClientUi) {
-            set_alpha(self.read(cx).raw(), alpha);
-        }
-
-        #[cfg(target_os = "ios")]
-        fn set_inert(&self, inert: bool, cx: &ClientUi) {
-            use wry::WebViewExtIOS as _;
-            self.read(cx)
-                .raw()
-                .webview()
-                .setUserInteractionEnabled(!inert);
-        }
-
-        fn bounds(&self, cx: &ClientUi) -> Rect {
-            self.read(cx).bounds()
         }
     }
 }

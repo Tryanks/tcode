@@ -210,6 +210,32 @@ impl WebView {
             Host::Wayland(view) => view.visible(),
         }
     }
+    pub(super) fn present(&self, alpha: f32, interactive: bool) {
+        #[cfg(target_os = "macos")]
+        {
+            use wry::WebViewExtMacOS as _;
+            let _ = interactive;
+            self.raw().webview().setAlphaValue(f64::from(alpha));
+        }
+        #[cfg(target_os = "ios")]
+        {
+            use wry::WebViewExtIOS as _;
+            let view = self.raw().webview();
+            view.setAlpha(f64::from(alpha));
+            view.setUserInteractionEnabled(interactive);
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(view) = self.nested() {
+            view.present(alpha, interactive);
+        } else {
+            use gtk::prelude::WidgetExt as _;
+            use wry::WebViewExtUnix as _;
+            let webview = self.raw().webview();
+            webview.set_opacity(f64::from(alpha));
+            webview.set_sensitive(interactive);
+        }
+    }
+
     pub(super) fn set_visible(&self, visible: bool) -> Result<(), String> {
         match &self.host {
             #[cfg(target_os = "linux")]

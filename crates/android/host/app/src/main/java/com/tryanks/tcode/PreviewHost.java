@@ -141,6 +141,7 @@ public final class PreviewHost implements Application.ActivityLifecycleCallbacks
                 case "bounds":
                     view.setPreviewBounds(x, y, width, height);
                     break;
+                case "present": view.present(x / 255f, y != 0); break;
                 case "show": view.setPreviewVisible(true); break;
                 case "hide": view.setPreviewVisible(false); break;
                 case "navigate": view.loadUrl(value); break;

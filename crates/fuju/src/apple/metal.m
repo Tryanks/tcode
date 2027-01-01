@@ -321,6 +321,7 @@ void fj_layer_place(void *raw, const float *rects) {
         g->group.frame = g->group.superlayer.bounds;
         g->clip.frame = CGRectMake(rects[4], rects[5], rects[6], rects[7]);
         g->content.contentsScale = rects[8];
+        g->clip.opacity = rects[9];
         g->content.frame = CGRectMake(rects[0] - rects[4], rects[1] - rects[5], rects[2], rects[3]);
     }
     [CATransaction commit];

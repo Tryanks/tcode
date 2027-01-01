@@ -217,6 +217,14 @@ impl Drop for RawWebView {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Presentation {
+    cursor: Cursor,
+    visible: bool,
+    opacity: f32,
+    interactive: bool,
+}
+
 struct Page {
     raw: RawWebView,
     composition: ICoreWebView2CompositionController,
@@ -225,8 +233,9 @@ struct Page {
     bounds: Cell<Rect>,
     scale: Cell<f32>,
     ahead: Cell<Size>,
-    cursor: Cell<Cursor>,
-    cursor_sink: RefCell<Option<Addr<Cursor>>>,
+    presentation: Cell<Presentation>,
+    notify: RefCell<Option<Addr<Presentation>>>,
+    placed: Cell<Option<RECT>>,
     focused: Cell<bool>,
     pressed: Cell<Option<Button>>,
     wheel: Cell<Point>,
@@ -234,7 +243,6 @@ struct Page {
 
 pub struct WebView {
     page: Rc<Page>,
-    visible: bool,
 }
 
 pub(super) struct Prepared(Rc<Page>);
@@ -281,8 +289,9 @@ impl WebView {
             bounds: Cell::default(),
             scale: Cell::new(scale),
             ahead: Cell::default(),
-            cursor: Cell::default(),
-            cursor_sink: RefCell::default(),
+            presentation: Cell::default(),
+            notify: RefCell::default(),
+            placed: Cell::default(),
             focused: Cell::new(false),
             pressed: Cell::default(),
             wheel: Cell::default(),
@@ -292,10 +301,7 @@ impl WebView {
     }
 
     pub(super) fn new(prepared: Prepared) -> Self {
-        Self {
-            page: prepared.0,
-            visible: false,
-        }
+        Self { page: prepared.0 }
     }
 
     pub fn raw(&self) -> &RawWebView {
@@ -303,7 +309,17 @@ impl WebView {
     }
 
     pub fn visible(&self) -> bool {
-        self.visible
+        self.page.presentation.get().visible
+    }
+
+    pub(super) fn present(&self, opacity: f32, interactive: bool) {
+        if !interactive {
+            self.page.focus_parent();
+        }
+        self.page.update(|state| {
+            state.opacity = opacity;
+            state.interactive = interactive;
+        });
     }
 
     pub fn bounds(&self) -> Rect {
@@ -311,11 +327,11 @@ impl WebView {
     }
 
     pub fn set_visible(&mut self, visible: bool) -> Result<(), String> {
-        if self.visible == visible {
+        if self.visible() == visible {
             return Ok(());
         }
-        self.visible = visible;
         let page = &self.page;
+        page.update(|state| state.visible = visible);
         if !visible {
             page.focus_parent();
         }
@@ -331,7 +347,7 @@ impl WebView {
             right: (size.width * scale).round() as i32,
             bottom: (size.height * scale).round() as i32,
         };
-        if let Err(error) = unsafe { page.raw.controller.SetBounds(bounds) } {
+        if let Err(error) = page.place(bounds) {
             log::debug!("preview: failed to size a hidden page: {error}");
         }
     }
@@ -425,11 +441,29 @@ impl Layer {
             right: r.x + r.width as i32 + (ahead.width * scale).round() as i32,
             bottom: r.y + r.height as i32 + (ahead.height * scale).round() as i32,
         };
-        unsafe { page.raw.controller.SetBounds(bounds) }.map_err(describe)
+        page.place(bounds).map_err(describe)
     }
 }
 
 impl Page {
+    fn update(&self, change: impl FnOnce(&mut Presentation)) {
+        let mut next = self.presentation.get();
+        change(&mut next);
+        if self.presentation.replace(next) != next
+            && let Some(sink) = &*self.notify.borrow()
+        {
+            let _ = sink.send(next);
+        }
+    }
+
+    fn place(&self, bounds: RECT) -> windows_core::Result<()> {
+        if self.placed.get() != Some(bounds) {
+            unsafe { self.raw.controller.SetBounds(bounds)? };
+            self.placed.set(Some(bounds));
+        }
+        Ok(())
+    }
+
     fn failed(&self, error: String) {
         let _ = self
             .events
@@ -445,12 +479,7 @@ impl Page {
             if let (Some(page), Some(composition)) = (page.upgrade(), composition) {
                 let mut id = 0u32;
                 unsafe { composition.SystemCursorId(&mut id)? };
-                let cursor = cursor_style(id);
-                if page.cursor.replace(cursor) != cursor
-                    && let Some(sink) = &*page.cursor_sink.borrow()
-                {
-                    let _ = sink.send(cursor);
-                }
+                page.update(|state| state.cursor = cursor_style(id));
             }
             Ok(())
         }));
@@ -705,16 +734,18 @@ impl Component for WebView {
         let page = self.page.clone();
         Widget::retained(None, move |branch, key, _, _| {
             branch.bind(key, (), move |ui, _| {
-                let cursor = ui.state(page.cursor.get());
-                let sink = ui.inbox(move |cx, next| {
-                    cursor.set(cx, next);
-                });
-                *page.cursor_sink.borrow_mut() = Some(sink);
+                let state = ui.state(page.presentation.get());
+                *page.notify.borrow_mut() = Some(ui.inbox(move |cx, next| {
+                    state.set(cx, next);
+                }));
                 let outside = page.clone();
                 let input = page.clone();
                 ui.stack(|_| {})
                     .fill()
-                    .cursor(cursor)
+                    .cursor(fuju::bind(move |rx| state.get(rx).cursor))
+                    .visible(fuju::bind(move |rx| state.get(rx).visible))
+                    .opacity(fuju::bind(move |rx| state.get(rx).opacity))
+                    .enabled(fuju::bind(move |rx| state.get(rx).interactive))
                     .on_pointer_down_outside(move |_, _, _| {
                         outside.focus_parent();
                         false
@@ -731,4 +762,108 @@ impl Component for WebView {
             });
         })
     }
+}
+
+#[test]
+fn a_page_keeps_its_click_coordinates_when_remounted_in_a_different_pane() {
+    use super::{events::Event as PageEvent, page_agent};
+    use crate::session::{Model, Page as SurfacePage};
+    use fuju::native::{
+        self, NativeEvent, WindowSpec,
+        winit::{event_loop::EventLoop, platform::windows::EventLoopBuilderExtWindows as _},
+    };
+    use std::time::Duration;
+
+    let profile = tempfile::tempdir().unwrap();
+    crate::set_client_data_dir(profile.path().to_owned());
+    let event_loop = EventLoop::<native::HostEvent>::with_user_event()
+        .with_any_thread(true)
+        .build()
+        .unwrap();
+    let (painted, frames) = async_channel::unbounded();
+    let (done, result) = async_channel::bounded(1);
+    let spec = WindowSpec::new("Preview", |ui| {
+        let page = SurfacePage::native(ui, |_| {});
+        let parent = page.update(|_, cx| {
+            crate::test_client::init(cx);
+            parent_window(cx)
+        });
+        let pane = ui.state(None::<(i32, Model<WebView>)>);
+        let mounted = page.clone();
+        ui.compose(move |rx| pane.cloned(rx), move |branch, current| {
+            if let Some((left, browser)) = current {
+                branch.once(left, |ui| {
+                    ui.stack(|ui| browser.mount(ui, &mounted))
+                        .size(290., 190.)
+                        .position(Point::new(left as f32, 50.))
+                        .test_id("preview-frame");
+                });
+            }
+        });
+        ui.task(async move {
+            let run = async {
+                let controller = create(Rc::new(Environment::new(None)?), parent, false).await?;
+                let nonce = page_agent::nonce();
+                page_agent::prepare(core_webview(&controller).map_err(describe)?, nonce.clone()).await?;
+                let (events, inbox) = async_channel::unbounded();
+                let prepared = page.update(|window, _| WebView::prepare(controller, window, events.clone()))?;
+                let raw = prepared.raw();
+                page_agent::install(raw, events, &nonce);
+                let html = r#"<button style="position:absolute;left:21px;top:18px;width:26px;height:25px" onclick="window.open('about:blank#hit')">X</button>"#;
+                unsafe { raw.webview().NavigateToString(&HSTRING::from(html)) }.map_err(describe)?;
+                let browser = page.update(|_, cx| cx.model(|_| WebView::new(prepared)));
+                let wait = async |wanted| {
+                    loop {
+                        match inbox.recv().await.map_err(|e| e.to_string())? {
+                            PageEvent::Unavailable(error) => return Err(error),
+                            PageEvent::Failed(error) => return Err(error.describe()),
+                            event if event == wanted => return Ok(()),
+                            _ => {}
+                        }
+                    }
+                };
+                wait(PageEvent::Finished).await?;
+                for (left, opacity) in [(80, 0.5), (450, 1.)] {
+                    page.update(|_, cx| {
+                        browser.update(cx, |view, _| {
+                            view.present(opacity, true);
+                            view.set_visible(true)
+                        })?;
+                        let next = browser.clone();
+                        cx.request(move |_, cx| pane.update(cx, |v| *v = Some((left, next))));
+                        Ok::<_, String>(())
+                    })?;
+                    while frames.recv().await.map_err(|e| e.to_string())? != left {}
+                    let pos = Point::new(left as f32 + 32., 80.);
+                    page.update(|_, cx| cx.native(move |host| {
+                        let button = Button::Primary;
+                        let modifiers = Modifiers::default();
+                        for event in [
+                            Event::PointerMove(pos),
+                            Event::PointerDown { position: pos, button, modifiers },
+                            Event::PointerUp { position: pos, button, modifiers },
+                        ] {
+                            host.app.pointer_event(fuju::PointerKind::Mouse, 1, event);
+                        }
+                    }));
+                    wait(PageEvent::NewWindow("about:blank#hit".into())).await?;
+                }
+                Ok::<_, String>(())
+            };
+            let timeout = async {
+                smol::Timer::after(Duration::from_secs(25)).await;
+                Err("WebView2 never reported the expected click".into())
+            };
+            let _ = done.try_send(futures_lite::future::or(run, timeout).await);
+            page.update(|_, cx| cx.native(|host| host.quit()));
+        });
+    }).on_event(move |host, event| {
+        if matches!(event, NativeEvent::Presented)
+            && let Some(frame) = host.app.find("preview-frame").and_then(|id| host.app.bounds(id)) {
+            let _ = painted.try_send(frame.x.round() as i32);
+        }
+        false
+    });
+    native::launch(event_loop, vec![spec]).unwrap();
+    result.try_recv().unwrap().unwrap();
 }

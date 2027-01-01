@@ -31,6 +31,7 @@ pub struct Placement {
     pub height: u32,
     pub crop: Crop,
     pub scale: i32,
+    pub opacity: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

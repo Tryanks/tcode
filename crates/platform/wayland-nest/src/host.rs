@@ -174,6 +174,12 @@ impl Target {
             pixels: &mut buffer.map,
             crop,
         });
+        if placement.opacity < 1. {
+            let alpha = (placement.opacity.max(0.) * 255.).round() as u16;
+            for channel in &mut buffer.map[..] {
+                *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
+            }
+        }
         if let Some(viewport) = &self.viewport {
             viewport.set_destination(bounds.width, bounds.height);
         } else if self.surface.version() >= 3 {

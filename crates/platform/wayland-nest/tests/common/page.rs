@@ -51,7 +51,7 @@ pub struct Page {
     pub clipboard: Option<String>,
 }
 
-pub fn place(nest: &Nest, scale: i32) {
+pub fn place(nest: &Nest, scale: i32, opacity: f32) {
     nest.place(
         VIEW,
         Some(Placement {
@@ -64,6 +64,7 @@ pub fn place(nest: &Nest, scale: i32) {
                 height: HEIGHT as i32,
             },
             scale,
+            opacity,
         }),
     );
 }
@@ -88,7 +89,7 @@ impl Page {
         window.add(&webview);
         // SAFETY: as above.
         unsafe { nest.attach(VIEW, session.surface()) };
-        place(&nest, 1);
+        place(&nest, 1, 1.);
         window.show_all();
         nest.focus(Some(VIEW));
         let events = nest.events();

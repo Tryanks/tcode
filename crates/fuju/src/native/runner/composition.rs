@@ -58,6 +58,7 @@ pub struct LayerPlacement {
     pub bounds: Rect,
     pub viewport: Rect,
     pub scale: f32,
+    pub opacity: f32,
     pub enabled: bool,
     pub focused: bool,
 }
@@ -101,8 +102,7 @@ impl View<'_> {
 pub(crate) fn visible(n: &Node, scale: f32) -> bool {
     let r = n.viewport;
     let px = PixelRect::new(r, scale);
-    n.effective_opacity == 1.
-        && n.world.a > 0.
+    n.world.a > 0.
         && n.world.d > 0.
         && n.world.b == 0.
         && n.world.c == 0.
@@ -202,7 +202,7 @@ impl Stack {
             next: 0,
         });
         if self.mounted.is_empty() && self.segments.is_empty() {
-            return Ok(());
+            return renderer.render(base, app.size(), app.scale());
         }
         if self.platform.is_none() {
             self.platform = Some(platform::Platform::new(window, renderer)?);
@@ -227,6 +227,7 @@ impl Stack {
                     bounds: n.bounds,
                     viewport: n.viewport,
                     scale: app.scale(),
+                    opacity: n.effective_opacity,
                     enabled: n.effective_enabled,
                     focused: app.focused() == Some(id),
                 }
@@ -259,7 +260,11 @@ impl Stack {
             self.order.clear();
             self.order.extend(self.segments.iter().map(|seg| seg.id));
         }
+        #[cfg(target_os = "windows")]
+        renderer.render(base, app.size(), app.scale())?;
         platform.finish(self.order.iter().map(|id| &self.mounted[id].layer), reorder)?;
+        #[cfg(not(target_os = "windows"))]
+        renderer.render(base, app.size(), app.scale())?;
         if self.mounted.is_empty() {
             self.platform = None;
         }
@@ -274,7 +279,7 @@ fn empty_layers_split_the_frame_and_hidden_layers_leave_no_plane() {
     }
     let mut active = None;
     let mut app = App::new(|ui| {
-        let show = ui.state(true);
+        let show = ui.state(1.0);
         active = Some(show);
         ui.column(|ui| {
             ui.spacer()
@@ -289,7 +294,7 @@ fn empty_layers_split_the_frame_and_hidden_layers_leave_no_plane() {
             })
             .size(50., 10.)
             .native_layer(mount)
-            .visible(show)
+            .opacity(show)
             .test_id("page");
             ui.spacer()
                 .size(50., 10.)
@@ -303,9 +308,10 @@ fn empty_layers_split_the_frame_and_hidden_layers_leave_no_plane() {
     });
     let mut base = Scene::default();
     let mut segments = Vec::new();
-    for show in [true, false, true] {
+    for opacity in [1., 0.4, 0., 0.6, 1.] {
+        let show = opacity > 0.;
         app.update(|cx| {
-            active.unwrap().set(cx, show);
+            active.unwrap().set(cx, opacity);
         });
         app.paint_snapshot(&mut Plan {
             base: &mut base,
