@@ -180,14 +180,18 @@ impl App {
     }
     /// Next timer deadline, or zero when this window needs a frame now.
     pub fn next_wake(&self) -> Option<std::time::Duration> {
-        if self.rt.is_failed() {
-            return None;
+        if !self.rt.is_failed() && (self.has_window_requests() || self.rt.has_pending()) {
+            return Some(std::time::Duration::ZERO);
         }
+        self.frame_delay()
+    }
+
+    pub(crate) fn frame_delay(&self) -> Option<std::time::Duration> {
         let tree = self.tree.borrow();
-        if tree.redraw_pending || tree.changed || self.has_window_requests() {
+        if (tree.redraw_pending || tree.changed) && !self.rt.is_failed() {
             Some(std::time::Duration::ZERO)
         } else {
-            self.rt.next_wake()
+            self.rt.frame_delay()
         }
     }
     /// Advance timers by elapsed wall time and settle the UI before drawing.
@@ -639,4 +643,32 @@ impl Node {
             color: self.inherited_color,
         })
     }
+}
+
+#[test]
+fn mailbox_wakes_the_host_without_requesting_a_paint_until_content_changes() {
+    use std::time::Duration;
+    let mut tx = None;
+    let mut app = App::new(|ui| {
+        let text = ui.state("first");
+        tx = Some(ui.inbox(move |cx, update: Option<&'static str>| {
+            if let Some(value) = update {
+                text.set(cx, value);
+            }
+        }));
+        ui.text(bind(move |rx| text.get(rx)));
+    });
+    let tx = tx.unwrap();
+    app.resize(Size::new(200., 200.), 1.);
+    app.scene();
+    for message in [None, Some("second")] {
+        tx.send(message).unwrap();
+        assert_eq!(app.next_wake(), Some(Duration::ZERO));
+        assert_eq!(app.frame_delay(), None);
+        app.flush();
+        assert_eq!(app.frame_delay(), message.map(|_| Duration::ZERO));
+    }
+    app.scene();
+    app.update(|cx| cx.next_frame(|_| {}));
+    assert_eq!(app.frame_delay(), Some(Duration::ZERO));
 }

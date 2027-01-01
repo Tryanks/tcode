@@ -908,6 +908,9 @@ fn main() {
                     Ok((kernel, settings)) => (Some(kernel), None, settings),
                     Err(reason) => (None, Some(reason), settings::Settings::default()),
                 };
+                let interval = (!local_settings.inactive_frame_throttle_disabled)
+                    .then(|| Duration::from_micros(33_333));
+                cx.native(move |host| host.set_inactive_frame_interval(interval));
                 let desktop = cx.global::<Rc<Desktop>>().clone();
                 desktop.kernel.replace(kernel.clone());
                 let local: tcode_ui::attachment::LocalTransport = Rc::new(move |cx| {

@@ -1,7 +1,10 @@
 use super::*;
 use accesskit_winit::Adapter;
 use accesskit_winit::{Event as Access, WindowEvent as AccessEvent};
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalPosition,
@@ -70,7 +73,26 @@ struct Host {
 }
 pub const WHEEL_LINE_SIZE: f32 = 32.;
 
+#[derive(Default)]
+struct FramePacing {
+    inactive: Option<Duration>,
+    last: Option<Instant>,
+}
+
+impl FramePacing {
+    fn delay(&self, requested: Duration, focused: bool, now: Instant) -> Duration {
+        match (focused, self.inactive, self.last) {
+            (false, Some(interval), Some(last)) => {
+                let elapsed = now.saturating_duration_since(last);
+                requested.max(interval.saturating_sub(elapsed))
+            }
+            _ => requested,
+        }
+    }
+}
+
 struct Surface {
+    pacing: FramePacing,
     live: Arc<()>,
     #[cfg(target_vendor = "apple")]
     _settings: environment::Observer,
@@ -177,6 +199,7 @@ impl Surface {
         let visible = spec.attributes.visible;
         let mut surface = Self {
             live: Arc::new(()),
+            pacing: Default::default(),
             #[cfg(target_vendor = "apple")]
             _settings: observer,
             #[cfg(feature = "webview")]
@@ -206,6 +229,14 @@ impl Surface {
         });
         surface.window.request_redraw();
         Ok(surface)
+    }
+    fn frame_delay(&self) -> Option<Duration> {
+        let app = &self.spec.app;
+        let requested = app.frame_delay()?;
+        Some(
+            self.pacing
+                .delay(requested, app.window_info().focused, Instant::now()),
+        )
     }
     fn paint_once(&mut self) -> Result<(), String> {
         let app = &mut self.spec.app;
@@ -297,6 +328,7 @@ impl Surface {
                 if size.width <= 0. || size.height <= 0. {
                     return Ok(());
                 }
+                self.pacing.last = Some(Instant::now());
                 app.tick();
                 self.paint_frame()?;
                 let app = &mut self.spec.app;
@@ -331,9 +363,6 @@ impl Surface {
                 }
                 self.update_cursor();
                 self.update_access();
-                if self.spec.app.needs_frame() {
-                    self.window.request_redraw()
-                }
                 return Ok(());
             }
             WindowEvent::ModifiersChanged(m) => {
@@ -389,7 +418,7 @@ impl Surface {
                     notched,
                     (!notched).then(|| touch_phase(phase)),
                 );
-                self.after_input();
+                self.update_cursor();
                 return Ok(());
             }
             WindowEvent::PinchGesture { delta, phase, .. } if delta.is_finite() => {
@@ -421,7 +450,7 @@ impl Surface {
             WindowEvent::Touch(t) => {
                 let phase = touch_phase(t.phase);
                 app.touch(t.id, phase, pos(t.location));
-                self.after_input();
+                self.update_cursor();
                 return Ok(());
             }
             WindowEvent::Ime(Ime::Preedit(text, range)) => Event::Preedit {
@@ -439,22 +468,22 @@ impl Surface {
                 ..
             } => {
                 clipboard.dispatch_key(app, key_input(&event, modifiers));
-                self.after_input();
+                self.update_cursor();
                 return Ok(());
             }
             WindowEvent::HoveredFile(file) => {
                 app.drag_external(DragData::new(vec![file]), position);
-                self.after_input();
+                self.update_cursor();
                 return Ok(());
             }
             WindowEvent::HoveredFileCancelled => {
                 app.cancel_drag();
-                self.after_input();
+                self.update_cursor();
                 return Ok(());
             }
             WindowEvent::DroppedFile(file) => {
                 app.drop_files(vec![file], position);
-                self.after_input();
+                self.update_cursor();
                 return Ok(());
             }
             WindowEvent::Focused(value) => {
@@ -466,7 +495,7 @@ impl Surface {
             _ => return Ok(()),
         };
         app.event(event);
-        self.after_input();
+        self.update_cursor();
         Ok(())
     }
     fn update_cursor(&mut self) {
@@ -502,12 +531,6 @@ impl Surface {
             Cursor::ZoomIn => Icon::ZoomIn,
             Cursor::ZoomOut => Icon::ZoomOut,
         });
-    }
-    fn after_input(&mut self) {
-        self.update_cursor();
-        if self.spec.app.needs_frame() {
-            self.window.request_redraw()
-        }
     }
 }
 
@@ -594,6 +617,16 @@ impl ApplicationHandler<HostEvent> for Host {
                 return Ok(());
             };
             let s = &mut host.windows[i];
+            if matches!(
+                event,
+                WindowEvent::MouseInput { .. }
+                    | WindowEvent::MouseWheel { .. }
+                    | WindowEvent::KeyboardInput { .. }
+                    | WindowEvent::Ime(_)
+                    | WindowEvent::Touch(_)
+            ) {
+                s.pacing.last = None;
+            }
             s.adapter.process_event(&s.window, &event);
             if matches!(
                 event,
@@ -716,7 +749,7 @@ impl ApplicationHandler<HostEvent> for Host {
                         {
                             app.event(Event::Paste(text));
                         }
-                        surface.after_input();
+                        surface.update_cursor();
                         break;
                     }
                     return Ok(());
@@ -734,13 +767,12 @@ impl ApplicationHandler<HostEvent> for Host {
                 Some(AccessEvent::ActionRequested(req)) => accessibility::act(app, req),
                 _ => (),
             }
-            s.after_input();
+            s.update_cursor();
             Ok(())
         })
     }
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         self.with_boundary(events, |host| {
-            use std::time::Instant;
             use winit::event_loop::ControlFlow;
             if !host.active {
                 events.set_control_flow(ControlFlow::Wait);
@@ -752,7 +784,7 @@ impl ApplicationHandler<HostEvent> for Host {
                 if size.width <= 0. || size.height <= 0. {
                     continue;
                 }
-                let next = surface.spec.app.next_wake();
+                let next = surface.frame_delay();
                 #[cfg(all(target_os = "linux", feature = "webview"))]
                 let next = if surface.webviews.pump() {
                     let interval = std::time::Duration::from_millis(16);
@@ -781,4 +813,28 @@ fn touch_phase(phase: TouchPhase) -> Touch {
         TouchPhase::Ended => Touch::End,
         TouchPhase::Cancelled => Touch::Cancel,
     }
+}
+
+#[test]
+fn only_pending_frames_in_an_inactive_window_are_limited() {
+    let start = Instant::now();
+    let interval = Duration::from_micros(33_333);
+    let mut pacing = FramePacing {
+        inactive: Some(interval),
+        last: Some(start),
+    };
+    let elapsed = Duration::from_millis(9);
+    let now = start + elapsed;
+    assert_eq!(pacing.delay(Duration::ZERO, false, now), interval - elapsed);
+    assert_eq!(pacing.delay(Duration::ZERO, true, now), Duration::ZERO);
+    assert_eq!(pacing.delay(interval, false, now), interval);
+    assert_eq!(
+        pacing.delay(Duration::ZERO, false, start + interval),
+        Duration::ZERO
+    );
+    pacing.last = None;
+    assert_eq!(pacing.delay(Duration::ZERO, false, now), Duration::ZERO);
+    pacing.last = Some(start);
+    pacing.inactive = None;
+    assert_eq!(pacing.delay(Duration::ZERO, false, now), Duration::ZERO);
 }

@@ -9,6 +9,7 @@ pub(super) type Posted = Box<dyn FnOnce(&mut WindowContext<'_>) + Send>;
 pub struct WindowContext<'a> {
     pub window: &'a Window,
     pub app: &'a mut App,
+    pacing: &'a mut FramePacing,
     pub events: &'a ActiveEventLoop,
     pub clipboard: &'a mut Clipboard,
     #[cfg(feature = "webview")]
@@ -21,6 +22,10 @@ pub struct WindowContext<'a> {
     pending: &'a mut VecDeque<WindowSpec>,
 }
 impl WindowContext<'_> {
+    pub fn set_inactive_frame_interval(&mut self, interval: Option<Duration>) {
+        self.pacing.inactive = interval;
+    }
+
     /// A borrowed UIKit UIPasteConfigurationSupporting object. An application
     /// can use it as the weak target of a UIPasteControl on the main thread.
     /// The object belongs to the window. Do not modify it or retain the pointer.
@@ -137,6 +142,7 @@ impl Host {
         let surface = &mut self.windows[index];
         WindowContext {
             app: &mut surface.spec.app,
+            pacing: &mut surface.pacing,
             #[cfg(target_os = "ios")]
             paste_target: surface
                 .keyboard
@@ -274,7 +280,7 @@ impl Host {
             return Ok(());
         }
         for surface in &mut self.windows {
-            if surface.spec.app.needs_frame() {
+            if surface.frame_delay().is_some_and(|delay| delay.is_zero()) {
                 // A second key can arrive before the next display callback.
                 #[cfg(target_os = "macos")]
                 if let Some(input) = &mut surface.keyboard {
@@ -283,7 +289,12 @@ impl Host {
                 surface.window.request_redraw();
             }
         }
-        if !self.pending.is_empty() {
+        if !self.pending.is_empty()
+            || self
+                .windows
+                .iter()
+                .any(|s| s.spec.app.has_window_requests())
+        {
             let _ = self.proxy.send_event(HostEvent(Message::Continue));
         }
         Ok(())

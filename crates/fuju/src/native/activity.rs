@@ -408,7 +408,7 @@ impl Activity {
         if app.size().width <= 0. || app.size().height <= 0. || self.exit.get() {
             return Ok(None);
         }
-        let next = app.next_wake();
+        let next = app.frame_delay();
         let paint = surface.window.redraw.load(Ordering::Acquire) || next == Some(Duration::ZERO);
         if paint {
             if ready {

@@ -242,10 +242,17 @@ impl Runtime {
     /// Duration until the next frame or timer callback. An idle runtime
     /// returns None. Hosts should also respond to the mailbox waker.
     pub fn next_wake(&self) -> Option<Duration> {
+        if self.has_pending() {
+            return Some(Duration::ZERO);
+        }
+        self.frame_delay()
+    }
+
+    pub(crate) fn frame_delay(&self) -> Option<Duration> {
         if self.is_failed() {
             return None;
         }
-        if self.has_pending() {
+        if self.rx.graph.has_jobs() {
             return Some(Duration::ZERO);
         }
         let now = Instant::now();
