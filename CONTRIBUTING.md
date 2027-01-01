@@ -364,6 +364,12 @@ pairing on a phone — is only established by exercising it on that platform.
 Ignored tests that need a desktop slot or credentials say so in their reason;
 run them deliberately, never report an early return as a pass.
 
+To check iOS keyboard dismissal, build the simulator app with
+`crates/ios/host/build.sh --simulator`. Open the generated Xcode project
+and test the Tcode scheme on an iPhone simulator with no paired machines
+and the software keyboard enabled. The UI test opens the invitation field
+and checks that Back dismisses the keyboard.
+
 ### Problems that may be a dependency's
 
 Work through these in order; each step ends before the next begins.

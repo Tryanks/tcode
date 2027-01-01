@@ -230,6 +230,7 @@ void fj_input_bind(void *peer, int64_t session, const FjInputBuffer *value, int 
         }
     } else {
         [client resignFirstResponder];
+        if (client.superview.isFirstResponder) [client.superview resignFirstResponder];
         client.text = @"";
         client.published = nil;
         client->caret = CGRectZero;

@@ -67,17 +67,33 @@ targets:
           - Security
           - "-framework"
           - Network
-          # system-configuration reads proxy settings from SCDynamicStore.
           - "-framework"
           - SystemConfiguration
-          # netdev reads DNS settings through libresolv.
           - "-lresolv"
           - "-lc++"
+
+  TcodeInteraction:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tryanks.tcode.interaction
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Tcode
+        EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
+    dependencies:
+      - target: Tcode
 
 schemes:
   Tcode:
     build:
       targets:
         Tcode: all
+        TcodeInteraction: [test]
+    test:
+      targets:
+        - TcodeInteraction
     run:
       config: Debug
