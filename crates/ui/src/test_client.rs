@@ -32,7 +32,8 @@ use tcode_services::store::SessionStore;
 
 use crate::store::{WorkspaceAttachment, WorkspaceStore};
 
-type PairFn = Box<dyn Fn(PairInvite, Option<IpAddr>) -> Result<PairedHost, PairError>>;
+type PairFn =
+    Box<dyn Fn(PairInvite, Option<IpAddr>) -> HostFuture<'static, Result<PairedHost, PairError>>>;
 
 pub(crate) struct TestHost {
     pub name: String,
@@ -199,7 +200,9 @@ impl TestHost {
         mut self,
         f: impl Fn(PairInvite, Option<IpAddr>) -> Result<PairedHost, PairError> + 'static,
     ) -> Self {
-        self.pair_fn = Some(Box::new(f));
+        self.pair_fn = Some(Box::new(move |invite, address| {
+            Box::pin(std::future::ready(f(invite, address)))
+        }));
         self
     }
 
@@ -342,8 +345,7 @@ impl ClientHost for TestHost {
         address: Option<IpAddr>,
     ) -> HostFuture<'_, Result<PairedHost, PairError>> {
         if let Some(f) = &self.pair_fn {
-            let result = f(invite, address);
-            return Box::pin(async move { result });
+            return f(invite, address);
         }
         if let Some(paired) = self.pairs.borrow_mut().take() {
             return Box::pin(async move { Ok(paired) });

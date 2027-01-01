@@ -486,32 +486,40 @@ fn a_link_that_found_no_path_asks_for_the_address_and_retries_with_it() {
         Vec::<(PairInvite, Option<IpAddr>)>::new(),
     ));
     let seen = attempts.clone();
-    let mut host = TestHost::named("phone", "phone").with_pair_fn(move |invite, address| {
+    let (network, reply) = async_channel::bounded(1);
+    let mut host = TestHost::named("phone", "phone");
+    host.pair_fn = Some(Box::new(move |invite, address| {
         seen.borrow_mut().push((invite.clone(), address));
-        let reached: Option<IpAddr> = "192.168.1.20".parse().ok();
-        if address == reached {
-            Ok(invite.paired("Studio".into()))
-        } else {
-            Err(tcode_client::pairing::PairError::Unreachable(
-                "No addressing information available".into(),
-            ))
-        }
-    });
+        let reply = reply.clone();
+        Box::pin(async move {
+            if address.is_none() {
+                reply.recv().await.unwrap();
+            }
+            if address == Some("192.168.1.20".parse().unwrap()) {
+                Ok(invite.paired("Studio".into()))
+            } else {
+                Err(tcode_client::pairing::PairError::Unreachable(
+                    "No addressing information available".into(),
+                ))
+            }
+        })
+    }));
     host.supports_qr = true;
     let phone = Rc::new(host);
     let (panel, _, cx) = mount_hosts(phone.clone(), false, 393., cx);
     let invite = device_invite();
     let link = tcode_client::pairing::pair_url(&invite);
     panel.update(cx, |panel, cx| panel.add(cx));
-    draw(cx);
-    cx.update(|window, cx| {
-        panel.update(cx, |panel, cx| {
-            assert!(panel.form.fill_invite(&link, window, cx));
-            panel.submit(window, cx);
-        });
-    });
-    draw(cx);
+    draw_settled(cx);
+    cx.set_clipboard(link);
+    cx.dispatch_action(crate::widgets::input::Paste);
+    draw_settled(cx);
+    let submit = cx.bounds("hosts-pair-submit").unwrap().center();
+    crate::test_frames::tap(cx, 1, submit);
     assert_eq!(*attempts.borrow(), [(invite.clone(), None)]);
+    assert!(cx.bounds("hosts-pair-address").is_none());
+    network.try_send(()).unwrap();
+    cx.frame();
     assert!(
         cx.bounds("hosts-pair-address").is_some(),
         "no path: the page asks for the address"

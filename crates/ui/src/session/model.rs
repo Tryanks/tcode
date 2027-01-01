@@ -135,6 +135,7 @@ impl<T> Model<T> {
     #[track_caller]
     fn apply<R>(&self, cx: &mut ClientUi, f: impl FnOnce(&mut T, &mut ModelCx<T>) -> R) -> R {
         let id = self.id();
+        cx.track_model(id);
         let mut value = cx
             .models
             .records
