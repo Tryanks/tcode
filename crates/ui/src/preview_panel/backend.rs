@@ -919,7 +919,7 @@ impl PreviewPanel {
                 .store
                 .read(cx)
                 .preview_canvas(key)
-                .map(|(width, height)| fuju::Size::new((width as f32), (height as f32)));
+                .map(|(width, height)| fuju::Size::new(width as f32, height as f32));
             let fallback = window.viewport_size();
             self.lifecycle()
                 .read(cx)

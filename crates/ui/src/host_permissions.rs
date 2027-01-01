@@ -157,7 +157,7 @@ impl Component for HostPermissions {
 mod tests {
     use super::*;
     use crate::test_client::ScriptedHost;
-    use crate::test_frames::Driver;
+
     use tcode_client::ConnectionState;
     use tcode_protocol::{ClientPayload, ProtocolError, Query, QueryResponse, Subscription, Topic};
 

@@ -198,7 +198,7 @@ impl AppShell {
             .id("sidebar-focus-scope")
             .focus_target(&column.sidebar_focus)
             .fill()
-            .child(self.layout_part("sidebar", self.sidebar.clone()));
+            .child(self.layout_part("sidebar", block().fill().child(self.sidebar.clone())));
         let overlay_width = column.sidebar_width.get();
         let overlay_visible = column.sidebar_overlay_visible;
         let palette = self.palette.clone();
@@ -242,7 +242,7 @@ impl AppShell {
                         .left(0. - overlay_width * (1. - overlay_in))
                         .top(0.0)
                         .fill_height()
-                        .width(overlay_width)
+                        .width(overlay_width).intercept_pointer()
                         , sidebar, if overlay_leaving => crate::motion::shield()))
             },
         )

@@ -249,7 +249,7 @@ impl Attached {
         cx.changed();
         let result_name = name.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let prepared = crate::session::background(async move {
+            let prepared = crate::session::blocking(move || {
                 let bytes = match source {
                     PendingImageSource::Bytes(bytes) => bytes,
                     PendingImageSource::Path(path) => {

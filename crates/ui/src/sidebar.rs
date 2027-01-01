@@ -13,7 +13,6 @@ use crate::overlay::ConfirmSpec;
 use crate::overlay::Notification;
 use crate::remote::spaces::{self, ShareTarget, SpacesObserver};
 use crate::scene::Action;
-use crate::scene::Decorate as _;
 use crate::scene::RowList;
 use crate::scene::list;
 use crate::session::Subscription;

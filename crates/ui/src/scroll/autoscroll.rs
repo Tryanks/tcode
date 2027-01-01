@@ -72,7 +72,7 @@ impl Control for MiddleAutoscroll {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::{Component, Interactive as _, Scroller};
+    use crate::scene::{Component, Scroller};
     use crate::scroll::ScrollableElement as _;
     use crate::test_frames::Driver;
     use crate::widgets::input::{Input, InputState};

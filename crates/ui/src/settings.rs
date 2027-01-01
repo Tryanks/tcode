@@ -32,7 +32,7 @@ pub(crate) fn assert_follows_language_switch(
     key: &str,
     shown: impl Fn(&mut crate::test_frames::Driver) -> String,
 ) {
-    cx.update(|window, cx| {
+    cx.update(|window, _cx| {
         apply_locale(Some(LANGUAGE_SIMPLIFIED_CHINESE));
         window.refresh();
     });
@@ -40,7 +40,7 @@ pub(crate) fn assert_follows_language_switch(
     let chinese = crate::tr!(key).into_owned();
     assert_eq!(shown(cx), chinese, "{key} before the switch");
 
-    cx.update(|window, cx| {
+    cx.update(|window, _cx| {
         apply_locale(Some(LANGUAGE_ENGLISH));
         window.refresh();
     });

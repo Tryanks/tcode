@@ -476,6 +476,7 @@ impl Drawer {
                 .left(pane_width - glide.size(1).unwrap_or(room) - 5.)
                 .width(10.)
                 .fill_height()
+                .intercept_pointer()
         });
         let conversation_bounds = host.conversation.clone();
         let conversation = block()
@@ -559,7 +560,7 @@ impl Drawer {
                 store.close_right_panel_for(subject.as_deref(), cx)
             });
         })
-        , content, if frame.leaving => crate::motion::shield())
+        .intercept_pointer(), content, if frame.leaving => crate::motion::shield())
         .widget()
     }
 }

@@ -515,7 +515,7 @@ mod tests {
         ] {
             provider.try_send(event).unwrap();
         }
-        let (chat, cx) = open_shown(&live.store, &lead, fuju::Size::new((1_600.), 900.), cx);
+        let (chat, cx) = open_shown(&live.store, &lead, fuju::Size::new(1_600., 900.), cx);
         let thread_of = |item: &str, cx: &mut Driver| {
             store.read_with(cx, |store, _| {
                 let mut threads = store.sidebar_sessions().iter();
@@ -608,7 +608,7 @@ mod tests {
         ] {
             provider.try_send(event).unwrap();
         }
-        let (_chat, cx) = open_shown(&live.store, &lead, fuju::Size::new((1_024.), 900.), cx);
+        let (_chat, cx) = open_shown(&live.store, &lead, fuju::Size::new(1_024., 900.), cx);
         let store = live.store.clone();
         live.driver.settle_until(cx, "the request", |cx| {
             store.read_with(cx, |store, _| !store.asking(&lead).is_empty()) && drawn(cx, "run:4")

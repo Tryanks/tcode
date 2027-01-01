@@ -1309,6 +1309,7 @@ impl Component for CommandPalette {
 
         let card = card
             .id_dbg("palette-card")
+            .intercept_pointer()
             .on_key(cx.handler(Self::on_key))
             .on_press(crate::scene::PointerButton::Primary, |_, window, cx| {
                 window.prevent_default();
@@ -1338,11 +1339,13 @@ impl Component for CommandPalette {
             } else {
                 progress.max(1. - presence)
             };
+            let close: crate::overlay::SheetClose =
+                std::rc::Rc::new(move |_, cx| palette.update(cx, |this, cx| this.close(cx)));
             let sheet = crate::overlay::modal(
                 self.focus_handle.clone(),
                 open,
-                open,
-                std::rc::Rc::new(move |_, cx| palette.update(cx, |this, cx| this.close(cx))),
+                (open).then(|| close.clone()),
+                close,
                 block()
                     .fill_abs()
                     .background(crate::material::scrim(1. - progress, cx)),
@@ -1365,11 +1368,13 @@ impl Component for CommandPalette {
                     .fill_abs()
                     .on_wheel(|_, _, cx| cx.stop_propagation())
             });
+        let close: crate::overlay::SheetClose =
+            std::rc::Rc::new(move |_, cx| palette.update(cx, |this, cx| this.close(cx)));
         let dialog = crate::overlay::modal(
             self.focus_handle.clone(),
             !exiting,
-            !exiting,
-            std::rc::Rc::new(move |_, cx| palette.update(cx, |this, cx| this.close(cx))),
+            (!exiting).then(|| close.clone()),
+            close,
             block()
                 .fill_abs()
                 .background(crate::material::scrim(presence, cx))

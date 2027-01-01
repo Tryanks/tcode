@@ -113,7 +113,9 @@ impl<const M: bool> Field<M> {
                             keys.update(cx, |_, cx| {
                                 cx.emit(InputEvent::PressEnter { shift, secondary })
                             });
-                            cx.stop_propagation();
+                            if M {
+                                cx.stop_propagation();
+                            }
                         }
                     }
                     "ArrowUp" | "ArrowDown" if keys.read(cx).number.is_some() => {

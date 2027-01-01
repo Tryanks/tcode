@@ -1366,7 +1366,7 @@ mod tests {
         let mut late = crate::test_client::attach_mux(&live.mux());
         let store = late.workspace(cx);
         show_thread(&store, &mut late, &lead, cx);
-        let (_chat, cx) = open_shown(&store, &lead, fuju::Size::new((1_400.), 900.), cx);
+        let (_chat, cx) = open_shown(&store, &lead, fuju::Size::new(1_400., 900.), cx);
         late.settle_until(cx, "the rail's command", |cx| {
             cx.bounds("rail-command-call").is_some()
         });

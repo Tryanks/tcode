@@ -52,7 +52,7 @@ impl LaunchAtLogin {
         }
         self.outdated = false;
         let system = self.system.clone();
-        let read = crate::session::background(async move { system.enabled() });
+        let read = crate::session::blocking(move || system.enabled());
         self.work = Work::Reading {
             _task: cx.spawn(async move |this, cx| {
                 let enabled = read.await;
@@ -80,7 +80,7 @@ impl LaunchAtLogin {
     fn apply(&mut self, cx: &mut ModelCx<Self>) {
         let requested = self.enabled;
         let system = self.system.clone();
-        let applied = crate::session::background(async move {
+        let applied = crate::session::blocking(move || {
             let failure = system.set_enabled(requested).err();
             (failure, system.enabled())
         });

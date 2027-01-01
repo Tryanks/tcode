@@ -809,7 +809,7 @@ fn the_glass_switch_makes_the_canvas_opaque_until_reset() {
     let device = Rc::new(crate::test_client::TestHost::default());
     let client = device.clone();
     let (page, cx) = crate::test_client::add_root_view(cx, move |window, cx| {
-        let state = cx.model(|cx| WindowState::for_window(true));
+        let state = cx.model(|_cx| WindowState::for_window(true));
         DevicePreferences::install(client, cx);
         cx.model(|cx| SettingsPage::new(host.store.clone(), state, window, cx))
     });

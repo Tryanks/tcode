@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::image_save::SavableImage;
-use crate::scene::Decorate as _;
 use crate::scene::{Control, Skin};
 use crate::widgets::input::SelectAll;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText, OpenUrl, PopupMenu};
@@ -127,8 +126,10 @@ impl Control for MarkdownView {
             .shortcuts(super::CONTEXT)
             .focus_target(&focus_handle)
             .fill_width()
-            .on_action(clone_move!(state => move |_: &SelectAll, _, cx| {
-                if !select_whole(&state, cx) {
+            .on_action(clone_move!(state => move |_: &SelectAll, window, cx| {
+                if select_whole(&state, cx) {
+                    state.read(cx).focus_handle.clone().focus(window, cx);
+                } else {
                     cx.propagate();
                 }
             }))
@@ -933,7 +934,7 @@ mod tests {
             crate::test_frames::long_press_at(cx, fuju::Point::new(20., 20.));
             crate::test_frames::draw_settled(cx);
             crate::test_frames::click(cx, "menu-item-1");
-            saved.try_recv().expect("the picture reaches the photos")
+            cx.until(|_| saved.try_recv().ok())
         };
 
         let animated = photo("a.gif");
@@ -978,11 +979,10 @@ mod tests {
             crate::test_frames::draw_settled(cx);
             right_click_menu(cx, fuju::Point::new(20., 20.));
             crate::test_frames::draw_settled(cx);
+            cx.set_clipboard(String::new());
             crate::test_frames::click(cx, "menu-item-4");
-            cx.flush();
-            let copied = cx
-                .clipboard_png()
-                .unwrap_or_else(|| panic!("{name} is copied as an image"));
+            cx.until(|cx| cx.clipboard_png().map(|_| ()));
+            let copied = cx.clipboard_png().expect("the clipboard receives an image");
             assert_eq!(
                 image::guess_format(copied).unwrap(),
                 image::ImageFormat::Png,

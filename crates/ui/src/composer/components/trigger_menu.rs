@@ -771,6 +771,7 @@ fn render_menu_row(
         }
     }))
     .on_activate(cx.handler(move |this, _, window, cx| {
+        this.focus(window, cx);
         this.accept_menu(index, window, cx);
     }))
 }
@@ -1169,7 +1170,7 @@ mod tests {
             cx.keys("secondary-a backspace");
             cx.type_text("/comp");
             cx.keys(caret_back);
-            cx.update(|window, cx| {
+            cx.update(|_window, cx| {
                 let input = composer.read(cx).input.clone();
                 input.update(cx, |state, cx| {
                     state.apply(

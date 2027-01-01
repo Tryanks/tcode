@@ -752,7 +752,6 @@ impl Component for TraversePanel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_frames::Driver;
 
     #[test]
     fn traverse_edits_apply_themselves() {

@@ -3,7 +3,6 @@ use crate::scene::{
     Activation, Block, Build, Container, Control, Decorate, Interactive, IntoWidget, Skin, ViewKey,
     Widget, block,
 };
-use crate::scene::{Build as _, Decorate as _};
 use crate::session::Model;
 use crate::session::{ClientUi, ModelCx, Surface};
 use crate::widgets::TooltipTrigger as _;

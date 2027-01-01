@@ -8,7 +8,7 @@ fn new_thread_from_projects(cx: &mut Driver, mobile: bool, compact: bool, projec
         }
         cx.set_reduce_motion(true);
     });
-    cx.resize(fuju::Size::new((if compact { 393. } else { 1024. }), 852.));
+    cx.resize(fuju::Size::new(if compact { 393. } else { 1024. }, 852.));
     settle(cx);
     let projects: Vec<_> = (0..project_count)
         .map(|i| {

@@ -71,6 +71,11 @@ pub(crate) struct MediaSlots {
 }
 
 impl MediaSlots {
+    #[cfg(test)]
+    pub(super) fn idle(&self) -> bool {
+        self.in_flight.is_empty()
+    }
+
     pub(crate) fn clear(&mut self) {
         self.resolved.clear();
         self.in_flight.clear();
@@ -117,7 +122,7 @@ impl MediaSlots {
             self.resolved.insert(key, recent);
             return;
         }
-        let drawing = crate::session::background(async move { draw() });
+        let drawing = crate::session::blocking(draw);
         let task = cx.spawn(async move |this, cx| {
             let drawn = drawing.await;
             let _ = this.update(cx, |state, cx| {
@@ -730,7 +735,6 @@ fn replace_ascii_case_insensitive(haystack: &str, needle: &str, replacement: &st
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, rc::Rc};
 
     use super::RasterState;
     use crate::html::tests::show;
@@ -756,7 +760,7 @@ mod tests {
 
     #[test]
     fn an_svg_draws_what_another_defines() {
-        let cx = &mut crate::test_frames::Driver::new();
+        let _cx = &mut crate::test_frames::Driver::new();
         let red = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
         let gradient =
             r##"<linearGradient id="red"><stop stop-color="#ff0000"/></linearGradient>"##;
@@ -785,7 +789,7 @@ mod tests {
             );
             let pixels = pixels(&html, &mut crate::test_frames::Driver::new());
             assert!(
-                pixels.chunks(4).all(|pixel| pixel == [0, 0, 255, 255]),
+                pixels.chunks(4).all(|pixel| pixel == [255, 0, 0, 255]),
                 "{html}: {pixels:?}"
             );
         }

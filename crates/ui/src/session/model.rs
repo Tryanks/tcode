@@ -745,6 +745,13 @@ impl ClientUi {
             .unwrap_or_else(|| panic!("{} is unavailable", type_name::<T>()))
     }
 
+    pub fn remove_global<T: 'static>(&mut self) -> Option<T> {
+        let id = self.service::<T>()?.id();
+        let value = self.models.records.get_mut(&id)?.value.take()?;
+        self.invalidate(id);
+        Some(*value.downcast().unwrap())
+    }
+
     pub fn set_global<T: 'static>(&mut self, value: T) {
         let owner = self.service_id::<T>();
         self.models.records.get_mut(&owner.id()).unwrap().value = Some(Box::new(value));

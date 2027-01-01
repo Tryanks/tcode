@@ -509,7 +509,11 @@ pub(crate) mod tests {
             width: 640.0,
         });
         crate::test_frames::draw_ticks(cx, 2);
-        cx.flush();
+        cx.until(|cx| {
+            host.read_with(cx, |host, cx| {
+                host.state.read(cx).media.idle().then_some(())
+            })
+        });
         (host, cx)
     }
 
@@ -591,7 +595,9 @@ pub(crate) mod tests {
             .items
             .into_iter()
             .filter_map(|item| match item.paint {
-                fuju::Paint::Panel { rect, .. } => Some(item.transform.bounds(rect)),
+                fuju::Paint::Quad { rect, .. } | fuju::Paint::Panel { rect, .. } => {
+                    Some(item.transform.bounds(rect))
+                }
                 _ => None,
             })
             .filter(|r| r.width == 2. && r.height == 40.)
@@ -611,7 +617,7 @@ pub(crate) mod tests {
 
     #[test]
     fn hostile_input_is_drawn() {
-        let cx = &mut crate::test_frames::Driver::new();
+        let _cx = &mut crate::test_frames::Driver::new();
         let fan_out: String = (0..16)
             .map(|n| format!("--v{n}:{};", format!("var(--v{})", n + 1).repeat(4)))
             .collect();

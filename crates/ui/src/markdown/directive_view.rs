@@ -4,8 +4,6 @@ use std::path::PathBuf;
 use crate::scene::{Block, ImageFit};
 use fuju::Role;
 
-use crate::scene::Decorate as _;
-
 use crate::chat::components::visualize::{self, FileRead, Shown, Visual};
 use crate::material::{StatusTone, accessible_clickable, event_card};
 use crate::store::images::HostImages;

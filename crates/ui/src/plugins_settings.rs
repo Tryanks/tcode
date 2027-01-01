@@ -3,7 +3,6 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use crate::scene::Decorate as _;
 use crate::scene::Scroller;
 use crate::session::{Subscription, Task};
 use agent::{

@@ -36,13 +36,6 @@ impl<K: Clone + Eq + Hash, V: Clone> RecentCache<K, V> {
         self.entries.get(key)
     }
 
-    pub(crate) fn remove(&mut self, key: &K) {
-        if let Some(value) = self.entries.remove(key) {
-            self.weight -= (self.weigh)(key, &value);
-            self.order.retain(|entry| entry != key);
-        }
-    }
-
     pub(crate) fn get_or_insert_with(&mut self, key: K, compute: impl FnOnce() -> V) -> V {
         if let Some(value) = self.entries.get(&key) {
             return value.clone();

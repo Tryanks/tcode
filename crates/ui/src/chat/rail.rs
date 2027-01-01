@@ -724,7 +724,7 @@ mod tests {
         let (chat, cx) = crate::chat::tests::add_chat_window(cx, |window, cx| {
             ChatView::new(store, window_state, Some(threads.first.clone()), window, cx)
         });
-        cx.resize(fuju::Size::new((1_400.), 560.));
+        cx.resize(fuju::Size::new(1_400., 560.));
         let first = threads.first.clone();
         threads.bind(&chat, &first, cx);
         draw_settled(cx);

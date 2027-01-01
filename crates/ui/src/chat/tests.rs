@@ -804,7 +804,7 @@ impl ScriptedThread {
         &self,
         cx: &'a mut Driver,
     ) -> (Model<ChatView>, &'a mut Driver) {
-        self.open_at(fuju::Size::new((1_024.), 700.), cx)
+        self.open_at(fuju::Size::new(1_024., 700.), cx)
     }
 
     pub(in crate::chat) fn open_at<'a>(

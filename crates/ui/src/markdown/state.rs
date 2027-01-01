@@ -187,10 +187,6 @@ impl MarkdownState {
         }
     }
 
-    pub(super) fn render_fallback_flag(&self) -> Arc<AtomicBool> {
-        self.render_fallback.clone()
-    }
-
     pub(super) fn mark_render_fallback(&self) {
         self.render_fallback.store(true, Ordering::Relaxed);
     }
@@ -278,11 +274,19 @@ impl MarkdownState {
         let Some(document) = self.own_document() else {
             return;
         };
-        self.own_selection_focus_out = Some(window.on_focus_out(
-            &self.focus_handle,
-            cx,
-            update_cb!(document => |document, cx| document.clear(cx)),
-        ));
+        let focus = self.focus_handle.clone();
+        self.own_selection_focus_out =
+            Some(
+                window.on_focus_out(&self.focus_handle, cx, move |_, _, cx| {
+                    let focus = focus.clone();
+                    let document = document.clone();
+                    cx.after_requests(move |window, cx| {
+                        if !focus.contains_focused(window, cx) {
+                            document.update(cx, |document, cx| document.clear(cx));
+                        }
+                    });
+                }),
+            );
     }
 
     pub(super) fn wants_focus_out_watch(&self) -> bool {

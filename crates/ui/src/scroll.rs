@@ -758,7 +758,6 @@ mod tests {
     use super::*;
     use crate::scene::Component;
     use crate::session::ModelCx;
-    use crate::test_frames::Driver;
 
     struct Live(Vec<u64>);
 

@@ -11,7 +11,7 @@ use crate::widgets::button::{Button, ButtonVariants as _};
 use fuju::{BoxShadow, Color, Role};
 use smol_str::SmolStr;
 
-use crate::scene::{Decorate as _, hstack, vstack};
+use crate::scene::{hstack, vstack};
 
 pub(crate) mod event_card;
 pub(crate) mod flat;

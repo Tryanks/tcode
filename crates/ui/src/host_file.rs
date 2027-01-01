@@ -144,7 +144,6 @@ fn fetch(host: ImageHost, path: &Path, purpose: Purpose, _window: &mut Surface, 
 mod tests {
     use std::sync::Arc;
 
-    use crate::test_frames::Driver;
     use tcode_client::original::{
         OpenedOriginal, OriginalFuture, OriginalOpener, OriginalReader, error,
     };

@@ -3,8 +3,6 @@ use crate::scene::{Control, Skin, fraction};
 use crate::sizing::{Sizable, Size};
 use crate::ui_prelude::*;
 
-use crate::scene::Decorate as _;
-
 pub struct Checkbox {
     id: ViewKey,
     base: Block,

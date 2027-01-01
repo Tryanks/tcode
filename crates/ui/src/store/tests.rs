@@ -2368,6 +2368,7 @@ fn a_command_the_host_refuses_is_shown_in_the_hosts_words() {
         )))
     });
     host.round_trip(cx);
+    cx.until(|_| (!reported.borrow().is_empty()).then_some(()));
     let refusal = Settings::default()
         .apply(tcode_core::settings::SettingsPatch::AutoSettleAfterDays(
             Some(0.5),

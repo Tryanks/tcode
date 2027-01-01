@@ -229,6 +229,7 @@ impl Page {
             surface, client, ..
         } = &mut *session;
         let result = f(surface, client);
+        session.drain();
         session.schedule();
         result
     }
@@ -299,7 +300,7 @@ impl Session {
         }
     }
 
-    fn flush(&mut self, cx: &mut Cx) {
+    fn drain(&mut self) {
         let Self {
             surface, client, ..
         } = self;
@@ -312,6 +313,13 @@ impl Session {
                 break;
             }
         }
+    }
+
+    fn flush(&mut self, cx: &mut Cx) {
+        self.drain();
+        let Self {
+            surface, client, ..
+        } = self;
         client.models.publish(cx);
         surface.publish(cx, client);
         for command in client.commands.drain(..) {
@@ -376,6 +384,20 @@ impl ClientUi {
 
     pub fn defer(&mut self, f: impl FnOnce(&mut ClientUi) + 'static) {
         self.queue(|_, cx| f(cx))
+    }
+
+    pub(crate) fn worker<T: Send + 'static>(
+        &self,
+        task: impl Future<Output = T> + Send + 'static,
+    ) -> Task<T> {
+        #[cfg(test)]
+        {
+            self.local.spawn(task)
+        }
+        #[cfg(not(test))]
+        {
+            background(task)
+        }
     }
 
     pub fn is_browser(&self) -> bool {
@@ -490,6 +512,17 @@ impl ClientUi {
         });
     }
 
+    pub fn after_requests(&mut self, f: impl FnOnce(&mut Surface, &mut ClientUi) + 'static) {
+        let page = self.page();
+        self.request(move |window, cx| {
+            window.after_requests(cx, move |cx| {
+                if let Some(page) = page.0.upgrade() {
+                    Page(page).event(cx, f);
+                }
+            })
+        });
+    }
+
     pub fn request(&mut self, f: impl FnOnce(WindowHandle, &mut Cx) + 'static) {
         let window = self.window;
         self.commands.push(Box::new(move |cx| f(window, cx)));
@@ -537,6 +570,12 @@ impl SurfaceAccess for AsyncUi {
 
 pub fn completed<T: Send + 'static>(value: T) -> Task<T> {
     smol::spawn(std::future::ready(value))
+}
+
+pub(crate) async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    #[cfg(test)]
+    let _job = crate::test_frames::start_job().await;
+    smol::unblock(work).await
 }
 
 pub fn background<T: Send + 'static>(f: impl Future<Output = T> + Send + 'static) -> Task<T> {

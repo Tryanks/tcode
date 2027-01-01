@@ -136,6 +136,9 @@ impl Typography {
 
 impl Skin {
     pub(super) fn apply(mut self, parent: &Typography) -> (Presentation, Typography) {
+        if self.props.layout.position == taffy::Position::Static {
+            self.props.layout.position = taffy::Position::Relative;
+        }
         let mut typography = parent.clone();
         let t = self.text;
         typography.color = self.props.color.unwrap_or(parent.color);

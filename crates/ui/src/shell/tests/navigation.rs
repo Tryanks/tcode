@@ -127,10 +127,10 @@ fn an_edge_swipe_closes_a_sheet_before_navigating_underneath() {
     settle(cx);
     assert!(!state.read_with(cx, |s, _| s.palette_open));
     assert_eq!(state.read_with(cx, |s, _| s.history().to_vec()), history);
-    let depth = shell.read_with(cx, |s, cx| s.pages.len());
+    let depth = shell.read_with(cx, |s, _cx| s.pages.len());
     assert!(cx.update(handle_back));
     draw(cx);
-    shell.read_with(cx, |s, cx| assert_eq!(s.pages.len(), depth - 1));
+    shell.read_with(cx, |s, _cx| assert_eq!(s.pages.len(), depth - 1));
 }
 
 #[test]
@@ -141,7 +141,7 @@ fn image_viewer_takes_back_before_the_page_underneath() {
     shell.update(cx, |s, cx| s.go(Destination::Thread, cx));
     settle(cx);
     assert!(cx.update(can_swipe_back));
-    let depth = shell.read_with(cx, |s, cx| s.pages.len());
+    let depth = shell.read_with(cx, |s, _cx| s.pages.len());
     cx.update(|w, cx| {
         crate::image_viewer::open(
             crate::scene::PictureSource::new(|_, _| None),
@@ -155,7 +155,7 @@ fn image_viewer_takes_back_before_the_page_underneath() {
     assert!(cx.update(handle_back));
     settle(cx);
     assert!(!cx.update(|w, cx| crate::overlay::dialog_open(w, cx)));
-    shell.read_with(cx, |s, cx| assert_eq!(s.pages.len(), depth));
+    shell.read_with(cx, |s, _cx| assert_eq!(s.pages.len(), depth));
     assert!(cx.update(can_swipe_back));
 }
 
@@ -309,7 +309,6 @@ fn thread_shortcuts_follow_list_order_and_leave_model_picker_numbers_alone() {
         }
     });
     let (shell, store) = (local.shell.clone(), local.store.clone());
-    cx.update(|_, cx| crate::shortcut::init(cx));
     store_show(&store, "first", cx);
     wait_baseline(&store, &mut local.driver, "first", cx);
     resize(cx, 1200.);

@@ -1,6 +1,5 @@
 use super::*;
 use crate::chat::tests::*;
-use crate::test_frames::Driver;
 use crate::test_frames::{click, draw, draw_settled};
 use agent::ItemStatus;
 use std::sync::atomic::Ordering;
@@ -208,7 +207,7 @@ fn an_anchor_link_opens_its_thread_at_the_anchored_turn() {
         )
     });
     let cx: &mut Driver = cx;
-    cx.resize(fuju::Size::new((1_024.), 700.));
+    cx.resize(fuju::Size::new(1_024., 700.));
     chat.update(cx, |chat, cx| {
         chat.set_session(Some(session_id.clone()), cx)
     });
@@ -395,7 +394,7 @@ fn a_streaming_reply_is_followed_until_the_reader_scrolls_up() {
 #[test]
 fn scroll_pill_over_inline_image_does_not_open_lightbox() {
     let cx = &mut crate::test_frames::Driver::new();
-    use crate::scene::{PointerButton, Wheel};
+    use crate::scene::PointerButton;
     use fuju::{Modifiers, Touch};
 
     let path = std::env::temp_dir().join(format!(

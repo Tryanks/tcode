@@ -542,7 +542,7 @@ impl DiffPanel {
                 .zip(&fallback_texts)
                 .filter_map(|(change, text)| Some((change.path.clone(), text.clone()?)))
                 .collect();
-            let files = crate::session::background(async move {
+            let files = crate::session::blocking(move || {
                 changes
                     .iter()
                     .enumerate()

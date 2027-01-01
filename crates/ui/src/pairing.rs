@@ -202,7 +202,6 @@ pub fn pair_error(error: &PairError) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_frames::Driver;
 
     use super::*;
 

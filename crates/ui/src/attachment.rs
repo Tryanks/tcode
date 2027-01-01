@@ -20,7 +20,7 @@ impl AttachmentRuntime {
     fn start_link(
         link: HostLink,
         states: async_channel::Receiver<tcode_client::ConnectionState>,
-        _cx: &mut ClientUi,
+        cx: &mut ClientUi,
     ) -> Self {
         let (finished, pump_finished) = async_channel::bounded(1);
         let pump = link.clone();
@@ -28,11 +28,11 @@ impl AttachmentRuntime {
         Self {
             finished: pump_finished,
             tasks: vec![
-                crate::session::background(async move {
+                cx.worker(async move {
                     pump.pump().await;
                     let _ = finished.try_send(());
                 }),
-                crate::session::background(async move {
+                cx.worker(async move {
                     while let Ok(state) = states.recv().await {
                         state_link.set_connection_state(state);
                     }
@@ -42,12 +42,12 @@ impl AttachmentRuntime {
         }
     }
 
-    fn close(self, _cx: &mut ClientUi) -> async_channel::Receiver<bool> {
+    fn close(self, cx: &mut ClientUi) -> async_channel::Receiver<bool> {
         self.link.close();
         let (done, observed) = async_channel::bounded(1);
         let finished = self.finished;
         let tasks = self.tasks;
-        crate::session::background(async move {
+        cx.worker(async move {
             let completed = finished.recv().await.is_ok();
             if !completed {
                 log::error!("a detached host link pump was dropped before it finished");
@@ -168,7 +168,7 @@ pub fn same_target(left: &AttachmentTarget, right: &AttachmentTarget) -> bool {
 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
-    use crate::test_frames::Driver;
+
     use tcode_protocol::{
         ClientPayload, Command, EventEnvelope, HostMessage, IndexSnapshot, ServerEvent, Topic,
         decode_client_line, encode_line,

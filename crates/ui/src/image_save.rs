@@ -51,7 +51,7 @@ impl SavableImage {
             Self::Remote(image) => image.encoded(cx),
             Self::Drawn(picture) => {
                 let paper = cx.theme().background;
-                let encoding = crate::session::background(async move { png(&picture, paper) });
+                let encoding = crate::session::blocking(move || png(&picture, paper));
                 Box::pin(encoding)
             }
         }
@@ -184,7 +184,7 @@ fn to_photos(
             .map(|stem| stem.to_string_lossy().into_owned())
             .unwrap_or_default();
         let svg = artifact.bytes.clone();
-        crate::session::background(async move {
+        crate::session::blocking(move || {
             let png = rasterized(&svg, scale, paper)?;
             Ok::<_, String>(self::artifact(&title, png))
         })

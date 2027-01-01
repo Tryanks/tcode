@@ -1551,8 +1551,6 @@ mod platform {
 mod tests {
     use std::rc::Weak;
 
-    use crate::test_frames::Driver;
-
     use super::BrowserLifecycle;
 
     #[test]

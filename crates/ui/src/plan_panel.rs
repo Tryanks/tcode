@@ -1,4 +1,3 @@
-use crate::scene::Interactive as _;
 use crate::scene::Scroller;
 use crate::ui_prelude::*;
 use crate::widgets::spinner::Spinner;

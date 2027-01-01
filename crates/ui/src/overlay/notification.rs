@@ -12,7 +12,6 @@ use crate::session::Task;
 use crate::session::{Emits, Focus, Subscription};
 use std::time::Instant;
 
-use crate::scene::Decorate as _;
 use crate::widgets::Button;
 
 const DEFAULT_WIDTH: f32 = 356.;
@@ -203,7 +202,7 @@ impl Component for Notification {
         if !present && progress <= 0. {
             return crate::empty();
         }
-        let cover = (!present).then(|| block().fill_abs());
+        let cover = (!present).then(|| block().fill_abs().intercept_pointer());
         let lift = crate::motion::lift(progress);
         if crate::window_seam::window_is_compact(window, cx) {
             let action = self
@@ -221,6 +220,7 @@ impl Component for Notification {
                 block()
                     .id_dbg("compact-toast")
                     .role(fuju::Role::Alert)
+                    .intercept_pointer()
                     .horizontal()
                     .items_center()
                     .gap(spacing.sm)
@@ -286,6 +286,7 @@ impl Component for Notification {
                 .gap(spacing.md)
                 .top(lift)
                 .opacity(progress)
+                .intercept_pointer()
                 .fill_width()
                 .pad(spacing.lg)
                 .text_body(false, cx)

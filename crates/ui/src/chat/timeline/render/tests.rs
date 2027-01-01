@@ -70,7 +70,7 @@ fn host_notices_are_cards_and_lines_and_a_merged_entry_discloses_its_text_once()
         ChatView::new(workspace_store, window_state, Some(session_id), window, cx)
     });
     let cx: &mut Driver = cx;
-    cx.resize(fuju::Size::new((1_024.), (1_400.)));
+    cx.resize(fuju::Size::new(1_024., 1_400.));
     draw_settled(cx);
 
     assert!(
@@ -224,7 +224,7 @@ fn a_hand_over_is_one_row_with_or_without_a_move() {
     ]
     .concat();
     let (_, _, cx) = open_recorded(cx, vec![(thread_meta(None), log)]);
-    let mut shows = |selector: &str| cx.bounds(selector.to_owned().leak()).is_some();
+    let shows = |selector: &str| cx.bounds(selector.to_owned().leak()).is_some();
     assert!(shows("relay-brief-moved"));
     assert!(!shows("relay-brief-after-move"), "the note is told twice");
     assert!(shows("relay-brief-alone"));
@@ -565,7 +565,7 @@ fn a_running_command_subscribes_to_the_screen_at_its_width_until_closed() {
         )
     });
     let cx: &mut Driver = cx;
-    cx.resize(fuju::Size::new((1_024.), 900.));
+    cx.resize(fuju::Size::new(1_024., 900.));
 
     let link = live.driver.link.clone();
     let output_topics = || {
@@ -699,7 +699,7 @@ fn open_chat(
         crate::chat::tests::add_chat_window(cx, build)
     };
     window.update(|_, cx| cx.set_reduce_motion(true));
-    window.resize(fuju::Size::new((1_024.), 700.));
+    window.resize(fuju::Size::new(1_024., 700.));
     draw_settled(window);
     (view, window)
 }
@@ -904,7 +904,7 @@ fn a_plan_is_decided_on_its_block_and_answered_in_words_from_the_composer() {
         )
     });
     let cx: &mut Driver = cx;
-    cx.resize(fuju::Size::new((1_024.), 800.));
+    cx.resize(fuju::Size::new(1_024., 800.));
     let propose = |id: &str, request: &str| {
         let markdown = format!("# Plan {id}\n\n1. Write hello.txt");
         for event in [
@@ -1072,7 +1072,7 @@ fn a_childs_requests_are_answered_on_its_leads_cards() {
             cx,
         )
     });
-    cx.resize(fuju::Size::new((1_024.), 800.));
+    cx.resize(fuju::Size::new(1_024., 800.));
     let callback = |nth: usize, cx: &mut crate::test_frames::Driver| -> Option<&'static str> {
         store
             .read_with(cx, |store, cx| {

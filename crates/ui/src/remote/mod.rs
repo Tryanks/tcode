@@ -2,7 +2,6 @@ use crate::ui_prelude::*;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::scene::Interactive as _;
 use crate::scene::{PointerButton, Scroller};
 use crate::session::Subscription;
 use tcode_client::host::{ClientHost, WorkspaceScope};

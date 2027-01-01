@@ -1535,7 +1535,7 @@ impl AppShell {
                     .left(offset)
                     .right(-offset)
                     .child(current),
-                block().fill_abs()
+                block().fill_abs().intercept_pointer()
             )
             .widget()
         } else {

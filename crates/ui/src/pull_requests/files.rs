@@ -140,7 +140,7 @@ impl PullRequestView {
         let appearance = crate::diff::RenderAppearance::of(cx);
         let current = self.current.clone();
         cx.spawn(async move |this, cx| {
-            let rendered = crate::session::background(async move {
+            let rendered = crate::session::blocking(move || {
                 pending
                     .iter()
                     .map(|(file, text)| {

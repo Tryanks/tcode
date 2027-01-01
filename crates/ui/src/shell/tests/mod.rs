@@ -99,6 +99,7 @@ fn open_shell_window(
     cx: &mut Driver,
     setup: impl FnOnce(&mut Surface, &mut ModelCx<AppShell>) -> AppShell + 'static,
 ) -> (Model<AppShell>, &mut Driver) {
+    cx.with_client(crate::shortcut::init);
     let mounted = Rc::new(RefCell::new(None));
     let capture = mounted.clone();
     let build = move |window: &mut Surface, cx: &mut ModelCx<crate::overlay::Root>| {
@@ -111,7 +112,7 @@ fn open_shell_window(
     }
     let cx = cx.mount(build).1;
     let shell = mounted.borrow_mut().take().unwrap();
-    cx.update(|window, cx| set_back_target(&shell, cx));
+    cx.update(|_window, cx| set_back_target(&shell, cx));
     (shell, cx)
 }
 
@@ -409,7 +410,6 @@ fn a_thread_of_a_beside_b(
     &mut Driver,
 ) {
     let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), width);
-    cx.update(|_, cx| crate::shortcut::init(cx));
     for host in ["host-a", "host-b"] {
         hosts[&remote(host)].come_up(&store_on(&shell, host, cx), Vec::new(), None, cx);
         hosts[&remote(host)].host.send([panes_index(&[])]);
@@ -618,6 +618,7 @@ fn ack_draft_matching(host: &MountedShell, draft: &str, matches: impl Fn(&Client
     );
 }
 
+#[track_caller]
 fn await_restore_update(
     shell: &Model<AppShell>,
     cx: &mut Driver,
@@ -759,10 +760,9 @@ fn mount_panes_with(
     client_host: Option<Rc<dyn ClientHost>>,
 ) -> (Model<AppShell>, MountedShell, &mut Driver) {
     let (shell, host, cx) = mount_with(cx, client_host);
-    cx.update(|window, cx| {
+    cx.update(|_window, cx| {
         cx.set_reduce_motion(true);
         cx.activate();
-        crate::shortcut::init(cx);
     });
     resize(cx, 2000.);
     host.send([ev_settings(Default::default()), panes_index(&[])]);

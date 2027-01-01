@@ -1,5 +1,5 @@
 use crate::motion::Instant;
-use crate::session::{AsyncUi, ModelId, Task};
+use crate::session::{AsyncUi, Task};
 use crate::ui_prelude::*;
 use std::{
     cell::{Cell, RefCell},
@@ -118,13 +118,13 @@ struct Entry {
     answer: Option<Answer>,
     read: Option<Task<()>>,
     hold: Rc<Hold>,
-    waiting: HashSet<ModelId>,
+    revision: Model<()>,
     stale: bool,
     expiry: Option<Expiry>,
 }
 
 impl Entry {
-    fn new(after_frame: Rc<AfterFrame>) -> Self {
+    fn new(after_frame: Rc<AfterFrame>, revision: Model<()>) -> Self {
         Self {
             answer: None,
             read: None,
@@ -132,7 +132,7 @@ impl Entry {
                 released: Cell::new(after_frame.tick()),
                 after_frame,
             }),
-            waiting: HashSet::new(),
+            revision,
             stale: false,
             expiry: None,
         }
@@ -249,14 +249,16 @@ fn images(cx: &mut ClientUi) -> &mut Images {
 }
 
 fn answer(source: &Source, window: &mut Surface, cx: &mut ClientUi) -> Option<Answer> {
-    let view = window.current_view();
     let now = cx.clock().now();
-    let state = images(cx);
-    let after_frame = state.after_frame.clone();
-    let entry = state
-        .entries
-        .entry(source.clone())
-        .or_insert_with(|| Entry::new(after_frame));
+    if !images(cx).entries.contains_key(source) {
+        let revision = cx.model(|_| ());
+        let state = images(cx);
+        state.entries.insert(
+            source.clone(),
+            Entry::new(state.after_frame.clone(), revision),
+        );
+    }
+    let entry = &images(cx).entries[source];
     let due = entry.stale
         || match &entry.answer {
             None => true,
@@ -266,11 +268,10 @@ fn answer(source: &Source, window: &mut Surface, cx: &mut ClientUi) -> Option<An
             Some(_) => entry.expiry.as_ref().is_some_and(|expiry| expiry.at <= now),
         };
     let read = due && entry.read.is_none();
-    if entry.answer.is_none() || read {
-        entry.waiting.insert(view);
-    }
+    let revision = entry.revision.clone();
     let answer = entry.answer.clone();
     let hold = entry.hold.clone();
+    revision.read(cx);
     let key = ViewKey::Indexed("image-claim".into(), crate::hash_key(source));
     let slot = window.remember::<Rc<RefCell<Option<Claim>>>>(key);
     if slot
@@ -434,7 +435,7 @@ fn reading(source: &Source, validator: Option<String>, cx: &mut ClientUi) -> Rea
 }
 
 async fn decode(bytes: Vec<u8>, expiry: Option<Expiry>) -> Read {
-    match smol::unblock(move || crate::scene::Frames::decode(&bytes)).await {
+    match crate::session::blocking(move || crate::scene::Frames::decode(&bytes)).await {
         Ok(image) => Read::Image {
             image: Arc::new(image),
             expiry,
@@ -461,7 +462,6 @@ fn landed(source: &Source, read: Read, cx: &mut ClientUi) {
         Read::NotModified(at) => {
             if let (Some(Answer::Image(_)), Some(expiry)) = (&entry.answer, &mut entry.expiry) {
                 expiry.at = at;
-                entry.waiting.clear();
                 return;
             }
             Answer::Unavailable("pull request media is unavailable".into())
@@ -476,10 +476,8 @@ fn landed(source: &Source, read: Read, cx: &mut ClientUi) {
         entry.expiry = None;
     }
     entry.answer = Some(answer);
-    let waiting = std::mem::take(&mut entry.waiting);
-    for view in waiting {
-        cx.invalidate(view);
-    }
+    let revision = entry.revision.id();
+    cx.invalidate(revision);
     after_frame.schedule();
 }
 
@@ -820,6 +818,7 @@ pub(crate) fn invalidate_project_icon(
         return;
     }
     let mut in_flight = Vec::new();
+    let mut changes = Vec::new();
     for (source, entry) in &mut images(cx).entries {
         if let Source::Host(
             held,
@@ -832,10 +831,14 @@ pub(crate) fn invalidate_project_icon(
             && *override_path == project.icon_path
         {
             entry.stale = true;
+            changes.push(entry.revision.id());
             if entry.read.is_some() && matches!(reset, IconReset::Changed) {
                 in_flight.push(source.clone());
             }
         }
+    }
+    for id in changes {
+        cx.invalidate(id);
     }
     for source in in_flight {
         start_read(&source, cx);
@@ -847,9 +850,7 @@ mod tests {
     use super::*;
     use crate::markdown::{MarkdownState, MarkdownView};
     use crate::overlay::OverlayExt;
-    use crate::scene::{
-        Component, Container as _, Decorate as _, Interactive as _, IntoWidget, block,
-    };
+    use crate::scene::{Component, Container as _, IntoWidget, block};
     use crate::session::{Model, ModelCx, Surface};
     use crate::test_client::ScriptedHost;
     use crate::test_frames::Driver;

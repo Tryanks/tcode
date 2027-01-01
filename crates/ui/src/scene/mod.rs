@@ -174,15 +174,6 @@ impl Widget {
         })
     }
 
-    pub(crate) fn native(
-        key: impl Into<ViewKey>,
-        mount: impl FnOnce(&mut Ui, &Page) + 'static,
-    ) -> Self {
-        Self::retained(Some(Key::Named(key.into())), move |branch, key, page, _| {
-            branch.once(key, |ui| mount(ui, page));
-        })
-    }
-
     pub(crate) fn retained(
         key: Option<Key>,
         mount: impl FnOnce(&mut Branch<Key>, Key, &Page, &Typography) + 'static,
@@ -284,6 +275,7 @@ impl Widget {
             Contents::Mount(named, mount) => mount(branch, named.unwrap_or(key), page, parent),
             Contents::Rich(rich) => {
                 let mut props = parent.label(rich.text);
+                props.pointer_events = fuju::PointerEvents::Children;
                 props.spans.extend(
                     rich.marks
                         .into_iter()
@@ -292,7 +284,8 @@ impl Widget {
                 branch.node(key, props, |_, _| {}, |_| {});
             }
             Contents::Text(text) => {
-                let properties = parent.label(text);
+                let mut properties = parent.label(text);
+                properties.pointer_events = fuju::PointerEvents::Children;
                 branch.node(key, properties, |_, _| {}, |_| {});
             }
             Contents::Box(block) => {

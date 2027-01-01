@@ -348,7 +348,6 @@ pub(crate) fn should_show_terminal_key_bar(terminal_focused: bool, cx: &ClientUi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_frames::Driver;
 
     #[test]
     fn sticky_ctrl_applies_to_one_key_and_a_combo_never_leaves_it_armed() {

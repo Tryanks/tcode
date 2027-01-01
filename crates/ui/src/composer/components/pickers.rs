@@ -1195,6 +1195,7 @@ fn render_compact_model_footer(p: &PickerCtx, cx: &mut ModelCx<PopoverState>) ->
     footer
         .child(block().height(cx.theme().tokens.spacing.sm).fixed())
         .id("compact-model-footer")
+        .intercept_pointer()
         .border_top(1.)
         .border_color(cx.theme().border)
 }

@@ -12,7 +12,6 @@ mod tests;
 pub(crate) use glance::UsageGlance;
 
 use crate::device::DevicePreferences;
-use crate::scene::Interactive as _;
 use crate::scene::Scroller;
 use crate::session::{Subscription, Task};
 use crate::settings_rows::{self, SelectRowOption};

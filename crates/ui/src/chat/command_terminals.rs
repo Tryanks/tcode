@@ -573,7 +573,7 @@ mod tests {
 
     fn opened(cx: &mut Driver) -> (ScriptedThread, &mut Driver) {
         let thread = ScriptedThread::new(cx, qa_turns(1, 1), 0, false);
-        let (_, cx) = thread.open_at(fuju::Size::new((1_400.), 900.), cx);
+        let (_, cx) = thread.open_at(fuju::Size::new(1_400., 900.), cx);
         cx.update(|_, cx| {
             cx.set_reduce_motion(true);
             crate::shortcut::init(cx);

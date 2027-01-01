@@ -1,7 +1,6 @@
 use crate::ui_prelude::*;
 use std::rc::Rc;
 
-use crate::scene::Decorate as _;
 use fuju::Color;
 use tcode_core::pull_request::{
     self as core_pr, PullRequestKey, PullRequestMergeMethod, PullRequestStackOperation,

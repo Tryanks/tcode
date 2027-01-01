@@ -1,7 +1,6 @@
 use crate::ui_prelude::*;
 use std::rc::Rc;
 
-use crate::scene::Decorate as _;
 use crate::session::Task;
 use tcode_protocol::{
     DeviceAccess, GroupAccess, GroupAction, GroupChoice, GroupInfo, GroupMachineInfo, HostedDevice,

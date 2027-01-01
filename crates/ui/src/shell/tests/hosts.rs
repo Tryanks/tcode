@@ -109,7 +109,6 @@ fn a_host_refused_or_gone_leaves_a_panes_conversation_and_re_pairing_restores_it
     reduce_motion(cx);
     let (shell, hosts, client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1600.);
     cx.update(|_, cx| {
-        crate::shortcut::init(cx);
         DevicePreferences::set_sidebar_layout(tcode_core::settings::SidebarLayout::Grouped, cx)
     });
     let (key_a, key_b) = two_host_keys();
@@ -210,7 +209,6 @@ fn only_the_columns_host_offers_and_accepts_drafts() {
     let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, hosts, _, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
-    cx.update(|_, cx| crate::shortcut::init(cx));
     let drafted = |host: &WorkspaceHost| -> Vec<String> {
         sent(&host.host)
             .into_iter()
@@ -895,7 +893,6 @@ fn a_view_only_machines_thread_takes_no_message() {
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1600.);
-    cx.update(|_, cx| crate::shortcut::init(cx));
     let (key_a, key_b) = two_host_keys();
     let (a, b) = two_stores(&shell, cx);
     hosts[&key_a].come_up_as(&a, Vec::new(), None, true, cx);
@@ -1304,7 +1301,6 @@ fn settings_set_the_machine_of_the_chosen_tab_and_this_device_on_its_own() {
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
-    cx.update(|_, cx| crate::shortcut::init(cx));
     let (a, b) = two_stores(&shell, cx);
     let (key_a, key_b) = two_host_keys();
     for (key, store) in [(&key_a, &a), (&key_b, &b)] {

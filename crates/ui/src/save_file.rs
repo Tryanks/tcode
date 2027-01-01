@@ -121,7 +121,7 @@ fn hand_over(
         let saved = async {
             let scratch = Scratch::create(&saver.scratch(), &name)?;
             let file = scratch.file.clone();
-            crate::session::background(async move { std::fs::write(file, bytes) })
+            crate::session::blocking(move || std::fs::write(file, bytes))
                 .await
                 .map_err(|error| error.to_string())?;
             scratch.hand_over(&*saver).await
@@ -193,7 +193,7 @@ pub(crate) fn to_disk(
         let Some(destination) = receiver.recv().await.ok().and_then(|mut files| files.pop()) else {
             return;
         };
-        let outcome = crate::session::background(async move {
+        let outcome = crate::session::blocking(move || {
             std::fs::write(&destination, &artifact.bytes)
                 .map(|()| destination)
                 .map_err(|error| error.to_string())

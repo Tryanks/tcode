@@ -7,7 +7,6 @@ use crate::session::{ClientUi, Model, Surface};
 use crate::{theme::ActiveTheme as _, typography::TextRole as _};
 use fuju::Rect;
 
-use crate::scene::Decorate as _;
 use smol_str::SmolStr;
 
 enum TooltipContent {

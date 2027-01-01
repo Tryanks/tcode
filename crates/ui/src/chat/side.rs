@@ -961,6 +961,7 @@ impl ChatView {
     ) -> crate::motion::expand::Morph {
         let lead = cx.owner();
         let surface = crate::material::card_raised(cx)
+            .intercept_pointer()
             .on_drop(move |item: &crate::store::ThreadKey, window, cx| {
                 crate::shell::drop_on_pane_of(&lead, item, window, cx)
             })
@@ -1081,7 +1082,7 @@ impl ChatView {
             .clip()
             .child(block().fill_abs().child(main))
             .when_some(scrim, |body, scrim| {
-                body.child(block().fill_abs().background(scrim))
+                body.child(block().fill_abs().background(scrim).intercept_pointer())
             })
             .when_some(sheet, |body, sheet| {
                 body.child(
@@ -1098,7 +1099,9 @@ impl ChatView {
                         }),
                 )
             })
-            .child_if(slide > 0. && slide < 1., || block().fill_abs())
+            .child_if(slide > 0. && slide < 1., || {
+                block().fill_abs().intercept_pointer()
+            })
             .widget()
     }
 

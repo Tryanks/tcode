@@ -328,11 +328,12 @@ fn decorations(style: &ComputedStyle) -> Vec<Widget> {
                             part.y += origin + start;
                             part.height = end - start;
                         }
-                        canvas.fill_brush(
-                            part,
-                            fuju::Corners::ZERO,
-                            LinearGradient::new(angle, from, to).brush(part),
-                        );
+                        let brush = if from == to {
+                            fuju::Brush::Solid(from)
+                        } else {
+                            LinearGradient::new(angle, from, to).brush(part)
+                        };
+                        canvas.fill_brush(part, fuju::Corners::ZERO, brush);
                     };
                     let mut previous = gradient.stops[0].0;
                     let mut start = 0.0;

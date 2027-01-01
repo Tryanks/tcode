@@ -1525,7 +1525,7 @@ impl PullRequestView {
                             .fill_abs()
                             .center()
                             .opacity(spin)
-                            .when(refreshing, |spinner| spinner)
+                            .when(refreshing, |spinner| spinner.intercept_pointer())
                             .child(crate::widgets::spinner::Spinner::new().small()))
             .widget()
         })

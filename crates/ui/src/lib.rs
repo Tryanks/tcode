@@ -41,6 +41,8 @@ mod local_permissions;
 mod machines;
 #[cfg(target_os = "macos")]
 mod macos_backdrop;
+#[cfg(target_os = "macos")]
+pub use macos_backdrop::install as install_backdrop;
 pub mod markdown;
 pub mod material;
 mod mention_chip;

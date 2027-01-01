@@ -1,5 +1,4 @@
 use crate::overlay::{ConfirmSpec, DialogActions};
-use crate::scene::Decorate as _;
 use crate::ui_prelude::*;
 use crate::widgets::checkbox::Checkbox;
 use crate::widgets::input::{Input, InputState};

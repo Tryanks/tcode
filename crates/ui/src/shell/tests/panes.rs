@@ -1286,6 +1286,7 @@ fn a_press_anywhere_in_a_pane_makes_it_current() {
 #[test]
 fn a_restored_thread_takes_the_keyboard_once_loaded() {
     let cx = &mut crate::test_frames::Driver::new();
+    cx.set_active(false);
     let _g = locale();
     let (shell, host, _, cx) =
         mount_restored_at_width(cx, &["hosts", "threads", "thread"], true, 1024., "plan");

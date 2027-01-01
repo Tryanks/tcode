@@ -315,7 +315,7 @@ fn a_passage_selected_in_the_transcript_stays_selected_when_a_recording_is_disca
         ..Default::default()
     };
     let (shell, host, cx) = mount_with(cx, Some(Rc::new(client)));
-    cx.update(|w, cx| {
+    cx.update(|_w, cx| {
         cx.activate();
         crate::device::DevicePreferences::set_send_recordings(true, cx);
     });
@@ -394,7 +394,7 @@ fn a_drag_in_the_transcript_selects_under_the_pointer_while_a_reply_streams() {
     let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount(cx);
-    cx.update(|w, cx| {
+    cx.update(|_w, cx| {
         cx.activate();
         cx.set_reduce_motion(true);
     });

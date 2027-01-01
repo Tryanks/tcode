@@ -1,6 +1,6 @@
 use super::{Field, FieldState};
 use crate::ui_prelude::*;
-use fuju::{Font, TextSpan, TextStyle, TextSystem};
+use fuju::{Font, TextSpan, TextStyle};
 use std::{ops::Range, rc::Rc};
 
 #[derive(Clone, PartialEq, Eq)]

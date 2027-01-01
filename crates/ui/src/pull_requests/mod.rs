@@ -1761,7 +1761,7 @@ impl Component for PullRequestsPanel {
                 .opacity(if page.leaving() { 1. } else { progress })
                 .background(crate::material::content_surface(cx))
                 .child(self.detail.clone()),
-            block().fill_abs()
+            block().fill_abs().intercept_pointer()
         )
         .widget()
     }

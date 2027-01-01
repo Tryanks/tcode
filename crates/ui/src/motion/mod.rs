@@ -298,7 +298,11 @@ impl<T> Shown<T> {
     }
 
     pub(crate) fn fold(&self, content: impl IntoWidget) -> Widget {
-        self.reveal("fold", Axis::Vertical, 0., content)
+        self.fold_part("fold", content)
+    }
+
+    pub(crate) fn fold_part(&self, key: &'static str, content: impl IntoWidget) -> Widget {
+        self.reveal(key, Axis::Vertical, 0., content)
     }
 
     pub(crate) fn fold_across(&self, content: impl IntoWidget) -> Widget {
@@ -361,7 +365,7 @@ impl<T> Shown<T> {
 fn frame(progress: f32, leaving: bool, content: impl IntoWidget) -> Block {
     kids!(block()
 
-        .opacity(progress), content, if leaving => block().fill_abs())
+        .opacity(progress), content, if leaving => block().fill_abs().intercept_pointer())
 }
 
 pub(crate) fn fold(id: impl Into<ViewKey>, progress: f32, content: impl IntoWidget) -> Widget {
@@ -487,7 +491,7 @@ fn draw_change(
         .when_some(previous, |frame, (previous, generation)| {
             frame.child(kids!(at_rest
                     .leaving(generation, block().id(slot(generation)))
-                    .opacity(1. - progress), previous, if shield => block().fill_abs()))
+                    .opacity(1. - progress), previous, if shield => block().fill_abs().intercept_pointer()))
         })
         .widget()
 }

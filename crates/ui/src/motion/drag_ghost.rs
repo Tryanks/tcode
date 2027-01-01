@@ -102,7 +102,7 @@ pub(crate) fn slot(
         .child(element)
         .widget()
         .positioned(move |at, _, _| {
-            slots.measure(&key, at.inherited, at.bounds());
+            slots.measure(&key, at.placement_offset, at.bounds());
             seen.borrow_mut().insert(key.clone());
         })
 }

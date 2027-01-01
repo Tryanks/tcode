@@ -1,7 +1,7 @@
 use crate::dsl::{DbgExt as _, StyledUiExt as _};
 use crate::material::accessible_clickable;
 use crate::scene::{Block, Build as _, Container as _, Decorate, block};
-use crate::scene::{Decorate as _, hstack, vstack};
+use crate::scene::{hstack, vstack};
 use crate::session::ClientUi;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;

@@ -6,7 +6,6 @@ use crate::scene::{Activation, Control, Skin};
 use crate::session::{Focus, WeakFocus};
 use fuju::Rect;
 
-use crate::scene::Decorate as _;
 use crate::{motion, motion::PresencePhase, widgets::Button, widgets::ButtonVariant};
 
 use super::OverlayExt as _;
@@ -329,7 +328,7 @@ impl SheetForm {
         super::modal(
             self.focus,
             enabled,
-            overlay_closable,
+            overlay_closable.then(|| self.close.clone()),
             self.close,
             backdrop,
             super::sheet_anchor(self.binding, self.drag_progress, presence, window, cx)
@@ -489,7 +488,7 @@ impl Control for Dialog {
             .absolute()
             .fill()
             .background(crate::material::scrim(scrim, cx))
-            .when(exiting, |el| el)
+            .when(exiting, |el| el.intercept_pointer())
             .on_wheel(|_, _, cx| cx.stop_propagation());
         let mut radius = crate::material::radius_overlay(cx);
         let mut children = self.children;
@@ -506,7 +505,7 @@ impl Control for Dialog {
         let close_button = dismiss.clone();
         let popup = block()
             .id(("tcode-dialog", self.layer))
-            .absolute()
+            .when(sheet.is_none(), |panel| panel.absolute())
             .map_view(|el| {
                 if self.fill {
                     return el.inset(0.0).clip();
@@ -567,6 +566,7 @@ impl Control for Dialog {
                     .shadow_large()
             })
             .when(self.origin.is_none(), |el| el.opacity(progress))
+            .intercept_pointer()
             .refine_style(&self.style)
             .when(as_sheet, |el| {
                 el.role(fuju::Role::Dialog)
@@ -621,14 +621,7 @@ impl Control for Dialog {
             } else {
                 Rc::new(|_, _| {})
             };
-            let dismiss_backdrop = dismiss.clone();
             let can_close = self.overlay_closable && !exiting;
-            let backdrop = backdrop.on_press(fuju::Button::Primary, move |_, w, cx| {
-                if can_close {
-                    dismiss_backdrop(w, cx);
-                }
-                super::dismiss_outside(w, cx);
-            });
             let confirm = Rc::new(move |w: &mut Surface, cx: &mut ClientUi| {
                 let event = Activation::default();
                 if keyboard && on_ok(&event, w, cx) {
@@ -641,7 +634,7 @@ impl Control for Dialog {
             super::modal(
                 self.focus_handle,
                 self.topmost && !exiting,
-                false,
+                can_close.then_some(dismiss),
                 escape,
                 backdrop,
                 popup,

@@ -709,7 +709,7 @@ fn composer_history_survives_submission_and_destination_switches() {
     focus_composer(&composer, cx);
     cx.type_text("Other destination draft");
     let field = composer.read_with(cx, |composer, _| composer.input.clone());
-    cx.update(|window, cx| {
+    cx.update(|_window, cx| {
         field.update(cx, |input, cx| {
             input.apply(
                 fuju::TextEdit::Mark {

@@ -409,7 +409,7 @@ impl TimelineView {
         let parse_text = text;
         cx.spawn(async move |this, cx| {
             let parsed_text = parse_text.clone();
-            let parsed = crate::session::background(async move {
+            let parsed = crate::session::blocking(move || {
                 crate::markdown::parse::parse_document(&parse_text)
             })
             .await;
@@ -639,7 +639,7 @@ pub(in crate::chat) struct PaintedRowsChange {
 mod tests {
     use super::*;
     use crate::chat::tests::*;
-    use crate::test_frames::Driver;
+
     use crate::test_frames::draw_settled;
 
     #[test]
@@ -700,8 +700,9 @@ mod tests {
 
     #[test]
     fn in_flight_markdown_update_finishes_with_latest_text() {
+        let parse = crate::test_frames::hold_background();
         let cx = &mut crate::test_frames::Driver::new();
-        use crate::test_frames::Driver;
+
         let original = large_markdown("original");
         let latest = format!("{}\n```\nedited\n```\n", large_markdown("edited"));
         let mut thread = ScriptedThread::new(
@@ -716,7 +717,7 @@ mod tests {
         let (_, cx) = cx.mount(|window, cx| {
             ChatView::new(store, window_state, Some(THREAD.to_owned()), window, cx)
         });
-        cx.resize(fuju::Size::new((1_024.), 700.));
+        cx.resize(fuju::Size::new(1_024., 700.));
         assert!(
             painted_markdown_block(cx).is_none(),
             "the original's parse is in flight"
@@ -724,6 +725,7 @@ mod tests {
 
         thread.stream(vec![answer_event("large", &latest)]);
         thread.deliver(cx);
+        drop(parse);
         draw_settled(cx);
         assert!(
             cx.bounds("markdown-code-line-0").is_some(),
@@ -733,8 +735,9 @@ mod tests {
 
     #[test]
     fn session_switch_does_not_resurrect_in_flight_markdown() {
+        let parse = crate::test_frames::hold_background();
         let cx = &mut crate::test_frames::Driver::new();
-        use crate::test_frames::Driver;
+
         let text = format!("{}\n```\nstale\n```\n", large_markdown("stale session"));
         let mut threads = seed_two_threads(
             cx,
@@ -746,7 +749,7 @@ mod tests {
         let (view, cx) = cx.mount(|window, cx| {
             ChatView::new(store, window_state, Some(threads.first.clone()), window, cx)
         });
-        cx.resize(fuju::Size::new((1_024.), 700.));
+        cx.resize(fuju::Size::new(1_024., 700.));
         assert!(
             painted_markdown_block(cx).is_none(),
             "the stale message's parse is in flight"
@@ -754,6 +757,7 @@ mod tests {
 
         let second = threads.second.clone();
         threads.bind(&view, &second, cx);
+        drop(parse);
         draw_settled(cx);
 
         assert!(

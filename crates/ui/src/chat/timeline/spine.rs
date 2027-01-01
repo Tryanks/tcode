@@ -503,7 +503,7 @@ impl Component for SpineView {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_frames::Driver;
+
     use fuju::Modifiers;
 
     use agent::test_support::{ev, item};

@@ -168,7 +168,7 @@ impl Attached {
         cx: &mut ModelCx<Self>,
     ) {
         cx.spawn_in(window, async move |this, cx| {
-            let probed = crate::session::background(async move {
+            let probed = crate::session::blocking(move || {
                 paths
                     .into_iter()
                     .map(|path| {

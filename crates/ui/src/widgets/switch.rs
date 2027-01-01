@@ -1,4 +1,3 @@
-use crate::scene::Decorate as _;
 use crate::scene::{Control, Skin};
 use crate::ui_prelude::*;
 

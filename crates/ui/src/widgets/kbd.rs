@@ -1,5 +1,4 @@
 use crate::scene::Action;
-use crate::scene::Decorate as _;
 use crate::scene::{Control, Skin, fraction};
 use crate::ui_prelude::*;
 use fuju::EditingConvention;

@@ -97,7 +97,6 @@ pub(crate) fn baseline_below_centre(
     size: f32,
     window: &Surface,
 ) -> f32 {
-    use fuju::TextSystem;
     let font = fuju::Font {
         family: family.as_str().into(),
         fallbacks: crate::i18n::cjk_font_fallbacks(),

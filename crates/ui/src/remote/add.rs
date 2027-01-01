@@ -6,7 +6,6 @@ use super::*;
 use crate::material::flat::flat_row;
 use crate::material::outlined_action;
 use crate::pairing::Offer;
-use crate::scene::Decorate as _;
 
 crate::tr_scope!("hosts.pair.");
 
@@ -351,7 +350,8 @@ impl RemotePanel {
                 (
                     Some(shown.fold(kids!(vstack().fill_width(), title, ..access))),
                     Some(
-                        shown.fold(
+                        shown.fold_part(
+                            "submit",
                             hstack()
                                 .fill_width()
                                 .pad_top(8.0)

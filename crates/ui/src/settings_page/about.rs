@@ -1,5 +1,4 @@
 use super::*;
-use crate::scene::Decorate as _;
 use crate::widgets::progress::Progress;
 use tcode_client::host::AppUpdate;
 use tcode_protocol::{TcodeUpdateStatus, UpdateMode, UpdateProgress};

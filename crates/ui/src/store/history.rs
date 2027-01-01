@@ -247,7 +247,7 @@ impl WorkspaceStore {
                     .map_err(|error| error.to_string())?;
                 json.extend_from_slice(&block);
             }
-            crate::session::background(async move {
+            crate::session::blocking(move || {
                 serde_json::from_slice::<StoredEvent>(&json).map_err(|error| error.to_string())
             })
             .await

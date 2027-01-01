@@ -623,10 +623,14 @@ impl PopupMenu {
             _ => return,
         };
         window.dispatch_action(action, cx);
-        self.dismiss(cx);
-        if let Some(then) = self.after_choose.clone() {
-            window.defer(cx, move |window, cx| then(window, cx));
-        }
+        let menu = cx.owner();
+        let then = self.after_choose.clone();
+        cx.after_requests(move |window, cx| {
+            menu.update(cx, |menu, cx| menu.dismiss(cx));
+            if let Some(then) = then {
+                window.defer(cx, move |window, cx| then(window, cx));
+            }
+        });
     }
     fn open(&mut self, level: usize, index: usize, cx: &mut ModelCx<Self>) {
         self.turning = None;
@@ -1427,7 +1431,7 @@ impl<T: Interactive + Container + Decorate + IntoWidget + 'static> Control for C
                 .top(crate::motion::lift(progress))
                 .child(menu.clone());
             let surface = if closing {
-                surface.child(block().absolute().inset(0.0))
+                surface.child(block().absolute().inset(0.0).intercept_pointer())
             } else {
                 surface.on_press_outside(move |event, window, cx| {
                     if menu.read(cx).covers(event.position) {

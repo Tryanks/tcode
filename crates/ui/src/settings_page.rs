@@ -20,7 +20,6 @@ use tcode_protocol::SettingsPatch;
 use crate::overlay::ConfirmSpec;
 use crate::overlay::DialogActions;
 use crate::scene::Scroller;
-use crate::scene::{Decorate as _, Interactive as _};
 use crate::session::Subscription;
 use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::tabs::{TabBar, TabItem};

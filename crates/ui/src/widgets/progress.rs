@@ -1,4 +1,3 @@
-use crate::scene::Decorate as _;
 use crate::scene::canvas;
 use crate::scene::{Control, Skin, fraction};
 use crate::sizing::{Sizable, Size};

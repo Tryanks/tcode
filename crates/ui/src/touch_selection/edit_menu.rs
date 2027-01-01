@@ -132,6 +132,7 @@ impl Control for EditMenu {
             },
         );
         block()
+            .on_any_press(|_, _, cx| cx.stop_propagation())
             .popup(fuju::PopupOptions {
                 margin: 8.,
                 gap: GAP,

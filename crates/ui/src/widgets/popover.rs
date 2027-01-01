@@ -9,7 +9,6 @@ use crate::ui_prelude::*;
 use crate::widgets::Button;
 use fuju::Role;
 
-use crate::scene::Decorate as _;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -413,7 +412,7 @@ impl Popover {
                 intent.hover_content(*hovered, window, cx)
             }))
         })
-        .child_if(leaving, || block().fill_abs());
+        .child_if(leaving, || block().fill_abs().intercept_pointer());
         popup
             .child(
                 block()
@@ -434,6 +433,7 @@ fn surface(appearance: bool, progress: f32, cx: &ClientUi) -> crate::scene::Bloc
         crate::scene::vstack()
     }
     .id("tcode-popover-content")
+    .intercept_pointer()
     .opacity(progress)
     .top(crate::motion::lift(progress))
 }
@@ -505,6 +505,7 @@ impl Popover {
                     .id_dbg("touch-picker-sheet")
                     .role(Role::Group)
                     .aria_label(self.sheet_title.clone().unwrap_or_default())
+                    .intercept_pointer()
                     .opacity(progress)
                     .width(viewport.width)
                     .max_width(viewport.width)
@@ -549,16 +550,18 @@ impl Popover {
                 )
             );
             let request_close = state.clone();
+            let close: crate::overlay::SheetClose = Rc::new(move |window, cx| {
+                request_close.update(cx, |state, cx| state.dismiss(window, cx));
+                cx.invalidate(parent);
+            });
             root = root.child(crate::overlay::modal(
                 focus,
                 open,
-                closable,
-                Rc::new(move |window, cx| {
-                    request_close.update(cx, |state, cx| state.dismiss(window, cx));
-                    cx.invalidate(parent);
-                }),
+                closable.then(|| close.clone()),
+                close,
                 block()
                     .id_dbg("touch-picker-backdrop")
+                    .intercept_pointer()
                     .fill_abs()
                     .background(material::scrim(progress * (1. - drag_progress), cx)),
                 crate::overlay::sheet_anchor(binding, drag_progress, progress, window, cx)
@@ -841,9 +844,9 @@ mod tests {
         let last = ys.len() - 1;
         for (index, y) in ys.iter().enumerate() {
             let phase = if index == 0 { Start } else { Move };
-            crate::test_frames::touch(cx, id, phase, fuju::Point::new(x, (*y)));
+            crate::test_frames::touch(cx, id, phase, fuju::Point::new(x, *y));
             if index == last {
-                crate::test_frames::touch(cx, id, End, fuju::Point::new(x, (*y)));
+                crate::test_frames::touch(cx, id, End, fuju::Point::new(x, *y));
             } else {
                 cx.advance(Duration::from_millis(16));
             }
@@ -856,7 +859,7 @@ mod tests {
         use crate::test_frames::{click, draw, draw_settled, long_press_at};
         let (scroll, menus, cx) = covered_phone(tall(500.), cx);
         let drag_the_thumb = |cx: &mut crate::test_frames::Driver| {
-            scroll.set_offset(fuju::Point::new(0., -60.));
+            scroll.set_offset(fuju::Point::new(0., 60.));
             draw(cx);
             draw(cx);
             drag(cx, 1, 388., &[600., 630.]);
@@ -864,7 +867,7 @@ mod tests {
         };
         let row = fuju::Point::new(200., 700.);
 
-        assert!(drag_the_thumb(cx) < -60.);
+        assert!(drag_the_thumb(cx) > 60.);
         draw_settled(cx);
         long_press_at(cx, row);
         assert_eq!(menus.get(), 1);
@@ -873,7 +876,7 @@ mod tests {
 
         click(cx, "sheet-trigger");
         assert!(cx.bounds("touch-picker-sheet").unwrap().contains(row));
-        assert_eq!(drag_the_thumb(cx), -60.);
+        assert_eq!(drag_the_thumb(cx), 60.);
         draw_settled(cx);
         long_press_at(cx, row);
         assert_eq!(menus.get(), 1);
@@ -947,6 +950,7 @@ mod tests {
             let tapped = tapped.clone();
             block()
                 .id_dbg("sheet-footer")
+                .intercept_pointer()
                 .height(100.)
                 .on_activate(move |_, _, _| tapped.set(tapped.get() + 1))
                 .widget()

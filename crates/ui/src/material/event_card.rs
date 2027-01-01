@@ -1,5 +1,4 @@
 use crate::scene::Block;
-use crate::scene::Decorate as _;
 use crate::ui_prelude::*;
 use fuju::Color;
 

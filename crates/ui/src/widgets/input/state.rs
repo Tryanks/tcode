@@ -320,7 +320,7 @@ impl<const M: bool> FieldState<M> {
         Some((g.caret(e.caret_hit()), g.clip))
     }
 
-    pub fn touch_selection(&self) -> Option<TouchSelectionLayout> {
+    pub(crate) fn touch_selection(&self) -> Option<TouchSelectionLayout> {
         if !self.touch {
             return None;
         }

@@ -346,9 +346,9 @@ impl Slot {
 }
 
 fn spawn(path: &str, attempt: Attempt, snap: bool, cx: &mut ModelCx<MarkdownState>) -> Task<()> {
-    let raster = crate::session::background({
+    let raster = crate::session::blocking({
         let (source, dark, whole) = (attempt.source.clone(), attempt.dark, attempt.whole);
-        async move { draw(&source, dark, whole) }
+        move || draw(&source, dark, whole)
     });
     let path = path.to_string();
     cx.spawn(async move |this, cx| {
@@ -782,7 +782,7 @@ impl fuju::Element for Fitted<()> {
 mod tests {
     use std::time::Duration;
 
-    use crate::scene::{Component, IntoWidget, block};
+    use crate::scene::{Component, IntoWidget};
     use crate::session::{Model, ModelCx, Surface};
     use crate::test_frames::Driver;
 
@@ -828,6 +828,7 @@ mod tests {
         cx.resize(fuju::Size::new(800., 2400.));
         draw(cx);
         let markdown = root.read_with(cx, |root, _| root.markdown.clone());
+        wait_for_diagrams(&markdown, cx);
         (markdown, cx)
     }
 
@@ -835,14 +836,29 @@ mod tests {
         markdown.update(cx, |state, cx| state.push_str(text, cx));
     }
 
+    fn wait_for_diagrams(markdown: &Model<MarkdownState>, cx: &mut Driver) {
+        cx.until(|cx| {
+            markdown.read_with(cx, |state, _| {
+                state
+                    .diagrams
+                    .slots
+                    .values()
+                    .all(|slot| slot.in_flight.is_none())
+                    .then_some(())
+            })
+        });
+        draw(cx);
+    }
+
     fn frame(cx: &mut Driver) {
         cx.advance(FRAME);
         draw(cx);
     }
 
-    fn frames(count: usize, cx: &mut Driver) {
+    fn frames(markdown: &Model<MarkdownState>, count: usize, cx: &mut Driver) {
         for _ in 0..count {
             frame(cx);
+            wait_for_diagrams(markdown, cx);
         }
     }
 
@@ -873,14 +889,14 @@ mod tests {
             "```mermaid\nsequenceDiagram\n    participant U as User\n    participant C as Client\n    U->>C: Type prompt\n",
             cx,
         );
-        frames(30, cx);
+        frames(&markdown, 30, cx);
         assert!(diagram_shown(cx) && !code_shown(cx), "the diagram is drawn");
         push(
             &markdown,
             "    loop Streaming\n        C-->>U: Text delta\n        U-->>C: Timeline update\n",
             cx,
         );
-        frames(30, cx);
+        frames(&markdown, 30, cx);
         assert!(
             diagram_shown(cx) && !code_shown(cx),
             "the diagram stays, never its code nor nothing"
@@ -890,7 +906,7 @@ mod tests {
             "the unfinished loop is not drawn"
         );
         push(&markdown, "    end\n", cx);
-        frames(30, cx);
+        frames(&markdown, 30, cx);
         assert!(diagram_shown(cx));
         assert!(
             shown_source(&markdown, cx).unwrap().contains("loop"),
@@ -907,8 +923,9 @@ mod tests {
 
         let (markdown, cx) = open("", true, cx);
         push(&markdown, &format!("```mermaid\n{statements}"), cx);
-        frames(10, cx);
+        frames(&markdown, 10, cx);
         push(&markdown, "```", cx);
+        wait_for_diagrams(&markdown, cx);
         draw_settled(cx);
         assert_eq!(
             shown_source(&markdown, cx).as_deref(),
@@ -925,13 +942,14 @@ mod tests {
             state.set_text("", cx);
             state.push_str(&format!("```mermaid\n{statements}{partial}"), cx);
         });
-        frames(30, cx);
+        frames(&markdown, 30, cx);
         assert_eq!(
             shown_source(&markdown, cx).as_deref(),
             Some(statements),
             "while streaming, the statement still being written is not drawn"
         );
         markdown.update(cx, |state, cx| state.set_streaming(false, cx));
+        wait_for_diagrams(&markdown, cx);
         draw_settled(cx);
         assert!(
             shown_source(&markdown, cx).is_some_and(|source| source.contains("Archive")),
@@ -944,7 +962,7 @@ mod tests {
         let cx = &mut crate::test_frames::Driver::new();
         let (markdown, cx) = open("", true, cx);
         push(&markdown, "```mermaid\nnot a diagram\n", cx);
-        frames(30, cx);
+        frames(&markdown, 30, cx);
         assert!(code_shown(cx) && !diagram_shown(cx));
         assert!(
             cx.bounds("markdown-mermaid-drawing-root-0").is_some(),
@@ -955,6 +973,7 @@ mod tests {
             "no error while the source is still arriving"
         );
         push(&markdown, "still not\n```\n", cx);
+        wait_for_diagrams(&markdown, cx);
         draw_settled(cx);
         assert!(code_shown(cx) && !diagram_shown(cx));
         assert!(cx.bounds("markdown-mermaid-error-root-0").is_some());
@@ -965,10 +984,10 @@ mod tests {
         let cx = &mut crate::test_frames::Driver::new();
         let (markdown, cx) = open("", true, cx);
         push(&markdown, "```mermaid\nflowchart TD\n    A --> B\n", cx);
-        frames(30, cx);
+        frames(&markdown, 30, cx);
         assert!(diagram_shown(cx));
         push(&markdown, "    subgraph Late\n    B --> C\n```\n", cx);
-        frames(30, cx);
+        frames(&markdown, 30, cx);
         assert!(code_shown(cx) && !diagram_shown(cx));
         assert!(cx.bounds("markdown-mermaid-error-root-0").is_some());
         assert!(
@@ -980,15 +999,17 @@ mod tests {
     #[test]
     fn the_reader_switches_a_diagram_to_its_source_and_back() {
         let cx = &mut crate::test_frames::Driver::new();
-        let (_, cx) = open(&format!("```mermaid\n{FLOWCHART}```\n"), false, cx);
+        let (markdown, cx) = open(&format!("```mermaid\n{FLOWCHART}```\n"), false, cx);
         let toggle = cx
             .bounds("markdown-mermaid-toggle-root-0")
             .expect("a diagram offers its source");
         cx.click_at(toggle.center(), Default::default());
+        wait_for_diagrams(&markdown, cx);
         draw_settled(cx);
         assert!(code_shown(cx) && !diagram_shown(cx), "the source");
         let toggle = cx.bounds("markdown-mermaid-toggle-root-0").unwrap();
         cx.click_at(toggle.center(), Default::default());
+        wait_for_diagrams(&markdown, cx);
         draw_settled(cx);
         assert!(diagram_shown(cx) && !code_shown(cx), "the diagram again");
     }

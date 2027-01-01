@@ -91,6 +91,7 @@ pub struct Scroller(Rc<ScrollState>);
 struct ScrollState {
     link: RefCell<Option<(Target, Addr<Point>)>>,
     geometry: Cell<fuju::Geometry>,
+    last_scroll: Cell<Point>,
     queued: Cell<Option<Point>>,
     children: RefCell<Vec<Rect>>,
     reveal: Cell<Option<usize>>,
@@ -201,6 +202,7 @@ pub struct Input {
     pub(super) scroll_owner: Option<crate::session::ModelId>,
     positioned: Vec<LayoutHandler>,
     children: Option<ChildLayout>,
+    intercept: bool,
     activate: bool,
     pub(crate) ring: Option<fuju::BoxShadow>,
 }
@@ -216,6 +218,23 @@ impl Input {
         if let Some(focus) = &self.focus {
             props.focusable = true;
             props.tab_index = focus.tab_order();
+        }
+        if props.pointer_events == fuju::PointerEvents::Auto
+            && !self.intercept
+            && self.handlers.is_empty()
+            && self.scroll.is_none()
+            && !props.clickable
+            && !props.focusable
+            && props.popup.is_none()
+            && props.editor.is_none()
+            && props.hover.is_none()
+            && props.pressed.is_none()
+            && props.cursor.is_none()
+            && props.links.is_empty()
+            && props.layout.overflow.x != fuju::taffy::Overflow::Scroll
+            && props.layout.overflow.y != fuju::taffy::Overflow::Scroll
+        {
+            props.pointer_events = fuju::PointerEvents::Children;
         }
     }
 
@@ -253,10 +272,11 @@ impl Input {
             view.observe_geometry(move |cx, geometry| {
                 if let Some(scroll) = &scroll {
                     let old = scroll.0.geometry.replace(geometry);
+                    let scrolled = scroll.0.last_scroll.replace(geometry.scroll) != geometry.scroll;
                     if let Some(index) = scroll.0.reveal.get() {
                         scroll.scroll_to_item(index);
                     }
-                    if old != geometry
+                    if (scrolled || old != geometry)
                         && let Some(owner) = owner
                     {
                         page.event(cx, |_, client| client.redraw(owner));
@@ -279,7 +299,7 @@ impl Input {
 
 type Respond<E> = dyn Fn(&E, &mut Surface, &mut ClientUi);
 
-pub(crate) struct DragMove {
+pub struct DragMove {
     pub bounds: Rect,
     pub position: Point,
     pub leaving: bool,
@@ -293,6 +313,10 @@ pub trait Interactive: Decorate {
         f: impl FnOnce(Block, &mut Surface, &mut ClientUi) -> Block + 'static,
     ) -> Self {
         self.input().setup.push(Box::new(f));
+        self
+    }
+    fn intercept_pointer(mut self) -> Self {
+        self.input().intercept = true;
         self
     }
     fn id(mut self, value: impl Into<ViewKey>) -> Self {

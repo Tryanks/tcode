@@ -1367,7 +1367,6 @@ mod tests {
     use crate::diff::model::{DiffColors, FileDiffInput, build_file};
     use crate::scene::Component;
     use crate::scene::RunStyle;
-    use crate::test_frames::Driver;
 
     struct Viewer(
         DiffList,

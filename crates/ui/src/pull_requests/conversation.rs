@@ -1,7 +1,6 @@
 use crate::motion::STEP;
 use std::rc::Rc;
 
-use crate::scene::Decorate as _;
 use crate::scene::list;
 use tcode_core::pull_request::PullRequestState;
 use tcode_protocol::{

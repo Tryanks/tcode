@@ -627,6 +627,7 @@ impl TimelineView {
         block()
             .absolute()
             .fill()
+            .pointer_events(fuju::PointerEvents::None)
             .widget()
             .positioned(move |_, window, cx| {
                 if (jump_to_latest_visible(&list) && !glide.running()) != show_jump_to_latest {

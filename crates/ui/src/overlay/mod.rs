@@ -94,12 +94,11 @@ pub(crate) fn floating(mode: fuju::PopupMode, placement: fuju::Placement) -> fuj
 pub(crate) fn modal(
     focus: crate::session::Focus,
     enabled: bool,
-    close_backdrop: bool,
+    close_backdrop: Option<SheetClose>,
     close: SheetClose,
     backdrop: Block,
     panel: impl IntoWidget,
 ) -> Block {
-    let dismiss = close.clone();
     block()
         .fill()
         .popup(floating(
@@ -117,14 +116,17 @@ pub(crate) fn modal(
                 cx.stop_propagation();
             }
         })
-        .child(backdrop.on_press(fuju::Button::Primary, move |_, w, cx| {
-            if close_backdrop {
-                dismiss(w, cx);
-            }
-            w.prevent_default();
-            cx.stop_propagation();
+        .child(backdrop)
+        .child(panel.widget().decorate(move |panel, _, _| {
+            panel.on_press_outside(move |event, w, cx| {
+                if event.button == fuju::Button::Primary
+                    && let Some(dismiss) = &close_backdrop
+                {
+                    dismiss(w, cx);
+                }
+                dismiss_outside(w, cx);
+            })
         }))
-        .child(panel)
 }
 
 pub(crate) fn dismiss_outside(window: &mut Surface, cx: &mut ClientUi) {
@@ -269,8 +271,7 @@ impl Component for Overlays {
         };
         let root = crate::kids!(block()
             .fill_abs().pointer_events(fuju::PointerEvents::Children), if !dialogs.is_empty() => block()
-                        .fill_abs().pointer_events(fuju::PointerEvents::Children)
-                        .when(crate::window_seam::is_mobile(cx), |el| el)
+                        .fill_abs().when(crate::window_seam::is_mobile(cx), |el| el.intercept_pointer())
                         .pad_top(seam.top)
                         .pad_bottom(seam.bottom)
                         .pad_left(seam.left)
@@ -553,7 +554,7 @@ impl OverlayExt for Surface {
     }
 }
 
-type SheetClose = Rc<dyn Fn(&mut Surface, &mut ClientUi)>;
+pub(crate) type SheetClose = Rc<dyn Fn(&mut Surface, &mut ClientUi)>;
 
 pub(crate) struct SheetBack {
     pub focus: crate::session::Focus,

@@ -666,6 +666,7 @@ impl Component for ImageViewer {
             .id("image-viewer-stage")
             .fill_abs()
             .center()
+            .intercept_pointer()
             .when(pannable, |el| el.cursor(fuju::Cursor::Grab))
             .on_press(
                 PointerButton::Primary,
@@ -776,6 +777,7 @@ impl Component for ImageViewer {
                 .pad(cx.theme().tokens.spacing.sm)
                 .round(crate::material::radius_overlay(cx))
                 .fg(cx)
+                .intercept_pointer()
                 .map_view(|panel| match &transfer.value {
                     OriginalState::Loading { received, total } => kids!(
                         panel,
@@ -874,6 +876,7 @@ impl Component for ImageViewer {
             .top(insets.top)
             .left(insets.left)
             .right(insets.right)
+            .intercept_pointer()
             .child(bar);
 
         kids!(

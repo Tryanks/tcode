@@ -612,9 +612,7 @@ impl Component for ThreadPanel {
         let chat = self.chat.clone();
         kids!(block()
             .fill()
-            .when(waiting || self.zoom.overlaid, |pane| {
-                pane.focus_target(&self.focus_handle)
-            })
+            .focus_target(&self.focus_handle)
             .capture_any_mouse_down(move |_,w,cx|{
                 if let Some(pane)=pane.upgrade(){on_entered(pane,w,cx);}
             })

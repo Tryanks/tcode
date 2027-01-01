@@ -553,7 +553,7 @@ mod tests {
             }),
             other: cx.focus_handle(),
         });
-        cx.resize(fuju::Size::new((1_224.), 900.));
+        cx.resize(fuju::Size::new(1_224., 900.));
         cx.set_active(true);
         draw_settled(cx);
         let chat = panes.read_with(cx, |panes, _| panes.chat.clone());

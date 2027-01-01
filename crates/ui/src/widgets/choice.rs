@@ -5,7 +5,6 @@ use crate::widgets::tabs::{
     segmented_track,
 };
 
-use crate::scene::Decorate as _;
 use std::rc::Rc;
 
 type SelectHandler = Rc<dyn Fn(&mut Surface, &mut ClientUi)>;

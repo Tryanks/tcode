@@ -827,8 +827,10 @@ impl ChatView {
         let shift = self.body.shift();
         if self.composer_layout.1 != shift {
             self.composer_layout.1 = shift;
-            self.composer
-                .update(cx, |composer, _| composer.set_column_shift(shift));
+            self.composer.update(cx, |composer, cx| {
+                composer.set_column_shift(shift);
+                cx.changed()
+            });
         }
         let rail_layout = rail::RailLayout {
             body: self.body,
@@ -836,7 +838,10 @@ impl ChatView {
         };
         if rail_layout != self.rail_layout {
             self.rail_layout = rail_layout.clone();
-            self.rail.update(cx, |rail, _| rail.set_layout(rail_layout));
+            self.rail.update(cx, |rail, cx| {
+                rail.set_layout(rail_layout);
+                cx.changed()
+            });
         }
         let mut side = self.render_side(window, cx);
         let phone_strip =
@@ -862,8 +867,10 @@ impl ChatView {
         };
         if timeline_layout != self.timeline_layout {
             self.timeline_layout = timeline_layout.clone();
-            self.timeline
-                .update(cx, |timeline, _| timeline.set_layout(timeline_layout));
+            self.timeline.update(cx, |timeline, cx| {
+                timeline.set_layout(timeline_layout);
+                cx.changed()
+            });
         }
 
         let composer = self.side_origins.mark(

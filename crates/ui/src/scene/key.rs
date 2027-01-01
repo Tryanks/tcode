@@ -62,11 +62,11 @@ impl fmt::Display for ViewKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Name(name) => name.fmt(f),
-            Self::Child(root, id) => write!(f, "{root}/{id}"),
-            Self::Indexed(id, n) => write!(f, "{id}/{n}"),
+            Self::Child(root, id) => write!(f, "{root}-{id}"),
+            Self::Indexed(id, n) => write!(f, "{id}-{n}"),
             Self::Index(n) => n.fmt(f),
             Self::Model(id) => id.fmt(f),
-            Self::Pair(pair) => write!(f, "{}/{}", pair.0, pair.1),
+            Self::Pair(pair) => write!(f, "{}-{}", pair.0, pair.1),
         }
     }
 }

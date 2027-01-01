@@ -1,6 +1,5 @@
 use super::*;
 use crate::control::ActivityDay;
-use crate::scene::Decorate as _;
 use crate::store::AgentChoice;
 use crate::widgets::radio::{RadioList, RadioOption};
 use std::rc::Rc;

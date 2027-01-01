@@ -38,6 +38,26 @@ impl System {
     }
 }
 
+thread_local! {
+    static RUNNING: Arc<()> = Arc::new(());
+    static PAUSED: RefCell<Option<async_channel::Receiver<()>>> = const { RefCell::new(None) };
+
+}
+
+pub(crate) fn hold_background() -> async_channel::Sender<()> {
+    let (resume, gate) = async_channel::bounded(1);
+    PAUSED.with(|paused| paused.replace(Some(gate)));
+    resume
+}
+
+pub(super) async fn start_job() -> Arc<()> {
+    let gate = PAUSED.with(|paused| paused.borrow().clone());
+    if let Some(gate) = gate {
+        let _ = gate.recv().await;
+    }
+    RUNNING.with(Arc::clone)
+}
+
 const FRAME: Duration = Duration::from_millis(16);
 
 type Root = Option<(crate::session::ModelId, Rc<dyn Fn(&mut fuju::Ui)>)>;
@@ -80,7 +100,7 @@ impl Driver {
             thread.unpark();
         });
         #[cfg(any(target_os = "macos", target_os = "ios"))]
-        app.update_window(|w| w.convention = fuju::EditingConvention::Apple);
+        app.set_editing_convention(fuju::EditingConvention::Apple);
         app.advance(Duration::ZERO);
         let page = page.unwrap();
         let system = Rc::new(RefCell::new(System::default()));
@@ -237,12 +257,24 @@ impl SurfaceAccess for Driver {
 
 impl Driver {
     pub(crate) fn update<R>(&mut self, f: impl FnOnce(&mut Surface, &mut ClientUi) -> R) -> R {
-        self.app.update(|cx| self.page.event(cx, f))
+        let result = self.page.update(f);
+        self.flush();
+        result
     }
 
     pub(crate) fn advance(&mut self, dt: Duration) {
         self.app.advance(dt);
         self.flush();
+    }
+
+    pub(crate) fn until<T>(&mut self, mut ready: impl FnMut(&Driver) -> Option<T>) -> T {
+        loop {
+            self.flush();
+            if let Some(value) = ready(self) {
+                return value;
+            }
+            std::thread::park();
+        }
     }
 
     pub(crate) fn flush(&mut self) {
@@ -308,7 +340,7 @@ impl Driver {
     }
 
     pub(crate) fn bounds(&self, selector: &str) -> Option<Rect> {
-        self.app.bounds(self.app.find(selector)?)
+        self.app.find(selector).and_then(|id| self.app.bounds(id))
     }
 
     pub(crate) fn resize(&mut self, size: Size) {
@@ -437,6 +469,10 @@ impl Driver {
 
 pub(crate) fn draw(cx: &mut Driver) {
     cx.advance(Duration::ZERO);
+    while RUNNING.with(|jobs| Arc::strong_count(jobs) > 1) {
+        std::thread::park();
+        cx.flush();
+    }
     cx.app.scene();
     cx.flush();
 }
@@ -444,6 +480,11 @@ pub(crate) fn draw(cx: &mut Driver) {
 pub(crate) fn draw_settled(cx: &mut Driver) {
     draw(cx);
     for frame in 0.. {
+        if RUNNING.with(|jobs| Arc::strong_count(jobs) > 1) {
+            std::thread::park();
+            draw(cx);
+            continue;
+        }
         if !cx.page.inspect(|window, _| window.animating()) {
             break;
         }
