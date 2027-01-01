@@ -358,6 +358,9 @@ impl PreviewPanel {
             if !url.is_empty()
                 && let Some(key) = self.active_key(cx)
             {
+                if crate::window_seam::is_mobile(cx) {
+                    window.blur(cx);
+                }
                 self.navigate_here(&key, &url, window, cx);
             }
         }

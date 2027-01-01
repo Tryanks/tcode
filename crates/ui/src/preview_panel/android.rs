@@ -43,15 +43,6 @@ impl RawWebView {
         self.browser.command("navigate", url, [0; 4]);
         Ok(())
     }
-    pub fn set_visible(&self, visible: bool) -> Result<(), String> {
-        self.browser
-            .command(if visible { "show" } else { "hide" }, "", [0; 4]);
-        Ok(())
-    }
-    pub fn focus_parent(&self) -> Result<(), String> {
-        self.browser.command("blur", "", [0; 4]);
-        Ok(())
-    }
     pub(super) fn run(&self, script: &str) {
         self.browser.command("run", script, [0; 4]);
     }
@@ -151,15 +142,16 @@ impl WebView {
     pub fn raw(&self) -> &RawWebView {
         &self.raw
     }
-    pub fn show(&mut self) {
-        self.visible = true;
-    }
     pub fn visible(&self) -> bool {
         self.visible
     }
-    pub fn hide(&mut self) {
-        self.visible = false;
-        let _ = self.raw.set_visible(false);
+    pub(super) fn set_visible(&mut self, visible: bool) {
+        if self.visible != visible {
+            self.visible = visible;
+            self.raw
+                .browser
+                .command(if visible { "show" } else { "hide" }, "", [0; 4]);
+        }
     }
     pub fn back(&mut self) -> Result<(), String> {
         self.raw.browser.command("back", "", [0; 4]);
@@ -174,13 +166,12 @@ impl WebView {
 }
 impl Drop for WebView {
     fn drop(&mut self) {
-        self.hide();
+        self.set_visible(false);
     }
 }
 impl Component for WebView {
     fn view(&mut self, _window: &mut Surface, _cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let raw = self.raw.clone();
-        let visible = self.visible;
         block().fill().on_geometry(move |geometry, window, _| {
             let bounds = geometry.visible;
             let scale = window.scale_factor();
@@ -191,7 +182,6 @@ impl Component for WebView {
             let height = edge(bounds.bottom()) - top;
             raw.browser
                 .command("bounds", "", [left, top, width, height]);
-            let _ = raw.set_visible(visible && width > 0 && height > 0);
         })
     }
 }

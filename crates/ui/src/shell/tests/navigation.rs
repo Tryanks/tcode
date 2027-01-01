@@ -546,6 +546,11 @@ fn compact_preview_release_and_navigation() {
     let store = store_of(&shell, cx);
     restore_index(&shell, &host, true, cx);
     restore_status(&shell, &host, cx);
+    host.send([
+        ev_settings(Default::default()),
+        ev_snap("thread-a", 0, Vec::new()),
+    ]);
+    await_loaded(&shell, "thread-a", cx);
     await_restore_update(&shell, cx, |s, cx| {
         s.preview_key_for("thread-a", cx).is_some()
     });
@@ -554,15 +559,17 @@ fn compact_preview_release_and_navigation() {
     let state = shell.read_with(cx, |s, _| s.window_state());
     let page_pane = shell.read_with(cx, |s, _| s.column.as_ref().unwrap().current_pane.clone());
     let key = store.read_with(cx, |s, cx| s.preview_key_for("thread-a", cx).unwrap());
-    store.update(cx, |s, cx| {
-        s.toggle_tab_panel_for("thread-a", tcode_core::ui::RightTab::Preview, cx)
-    });
-    render_preview_here(&host, "thread-a", cx);
-    store.update(cx, |s, cx| {
-        s.set_preview_url(&key, "https://example.com/".into(), cx)
-    });
     state.update(cx, |s, cx| s.go(Destination::Panel, cx));
+    settle(cx);
+    shell.update(cx, |shell, cx| shell.show_panel("preview", cx));
+    render_preview_here(&host, "thread-a", cx);
+    settle(cx);
+    assert!(cx.access(&tr!("preview.url_placeholder"), fuju::AccessAction::Focus));
+    cx.type_text("https://example.com/");
+    assert!(cx.text_input().is_some());
+    cx.keys("enter");
     draw(cx);
+    assert!(cx.text_input().is_none());
     assert!(back_consumed(&shell, cx));
     assert_eq!(
         store.read_with(cx, |s, _| s.preview_url(&key)).as_deref(),

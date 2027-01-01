@@ -1142,25 +1142,12 @@ mod fade {
     }
 }
 
-#[cfg(not(target_os = "android"))]
 fn set_webview_visible(view: &mut WebView, visible: bool) {
+    #[cfg(target_os = "android")]
+    view.set_visible(visible);
+    #[cfg(not(target_os = "android"))]
     if let Err(error) = view.set_visible(visible) {
         log::debug!("preview: failed to set webview visibility to {visible}: {error}");
-    }
-}
-
-#[cfg(target_os = "android")]
-fn set_webview_visible(view: &mut WebView, visible: bool) {
-    if visible {
-        view.show();
-    } else {
-        view.hide();
-        if let Err(error) = view.raw().focus_parent() {
-            log::debug!("preview: failed to focus parent while hiding webview: {error}");
-        }
-        if let Err(error) = view.raw().set_visible(false) {
-            log::debug!("preview: failed to hide native webview: {error}");
-        }
     }
 }
 

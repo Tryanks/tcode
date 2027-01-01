@@ -13,7 +13,9 @@ use crate::scene::{
     Build, Component, Container, Control, Decorate, Dismiss, Focusable, Interactive, IntoWidget,
     Pointer, PointerButton, Scroller, Shortcut, ViewKey, Widget, block,
 };
-use crate::session::{ClientUi, Emits, Focus, Model, ModelCx, Subscription, Surface, Task};
+use crate::session::{
+    ClientUi, Emits, Focus, Model, ModelCx, Subscription, Surface, Task, WeakModel,
+};
 use crate::shortcut::{Cancel, Confirm, SelectDown, SelectLeft, SelectRight, SelectUp};
 use fuju::{Point, Rect, Role};
 use smol_str::SmolStr;
@@ -1190,7 +1192,12 @@ type AfterChoose = Rc<dyn Fn(&mut Surface, &mut ClientUi)>;
 
 #[derive(Default)]
 struct MenuState {
-    menu: Option<Model<PopupMenu>>,
+    menu: Option<WeakModel<PopupMenu>>,
+}
+impl MenuState {
+    fn current(&self) -> Option<Model<PopupMenu>> {
+        self.menu.as_ref()?.upgrade()
+    }
 }
 
 fn menu_popover<T>(
@@ -1215,7 +1222,7 @@ where
             move |open, _, cx| {
                 if *open {
                     menu_state.update(cx, |state, _| state.menu = None);
-                } else if let Some(menu) = menu_state.read(cx).menu.clone() {
+                } else if let Some(menu) = menu_state.read(cx).current() {
                     menu.update(cx, |menu, cx| menu.dismiss(cx));
                 }
             }
@@ -1225,8 +1232,7 @@ where
             move |position, cx| {
                 menu_state
                     .read(cx)
-                    .menu
-                    .as_ref()
+                    .current()
                     .is_some_and(|menu| menu.read(cx).covers(position))
             }
         })
@@ -1240,7 +1246,7 @@ where
                 .widget()
         })
         .content(move |popover, window, cx| {
-            if let Some(menu) = menu_state.read(cx).menu.clone() {
+            if let Some(menu) = menu_state.read(cx).current() {
                 return menu;
             }
             let menu = PopupMenu::build(window, cx, |mut menu, window, cx| {
@@ -1251,7 +1257,7 @@ where
                 popover.dismiss(window, cx);
                 return menu;
             }
-            menu_state.update(cx, |state, _| state.menu = Some(menu.clone()));
+            menu_state.update(cx, |state, _| state.menu = Some(menu.downgrade()));
             menu.focus_handle(cx).focus(window, cx);
             let popover = cx.owner().downgrade();
             window
@@ -1558,14 +1564,18 @@ mod tests {
         assert!(cx.bounds("tcode-popup-menu").is_some());
     }
 
-    struct MoreMenu;
+    struct MoreMenu(Rc<Cell<bool>>);
     impl Component for MoreMenu {
         fn view(&mut self, _: &mut Surface, _: &mut ModelCx<Self>) -> impl IntoWidget {
+            let covered = self.0.clone();
             block().fill().pad_top(200.).child(
                 crate::widgets::Button::new("more")
                     .label("More")
                     .test_id(|| "more-trigger".into())
-                    .dropdown_menu(|menu, _, _| {
+                    .dropdown_menu(move |menu, _, cx| {
+                        covered.set(true);
+                        let covered = covered.clone();
+                        cx.on_release(move |_, _| covered.set(false)).detach();
                         menu_items!(
                             menu,
                             icon(
@@ -1588,7 +1598,9 @@ mod tests {
     fn a_touch_dropdown_delivers_its_action() {
         let cx = &mut crate::test_frames::Driver::new();
         cx.with_client(crate::test_client::init);
-        let (_, cx) = cx.mount(|_, _| MoreMenu);
+        let covered = Rc::new(Cell::new(false));
+        let flag = covered.clone();
+        let (_, cx) = cx.mount(move |_, _| MoreMenu(flag));
         cx.resize(fuju::Size::new(393., 852.));
         crate::test_frames::draw(cx);
         let trigger = cx.bounds("more-trigger").unwrap().center();
@@ -1597,10 +1609,13 @@ mod tests {
         crate::test_frames::draw(cx);
         crate::test_frames::draw(cx);
         let row = cx.bounds("menu-item-0").expect("menu opens");
+        assert!(covered.get());
         touch(cx, fuju::Touch::Start, row.center());
         touch(cx, fuju::Touch::End, row.center());
         cx.flush();
         assert!(cx.bounds("tcode-popup-menu").is_none());
+        draw_settled(cx);
+        assert!(!covered.get());
         touch(cx, fuju::Touch::Start, trigger);
         touch(cx, fuju::Touch::End, trigger);
         crate::test_frames::draw(cx);

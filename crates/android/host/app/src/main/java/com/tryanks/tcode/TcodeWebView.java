@@ -52,7 +52,8 @@ final class TcodeWebView extends WebView {
         placement.width = width;
         placement.height = height;
         setLayoutParams(new FrameLayout.LayoutParams(width, height));
-        if (attached) manager.updateViewLayout(container, placement);
+        if (attached && width > 0 && height > 0) manager.updateViewLayout(container, placement);
+        else updateAttachment();
     }
 
     void setPreviewVisible(boolean visible) {
@@ -73,7 +74,7 @@ final class TcodeWebView extends WebView {
         }
     }
 
-    void releasePreviewFocus() {
+    private void releasePreviewFocus() {
         if (hasFocus()) {
             ((InputMethodManager)getContext().getSystemService(Context.INPUT_METHOD_SERVICE))
                     .hideSoftInputFromWindow(getWindowToken(), 0);
