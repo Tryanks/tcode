@@ -2182,7 +2182,7 @@ impl Composer {
         let narrow_cell = self.control_row_narrow.clone();
         let composer = cx.owner_id();
         let control_row = control_row.on_layout(move |bounds, window, _| {
-            let narrow = f32::from(bounds.width) < CONTROL_ROW_COMPACT_BELOW;
+            let narrow = bounds.width < CONTROL_ROW_COMPACT_BELOW;
             if narrow_cell.replace(narrow) != narrow {
                 window.next_frame(move |_, cx| cx.invalidate(composer));
             }

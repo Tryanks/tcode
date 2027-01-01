@@ -1,6 +1,6 @@
 use std::sync::Mutex;
 
-use gpui::Window;
+use fuju::native::winit::window::Window;
 use raw_window_handle::{
     HasDisplayHandle as _, HasWindowHandle, RawDisplayHandle, RawWindowHandle,
 };
@@ -14,7 +14,7 @@ use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1::{self, Xd
 
 static TOKEN: Mutex<Option<String>> = Mutex::new(None);
 
-pub(super) fn provide(token: String) {
+pub(crate) fn provide(token: String) {
     if !token.is_empty() {
         *TOKEN
             .lock()

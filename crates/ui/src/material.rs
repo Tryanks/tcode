@@ -898,9 +898,7 @@ pub fn machine_square(face: &MachineFace, size: f32, cx: &ClientUi) -> Block {
         .font_semibold()
         .ink(theme.foreground);
     match face {
-        MachineFace::Glyph(icon) => {
-            square.child(crate::icon::Icon::new(icon.clone()).size(size * 0.6))
-        }
+        MachineFace::Glyph(icon) => square.child(crate::icon::Icon::new(*icon).size(size * 0.6)),
         MachineFace::Text(text) => {
             use unicode_segmentation::UnicodeSegmentation as _;
             let one = text.graphemes(true).nth(1).is_none();

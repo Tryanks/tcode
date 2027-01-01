@@ -428,7 +428,7 @@ impl HtmlView {
 
 impl Control for HtmlView {
     fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
-        let fallback_width = (f32::from(window.viewport_size().width) - 64.0).clamp(280.0, 760.0);
+        let fallback_width = (window.viewport_size().width - 64.0).clamp(280.0, 760.0);
         let theme = Palette::of(cx.theme());
         let env = media_env(&theme, self.viewport_width.unwrap_or(fallback_width));
         let computed = self.state.update(cx, |state, _| state.computed(theme, env));

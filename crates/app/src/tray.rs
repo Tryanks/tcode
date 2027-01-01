@@ -1,6 +1,6 @@
 use crate::local_threads::{LocalThreads, Watch};
 use crate::{MainWindow, Stop};
-use gpui::{App, Global, QuitMode, Task};
+use tcode_ui::session::{ClientUi, Task};
 
 mod menu;
 use menu::{Action, Menu};
@@ -14,7 +14,7 @@ use menu::{Action, Menu};
 mod native;
 
 #[cfg(target_os = "linux")]
-pub(crate) use native::activate;
+pub(crate) use native::{activate, provide};
 #[cfg(not(target_os = "macos"))]
 pub(crate) use native::{in_front, raise_running};
 
@@ -36,20 +36,17 @@ struct Tray {
     _events: Task<()>,
 }
 
-impl Global for Tray {}
-
-pub(crate) fn keeps_running(cx: &App) -> bool {
+pub(crate) fn keeps_running(cx: &ClientUi) -> bool {
     cx.try_global::<Tray>().is_some_and(|tray| tray.available)
 }
 
-pub(crate) fn remove(cx: &mut App) {
+pub(crate) fn remove(cx: &mut ClientUi) {
     if cx.has_global::<Tray>() {
         drop(cx.remove_global::<Tray>());
-        cx.set_quit_mode(QuitMode::Default);
     }
 }
 
-pub(crate) fn sync(cx: &mut App) {
+pub(crate) fn sync(cx: &mut ClientUi) {
     if !tcode_ui::tray_enabled(cx) {
         remove(cx);
         return;
@@ -106,18 +103,18 @@ pub(crate) fn sync(cx: &mut App) {
     refresh(cx);
 }
 
-pub(crate) fn start(cx: &mut App) -> bool {
+pub(crate) fn start(cx: &mut ClientUi) -> bool {
     sync(cx);
     cx.has_global::<Tray>()
 }
 
-pub(crate) fn restart_to_update(cx: &App) {
+pub(crate) fn restart_to_update(cx: &ClientUi) {
     if let Some((watch, _)) = cx.try_global::<Tray>().and_then(|tray| tray.watch.as_ref()) {
         watch.restart_to_update();
     }
 }
 
-fn refresh(cx: &mut App) {
+fn refresh(cx: &mut ClientUi) {
     let tray = cx.global_mut::<Tray>();
     let menu = Menu::new(&tray.threads);
     if menu != tray.shown {
@@ -126,19 +123,14 @@ fn refresh(cx: &mut App) {
     }
 }
 
-fn set_available(available: bool, cx: &mut App) {
+fn set_available(available: bool, cx: &mut ClientUi) {
     if !cx.has_global::<Tray>() {
         return;
     }
     cx.global_mut::<Tray>().available = available;
-    cx.set_quit_mode(if available {
-        QuitMode::Explicit
-    } else {
-        QuitMode::Default
-    });
 }
 
-fn handle(event: Event, cx: &mut App) {
+fn handle(event: Event, cx: &mut ClientUi) {
     match event {
         Event::Available(available) => set_available(available, cx),
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]

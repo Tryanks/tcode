@@ -46,7 +46,7 @@ pub(crate) fn flip_offset(
     let jumps = jumps.get();
     let mut follow = |axis: &'static str, jump: f32| {
         let id = super::child_id(&id, axis);
-        (clock.follow(id, f32::from(-jump), response, window, cx)) + jump
+        (clock.follow(id, -jump, response, window, cx)) + jump
     };
     Point::new(follow("flip-x", jumps.x), follow("flip-y", jumps.y))
 }

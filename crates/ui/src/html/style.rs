@@ -295,7 +295,7 @@ impl ComputedStyle {
     pub(crate) fn has_inline_box(&self) -> bool {
         let wide =
             |padding: Option<Length>| padding.is_some_and(|padding| padding != Length::from(0.0));
-        let drawn = |border: Option<f32>| border.is_some_and(|border| border != f32::from(0.0_f32));
+        let drawn = |border: Option<f32>| border.is_some_and(|border| border != 0.0_f32);
         self.position == Position::Absolute
             || self.translate != Translation::default()
             || wide(self.padding[RIGHT])
@@ -322,7 +322,7 @@ impl ComputedStyle {
             .into_iter()
             .map(|side| {
                 resolve_length(self.padding[side], available).unwrap_or_default()
-                    + self.border_w[side].map_or(0., |width| width)
+                    + self.border_w[side].unwrap_or(0.)
             })
             .sum::<f32>();
         let content = |length| {
@@ -346,10 +346,7 @@ impl ComputedStyle {
             Some(Length::Points(pixels)) => pixels,
             _ => 0.0,
         };
-        let border = match self.border_w[BOTTOM] {
-            Some(pixels) => pixels,
-            _ => 0.0,
-        };
+        let border = self.border_w[BOTTOM].unwrap_or(0.0);
         padding + border
     }
 
@@ -576,10 +573,7 @@ impl ComputedStyle {
             Some(Length::Points(pixels)) => pixels,
             _ => 0.0,
         };
-        let border = |length: Option<f32>| match length {
-            Some(pixels) => pixels,
-            _ => 0.0,
-        };
+        let border = |length: Option<f32>| length.unwrap_or(0.0);
         (
             padding(self.padding[LEFT])
                 + padding(self.padding[RIGHT])
@@ -593,10 +587,7 @@ impl ComputedStyle {
     }
 
     pub(crate) fn border_plan(&self) -> BorderPlan {
-        let width = |length: Option<f32>| match length {
-            Some(pixels) => pixels,
-            None => 0.0,
-        };
+        let width = |length: Option<f32>| length.unwrap_or(0.0);
         let sides = [0, 1, 2, 3].map(|side| {
             (
                 width(self.border_w[side]),
@@ -664,12 +655,8 @@ pub(crate) struct Palette {
 
 impl Palette {
     pub(crate) fn of(theme: &Theme) -> Self {
-        let series = |light: u32, dark: u32| {
-            theme.by_mode(
-                fuju::Color::hex(light).into(),
-                fuju::Color::hex(dark).into(),
-            )
-        };
+        let series =
+            |light: u32, dark: u32| theme.by_mode(fuju::Color::hex(light), fuju::Color::hex(dark));
         Self {
             dark: theme.mode.is_dark(),
             foreground: theme.foreground,
@@ -722,7 +709,7 @@ impl Palette {
             .collect();
         values.push(("--font-sans", self.font_sans.to_string()));
         values.push(("--font-mono", self.font_mono.to_string()));
-        values.push(("--radius", format!("{}px", f32::from(self.radius))));
+        values.push(("--radius", format!("{}px", self.radius)));
         let declared: Vec<(&str, &str)> = values
             .iter()
             .map(|(name, value)| (*name, value.as_str()))
@@ -866,7 +853,7 @@ fn apply_ua_defaults(style: &mut ComputedStyle, el: &ElementData, theme: &Palett
             DisplayKind::InlineBlock
         }
         "table" => {
-            style.width = Some(fraction(1.0).into());
+            style.width = Some(fraction(1.0));
             style.border_collapse = true;
             DisplayKind::Table
         }
@@ -935,7 +922,7 @@ fn apply_ua_defaults(style: &mut ComputedStyle, el: &ElementData, theme: &Palett
         }
         "mark" => set_bg(style, theme.warning_subtle),
         "blockquote" => {
-            style.border_w[LEFT] = Some(3.0_f32.into());
+            style.border_w[LEFT] = Some(3.0_f32);
             style.border_color = Some(theme.border);
             style.padding[LEFT] = Some(12.0.into());
             style.margin[BOTTOM] = Some(8.0.into());
@@ -943,7 +930,7 @@ fn apply_ua_defaults(style: &mut ComputedStyle, el: &ElementData, theme: &Palett
         }
         "hr" => {
             style.height = Some(1.0.into());
-            style.width = Some(fraction(1.0).into());
+            style.width = Some(fraction(1.0));
             style.margin[TOP] = Some(10.0.into());
             style.margin[BOTTOM] = Some(10.0.into());
             set_bg(style, theme.border);
@@ -1170,7 +1157,7 @@ fn apply_declaration(
             if let Some(bs) = parse_border_style(val) {
                 style.border_style = bs;
             } else if val.eq_ignore_ascii_case("none") {
-                style.border_w = [Some(0.0_f32.into()); 4];
+                style.border_w = [Some(0.0_f32); 4];
             }
         }
         "border-collapse" => style.border_collapse = val.eq_ignore_ascii_case("collapse"),
@@ -1527,14 +1514,14 @@ fn parse_border_shorthand(
     dark: bool,
 ) -> (Option<f32>, Option<BorderStyle>, Option<Color>) {
     if val.eq_ignore_ascii_case("none") || val.eq_ignore_ascii_case("0") {
-        return (Some(0.0_f32.into()), None, None);
+        return (Some(0.0_f32), None, None);
     }
     let mut width = None;
     let mut style = None;
     let mut color = None;
     for tok in split_whitespace_preserving_parens(val) {
         if tok.eq_ignore_ascii_case("none") || tok.eq_ignore_ascii_case("hidden") {
-            return (Some(0.0_f32.into()), None, None);
+            return (Some(0.0_f32), None, None);
         }
         if style.is_none()
             && let Some(bs) = parse_border_style(tok)
@@ -1555,7 +1542,7 @@ fn parse_border_shorthand(
         }
     }
     if style.is_some() && width.is_none() {
-        width = Some(1.0_f32.into());
+        width = Some(1.0_f32);
     }
     (width, style, color)
 }
@@ -1570,9 +1557,9 @@ fn parse_border_style(s: &str) -> Option<BorderStyle> {
 
 fn parse_border_width(s: &str, em: f32) -> Option<f32> {
     match s.to_ascii_lowercase().as_str() {
-        "thin" => Some(1.0_f32.into()),
-        "medium" => Some(2.0_f32.into()),
-        "thick" => Some(3.0_f32.into()),
+        "thin" => Some(1.0_f32),
+        "medium" => Some(2.0_f32),
+        "thick" => Some(3.0_f32),
         _ => unsigned(parse_absolute(s, em)),
     }
 }
@@ -1907,9 +1894,9 @@ fn parse_radius_value(raw: &str, em: f32) -> Option<f32> {
     if let Some(pct) = s.strip_suffix('%') {
         let n = number(pct)?;
         return if n >= 49.0 {
-            Some(9999.0_f32.into())
+            Some(9999.0_f32)
         } else {
-            unsigned(Some((n * 0.5).into()))
+            unsigned(Some(n * 0.5))
         };
     }
     unsigned(parse_absolute(s, em))

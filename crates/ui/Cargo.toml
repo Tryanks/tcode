@@ -95,8 +95,9 @@ tcode-client = { path = "../client", features = ["voice"] }
 computer-use-mcp = { path = "../computer-use-mcp", optional = true }
 block2 = { version = "0.6.2", optional = true }
 objc2 = "0.6.4"
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CALayer", "objc2-core-foundation"] }
 objc2-app-kit = { version = "0.3.2", features = ["NSAppearance", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSPasteboard", "NSResponder", "NSGlassEffectView", "NSView", "NSWindow", "objc2-core-graphics"] }
-objc2-foundation = { version = "0.3.2", features = ["NSDictionary", "NSError", "NSString", "NSURLError", "NSURLRequest", "block2"], optional = true }
+objc2-foundation = { version = "0.3.2", features = ["NSDictionary", "NSError", "NSString", "NSURLError", "NSURLRequest", "NSGeometry", "block2"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.objc2-core-foundation]
 version = "0.3.2"
@@ -142,7 +143,12 @@ windows = { version = "0.62", optional = true, features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[[example]]
+name = "phone"
+required-features = ["native"]
+
 [dev-dependencies]
+open = "5"
 fuju = { path = "../fuju", default-features = false, features = ["remote-web"] }
 agent = { path = "../agent", default-features = false, features = ["test-support"] }
 tcode-core = { path = "../core", default-features = false, features = ["test-support"] }

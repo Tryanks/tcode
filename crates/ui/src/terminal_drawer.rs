@@ -1376,7 +1376,7 @@ pub(crate) fn terminal_color(color: TerminalColor, palette: TerminalPalette) -> 
         TerminalColor::Foreground | TerminalColor::Cursor => palette.foreground,
         TerminalColor::Background => palette.background,
         TerminalColor::Rgb { r, g, b } => {
-            fuju::Color::hex((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)).into()
+            fuju::Color::hex((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b))
         }
         TerminalColor::Indexed(index) => {
             const ANSI: [u32; 16] = [
@@ -1384,7 +1384,7 @@ pub(crate) fn terminal_color(color: TerminalColor, palette: TerminalPalette) -> 
                 0x5c6370, 0xff616e, 0x7bc275, 0xe5c07b, 0x61afef, 0xc678dd, 0x56b6c2, 0xffffff,
             ];
             if index < 16 {
-                return fuju::Color::hex(ANSI[index as usize]).into();
+                return fuju::Color::hex(ANSI[index as usize]);
             }
             if index < 232 {
                 let n = index - 16;
@@ -1392,10 +1392,10 @@ pub(crate) fn terminal_color(color: TerminalColor, palette: TerminalPalette) -> 
                 let r = component(n / 36);
                 let g = component((n % 36) / 6);
                 let b = component(n % 6);
-                return fuju::Color::hex((r << 16) | (g << 8) | b).into();
+                return fuju::Color::hex((r << 16) | (g << 8) | b);
             }
             let gray = 8 + 10 * u32::from(index - 232);
-            fuju::Color::hex((gray << 16) | (gray << 8) | gray).into()
+            fuju::Color::hex((gray << 16) | (gray << 8) | gray)
         }
     }
 }

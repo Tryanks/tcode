@@ -361,7 +361,7 @@ impl PluginsSettingsPanel {
             .filter(|profile| profile.kind == kind)
             .map(|profile| Account {
                 name: store.provider_profile_display_name(&profile.id),
-                color: fuju::Color::hex(store.provider_profile_color(&profile.id)).into(),
+                color: fuju::Color::hex(store.provider_profile_color(&profile.id)),
                 binary: profile.settings.binary_path.clone(),
                 user: store.provider_plugin_catalog(&profile.id, None).cloned(),
                 project: root.as_deref().and_then(|root| {

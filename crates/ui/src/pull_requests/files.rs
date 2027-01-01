@@ -1149,9 +1149,8 @@ impl PullRequestView {
             return crate::empty();
         };
         let compact = self.compact(cx);
-        let wide = !compact
-            && f32::from(window.viewport_size().width) >= FILE_COLUMN_MIN_WIDTH
-            && self.file_column;
+        let wide =
+            !compact && window.viewport_size().width >= FILE_COLUMN_MIN_WIDTH && self.file_column;
         let partial = crate::motion::shown(
             "pr-files-partial",
             (files.next_cursor.is_none() && !files.complete).then(|| {

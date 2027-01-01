@@ -12,9 +12,9 @@ fn cell(ch: char, width: CellWidth) -> TerminalCell {
 
 fn palette() -> TerminalPalette {
     TerminalPalette {
-        foreground: fuju::Color::hex(0xffffff).into(),
-        background: fuju::Color::hex(0x000000).into(),
-        selection: fuju::Color::hex(0x336699).into(),
+        foreground: fuju::Color::hex(0xffffff),
+        background: fuju::Color::hex(0x000000),
+        selection: fuju::Color::hex(0x336699),
     }
 }
 

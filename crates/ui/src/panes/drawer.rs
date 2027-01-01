@@ -507,7 +507,7 @@ impl Drawer {
                 && !covering
                 && let Some(width) = state.read(cx).sizes().get(1)
             {
-                let width = f32::from(*width).round() as u32;
+                let width = (*width).round() as u32;
                 crate::device::DevicePreferences::set_right_panel_width(Some(width), cx);
             }
         });

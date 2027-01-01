@@ -1,15 +1,15 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, Global, IntoElement,
-    ParentElement as _, Render, Styled as _, Window, WindowOptions, div,
-    prelude::FluentBuilder as _, px,
-};
 use tcode_services::store::{Migration, MigrationPhase, MigrationProgress, SessionStore};
 use tcode_ui::overlay::{DialogActions, OverlayExt as _};
 use tcode_ui::theme::{self, ActiveTheme as _, ThemeMode};
 use tcode_ui::widgets::{Button, Progress};
+use tcode_ui::{
+    ClientWindow,
+    scene::{Build as _, Component, Container as _, Decorate as _, IntoWidget, block},
+    session::{ClientUi, Model, ModelCx, Surface},
+};
 
 enum Status {
     Running(Option<MigrationProgress>),
@@ -23,14 +23,26 @@ struct MigrationView {
     data_dir: String,
 }
 
-struct Running(Entity<MigrationView>);
-impl Global for Running {}
+struct Running {
+    view: Model<MigrationView>,
+    cancel: Arc<AtomicBool>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
 
 struct Backdrop;
 
-impl Render for Backdrop {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full()
+impl Component for Backdrop {
+    fn view(&mut self, _: &mut Surface, _: &mut ModelCx<Self>) -> impl IntoWidget {
+        block().fill()
     }
 }
 
@@ -40,22 +52,21 @@ enum Update {
 }
 
 pub(crate) fn run(
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
     store: SessionStore,
-    window_options: WindowOptions,
+    content: ClientWindow,
     appearance: Option<tcode_ui::settings::ThemeMode>,
-    start: impl FnOnce(&mut App) -> std::io::Result<()> + 'static,
+    start: impl FnOnce(&mut Surface, &mut ClientUi) -> std::io::Result<()> + 'static,
 ) {
     let cancel = Arc::new(AtomicBool::new(false));
-    let view = cx.new(|_| MigrationView {
+    let view = cx.model(|_| MigrationView {
         status: Status::Running(None),
         cancel: cancel.clone(),
         data_dir: store.root().display().to_string(),
     });
-    cx.set_global(Running(view.clone()));
 
     let (updates, received) = async_channel::unbounded();
-    let (finished, stopped) = async_channel::bounded::<()>(1);
     let spawned = std::thread::Builder::new()
         .name("tcode-migration".into())
         .spawn({
@@ -69,65 +80,51 @@ pub(crate) fn run(
                     &cancel,
                 );
                 let _ = updates.try_send(Update::Done(result));
-                drop(finished);
             }
         });
-    cx.on_app_quit({
-        let cancel = cancel.clone();
-        move |_| {
-            cancel.store(true, Ordering::Relaxed);
-            let stopped = stopped.clone();
-            async move {
-                let _ = stopped.recv().await;
-            }
-        }
-    })
-    .detach();
-
-    let window = tcode_ui::open_client_window(
-        cx,
-        window_options,
-        tcode_ui::tr!("app.name").into(),
-        |_, cx| cx.new(|_| Backdrop),
-    );
-    cx.activate(true);
-    let _ = window.update(cx, |_, window, cx| {
-        match appearance {
-            Some(tcode_ui::settings::ThemeMode::Light) => {
-                theme::change_mode(ThemeMode::Light, Some(window), cx)
-            }
-            Some(tcode_ui::settings::ThemeMode::Dark) => {
-                theme::change_mode(ThemeMode::Dark, Some(window), cx)
-            }
-            Some(tcode_ui::settings::ThemeMode::System) | None => {}
-        }
-        window.on_window_should_close(cx, |_, cx| {
-            quit(cx);
-            false
-        });
-        let content = view.clone();
-        window.open_dialog(cx, move |dialog, _, _| {
-            let content = content.clone();
-            dialog
-                .title(tcode_ui::tr!("migration.title").into_owned())
-                .close_button(false)
-                .overlay_closable(false)
-                .keyboard(false)
-                .content(move |body, _, _| body.child(content.clone()))
-                .footer(
-                    DialogActions::new().child(
-                        Button::new("migration-quit")
-                            .label(tcode_ui::tr!("quit.confirm"))
-                            .on_click(|_, _, cx| {
-                                quit(cx);
-                            }),
-                    ),
-                )
-        });
-        window.activate_window();
+    let (worker, error) = match spawned {
+        Ok(worker) => (Some(worker), None),
+        Err(error) => (None, Some(error)),
+    };
+    cx.set_global(Running {
+        view: view.clone(),
+        cancel,
+        worker,
     });
+    content.open(window, cx, &tcode_ui::tr!("app.name"), |_, cx| {
+        cx.model(|_| Backdrop)
+    });
+    match appearance {
+        Some(tcode_ui::settings::ThemeMode::Light) => {
+            theme::change_mode(ThemeMode::Light, Some(window), cx)
+        }
+        Some(tcode_ui::settings::ThemeMode::Dark) => {
+            theme::change_mode(ThemeMode::Dark, Some(window), cx)
+        }
+        Some(tcode_ui::settings::ThemeMode::System) | None => {}
+    }
+    let content = view.clone();
+    window.open_dialog(cx, move |dialog, _, _| {
+        let content = content.clone();
+        dialog
+            .title(tcode_ui::tr!("migration.title").into_owned())
+            .close_button(false)
+            .overlay_closable(false)
+            .keyboard(false)
+            .content(move |body, _, _| body.child(content.clone()))
+            .footer(
+                DialogActions::new().child(
+                    Button::new("migration-quit")
+                        .label(tcode_ui::tr!("quit.confirm"))
+                        .on_activate(|_, _, cx| {
+                            quit(cx);
+                        }),
+                ),
+            )
+    });
+    crate::MainWindow::show(cx);
 
-    if let Err(error) = spawned {
+    if let Some(error) = error {
         fail(&view, error.to_string(), cx);
         return;
     }
@@ -140,25 +137,26 @@ pub(crate) fn run(
                 Update::Progress(progress) => view.update(cx, |view, cx| {
                     if let Status::Running(shown) = &mut view.status {
                         *shown = Some(progress);
-                        cx.notify();
+                        cx.changed();
                     }
                 }),
                 Update::Done(result) => {
-                    cx.update(|cx| finish(result, &view, window, start, cx));
+                    let _ = cx.with_surface(|window, cx| finish(result, &view, window, start, cx));
                     return;
                 }
             }
         }
+        cx.update(|cx| fail(&view, "Migration worker disconnected".into(), cx));
     })
     .detach();
 }
 
 fn finish(
     result: std::io::Result<Migration>,
-    view: &Entity<MigrationView>,
-    window: AnyWindowHandle,
-    start: impl FnOnce(&mut App) -> std::io::Result<()>,
-    cx: &mut App,
+    view: &Model<MigrationView>,
+    window: &mut Surface,
+    start: impl FnOnce(&mut Surface, &mut ClientUi) -> std::io::Result<()>,
+    cx: &mut ClientUi,
 ) {
     let quitting = matches!(view.read(cx).status, Status::Quitting);
     match result {
@@ -166,54 +164,50 @@ fn finish(
             log::error!("migration failed: {error}");
             fail(view, error.to_string(), cx);
             if quitting {
-                cx.quit();
+                crate::exit(cx);
             }
         }
-        Ok(Migration::Cancelled) => cx.quit(),
-        Ok(Migration::Completed) if quitting => cx.quit(),
-        Ok(Migration::Completed) => {
-            cx.remove_global::<Running>();
-            match start(cx) {
-                Ok(()) => {
-                    let _ = window.update(cx, |_, window, _| window.remove_window());
-                }
-                Err(error) => {
-                    log::error!("the local host did not start after the migration: {error}");
-                    cx.set_global(Running(view.clone()));
-                    fail(view, error.to_string(), cx);
-                }
+        Ok(Migration::Cancelled) => crate::exit(cx),
+        Ok(Migration::Completed) if quitting => crate::exit(cx),
+        Ok(Migration::Completed) => match start(window, cx) {
+            Ok(()) => {
+                cx.remove_global::<Running>();
             }
-        }
+            Err(error) => {
+                log::error!("the local host did not start after the migration: {error}");
+                fail(view, error.to_string(), cx);
+            }
+        },
     }
 }
 
-fn fail(view: &Entity<MigrationView>, reason: String, cx: &mut App) {
-    cx.on_app_quit(|_| async { std::process::exit(1) }).detach();
+fn fail(view: &Model<MigrationView>, reason: String, cx: &mut ClientUi) {
+    cx.global::<std::rc::Rc<crate::Desktop>>().failed.set(true);
     view.update(cx, |view, cx| {
         view.status = Status::Failed(reason);
-        cx.notify();
+        cx.changed();
     });
 }
 
-pub(crate) fn quit(cx: &mut App) -> bool {
-    let Some(Running(view)) = cx.try_global::<Running>() else {
+pub(crate) fn quit(cx: &mut ClientUi) -> bool {
+    let Some(running) = cx.try_global::<Running>() else {
         return false;
     };
-    let view = view.clone();
+    let view = running.view.clone();
     view.update(cx, |view, cx| match view.status {
         Status::Running(_) => {
             view.cancel.store(true, Ordering::Relaxed);
             view.status = Status::Quitting;
-            cx.notify();
+            cx.changed();
         }
         Status::Quitting => {}
-        Status::Failed(_) => cx.quit(),
+        Status::Failed(_) => crate::exit(cx),
     });
     true
 }
 
-impl Render for MigrationView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for MigrationView {
+    fn view(&mut self, _: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let theme = cx.theme();
         let (percent, line, failed) = match &self.status {
             Status::Running(progress) => (
@@ -232,19 +226,14 @@ impl Render for MigrationView {
             ),
         };
         let quitting = matches!(self.status, Status::Quitting);
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .text_size(px(13.))
-            .child(
-                div()
-                    .text_color(theme.muted_foreground)
-                    .child(tcode_ui::tr!(
-                        "migration.description",
-                        path = self.data_dir.clone()
-                    )),
-            )
+        block()
+            .vertical()
+            .gap(12.)
+            .text_size(13.)
+            .child(block().ink(theme.muted_foreground).child(tcode_ui::tr!(
+                "migration.description",
+                path = self.data_dir.clone()
+            )))
             .when(!failed, |column| {
                 column.child(
                     Progress::new("migration-progress")
@@ -253,8 +242,8 @@ impl Render for MigrationView {
                 )
             })
             .child(
-                div()
-                    .text_color(if failed {
+                block()
+                    .ink(if failed {
                         theme.danger_foreground
                     } else {
                         theme.muted_foreground

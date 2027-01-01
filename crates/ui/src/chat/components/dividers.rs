@@ -44,7 +44,7 @@ fn divider_in(
                 .gap(6.0)
                 .text_xs_tok(cx)
                 .ink(tint)
-                .when_some(icon.clone(), |row, icon| row.child(Icon::new(icon).fixed()))
+                .when_some(icon, |row, icon| row.child(Icon::new(icon).fixed()))
                 .child(
                     block()
                         .min_width(0.0)

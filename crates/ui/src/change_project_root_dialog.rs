@@ -123,7 +123,7 @@ impl ChangeProjectRootDialog {
         };
         let path_input = cx.model(|cx| {
             let mut input = InputState::new(window, cx).placeholder(placeholder);
-            input.set_value(current_root.to_string_lossy().into_owned(), window, cx);
+            input.set_value(current_root.to_string_lossy(), window, cx);
             input
         });
         Self {
@@ -152,7 +152,7 @@ impl ChangeProjectRootDialog {
             {
                 let _ = this.update_in(cx, |dialog, window, cx| {
                     dialog.path_input.update(cx, |input, cx| {
-                        input.set_value(path.to_string_lossy().into_owned(), window, cx)
+                        input.set_value(path.to_string_lossy(), window, cx)
                     });
                     cx.changed();
                 });

@@ -1296,7 +1296,6 @@ fn render_model_row(
                             ProviderKind::ClaudeCode,
                         )
                         .expect("Claude has a brand color"))
-                        .into()
                     } else {
                         muted
                     }),

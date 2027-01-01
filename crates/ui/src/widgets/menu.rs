@@ -1100,7 +1100,7 @@ impl PopupMenu {
                 let key = (!self.touch)
                     .then(|| super::Kbd::binding_for_action(action.as_ref(), None, cx))
                     .flatten();
-                let lead = match (*checked, icon.clone()) {
+                let lead = match (*checked, *icon) {
                     (true, _) => Some(IconName::Check),
                     (false, icon) => icon,
                 };

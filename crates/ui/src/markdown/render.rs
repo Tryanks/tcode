@@ -1193,7 +1193,7 @@ fn render_scroll_table(
                 }
             }
             width = width.max(line_width);
-            *slot = slot.max(f32::from(width) + CELL_PAD_PX);
+            *slot = slot.max(width + CELL_PAD_PX);
         }
     }
     let minimums = widths

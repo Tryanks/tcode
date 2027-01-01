@@ -191,7 +191,7 @@ impl Glides {
                 tree_shares(sizes, now_extent),
             ),
         };
-        let scale = f32::from(was_extent) / f32::from(now_extent).max(1.);
+        let scale = was_extent / now_extent.max(1.);
         let mut left = 1.;
         let mut from: Vec<f32> = drawn
             .iter()
@@ -211,7 +211,7 @@ impl Glides {
                 started,
             );
         }
-        if (f32::from(was_extent) - f32::from(now_extent)).abs() >= 1. {
+        if (was_extent - now_extent).abs() >= 1. {
             started.push((node.id(), from, to));
         }
     }
@@ -455,28 +455,28 @@ fn first_panel(node: &PaneNode, counts: &dyn Fn(PanelId) -> bool) -> Option<Pane
 pub(super) fn tree_shares(sizes: &[Option<f32>], extent: f32) -> Vec<f32> {
     let count = sizes.len().max(1) as f32;
     if sizes.iter().all(Option::is_some) {
-        let total: f32 = sizes.iter().flatten().map(|size| f32::from(*size)).sum();
+        let total: f32 = sizes.iter().flatten().copied().sum();
         return sizes
             .iter()
             .flatten()
             .map(|size| match total > 0. {
-                true => f32::from(*size) / total,
+                true => (*size) / total,
                 false => 1. / count,
             })
             .collect();
     }
-    let extent = f32::from(extent).max(1.);
+    let extent = extent.max(1.);
     let named: f32 = sizes
         .iter()
         .flatten()
-        .map(|size| f32::from(*size) / extent)
+        .map(|size| (*size) / extent)
         .sum::<f32>()
         .min(1.);
     let unnamed = sizes.iter().filter(|size| size.is_none()).count() as f32;
     sizes
         .iter()
         .map(|size| match size {
-            Some(size) => f32::from(*size) / extent,
+            Some(size) => (*size) / extent,
             None => (1. - named) / unnamed,
         })
         .collect()
@@ -514,6 +514,6 @@ pub(crate) fn window_jumped(was: Size, now: Size, restated: bool) -> bool {
     const JUMP: f32 = 96.;
     was != now
         && (restated
-            || f32::from(now.width - was.width).abs() >= JUMP
-            || f32::from(now.height - was.height).abs() >= JUMP)
+            || (now.width - was.width).abs() >= JUMP
+            || (now.height - was.height).abs() >= JUMP)
 }

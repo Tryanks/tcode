@@ -291,7 +291,7 @@ pub fn numbers(links: &[ThreadPullRequestLink], cx: &ClientUi) -> Option<Widget>
                             .gap(inner)
                             .ink(color)
                             .dbg(format!("pull-request-number-{number}")),
-                        Icon::new(glyph.clone()),
+                        Icon::new(*glyph),
                         format!("#{number}")
                     )
                     .widget()

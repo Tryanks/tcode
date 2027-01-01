@@ -1740,7 +1740,7 @@ impl Entries {
                                 let action = action.boxed_clone();
                                 Button::new(ss!("agent-action-{}-{index}", row.key))
                                     .ghost_xs()
-                                    .icon(Icon::new(icon.clone()).ink(muted))
+                                    .icon(Icon::new(*icon).ink(muted))
                                     .aria_label(label.clone())
                                     .tooltip(label.clone())
                                     .focus_target(&focus[index])

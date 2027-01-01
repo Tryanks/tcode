@@ -266,10 +266,7 @@ impl DiffList {
         let (list, scroll) = self.scrolled(split);
         scroll.scroll_to(
             list,
-            crate::motion::ScrollTarget::Row(ListPosition {
-                index: index,
-                offset: 0.,
-            }),
+            crate::motion::ScrollTarget::Row(ListPosition { index, offset: 0. }),
             cx,
         );
     }
@@ -559,7 +556,7 @@ fn render_layout<H: DiffListHost>(
     let shown = (horizontal.bounds().width, horizontal.offset().x);
     let entity = cx.owner();
 
-    let scope = u64::from(f32::from(shown.0).to_bits());
+    let scope = u64::from(shown.0.to_bits());
     let mut rows = list(list_state.clone(), move |index, window, cx| {
         entity.update(cx, |host, cx| {
             render_item(host, index, split, wrap, scope, window, cx)

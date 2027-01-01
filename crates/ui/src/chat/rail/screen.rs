@@ -112,7 +112,7 @@ fn scaled(rail: &RailView) -> Rc<Cell<Option<f32>>> {
 }
 
 pub(super) fn scale(rail: &RailView) -> super::stack::Scale {
-    let full = (f32::from(rail.layout.body.width()) - 2. * CARD_INSET) * ASPECT;
+    let full = (rail.layout.body.width() - 2. * CARD_INSET) * ASPECT;
     super::stack::Scale {
         full,
         min: MIN_PICTURE.min(full),
@@ -129,7 +129,7 @@ pub(super) fn body(
     let position = screen.position()?;
     let total = screen.shots.len();
     let session_id = rail.session_id.clone()?;
-    let full = f32::from(rail.layout.body.width()) - 2. * CARD_INSET;
+    let full = rail.layout.body.width() - 2. * CARD_INSET;
     let height = scaled(rail).get().unwrap_or(full * ASPECT);
     let width = height / ASPECT;
     let host = rail.workspace_store.read(cx).image_host();

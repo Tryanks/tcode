@@ -284,7 +284,11 @@ impl Driver {
             self.app.flush();
             let requests = self.app.take_window_requests();
             if requests.is_empty() && !self.awake.load(Ordering::Acquire) {
-                break;
+                if RUNNING.with(|jobs| Arc::strong_count(jobs) == 1) {
+                    break;
+                }
+                std::thread::park();
+                continue;
             }
             for request in requests {
                 match request {
@@ -469,10 +473,6 @@ impl Driver {
 
 pub(crate) fn draw(cx: &mut Driver) {
     cx.advance(Duration::ZERO);
-    while RUNNING.with(|jobs| Arc::strong_count(jobs) > 1) {
-        std::thread::park();
-        cx.flush();
-    }
     cx.app.scene();
     cx.flush();
 }

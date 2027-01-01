@@ -435,7 +435,7 @@ fn url_input(
     window: &mut Surface,
     cx: &mut ModelCx<TraversePanel>,
 ) -> (Model<InputState>, crate::session::Subscription) {
-    let input = cx.model(|cx| InputState::new(window, cx).default_value(url.to_owned()));
+    let input = cx.model(|cx| InputState::new(window, cx).default_value(url));
     let subscription = cx.subscribe_in(
         &input,
         window,

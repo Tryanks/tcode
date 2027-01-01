@@ -88,7 +88,7 @@ impl FingerSpeed {
         if span < SHORTEST_SPAN {
             return 0.;
         }
-        f32::from(travel - from) / span.as_secs_f32()
+        (travel - from) / span.as_secs_f32()
     }
 }
 
@@ -152,7 +152,7 @@ impl Flight {
     }
 
     fn resting(offset: f32, width: f32, at: Instant) -> Self {
-        let position = f32::from(offset);
+        let position = offset;
         Self {
             from: SpringState {
                 position,
@@ -213,7 +213,7 @@ impl RowSwipe {
     fn state(&self, now: Instant) -> SpringState {
         match &self.motion {
             Motion::Dragged(drag) => SpringState {
-                position: f32::from(drag.offset(self.width)),
+                position: drag.offset(self.width),
                 velocity: drag.speed.at(now) * drag.give(self.width),
             },
             Motion::Home(flight) | Motion::Off { flight, .. } => flight.state(now),
@@ -634,13 +634,7 @@ impl SessionsSidebar {
             swipe.send_home(now, cx);
             return;
         }
-        let flight = Flight::new(
-            swipe.state(now),
-            f32::from(swipe.width),
-            swipe.width,
-            now,
-            cx,
-        );
+        let flight = Flight::new(swipe.state(now), swipe.width, swipe.width, now, cx);
         swipe.motion = Motion::Off {
             flight,
             sent: false,

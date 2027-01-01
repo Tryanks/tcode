@@ -1475,11 +1475,7 @@ impl Component for MergeDialog {
                 let shown = crate::motion::shown(
                     ss!("pr-merge-note-{kind}"),
                     current.map(|(_, icon, color, text)| {
-                        (
-                            crate::icon::IconNamed::path(icon.clone()),
-                            *color,
-                            text.clone(),
-                        )
+                        (crate::icon::IconNamed::path(*icon), *color, text.clone())
                     }),
                     window,
                     cx,

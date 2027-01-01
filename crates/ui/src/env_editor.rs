@@ -111,7 +111,7 @@ impl EnvEditor {
         let input = |text: &str, masked: bool, window: &mut Surface, cx: &mut ModelCx<Self>| {
             cx.model(|cx| {
                 let mut input = InputState::new(window, cx).masked(masked);
-                input.set_value(text.to_owned(), window, cx);
+                input.set_value(text, window, cx);
                 input
             })
         };

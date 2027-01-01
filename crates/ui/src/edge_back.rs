@@ -12,7 +12,7 @@ pub(crate) struct BackProgress {
 
 impl BackProgress {
     pub fn progress(&self) -> f32 {
-        (f32::from(self.travel) / f32::from(self.width).max(1.)).clamp(0., 1.)
+        (self.travel / self.width.max(1.)).clamp(0., 1.)
     }
 
     pub fn past_threshold(&self) -> bool {

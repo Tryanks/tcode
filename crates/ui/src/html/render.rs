@@ -307,11 +307,11 @@ fn decorations(style: &ComputedStyle) -> Vec<Widget> {
             crate::scene::canvas(move |canvas| {
                 let bounds = Rect::from(canvas.size);
                 let horizontal = gradient.horizontal;
-                let extent = f32::from(if horizontal {
+                let extent = if horizontal {
                     bounds.width
                 } else {
                     bounds.height
-                });
+                };
                 let tile = extent * gradient.tile;
                 let angle = if horizontal { 90.0 } else { 180.0 };
                 for index in 0..(1.0 / gradient.tile).ceil() as usize {
@@ -2027,7 +2027,7 @@ fn render_raster_box(
     label: String,
     ctx: &mut RenderCtx<'_>,
 ) -> Widget {
-    let natural = fuju::Size::new(f32::from(pic.size().width), f32::from(pic.size().height));
+    let natural = fuju::Size::new(pic.size().width, pic.size().height);
     let (w, h) = fitted_media_size(natural, style, ctx.viewport_width);
     let source = pic.source();
     let viewer_source = source.clone();

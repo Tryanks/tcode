@@ -572,7 +572,11 @@ pub fn completed<T: Send + 'static>(value: T) -> Task<T> {
     smol::spawn(std::future::ready(value))
 }
 
-pub(crate) async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the UI schedules file and decoding work independently of the host"
+)]
+pub async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     #[cfg(test)]
     let _job = crate::test_frames::start_job().await;
     smol::unblock(work).await

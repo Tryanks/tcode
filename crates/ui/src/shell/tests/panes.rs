@@ -1474,7 +1474,7 @@ fn dropped_files_from_client_host_route_to_the_pane_under_the_pointer() {
     let drop_to = |pt: fuju::Point, entries: Vec<PickedEntry>, cx: &mut Driver| {
         drop_tx
             .try_send(DroppedFiles {
-                position: Some((f32::from(pt.x), f32::from(pt.y))),
+                position: Some((pt.x, pt.y)),
                 entries,
             })
             .unwrap();

@@ -134,10 +134,10 @@ async fn upload(
             attached.set_file_path(id, path.clone());
         })
         .ok();
-    let mut reader = smol::unblock(move || ChunkReader::open(&source)).await?;
+    let mut reader = crate::session::blocking(move || ChunkReader::open(&source)).await?;
     let mut sent = 0;
     loop {
-        let (returned, chunk) = smol::unblock(move || {
+        let (returned, chunk) = crate::session::blocking(move || {
             let chunk = reader.next_chunk();
             (reader, chunk)
         })

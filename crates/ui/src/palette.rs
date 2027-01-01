@@ -949,10 +949,8 @@ impl CommandPalette {
                                 )
                                 .widget()
                             })
-                            .unwrap_or_else(|| {
-                                Icon::new(item.icon.clone()).ink(muted).widget()
-                            }),
-                        _ => Icon::new(item.icon.clone()).ink(muted).widget(),
+                            .unwrap_or_else(|| { Icon::new(item.icon).ink(muted).widget() }),
+                        _ => Icon::new(item.icon).ink(muted).widget(),
                     },
                     vstack()
                         .grow_min()

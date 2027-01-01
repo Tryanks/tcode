@@ -46,7 +46,7 @@ pub(super) struct Picker {
 
 fn label_color(hex: Option<&str>, cx: &ClientUi) -> fuju::Color {
     hex.and_then(|hex| u32::from_str_radix(hex.trim_start_matches('#'), 16).ok())
-        .map(|value| fuju::Color::hex(value).into())
+        .map(fuju::Color::hex)
         .unwrap_or(cx.theme().muted_foreground)
 }
 
@@ -81,7 +81,7 @@ impl MetaChip {
         match self {
             Self::Caption { icon, title } => kids!(
                 hstack().min_width(72.).gap(4.0).items_center().ink(muted),
-                Icon::new(icon.clone()),
+                Icon::new(*icon),
                 fade_text(title.clone())
             )
             .widget(),
@@ -93,8 +93,7 @@ impl MetaChip {
                 color,
                 tooltip,
             } => {
-                let (verdict, icon, color) =
-                    (ss!("pr-reviewer-verdict-{name}"), icon.clone(), *color);
+                let (verdict, icon, color) = (ss!("pr-reviewer-verdict-{name}"), *icon, *color);
                 let tooltip = tooltip.clone();
                 kids!(
                     hstack()

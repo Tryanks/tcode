@@ -469,7 +469,7 @@ impl TimelineView {
             .read(cx)
             .absolute_turn_for(self.session_id.as_deref(), index);
         let motion = self.motion.scope(format!("turn-{number}"));
-        let gap_above = (!segments.is_empty() && !hollow).then(|| SEGMENT_GAP * trailer_gap);
+        let gap_above = (!segments.is_empty() && !hollow).then_some(SEGMENT_GAP * trailer_gap);
 
         let (changes, completeness) = self.workspace_store.read(cx).chat_turn_changes_for(
             self.session_id.as_deref(),
@@ -1248,7 +1248,7 @@ impl TimelineView {
     }
 
     pub(super) fn visual_width(&self) -> Option<f32> {
-        let body = f32::from(self.layout.width);
+        let body = self.layout.width;
         (body > 0.0).then(|| {
             (body - 2. * crate::material::CHAT_CONTENT_MIN_PADDING)
                 .min(crate::material::CHAT_CONTENT_MAX_WIDTH)

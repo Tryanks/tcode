@@ -116,7 +116,7 @@ impl MathCtx<'_> {
                     Vec::new(),
                 )
                 .origin(self.origin.clone().map(|origin| origin.offset(self.offset)));
-                let outline = outline(*glyph_id as u16, font_size, em(&bx.height) * 16.);
+                let outline = outline(*glyph_id, font_size, em(&bx.height) * 16.);
                 self.offset += text_len;
                 let element = block()
                     .absolute()

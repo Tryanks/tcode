@@ -254,10 +254,7 @@ impl RowShows {
             worktree: meta.worktree.is_some(),
             project,
             host,
-            harness: (
-                meta.provider,
-                fuju::Color::hex(store.provider_color(meta)).into(),
-            ),
+            harness: (meta.provider, fuju::Color::hex(store.provider_color(meta))),
             status: RowStatus::of(state, working),
             model,
         }

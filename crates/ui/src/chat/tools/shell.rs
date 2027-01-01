@@ -493,8 +493,8 @@ impl Panel {
             .as_ref()
             .map_or(1, |built| built.model.cols().max(1));
         let local = position - bounds.origin();
-        let row = (f32::from(local.y) / TERMINAL_CELL_HEIGHT).floor().max(0.) as usize;
-        let col = (f32::from(local.x) / TERMINAL_CELL_WIDTH).floor().max(0.) as usize;
+        let row = (local.y / TERMINAL_CELL_HEIGHT).floor().max(0.) as usize;
+        let col = (local.x / TERMINAL_CELL_WIDTH).floor().max(0.) as usize;
         (row.min(rows - 1), col.min(cols - 1))
     }
 
@@ -617,7 +617,7 @@ impl Panel {
             .when_some(on_cols_change, |panel, on_cols_change| {
                 panel.on_layout(move |bounds, window, cx| {
                     let measured = clamp_cols(
-                        (f32::from(bounds.width) / TERMINAL_CELL_WIDTH)
+                        (bounds.width / TERMINAL_CELL_WIDTH)
                             .floor()
                             .clamp(0., f32::from(u16::MAX)) as u16,
                     );
@@ -634,7 +634,7 @@ impl Panel {
 }
 
 fn side_of(position: Point, bounds: Rect, (_, col): (usize, usize)) -> SelectionSide {
-    let into = f32::from(position.x - bounds.x) - col as f32 * TERMINAL_CELL_WIDTH;
+    let into = (position.x - bounds.x) - col as f32 * TERMINAL_CELL_WIDTH;
     if into < TERMINAL_CELL_WIDTH / 2. {
         SelectionSide::Left
     } else {

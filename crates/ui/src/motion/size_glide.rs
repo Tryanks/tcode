@@ -92,7 +92,7 @@ impl Glide {
 }
 
 pub(crate) fn size_key(size: Size) -> u64 {
-    (u64::from(f32::from(size.width).to_bits()) << 32) | u64::from(f32::from(size.height).to_bits())
+    (u64::from(size.width.to_bits()) << 32) | u64::from(size.height.to_bits())
 }
 
 fn lerp(from: Size, to: Size, progress: f32, axes: GlideAxes) -> Size {

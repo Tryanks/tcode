@@ -443,7 +443,7 @@ crate::impl_styled!(Dialog => style);
 impl Control for Dialog {
     fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
         let viewport = window.viewport_size();
-        let width = crate::sizing::fit_viewport(f32::from(self.width), viewport.width);
+        let width = crate::sizing::fit_viewport(self.width, viewport.width);
         let x = viewport.width / 2. - width / 2.;
         let inset = cx.theme().tokens.spacing.lg;
         let progress = self.presence.map_or(1., |presence| presence.progress);

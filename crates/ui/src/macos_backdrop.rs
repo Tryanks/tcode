@@ -1,20 +1,34 @@
 use crate::ui_prelude::*;
 
 use objc2::rc::Retained;
-use objc2::{MainThreadMarker, MainThreadOnly as _};
+use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization as _, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
     NSAutoresizingMaskOptions, NSGlassEffectView, NSGlassEffectViewStyle, NSView,
     NSWindowOrderingMode,
 };
+use objc2_foundation::NSPoint;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::theme::ThemeMode;
 
-/// The glass under the window, and the glasses of earlier appearances fading
-/// out over it while the theme glides.
+define_class!(
+    // SAFETY: The view has no extra state and only opts out of event delivery.
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "TcodeBackdropLayer"]
+    struct Underlay;
+
+    impl Underlay {
+        #[unsafe(method(hitTest:))]
+        fn hit_test(&self, _: NSPoint) -> *mut NSView {
+            std::ptr::null_mut()
+        }
+    }
+);
+
 struct SystemBackdrop {
-    content: Retained<NSView>,
+    content: Retained<Underlay>,
     glass: Retained<NSGlassEffectView>,
     mode: Option<ThemeMode>,
     /// Each with the alpha it had when the glide under way began.
@@ -39,9 +53,17 @@ pub fn install(window: &impl HasWindowHandle, cx: &mut ClientUi) {
     };
     // SAFETY: The platform window owns this live NSView, which outlives this call.
     let host_view: &NSView = unsafe { handle.ns_view.cast().as_ref() };
-    let Some(content) = host_view.window().and_then(|window| window.contentView()) else {
-        return;
+    // SAFETY: Underlay inherits NSView's designated initializer without ivars.
+    let content: Retained<Underlay> = unsafe {
+        msg_send![super(Underlay::alloc(mtm).set_ivars(())), initWithFrame: host_view.bounds()]
     };
+    content.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    content.setWantsLayer(true);
+    let Some(layer) = content.layer() else { return };
+    layer.setZPosition(-1.);
+    host_view.addSubview_positioned_relativeTo(&content, NSWindowOrderingMode::Below, None);
     let glass = new_glass(&content, mtm);
     content.addSubview_positioned_relativeTo(&glass, NSWindowOrderingMode::Below, None);
     cx.set_global(SystemBackdrop {

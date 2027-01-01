@@ -1803,6 +1803,21 @@ impl Component for DiffPanel {
     }
 }
 
+struct TabWidths;
+
+impl fuju::Element for TabWidths {
+    fn layout(&mut self, limits: fuju::Limits, children: &mut fuju::LayoutChildren) -> fuju::Size {
+        let natural = children.measure(0, fuju::Limits::UNBOUNDED);
+        let size = limits.constrain(natural);
+        let full = fuju::Size::new(size.width.max(natural.width), size.height);
+        children.measure(0, fuju::Limits::tight(full));
+        children.place(0, full.into());
+        children.measure(1, fuju::Limits::tight(size));
+        children.place(1, size.into());
+        size
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2017,20 +2032,5 @@ mod tests {
                     .any(|(_, new)| *new == Some("fn new_value() {}"))
             );
         }
-    }
-}
-
-struct TabWidths;
-
-impl fuju::Element for TabWidths {
-    fn layout(&mut self, limits: fuju::Limits, children: &mut fuju::LayoutChildren) -> fuju::Size {
-        let natural = children.measure(0, fuju::Limits::UNBOUNDED);
-        let size = limits.constrain(natural);
-        let full = fuju::Size::new(size.width.max(natural.width), size.height);
-        children.measure(0, fuju::Limits::tight(full));
-        children.place(0, full.into());
-        children.measure(1, fuju::Limits::tight(size));
-        children.place(1, size.into());
-        size
     }
 }

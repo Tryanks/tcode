@@ -8,8 +8,8 @@ impl TerminalDrawer {
     ) -> Option<((usize, usize), SelectionSide)> {
         let geometry = *self.grid_bounds.borrow().get(&terminal_id)?;
         Some(grid_point_and_side(
-            f32::from(position.x - geometry.bounds.x),
-            f32::from(position.y - geometry.bounds.y),
+            position.x - geometry.bounds.x,
+            position.y - geometry.bounds.y,
             geometry.cols,
             geometry.rows,
             geometry.cell_width,
@@ -100,8 +100,8 @@ impl TerminalDrawer {
                     let action = self.selection_drag.on_down(
                         terminal_id,
                         ScreenPoint {
-                            x: f32::from(event.position.x),
-                            y: f32::from(event.position.y),
+                            x: event.position.x,
+                            y: event.position.y,
                         },
                         point,
                         side,
@@ -214,8 +214,8 @@ impl TerminalDrawer {
         let action = self.selection_drag.on_move(
             terminal_id,
             ScreenPoint {
-                x: f32::from(event.position.x),
-                y: f32::from(event.position.y),
+                x: event.position.x,
+                y: event.position.y,
             },
             point,
             side,
@@ -276,7 +276,7 @@ impl TerminalDrawer {
         let Some((point, side)) = self.grid_point_and_side(terminal_id, position) else {
             return;
         };
-        let lines = self.whole_lines(terminal_id, -f32::from(delta));
+        let lines = self.whole_lines(terminal_id, -delta);
         self.workspace_store.read(cx).with_terminal_workspace_for(
             self.session_id.as_deref(),
             |workspace| {

@@ -234,7 +234,7 @@ pub(super) fn fit(rail: &RailView, cx: &ClientUi) -> Fit {
     fitted.borrow_mut().rows.retain(|key, _| rows.contains(key));
     Fit {
         rows,
-        edge: f32::from(cx.theme().tokens.spacing.sm),
+        edge: cx.theme().tokens.spacing.sm,
         fitted,
     }
 }
@@ -288,12 +288,11 @@ pub(super) fn body(
             block()
                 .fill_width()
                 .on_children_layout(move |bounds, _, cx| {
-                    if let Some(row) = bounds.first() {
-                        if fitted.borrow_mut().rows.insert(noted.clone(), row.height)
+                    if let Some(row) = bounds.first()
+                        && fitted.borrow_mut().rows.insert(noted.clone(), row.height)
                             != Some(row.height)
-                        {
-                            cx.invalidate(owner);
-                        }
+                    {
+                        cx.invalidate(owner);
                     }
                 })
                 .child(row)
@@ -309,10 +308,10 @@ pub(super) fn body(
                 block()
                     .fill_width()
                     .on_children_layout(move |bounds, _, cx| {
-                        if let Some(more) = bounds.first() {
-                            if fitted.borrow_mut().more.replace(more.height) != Some(more.height) {
-                                cx.invalidate(owner);
-                            }
+                        if let Some(more) = bounds.first()
+                            && fitted.borrow_mut().more.replace(more.height) != Some(more.height)
+                        {
+                            cx.invalidate(owner);
                         }
                     })
                     .child(

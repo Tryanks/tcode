@@ -154,7 +154,10 @@ impl SpeechState {
             return;
         };
         cx.spawn(async move |this, cx| {
-            crate::session::blocking(move || refresh()).await;
+            crate::session::blocking(move || {
+                refresh();
+            })
+            .await;
             _ = this.update(cx, |_, cx| cx.changed());
         })
         .detach();

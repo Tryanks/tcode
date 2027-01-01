@@ -322,7 +322,7 @@ impl ImageViewer {
                         return Err(tcode_client::original::error("viewer closed"));
                     }
                 }
-                smol::unblock(move || {
+                crate::session::blocking(move || {
                     crate::scene::Frames::decode(&bytes)
                         .map(|decoded| (Arc::new(decoded), Arc::<[u8]>::from(bytes)))
                         .map_err(tcode_client::original::error)

@@ -916,13 +916,12 @@ pub(crate) fn neighbour(from: Rect, panes: &[Rect], side: Side) -> Option<usize>
             Side::Up => (from.y - to.bottom(), across_columns(to)),
             Side::Down => (to.y - from.bottom(), across_columns(to)),
         };
-        let gap = f32::from(gap);
         (beside && gap >= -1.).then_some(gap)
     };
     let center = from.center();
     let offset = |to: &Rect| {
         let offset = to.center() - center;
-        f32::from(offset.x).abs() + f32::from(offset.y).abs()
+        offset.x.abs() + offset.y.abs()
     };
     panes
         .iter()

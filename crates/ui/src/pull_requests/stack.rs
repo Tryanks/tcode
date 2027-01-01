@@ -1958,7 +1958,7 @@ impl Component for StackDialog {
                         |_, (icon, color, text), _, _| {
                             block()
                                 .pad_top(4.0)
-                                .child(line(icon.clone(), *color, text.clone()))
+                                .child(line(*icon, *color, text.clone()))
                                 .widget()
                         },
                     );

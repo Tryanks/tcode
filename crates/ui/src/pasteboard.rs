@@ -29,25 +29,28 @@ pub(crate) fn native(cx: &mut ClientUi) {
         }
         #[cfg(target_os = "android")]
         if let Some(docs) = clipboard.read_documents() {
-            return Some(Contents::Files(Box::pin(smol::unblock(move || {
-                docs.into_iter()
-                    .map(|doc| {
-                        let bytes = doc.read(tcode_core::attachments::MAX_UPLOAD_BYTES as usize);
-                        let name = doc.name;
-                        match bytes {
-                            Some(bytes) => PickedEntry::Bytes(PickedFile {
-                                name,
-                                mime: doc.mime,
-                                bytes,
-                            }),
-                            None => PickedEntry::Unreadable {
-                                name,
-                                error: tcode_client::host::DeviceFailure::Unreadable,
-                            },
-                        }
-                    })
-                    .collect()
-            }))));
+            return Some(Contents::Files(Box::pin(crate::session::blocking(
+                move || {
+                    docs.into_iter()
+                        .map(|doc| {
+                            let bytes =
+                                doc.read(tcode_core::attachments::MAX_UPLOAD_BYTES as usize);
+                            let name = doc.name;
+                            match bytes {
+                                Some(bytes) => PickedEntry::Bytes(PickedFile {
+                                    name,
+                                    mime: doc.mime,
+                                    bytes,
+                                }),
+                                None => PickedEntry::Unreadable {
+                                    name,
+                                    error: tcode_client::host::DeviceFailure::Unreadable,
+                                },
+                            }
+                        })
+                        .collect()
+                },
+            ))));
         }
         let (mime, bytes) = clipboard.read_encoded_image()?;
         let file = PickedFile {

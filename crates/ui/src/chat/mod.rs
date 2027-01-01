@@ -483,7 +483,7 @@ impl ChatView {
 
     fn list_overhang(&self, width: f32) -> f32 {
         if self.pane_width > 0. && width >= (CONTENT_MAX_WIDTH + 2. * CONTENT_MIN_PADDING) {
-            let reach = f32::from(self.pane_width.max(width));
+            let reach = self.pane_width.max(width);
             ((reach / LIST_WIDTH_STEP).ceil() * LIST_WIDTH_STEP) - width
         } else {
             0.
@@ -1086,7 +1086,7 @@ impl ChatView {
         );
         let drawer = glide.mounted(1).then(|| {
             let drawer = self.terminal_drawer.clone();
-            let width = f32::from(window.viewport_size().width);
+            let width = window.viewport_size().width;
             if !drawer.read(cx).is_size(width, terminal_height) {
                 drawer.update(cx, |drawer, cx| drawer.resize(width, terminal_height, cx));
             }
@@ -1094,11 +1094,11 @@ impl ChatView {
                 .preferred(terminal_height)
         });
         let drawer_resize = self.terminal_drawer.clone();
-        let width = f32::from(window.viewport_size().width);
+        let width = window.viewport_size().width;
         let resized = move |state: &Model<crate::widgets::split::SplitState>, cx: &mut ClientUi| {
             let height = state.read(cx).sizes().get(1).copied();
             if let Some(height) = height {
-                drawer_resize.update(cx, |drawer, cx| drawer.resize(width, f32::from(height), cx));
+                drawer_resize.update(cx, |drawer, cx| drawer.resize(width, height, cx));
             }
         };
         crate::widgets::split::Split::new(

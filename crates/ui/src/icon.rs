@@ -90,7 +90,10 @@ fn mask(path: &SmolStr) -> Option<Image> {
     }
     let bytes = crate::assets::icon(path)?;
     let mut image = Image::svg(bytes, 2.5).ok()?;
-    for pixel in std::sync::Arc::make_mut(&mut image.pixels).chunks_exact_mut(4) {
+    for pixel in std::sync::Arc::make_mut(&mut image.pixels)
+        .as_chunks_mut::<4>()
+        .0
+    {
         pixel[..3].fill(255);
     }
     MASKS.lock().unwrap().insert(path.clone(), image.clone());

@@ -40,7 +40,7 @@ pub(crate) fn rasterize(svg: &[u8], scale: f32) -> Result<(crate::scene::Frames,
         &mut pixmap.as_mut(),
     );
     let mut pixels = pixmap.take();
-    for rgba in pixels.chunks_exact_mut(4) {
+    for rgba in pixels.as_chunks_mut::<4>().0 {
         let a = u32::from(rgba[3]);
         if a > 0 && a < 255 {
             for channel in &mut rgba[..3] {

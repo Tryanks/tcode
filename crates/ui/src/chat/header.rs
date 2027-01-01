@@ -745,15 +745,7 @@ impl ChatView {
                 crate::material::Bar::Strip,
                 false,
             ))
-            .child(self.render_header_bar(
-                title,
-                is_draft,
-                cwd,
-                agents_cue,
-                f32::from(self.width),
-                window,
-                cx,
-            ))
+            .child(self.render_header_bar(title, is_draft, cwd, agents_cue, self.width, window, cx))
             .widget()
     }
 
@@ -1312,7 +1304,9 @@ impl ChatView {
             )
             .on_children_layout(move |bounds, window, _| {
                 let labels = bounds
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|pair| pair[0].width - pair[1].width)
                     .sum::<f32>();
                 if measured.replace(Some(labels)) != Some(labels) {

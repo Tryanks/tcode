@@ -666,15 +666,15 @@ impl Component for PreviewPanel {
             .grow()
             .min_height(0.0)
             .fill_width();
-        let panel = kids!(
+
+        kids!(
             vstack()
                 .fill()
                 .on_action(cx.handler(Self::on_preview_action)),
             self.render_chrome(state == 0, window, cx),
             ..self.render_port_row(window, cx),
             body
-        );
-        panel
+        )
     }
 }
 

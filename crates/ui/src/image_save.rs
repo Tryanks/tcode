@@ -95,7 +95,7 @@ pub(crate) fn copy(image: SavableImage, window: &mut Surface, cx: &mut ClientUi)
         .spawn(cx, async move |cx| {
             let copied = async {
                 let bytes = encoded.await?;
-                smol::unblock(move || clipboard_png(bytes, scale, paper)).await
+                crate::session::blocking(move || clipboard_png(bytes, scale, paper)).await
             }
             .await;
             let _ = cx.with_surface(|window, cx| match copied {

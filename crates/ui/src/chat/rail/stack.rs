@@ -113,7 +113,7 @@ fn least(natural: f32, rigid: bool) -> f32 {
     if rigid {
         natural
     } else {
-        natural.min(f32::from(MIN_BODY))
+        natural.min(MIN_BODY)
     }
 }
 
@@ -229,8 +229,8 @@ impl Element for Layout {
             min: Size::new(width, 0.),
             max: Size::new(width, f32::INFINITY),
         };
-        let gap = f32::from(self.gap);
-        let mut room = f32::from(bounds.height);
+        let gap = self.gap;
+        let mut room = bounds.height;
         let mut headers = Vec::with_capacity(self.cards.len());
         let mut demands = Vec::with_capacity(self.cards.len());
         let fitted: Vec<Option<Fitted>> = self

@@ -744,7 +744,7 @@ impl Owned {
         now: Instant,
     ) {
         Self::entry(&mut self.values(), key, || Glide {
-            from: from.clone(),
+            from,
             target: from,
             started_at: now,
             duration: Duration::ZERO,
@@ -766,8 +766,8 @@ impl Owned {
         let now = cx.clock().now();
         let mut values = self.values();
         let at_rest = |target: &T| Glide {
-            from: target.clone(),
-            target: target.clone(),
+            from: *target,
+            target: *target,
             started_at: now,
             duration: curve.duration(),
             share: 1.,
@@ -787,7 +787,7 @@ impl Owned {
         let finished = elapsed >= glide.duration;
         let progress = Curve::new(glide.duration).progress(elapsed);
         let value = if finished {
-            glide.target.clone()
+            glide.target
         } else {
             glide.from.interpolate(glide.target, progress)
         };
@@ -798,7 +798,7 @@ impl Owned {
                 1.
             };
             *glide = Glide {
-                from: value.clone(),
+                from: value,
                 target,
                 started_at: now,
                 duration: curve.duration().mul_f32(share),
@@ -809,7 +809,7 @@ impl Owned {
         }
         if glide.from != glide.target {
             if finished {
-                glide.from = glide.target.clone();
+                glide.from = glide.target;
             } else {
                 window.request_animation_frame();
                 return (value, false);

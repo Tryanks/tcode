@@ -44,7 +44,7 @@ pub(super) struct BodyLayout {
 
 impl BodyLayout {
     pub(super) fn of(width: f32, has_cards: bool, side_share: Option<f32>, compact: bool) -> Self {
-        let body = f32::from(width);
+        let body = width;
         let room = (body - CHAT_CONTENT_MAX_WIDTH) / 2. - CHAT_RAIL_GAP - CHAT_RAIL_EDGE;
         let rail_width = room.clamp(CHAT_RAIL_NARROWEST, CHAT_RAIL_WIDEST);
         let widest_side = side_widest(body);
@@ -72,7 +72,7 @@ impl BodyLayout {
             }),
             presence: 0.,
             side,
-            side_width: side_width,
+            side_width,
             side_reach: (if compact {
                 0.
             } else {
@@ -100,7 +100,7 @@ impl BodyLayout {
 
     pub(super) fn fits_side(&self) -> bool {
         fits(
-            f32::from(self.body),
+            self.body,
             PANEL_CONTENT_MIN_WIDTH + CHAT_SIDE_GRIP,
             CHAT_CONTENT_MAX_WIDTH,
         )
@@ -111,14 +111,11 @@ impl BodyLayout {
     }
 
     pub(super) fn side_share_at(&self, width: f32) -> f32 {
-        let body = f32::from(self.body);
+        let body = self.body;
         if body <= 0. {
             return 0.;
         }
-        f32::from(width)
-            .min(side_widest(body))
-            .max(PANEL_CONTENT_MIN_WIDTH)
-            / body
+        width.min(side_widest(body)).max(PANEL_CONTENT_MIN_WIDTH) / body
     }
 
     pub(super) fn at(self, presence: f32, side_presence: f32) -> Self {

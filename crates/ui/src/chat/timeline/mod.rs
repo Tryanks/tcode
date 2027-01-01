@@ -140,7 +140,7 @@ impl TimelineView {
         window: &mut Surface,
         cx: &mut ModelCx<Self>,
     ) -> Self {
-        let height = f32::from(window.viewport_size().height);
+        let height = window.viewport_size().height;
         let overdraw = timeline_overdraw(height);
         let list_state = RowList::new(0, overdraw);
         list_state.follow(true);
@@ -604,7 +604,7 @@ impl TimelineView {
                 .filter(|index| self.rows.get(*index).is_some_and(|row| row.first_in_turn))
                 .filter_map(|index| {
                     let row = on_screen(index)?;
-                    Some((index, f32::from(row.center().y - middle).abs()))
+                    Some((index, (row.center().y - middle).abs()))
                 })
                 .min_by(|(_, a), (_, b)| a.total_cmp(b))
                 .map(|(index, _)| index)
@@ -676,7 +676,7 @@ pub(super) fn history_screens_covered(list: &RowList, leading: f32) -> Option<f3
     let height = list.viewport().height;
     (height > 0.).then(|| {
         let above = list.offset() - leading;
-        f32::from(above.max(0.)) / f32::from(height)
+        above.max(0.) / height
     })
 }
 
@@ -976,7 +976,7 @@ impl TimelineView {
                 if let Some(offset) = carried_offset {
                     self.list_state.restore(ListPosition {
                         index: self.list_state.top().index,
-                        offset: offset,
+                        offset,
                     });
                     self.carried_anchor = true;
                 }

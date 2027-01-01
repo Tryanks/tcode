@@ -1778,7 +1778,7 @@ impl PullRequestView {
         page.conversation_view
             .shared
             .begin_frame(state.viewport(), cx);
-        let scope = u64::from(f32::from(state.viewport().width).to_bits());
+        let scope = u64::from(state.viewport().width.to_bits());
         let view = cx.owner();
         crate::scene::block()
             .id("pr-conversation")

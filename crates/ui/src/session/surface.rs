@@ -62,7 +62,10 @@ impl Surface {
         }
     }
 
-    pub(super) fn set_info(&mut self, info: WindowInfo, cx: &mut ClientUi) {
+    pub(super) fn set_info(&mut self, mut info: WindowInfo, cx: &mut ClientUi) {
+        if crate::window_caption::has_traffic_lights(cx) && !info.fullscreen {
+            info.safe_area.top = 0.;
+        }
         if info != self.info {
             self.info = info;
             let environment = cx.global::<Model<WindowInfo>>().clone();

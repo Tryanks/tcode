@@ -156,7 +156,7 @@ impl Picker {
         self.entries.clear();
         self.grid_scroll.restore(Default::default());
         self.path.update(cx, |input, cx| {
-            input.set_value(directory.to_string_lossy().to_string(), window, cx)
+            input.set_value(directory.to_string_lossy(), window, cx)
         });
         self.search
             .update(cx, |input, cx| input.set_value("", window, cx));
@@ -175,7 +175,7 @@ impl Picker {
                     entries,
                 }) => {
                     this.path.update(cx, |input, cx| {
-                        input.set_value(directory.to_string_lossy().to_string(), window, cx)
+                        input.set_value(directory.to_string_lossy(), window, cx)
                     });
                     this.parent = parent;
                     this.entries = entries;
@@ -321,11 +321,10 @@ impl Component for Picker {
                 .filter(|&index| self.entries[index].name.to_lowercase().contains(&search))
                 .collect(),
         );
-        let columns = ((f32::from(self.grid_width) + TILE_GAP) / (TILE_WIDTH + TILE_GAP))
+        let columns = ((self.grid_width + TILE_GAP) / (TILE_WIDTH + TILE_GAP))
             .floor()
             .max(1.) as usize;
-        let viewport_height =
-            (f32::from(window.viewport_size().height) * 0.9 - 360.).clamp(48., 320.);
+        let viewport_height = (window.viewport_size().height * 0.9 - 360.).clamp(48., 320.);
         let leaving = crate::motion::shown_if("icon-file-loading", self.loading, window, cx);
         let arriving = crate::motion::step(
             ("icon-file-grid", "opacity"),

@@ -1315,7 +1315,7 @@ fn open_mark(
     let field = cx.model(|cx| {
         InputState::new(window, cx)
             .placeholder(unset)
-            .default_value(current.unwrap_or_default().to_owned())
+            .default_value(current.unwrap_or_default())
     });
     open_input_dialog(
         (dialog, title, tr!("machines.label.save").into()),

@@ -301,7 +301,7 @@ impl Component for SpineView {
             .read(cx)
             .absolute_turn_for(self.session_id.as_deref(), 0);
         let reading = self.reading.map(|turn| turn + offset);
-        let height = f32::from(self.bounds.get().height);
+        let height = self.bounds.get().height;
         let fit = (((height - 2. * MARGIN) / PITCH).max(1.) as usize).min(rows.len());
         let last_first = rows.len() - fit;
         if self.pointer.is_none() {
@@ -465,7 +465,7 @@ impl Component for SpineView {
             .pointer()
             .on_move_pointer(cx.handler(|this, event: &Pointer, window, cx| {
                 if !window.last_input_was_touch() {
-                    let y = f32::from(event.position.y - this.bounds.get().y);
+                    let y = event.position.y - this.bounds.get().y;
                     this.point(y, cx);
                 }
             }))
@@ -490,8 +490,8 @@ impl Component for SpineView {
             })
             .on_activate(cx.handler(move |this, event: &Activation, _, cx| {
                 let spine = this.bounds.get();
-                let y = f32::from(event.position.y - spine.y);
-                let (_, mark) = pointed(count, f32::from(spine.height), y);
+                let y = event.position.y - spine.y;
+                let (_, mark) = pointed(count, spine.height, y);
                 if let Some(row) = this.rows().get(this.first + mark) {
                     this.go(row.turn, cx);
                 }

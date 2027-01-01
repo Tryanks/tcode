@@ -662,7 +662,7 @@ impl Download {
 impl Default for Download {
     fn default() -> Self {
         Self(Rc::new(|url| {
-            Box::pin(smol::unblock(move || {
+            Box::pin(crate::session::blocking(move || {
                 let parsed = url::Url::parse(&url).map_err(|error| error.to_string())?;
                 if !matches!(parsed.scheme(), "http" | "https") {
                     return Err("unsupported asset URL".into());

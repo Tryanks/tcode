@@ -215,9 +215,13 @@ impl Focus {
                 {
                     focus.0.target.set(None);
                     if focus.0.contains.get() || focus.0.focused.get() {
-                        page.update(|surface, cx| {
-                            focus.change(&Event::Focus(false), surface, cx);
-                            focus.change(&Event::FocusWithin(false), surface, cx);
+                        page.update(|_, cx| {
+                            cx.after_requests(move |surface, cx| {
+                                if focus.target().is_none() {
+                                    focus.change(&Event::Focus(false), surface, cx);
+                                    focus.change(&Event::FocusWithin(false), surface, cx);
+                                }
+                            });
                         });
                     }
                 }
@@ -231,7 +235,9 @@ impl Focus {
         view.focusable()
             .tab_index(self.tab_order())
             .on_event(move |cx, event| {
-                if matches!(event, Event::Focus(_) | Event::FocusWithin(_)) {
+                if matches!(event, Event::Focus(_) | Event::FocusWithin(_))
+                    && focus.target().map(Target::id) == Some(id)
+                {
                     page.event(cx, |surface, client| focus.change(event, surface, client));
                 }
                 false
