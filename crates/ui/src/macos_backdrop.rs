@@ -110,13 +110,6 @@ pub(crate) fn sync_appearance(mode: ThemeMode, cx: &mut ClientUi) {
     backdrop.mode = Some(mode);
 }
 
-/// Start the glass toward `mode`'s appearance with the theme's glide.
-///
-/// Gap: AppKit gives the glass no transition between appearances, and it is
-/// drawn outside GPUI's scene, so GPUI cannot fade anything over it either.
-/// So a glass of the new appearance goes in under the one shown, which fades
-/// out over it on the glide's own frames ([`glide_step`]) and then leaves, as
-/// `motion::native_fade` fades the web views it has no other way to fade.
 pub(crate) fn glide_appearance(mode: ThemeMode, cx: &mut ClientUi) {
     let Some(backdrop) = cx.try_global::<SystemBackdrop>() else {
         return;

@@ -405,8 +405,7 @@ sake.
    every time but depends on the suite's timing, on the wall clock, or on a
    frame the platform would have drawn differently is the test driver's
    fault, however the assertion reads: make the driver behave like the running
-   app (frames, clocks, input) and stop there if that settles it. The gpui-fast
-   switch (#555) was this case for every one of its ten failures.
+   app (frames, clocks, input) and stop there if that settles it.
 2. **Judge the assertion, not the diff.** Name the contract the test states
    and where it comes from: a behaviour a user path reaches, a recorded
    fixture, or a known regression; name the credible regression that would

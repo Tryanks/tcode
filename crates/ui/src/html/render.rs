@@ -721,9 +721,6 @@ fn render_static_input(
             .checked(checked)
             .disabled(true)
             .widget(),
-        // Gap: `widgets::radio` draws a list of titled option rows and
-        // gpui-base's `Radio` draws no indicator of its own, so a lone
-        // `<input type="radio">` has no widget; this is the indicator alone.
         "radio" => block()
             .size(16.0)
             .fixed()

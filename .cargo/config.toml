@@ -33,4 +33,4 @@ zstd-safe = { opt-level = 3 }
 zstd-sys = { opt-level = 3 }
 turso_core = { opt-level = 3 }
 turso_parser = { opt-level = 3 }
-gpui-fast = { opt-level = 1 }
+fuju = { opt-level = 1 }

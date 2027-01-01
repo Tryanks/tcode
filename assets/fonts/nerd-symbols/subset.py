@@ -11,8 +11,6 @@ from fontTools.ttLib import TTFont
 
 font = TTFont(sys.argv[1], recalcTimestamp=False)
 primary = TTFont(Path(__file__).parent.parent / 'lilex/Lilex-Regular.ttf')
-# CosmicTextSystem::load_family rejects faces without 'm'. Keep that one
-# validation glyph, plus symbols absent from the existing primary font.
 codepoints = set(font.getBestCmap()) - set(primary.getBestCmap())
 codepoints.add(ord('m'))
 options = subset.Options()
