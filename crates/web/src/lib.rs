@@ -40,18 +40,9 @@ pub const APP: BrowserApp = BrowserApp {
         ("/Lilex-Italic.ttf", assets::LILEX_ITALIC),
         ("/Lilex-BoldItalic.ttf", assets::LILEX_BOLD_ITALIC),
         ("/TcodeTerminalSymbols.ttf", assets::TERMINAL_SYMBOLS),
-        (
-            "/NotoSans-Regular.ttf",
-            include_bytes!("../assets/NotoSans-Regular.ttf"),
-        ),
-        (
-            "/NotoSansSC-Regular.otf",
-            include_bytes!("../assets/NotoSansSC-Regular.otf"),
-        ),
-        (
-            "/NotoSansJP-Regular.otf",
-            include_bytes!("../assets/NotoSansJP-Regular.otf"),
-        ),
+        ("/NotoSans-Regular.ttf", assets::noto::SANS),
+        ("/NotoSansSC-Regular.otf", assets::noto::SANS_SC),
+        ("/NotoSansJP-Regular.otf", assets::noto::SANS_JP),
     ],
     max_input: remote::MAX_MESSAGE_BYTES,
     run,

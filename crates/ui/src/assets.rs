@@ -21,6 +21,15 @@ pub const LILEX_BOLD_ITALIC: &[u8] =
 pub const NOTO_SANS_SC: &[u8] =
     include_bytes!("../../../assets/fonts/noto-sans-sc/NotoSansSC-GB2312.otf");
 
+#[cfg(feature = "browser")]
+pub mod noto {
+    pub const SANS: &[u8] = include_bytes!("../../../assets/fonts/noto-sans/NotoSans-Regular.ttf");
+    pub const SANS_SC: &[u8] =
+        include_bytes!("../../../assets/fonts/noto-sans/NotoSansSC-Regular.otf");
+    pub const SANS_JP: &[u8] =
+        include_bytes!("../../../assets/fonts/noto-sans/NotoSansJP-Regular.otf");
+}
+
 pub const TERMINAL_SYMBOLS: &[u8] =
     include_bytes!("../../../assets/fonts/nerd-symbols/TcodeTerminalSymbols.ttf");
 

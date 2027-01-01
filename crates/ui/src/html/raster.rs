@@ -21,7 +21,8 @@ pub(crate) const SVG_SCALE: f32 = 2.;
 use resvg::usvg::{self, fontdb};
 
 pub(crate) fn rasterize(svg: &[u8], scale: f32) -> Result<(crate::scene::Frames, Size), String> {
-    static OPTIONS: std::sync::LazyLock<usvg::Options<'static>> = std::sync::LazyLock::new(options);
+    static OPTIONS: std::sync::LazyLock<usvg::Options<'static>> =
+        std::sync::LazyLock::new(|| options(fonts()));
     let tree = usvg::Tree::from_data(svg, &OPTIONS).map_err(|error| error.to_string())?;
     let natural = tree.size();
     let factor = scale
@@ -59,14 +60,27 @@ pub(crate) fn rasterize(svg: &[u8], scale: f32) -> Result<(crate::scene::Frames,
 fn fonts() -> fontdb::Database {
     let mut db = fontdb::Database::new();
     db.load_system_fonts();
-    db.load_font_data(crate::assets::DM_SANS.to_vec());
-    db.load_font_data(crate::assets::LILEX_REGULAR.to_vec());
+    load_ui_fonts(&mut db);
     db
 }
 
-fn options() -> usvg::Options<'static> {
-    let db = fonts();
+#[cfg(not(target_os = "ios"))]
+fn load_ui_fonts(db: &mut fontdb::Database) {
+    let mut add = |bytes: &'static [u8]| {
+        db.load_font_source(fontdb::Source::Binary(Arc::new(bytes)));
+    };
+    add(crate::assets::DM_SANS);
+    add(crate::assets::LILEX_REGULAR);
+    #[cfg(feature = "browser")]
+    {
+        use crate::assets::noto;
+        add(noto::SANS);
+        add(noto::SANS_SC);
+        add(noto::SANS_JP);
+    }
+}
 
+fn options(db: fontdb::Database) -> usvg::Options<'static> {
     let default_family = db
         .query(&fontdb::Query {
             families: &[fontdb::Family::SansSerif],
@@ -106,8 +120,7 @@ fn fonts() -> fontdb::Database {
     for dir in ["/system/fonts", "/product/fonts", "/system_ext/fonts"] {
         db.load_fonts_dir(dir);
     }
-    db.load_font_data(crate::assets::DM_SANS.to_vec());
-    db.load_font_data(crate::assets::LILEX_REGULAR.to_vec());
+    load_ui_fonts(&mut db);
     set_generic_families(&mut db);
     db
 }
@@ -219,5 +232,28 @@ impl<K: PartialEq, V: Clone> Recent<K, V> {
                 self.bytes -= (self.weigh)(&old);
             }
         }
+    }
+}
+
+#[cfg(all(feature = "browser", not(target_os = "ios")))]
+#[test]
+fn browser_diagrams_show_chinese_and_japanese_on_hosts_without_fonts() {
+    let mut db = fontdb::Database::new();
+    load_ui_fonts(&mut db);
+    let label = "这个图表のデータ";
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="36"><text y="24" font-family="sans-serif">{label}</text></svg>"#
+    );
+    let tree = usvg::Tree::from_str(&svg, &options(db)).unwrap();
+    let [usvg::Node::Text(text)] = tree.root().children() else {
+        panic!("missing diagram label");
+    };
+    let glyphs = text
+        .layouted()
+        .iter()
+        .flat_map(|span| &span.positioned_glyphs);
+    assert_eq!(glyphs.clone().count(), label.chars().count());
+    for glyph in glyphs {
+        assert_ne!(glyph.id.0, 0, "missing {}", glyph.text);
     }
 }
