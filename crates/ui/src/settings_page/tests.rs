@@ -570,6 +570,91 @@ fn network_settings_are_shown_only_to_hosts_that_understand_them(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn terminal_settings_use_the_selected_hosts_shells_and_save_only_on_apply(cx: &mut TestAppContext) {
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let old = ScriptedHost::remote_at(49, cx);
+    old.seed_settings(Default::default());
+    let (old_page, old_cx) = mount_page(old.store.clone(), cx);
+    old_page.update(old_cx, |page, cx| page.open_section("terminal", cx));
+    draw_settled(old_cx);
+    assert!(old_cx.debug_bounds("settings-terminal-shell-row").is_none());
+    assert!(
+        !old.queries()
+            .iter()
+            .any(|(_, q)| *q == Query::TerminalShells)
+    );
+
+    let host = ScriptedHost::remote_at(50, cx);
+    host.seed_settings(Default::default());
+    let (page, cx) = mount_page(host.store.clone(), cx);
+    page.update(cx, |page, cx| page.open_section("terminal", cx));
+    draw_settled(cx);
+    let id = host
+        .queries()
+        .into_iter()
+        .find(|(_, q)| *q == Query::TerminalShells)
+        .unwrap()
+        .0;
+    let path = r#""C:\Program Files\PowerShell\7\pwsh.exe""#;
+    host.reply_query(
+        id,
+        Ok(QueryResponse::TerminalShells(
+            tcode_protocol::TerminalShells {
+                automatic: path.into(),
+                choices: vec![path.into(), "cmd.exe".into()],
+            },
+        )),
+    );
+    draw_settled(cx);
+    let picker = cx.debug_bounds("terminal-shell-picker").unwrap();
+    cx.simulate_click(picker.center(), Default::default());
+    draw_settled(cx);
+    let option = cx.debug_bounds("terminal-shell-0").unwrap();
+    cx.simulate_click(option.center(), Default::default());
+    draw_settled(cx);
+    let field = page.read_with(cx, |page, _| page.terminal.input.state.clone());
+    assert_eq!(field.read_with(cx, |input, _| input.value()), path);
+    let line = format!("{path} -NoLogo");
+    cx.update(|window, cx| field.update(cx, |input, cx| input.replace_all(&line, window, cx)));
+    draw_settled(cx);
+    assert!(host.commands().is_empty());
+    let apply = cx.debug_bounds("apply-terminal-shell").unwrap();
+    cx.simulate_click(apply.center(), Default::default());
+    cx.run_until_parked();
+    let commands = host.commands();
+    let [
+        (
+            id,
+            Command::PatchSettings {
+                patch: SettingsPatch::TerminalShell(Some(saved)),
+            },
+        ),
+    ] = commands.as_slice()
+    else {
+        panic!("unexpected settings change: {commands:?}");
+    };
+    assert_eq!(saved, &line);
+    host.seed_settings(tcode_core::settings::Settings {
+        terminal_shell: Some(line),
+        ..Default::default()
+    });
+    host.ack(*id, Ok(CommandResponse::Unit));
+    draw_settled(cx);
+    let reset = cx.debug_bounds("reset-terminal-shell").unwrap();
+    cx.simulate_click(reset.center(), Default::default());
+    cx.run_until_parked();
+    assert!(matches!(
+        host.commands().as_slice(),
+        [(
+            _,
+            Command::PatchSettings {
+                patch: SettingsPatch::TerminalShell(None)
+            }
+        )]
+    ));
+}
+
+#[gpui::test]
 fn network_proxy_input_starts_empty_and_sends_its_edit_and_clear(cx: &mut TestAppContext) {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));

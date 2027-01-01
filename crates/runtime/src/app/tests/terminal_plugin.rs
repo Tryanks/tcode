@@ -13,8 +13,8 @@ mod shell {
 }
 #[cfg(windows)]
 mod shell {
-    pub const READY_THEN_WAIT: &str = "echo ready & set /p x=& exit 3";
-    pub const WAIT: &str = "set /p x=";
+    pub const READY_THEN_WAIT: &str = "Write-Output ready; $null = Read-Host; exit 3";
+    pub const WAIT: &str = "Read-Host";
     pub const END_WAIT: &str = "\r";
 }
 
@@ -405,6 +405,40 @@ fn typing_reaches_the_program() {
         agent.call(cx, "terminal_type", end_it),
         Err(format!("terminal {id} has exited; nothing was typed"))
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_shell_change_applies_to_new_tabs_and_restarted_commands_but_keeps_open_shells() {
+    let (agent, host, cx) = &mut scene();
+    let shell = host.store.root().join("my bash");
+    let startup = host.store.root().join("my bashrc");
+    std::os::unix::fs::symlink("/bin/bash", &shell).unwrap();
+    std::fs::write(&startup, "export TCODE_RC_MARKER='from my bashrc'\n").unwrap();
+    host.state.patch(
+        cx,
+        SettingsPatch::TerminalShell(Some(format!(
+            r#""{}" --rcfile "{}""#,
+            shell.display(),
+            startup.display()
+        ))),
+    );
+    let tab = host.users_tab(cx, "thread");
+    let invalid = Command::PatchSettings {
+        patch: SettingsPatch::TerminalShell(Some(host.store.root().display().to_string())),
+    };
+    assert_eq!(host.state.cmd_err_code(cx, invalid), "invalid_shell");
+    let check = r#"test "$TCODE_RC_MARKER" = "from my bashrc""#;
+    let (run, code) = agent.run_to_its_end(cx, check);
+    assert_eq!(code, Some(0));
+
+    host.state.patch(cx, SettingsPatch::TerminalShell(None));
+    type_as_user(&host.state, cx, tab, &format!("{check}; exit $?\r"));
+    assert_eq!(agent.ended(cx, tab), Some(0));
+    let before = host.state.read(|state| state.terminal_handle(run).unwrap());
+    agent.restart(&host.state, cx, run);
+    cx.run_until(|state| !Arc::ptr_eq(&state.terminal_handle(run).unwrap(), &before));
+    assert_eq!(agent.ended(cx, run), Some(1));
 }
 
 #[cfg(unix)]

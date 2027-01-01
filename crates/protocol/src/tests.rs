@@ -245,6 +245,33 @@ fn what_plugins_and_terminals_added_has_a_literal_wire_and_may_be_absent() {
     fn decode<T: DeserializeOwned>(line: &str) -> Result<T, ProtocolError> {
         serde_json::from_str(line).map_err(|error| ProtocolError::decode(error.to_string()))
     }
+    let old: tcode_core::settings::Settings = decode(r#"{"browser":{"enabled":false}}"#).unwrap();
+    assert_eq!(old.terminal_shell, None);
+    assert_wire(
+        &SettingsPatch::TerminalShell(Some(
+            r#""C:\Program Files\PowerShell\7\pwsh.exe" -NoLogo"#.into(),
+        )),
+        json!({"type": "terminal_shell", "content": "\"C:\\Program Files\\PowerShell\\7\\pwsh.exe\" -NoLogo"}),
+        decode,
+    );
+    assert_wire(
+        &SettingsPatch::TerminalShell(None),
+        json!({"type": "terminal_shell", "content": null}),
+        decode,
+    );
+    assert_wire(
+        &Query::TerminalShells,
+        json!({"type": "terminal_shells"}),
+        decode,
+    );
+    assert_wire(
+        &QueryResponse::TerminalShells(TerminalShells {
+            automatic: "/bin/zsh -l".into(),
+            choices: vec!["/bin/zsh".into(), "/bin/bash".into()],
+        }),
+        json!({"type":"terminal_shells","content":{"automatic":"/bin/zsh -l","choices":["/bin/zsh","/bin/bash"]}}),
+        decode,
+    );
     for (enabled, wire) in [(Some(false), json!(false)), (None, json!(null))] {
         assert_wire(
             &SettingsPatch::TcodePlugin {

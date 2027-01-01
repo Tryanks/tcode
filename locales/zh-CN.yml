@@ -849,6 +849,18 @@ settings:
     automatic:
       title: "自动检查更新"
       description: "启动时检查 Tcode 的新版本，之后每六小时再检查一次。Tcode 能自行安装时会提前下载好，等你重启。"
+  terminal:
+    section: "新终端"
+    path: "Shell 路径"
+    description: "从列表选择 Shell，也可以输入程序名或路径，后面可加启动参数。含空格的路径请用双引号括起来。"
+    automatic: "自动选择"
+    detected: "自动选择 · %{shell}"
+    choose: "选择这台主机上的 Shell"
+    apply: "应用"
+    invalid: "这台主机无法使用指定的 Shell。请检查路径、引号和执行权限。"
+    failure: "无法保存 Shell 设置。%{error}"
+    unavailable: "无法列出这台主机上的 Shell。%{error}"
+    scope: "这台主机上新建或重启的终端都会使用此 Shell，包括智能体启动的命令。留空可恢复自动选择。"
   network:
     updates: "更新服务器"
     test: "测试"

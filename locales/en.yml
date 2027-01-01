@@ -849,6 +849,18 @@ settings:
     automatic:
       title: "Check automatically"
       description: "Look for a new Tcode at launch and every six hours. Where Tcode can install the update itself, it is downloaded ahead and waits for you to restart."
+  terminal:
+    section: "NEW TERMINALS"
+    path: "Shell path"
+    description: "Choose a shell or enter a program name or path followed by any arguments. Use double quotes around paths that contain spaces."
+    automatic: "Automatic"
+    detected: "Automatic · %{shell}"
+    choose: "Choose a shell on this machine"
+    apply: "Apply"
+    invalid: "This machine can’t use that shell. Check the path, quotes and execute permissions."
+    failure: "Couldn’t save the shell. %{error}"
+    unavailable: "Couldn’t list shells on this machine. %{error}"
+    scope: "New and restarted terminals on this machine use this shell, including commands started by agents. Leave the field blank for automatic selection."
   network:
     updates: "Update server"
     test: "Test"
