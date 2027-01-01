@@ -6504,9 +6504,9 @@ dependencies = [
 
 [[package]]
 name = "latex-rust"
-version = "3.1.0"
+version = "4.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dbb40ac7dd13dc171ececcda12e75563756cff85406cc8304a57348f8ea9d399"
+checksum = "def11bddd9b320dc2731c6caf54998387ff32cc9538720f61e977d38ec7accd6"
 dependencies = [
  "skrifa 0.39.0",
 ]
