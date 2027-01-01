@@ -80,11 +80,24 @@ impl WindowSpec {
         Ok(self)
     }
     pub fn new(title: impl Into<String>, build: impl FnOnce(&mut Ui)) -> Self {
-        let mut app = App::new(build);
+        Self::mount(title, Fonts::default(), build)
+    }
+    /// Install application fonts before the first binding or measurement runs.
+    pub fn new_with_fonts(
+        title: impl Into<String>,
+        faces: &[Typeface],
+        build: impl FnOnce(&mut Ui),
+    ) -> Result<Self, String> {
+        Ok(Self::mount(title, load_faces(faces)?, build))
+    }
+    fn mount(title: impl Into<String>, fonts: Fonts, build: impl FnOnce(&mut Ui)) -> Self {
+        let app = App::with_text_system(fonts.clone(), build);
         #[cfg(target_vendor = "apple")]
-        app.set_editing_convention(EditingConvention::Apple);
-        let fonts = Fonts::default();
-        app.set_text_system(fonts.clone());
+        let app = {
+            let mut app = app;
+            app.set_editing_convention(EditingConvention::Apple);
+            app
+        };
         Self {
             app,
             fonts,

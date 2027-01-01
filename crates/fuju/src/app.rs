@@ -2,7 +2,7 @@ use crate::{
     ui::{Node, Tree, TreeRef},
     *,
 };
-use std::ops::Range;
+use std::{ops::Range, rc::Rc};
 mod window;
 pub use window::*;
 mod accessibility;
@@ -11,6 +11,8 @@ mod engine;
 pub use engine::LayoutChildren;
 pub(crate) use engine::LayoutNode;
 mod drag;
+mod geometry;
+pub use geometry::*;
 mod gestures;
 pub(crate) use drag::DragSource;
 pub use drag::{DragData, DragPhase};
@@ -24,7 +26,7 @@ pub use text_geometry::TextGeometry;
 pub struct App {
     rt: Runtime,
     pub(crate) tree: TreeRef,
-    fonts: TextContext,
+    fonts: Rc<dyn TextSystem>,
     size: Size,
     scale: f32,
     focus: Option<NodeId>,
@@ -38,18 +40,28 @@ pub struct App {
     clipboard: Option<String>,
     transfer: Option<(NodeId, edit::Transfer)>,
     focus_stack: Vec<(NodeId, Option<NodeId>)>,
-    retry_layout: bool,
+    // Layout can settle long before the host is ready to present it.
+    redraw_pending: bool,
     clear: Color,
     window_focused: bool,
 }
 impl App {
+    /// A deterministic application with fixed test metrics.
     pub fn new(build: impl FnOnce(&mut Ui)) -> Self {
+        Self::with_text_system(TestFonts, build)
+    }
+    /// Mount the initial tree with the host's text system already available.
+    pub fn with_text_system(fonts: impl TextSystem + 'static, build: impl FnOnce(&mut Ui)) -> Self {
+        let fonts: Rc<dyn TextSystem> = Rc::new(fonts);
         let mut rt = Runtime::new();
         let scope = rt.root();
         let requests = rt.state(scope, Vec::new());
-        let tree = Tree::new(scope, requests, WindowHandle::new(&mut rt, requests));
+        let tree = Tree::new(
+            scope,
+            requests,
+            WindowHandle::new(&mut rt, requests, fonts.clone()),
+        );
         let parent = tree.borrow().root;
-        let fonts = tree.borrow().fonts.clone();
         build(&mut Ui {
             rt: &mut rt,
             scope,
@@ -73,7 +85,7 @@ impl App {
             clipboard: None,
             transfer: None,
             focus_stack: vec![],
-            retry_layout: false,
+            redraw_pending: false,
             clear: Color::WHITE,
             window_focused: true,
         }
@@ -92,7 +104,11 @@ impl App {
     }
 
     pub fn set_text_system(&mut self, fonts: impl TextSystem + 'static) {
-        self.fonts.install(fonts);
+        self.fonts = Rc::new(fonts);
+        let slot = self.window().fonts;
+        self.rt.run(self.rt.root(), |cx| {
+            slot.update(cx, |f| *f = self.fonts.clone())
+        });
         let mut t = self.tree.borrow_mut();
         for n in t.nodes.values_mut() {
             n.dirty = true;
@@ -139,7 +155,7 @@ impl App {
     }
     /// Next timer deadline, or zero when this window needs a frame now.
     pub fn next_wake(&self) -> Option<std::time::Duration> {
-        if self.tree.borrow().changed || self.has_window_requests() {
+        if self.redraw_pending || self.tree.borrow().changed || self.has_window_requests() {
             Some(std::time::Duration::ZERO)
         } else {
             self.rt.next_wake()
@@ -155,35 +171,46 @@ impl App {
     }
     fn layout(&mut self) {
         let mut t = self.tree.borrow_mut();
+        self.redraw_pending = true;
+        t.changed = false;
         if t.layout_dirty || t.structure {
-            t.compute(&self.fonts, self.size);
+            t.compute(self.fonts.as_ref(), self.size);
         }
-        t.place_all(&self.fonts, self.size);
+        t.place_all(self.fonts.as_ref(), self.size);
     }
     pub fn flush(&mut self) {
+        let mut settling = false;
         for _ in 0..32 {
             self.rt.flush();
-            if !self.tree.borrow().changed && !self.has_requests() {
+            if self.tree.borrow().changed {
+                self.layout();
+                settling = true;
+                if ui::refresh_lists(&mut self.rt, &self.tree) {
+                    continue;
+                }
+            } else if !settling && !self.has_requests() {
                 return;
             }
-            self.layout();
-            if ui::refresh_lists(&mut self.rt, &self.tree)
-                || self.sync_overlays()
+            // Focus, scroll and host callbacks can queue writes without
+            // moving any node. Finish publication even in that case.
+            if self.sync_overlays()
                 || self.release_inactive_targets()
                 || self.deliver_requests()
                 || self.report_scroll()
-                || self.publish_geometry()
             {
                 continue;
             }
-            return;
+            if !self.publish_geometry() {
+                return;
+            }
+            settling = false;
         }
         // Last-pass virtualization may have removed nodes from the old paint order.
         // Defer further row changes, but always publish a valid layout to the host.
         self.rt.flush();
         self.layout();
         self.release_inactive_targets();
-        self.retry_layout = true;
+        self.tree.borrow_mut().changed = true;
     }
     fn publish_geometry(&mut self) -> bool {
         let t = self.tree.borrow();
@@ -199,27 +226,11 @@ impl App {
             if let Some(state) = n.text_geometry {
                 changed |= self.rt.run(n.scope, |cx| state.set(cx, n.text_geometry()));
             }
-            if let Some((bounds, _)) = &n.child_bounds {
-                let boxes = n
-                    .layout
-                    .children
-                    .iter()
-                    .map(|key| t.nodes[engine::node(*key)].bounds)
-                    .collect();
-                changed |= self.rt.run(n.scope, |cx| bounds.set(cx, boxes));
-            }
             if let Some(signal) = n.geometry {
-                let geometry = if n.layout.visible {
-                    Geometry {
-                        bounds: n.bounds,
-                        visible: n.viewport,
-                        scroll: n.scroll,
-                        max_scroll: n.scroll_max,
-                    }
-                } else {
-                    Geometry::default()
-                };
-                changed |= self.rt.run(n.scope, |cx| signal.set(cx, geometry));
+                changed |= self.rt.run(n.scope, |cx| signal.set(cx, n.geometry()));
+            }
+            if let Some(signal) = n.child_geometry {
+                changed |= t.publish_children(&mut self.rt, id, signal);
             }
         }
         changed
@@ -227,7 +238,7 @@ impl App {
     /// Paint a primary frame and acknowledge the window's redraw request.
     pub fn paint(&mut self, target: &mut dyn PaintTarget) {
         self.paint_snapshot(target);
-        self.tree.borrow_mut().changed = std::mem::take(&mut self.retry_layout);
+        self.redraw_pending = false;
         self.rt.frame_finished();
     }
     /// Visit the current frame without acknowledging a pending window redraw.
@@ -277,7 +288,7 @@ impl App {
             let native = fields && n.editor.is_some() && active;
             if n.redraw || n.painted_as_field != native {
                 n.rebuild(
-                    &self.fonts,
+                    self.fonts.as_ref(),
                     self.window_focused && self.focus == Some(id),
                     native,
                 );

@@ -150,7 +150,7 @@ fn a_moving_control_exposes_only_its_visible_destination_to_pointer_and_screen_r
                 0,
                 props,
                 move |view, _| {
-                    view.on_place(move |layout| layout.offset.x = x)
+                    view.place(move |layout| layout.translate(Point::new(x, 0.)))
                         .on_event(move |_, event| {
                             if *event != Event::Activate {
                                 return false;

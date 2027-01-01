@@ -183,8 +183,11 @@ impl App {
                 false,
             );
         }
+        let finished = Event::DragFinished { accepted };
+        let root = self.tree.borrow().root;
+        self.send(root, &finished, true);
         if let Some(id) = active.source {
-            self.send(id, &Event::DragFinished { accepted }, false);
+            self.send(id, &finished, false);
         }
         self.tree.borrow_mut().changed = true;
         accepted

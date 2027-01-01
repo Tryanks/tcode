@@ -181,6 +181,7 @@ pub(crate) struct FieldVersion {
     multiline: bool,
 }
 pub(crate) type Handler = Box<dyn FnMut(&mut Cx, &Event) -> bool>;
+type Adjustment = Box<dyn Fn(&mut Arrangement)>;
 pub(crate) struct Node {
     #[cfg(all(feature = "composition", not(target_os = "android")))]
     pub native_layer: Option<crate::native::composition::Factory>,
@@ -232,7 +233,6 @@ pub(crate) struct Node {
     pub reported_scroll: Point,
     pub transform: Affine,
     pub placement_offset: Point,
-    pub positioners: Vec<Positioner>,
     pub world: Affine,
     pub bounds: Rect,
     pub viewport: Rect,
@@ -276,7 +276,9 @@ pub(crate) struct Node {
     pub interaction: Option<State<Interaction>>,
     pub geometry: Option<State<Geometry>>,
     pub observed: Option<compose::Observed>,
-    pub child_bounds: Option<(State<Vec<Rect>>, compose::ObservedChildren)>,
+    pub observed_children: Option<compose::ObservedChildren>,
+    pub child_geometry: Option<State<Rc<[ChildGeometry]>>>,
+    pub adjust: Option<Adjustment>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Interaction {
@@ -287,7 +289,6 @@ pub struct Interaction {
     pub focus_visible: bool,
 }
 pub(crate) struct Tree {
-    pub fonts: crate::TextContext,
     empty_text: Rc<TextLayout>,
     pub editing_convention: EditingConvention,
     pub requests: State<Vec<Request>>,
@@ -305,7 +306,6 @@ pub(crate) struct Tree {
 impl Tree {
     pub fn new(scope: ScopeId, requests: State<Vec<Request>>, window: WindowHandle) -> TreeRef {
         let mut tree = Tree {
-            fonts: crate::TextContext::new(),
             empty_text: Rc::default(),
             editing_convention: Default::default(),
             requests,
@@ -380,7 +380,6 @@ impl Tree {
             reported_scroll: Default::default(),
             transform: Affine::IDENTITY,
             placement_offset: Point::ZERO,
-            positioners: Vec::new(),
             world: Affine::IDENTITY,
             bounds: Rect::default(),
             viewport: Rect::default(),
@@ -424,7 +423,9 @@ impl Tree {
             interaction: None,
             geometry: None,
             observed: None,
-            child_bounds: None,
+            observed_children: None,
+            child_geometry: None,
+            adjust: None,
         });
         if let Some(parent) = parent {
             self.nodes[parent].children.push(id)
@@ -1129,14 +1130,6 @@ mod shortcuts;
 use shortcuts::{ActionHandler, Binding, CapturedKey};
 
 /// Last arranged window-space rectangles and logical scroll offsets.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Geometry {
-    pub bounds: Rect,
-    pub visible: Rect,
-    pub scroll: Point,
-    pub max_scroll: Point,
-}
-
 pub(crate) enum Request {
     Window(WindowRequest),
     Focus(NodeId),
@@ -1195,34 +1188,5 @@ impl View<'_> {
             id: self.id,
             requests: self.tree.borrow().requests,
         }
-    }
-    /// Publishes after layout. Avoid feeding the result into its own measurement.
-    pub fn geometry(&mut self) -> Read<Geometry> {
-        let mut t = self.tree.borrow_mut();
-        t.nodes[self.id]
-            .geometry
-            .get_or_insert_with(|| self.rt.state(self.scope, Geometry::default()))
-            .read()
-    }
-}
-
-impl Ui<'_> {
-    pub fn text_context(&self) -> crate::TextContext {
-        self.tree.borrow().fonts.clone()
-    }
-}
-
-pub struct Arranged {
-    pub bounds: Rect,
-    pub inherited: Point,
-    pub clip: Rect,
-    pub offset: Point,
-}
-
-type Positioner = Box<dyn FnMut(&mut Arranged)>;
-
-impl View<'_> {
-    pub fn on_place(self, f: impl FnMut(&mut Arranged) + 'static) -> Self {
-        self.modify(|n| n.positioners.push(Box::new(f)))
     }
 }

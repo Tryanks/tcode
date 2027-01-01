@@ -155,3 +155,51 @@ fn a_drag_survives_unmounting_its_source_and_drops_in_target_coordinates() {
     assert!(app.drag_data().is_none());
     assert!(app.semantics().iter().any(|n| n.name == "42 at 9.5"));
 }
+
+#[test]
+fn escape_reports_cancellation_even_if_the_dragged_row_is_gone() {
+    let results = Rc::new(RefCell::new(Vec::new()));
+    let mut app = App::new(|ui| {
+        let result = results.clone();
+        ui.root().on_capture(move |_, event| {
+            if let Event::DragFinished { accepted } = event {
+                result.borrow_mut().push(*accepted);
+            }
+            false
+        });
+        let shown = ui.state(true);
+        ui.show(shown, move |ui| {
+            ui.text("Move")
+                .test_id("row")
+                .size(80., 44.)
+                .drag_source(move |cx, _| {
+                    shown.set(cx, false);
+                    Some(1usize)
+                });
+        });
+    });
+    let modifiers = Modifiers::default();
+    let button = Button::Primary;
+    app.event(Event::PointerDown {
+        position: Point::new(12., 6.),
+        button,
+        modifiers,
+    });
+    let position = Point::new(45., 64.);
+    app.event(Event::PointerMove(position));
+    assert!(app.find("row").is_none());
+    assert!(app.drag_data().is_some());
+    assert!(app.event(Event::Key {
+        key: "Escape".to_owned(),
+        down: true,
+        modifiers,
+        repeat: false
+    }));
+    app.event(Event::PointerUp {
+        position,
+        button,
+        modifiers,
+    });
+    assert!(app.drag_data().is_none());
+    assert_eq!(&*results.borrow(), &[false]);
+}

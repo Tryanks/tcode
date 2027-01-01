@@ -69,6 +69,7 @@ impl Pointers {
         EventInfo {
             target: self.target.unwrap_or(id),
             current: id,
+            bounds: Rect::default(),
             text_hit: None,
             capture,
             position: self.position,

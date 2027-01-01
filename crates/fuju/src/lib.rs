@@ -42,18 +42,18 @@ pub mod prelude {
     #[cfg(any(feature = "native", feature = "remote-web"))]
     pub use crate::Typeface;
     pub use crate::{
-        AccessAction, Accessibility, Affine, Affinity, App, BoxShadow, Brush, Button, Canvas,
-        ClipShape, ClipboardFormat, Clock, CloseDecision, Color, ColorScheme, Corners, Cursor, Cx,
-        DragData, DragPhase, Easing, Edges, EditingConvention, Element, Event, FieldOptions,
-        FillRule, Font, FontFeature, Geometry, GradientStop, Image, ImageFit, ImageOptions, Input,
-        InputPurpose, Invalidate, KeyInput, KeyMatch, Keyed, LayoutChildren, Limits, LineCap,
-        LineJoin, LinearGradient, ListAlign, ListInfo, ListPosition, LiveRegion, Modifiers,
-        Movement, NodeId, Orientation, Paint, PaintTarget, Path, Placement, Point, PointerEvents,
-        PointerKind, PopupAlign, PopupMode, PopupOptions, Preferences, Read, Rect, Reply,
-        ReturnKey, Role, Rx, ScrollSource, SemanticNode, Shortcut, Size, State, Stroke, Target,
-        TextAlign, TextBoundaries, TextCommand, TextDirection, TextEdit, TextGeometry, TextHit,
-        TextInput, TextInputState, TextLayout, TextOptions, TextSelection, TextSpan, TextStyle,
-        TextSystem, Timer, Toggle, Touch, Ui, ValueRange, Vector, Verb, View, WindowHandle,
-        WindowInfo, WindowRequest, bind,
+        AccessAction, Accessibility, Affine, Affinity, App, Arrangement, BoxShadow, Brush, Button,
+        Canvas, ChildGeometry, ClipShape, ClipboardFormat, Clock, CloseDecision, Color,
+        ColorScheme, Corners, Cursor, Cx, DragData, DragPhase, Easing, Edges, EditingConvention,
+        Element, Event, FieldOptions, FillRule, Font, FontFeature, Geometry, GradientStop, Image,
+        ImageFit, ImageOptions, Input, InputPurpose, Invalidate, KeyInput, KeyMatch, Keyed,
+        LayoutChildren, Limits, LineCap, LineJoin, LinearGradient, ListAlign, ListInfo,
+        ListPosition, LiveRegion, Modifiers, Movement, NodeId, Orientation, Paint, PaintTarget,
+        Path, Placement, Point, PointerEvents, PointerKind, PopupAlign, PopupMode, PopupOptions,
+        Preferences, Read, Rect, Reply, ReturnKey, Role, Rx, ScrollSource, SemanticNode, Shortcut,
+        Size, State, Stroke, Target, TextAlign, TextBoundaries, TextCommand, TextDirection,
+        TextEdit, TextGeometry, TextHit, TextInput, TextInputState, TextLayout, TextOptions,
+        TextSelection, TextSpan, TextStyle, TextSystem, Timer, Toggle, Touch, Ui, ValueRange,
+        Vector, Verb, View, WindowHandle, WindowInfo, WindowRequest, bind,
     };
 }

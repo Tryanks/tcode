@@ -36,9 +36,7 @@ use tungstenite::{
     protocol::{Role, WebSocketConfig},
 };
 
-use crate::{
-    App, Button, Cursor, Event, Modifiers, Point, PointerKind, PortableFonts, Size, Touch, Ui,
-};
+use crate::{App, Button, Cursor, Event, Modifiers, Point, PointerKind, Size, Touch, Ui};
 use accessibility::Mirror;
 use frame::Dom;
 use wire::{Bytes, Callback, Input, VERSION, WINDOW, byte_offset, invalid, viewport};
@@ -183,9 +181,6 @@ impl Session {
         if features & 2 != 0 {
             app.set_editing_convention(crate::EditingConvention::Apple);
         }
-        app.set_text_system(PortableFonts::with_faces(
-            fonts.iter().map(|(face, _)| face),
-        ));
         app.set_language(language);
         app.update_window(|info| {
             info.preferences = preferences(features);

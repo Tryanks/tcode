@@ -105,20 +105,31 @@ pub enum WindowRequest {
 #[derive(Clone, Copy)]
 pub struct WindowHandle {
     info: State<WindowInfo>,
+    pub(super) fonts: State<Rc<dyn TextSystem>>,
     language: State<String>,
     requests: State<Vec<ui::Request>>,
 }
 impl WindowHandle {
-    pub(crate) fn new(rt: &mut Runtime, requests: State<Vec<ui::Request>>) -> Self {
+    pub(crate) fn new(
+        rt: &mut Runtime,
+        requests: State<Vec<ui::Request>>,
+        fonts: Rc<dyn TextSystem>,
+    ) -> Self {
         let root = rt.root();
         Self {
             info: rt.state(root, WindowInfo::default()),
+            fonts: rt.state(root, fonts),
             language: rt.state(root, String::new()),
             requests,
         }
     }
     pub fn info(self) -> Read<WindowInfo> {
         self.info.read()
+    }
+    /// The text system used by this window's layout. Read the signal inside
+    /// a binding to follow replacement of application fonts.
+    pub fn text_system(self) -> Read<Rc<dyn TextSystem>> {
+        self.fonts.read()
     }
     pub fn language(self) -> Read<String> {
         self.language.read()

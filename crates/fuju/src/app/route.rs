@@ -387,6 +387,10 @@ impl App {
         }
         let mut inv = Invalidate::default();
         let mut info = self.pointer.info(self.pressed, self.hover, id, capture);
+        info.bounds = n.bounds;
+        if let Event::Drag { position, .. } = event {
+            info.position = *position;
+        }
         if let Some(g) = n.text_geometry() {
             info.text_hit = g.hit(info.position);
         }

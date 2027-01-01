@@ -187,13 +187,13 @@ impl Presentation {
             };
         n.key = self.test_id;
         n.actions.clear();
-        n.positioners.clear();
+        n.adjust = None;
         n.captured_keys.clear();
         n.shortcuts.clear();
         if let Some(slot) = &n.observed {
             slot.borrow_mut().take();
         }
-        if let Some((_, slot)) = &n.child_bounds {
+        if let Some(slot) = &n.observed_children {
             slot.borrow_mut().take();
         }
         n.events.clear();
@@ -493,16 +493,23 @@ impl View<'_> {
     pub fn observe_children(&mut self, f: impl FnMut(&mut Cx, &[Rect]) + 'static) {
         let mut tree = self.tree.borrow_mut();
         let node = &mut tree.nodes[self.id];
-        if let Some((_, listener)) = &node.child_bounds {
+        if let Some(listener) = &node.observed_children {
             listener.replace(Some(Box::new(f)));
             return;
         }
         let listener: ObservedChildren = Rc::new(RefCell::new(Some(Box::new(f))));
-        let bounds = self.rt.state(self.scope, Vec::new());
-        node.child_bounds = Some((bounds, listener.clone()));
+        node.observed_children = Some(listener.clone());
         drop(tree);
+        let geometry = self.child_geometry();
         self.watch(
-            move |rx| bounds.cloned(rx),
+            move |rx| {
+                geometry.with(rx, |boxes| {
+                    boxes
+                        .iter()
+                        .map(|item| item.geometry.bounds)
+                        .collect::<Vec<_>>()
+                })
+            },
             move |cx, layout| {
                 if let Some(f) = listener.borrow_mut().as_mut() {
                     f(cx, &layout);

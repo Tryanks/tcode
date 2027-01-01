@@ -138,3 +138,36 @@ fn links_observe_the_same_transformed_geometry_as_the_pointer() {
     assert_eq!(draw.transform.point(origin).x + 6., word.x);
     assert!(!app.needs_frame());
 }
+
+#[test]
+fn custom_measurements_see_the_mounted_font_system_and_follow_replacements() {
+    struct Metrics(f32);
+    impl TextSystem for Metrics {
+        fn measure(&self, text: &str, font: &Font) -> TextMetrics {
+            TestFonts.measure(
+                text,
+                &Font {
+                    size: self.0,
+                    ..font.clone()
+                },
+            )
+        }
+    }
+    let mut app = App::with_text_system(Metrics(15.), |ui| {
+        let fonts = ui.window().text_system();
+        let width = |s: &std::rc::Rc<dyn TextSystem>| s.measure("00", &Font::default()).width;
+        assert_eq!(ui.peek(|rx| fonts.with(rx, width)), 18.);
+        ui.column(|_| {})
+            .width(fonts.select(width))
+            .height(1.)
+            .test_id("ruler");
+    });
+    app.flush();
+    let id = app.find("ruler").unwrap();
+    assert_eq!(app.bounds(id).unwrap().width, 18.);
+    app.set_text_system(Metrics(25.));
+    app.flush();
+    let measured = app.text_system().measure("00", &Font::default());
+    assert!((app.bounds(id).unwrap().width - 30.).abs() < 0.001);
+    assert_eq!(app.bounds(id).unwrap().width, measured.width);
+}

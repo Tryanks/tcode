@@ -50,7 +50,8 @@ impl Session {
         catch_unwind(AssertUnwindSafe(|| {
             let wake = Arc::new(wake);
             let services = browser::Services::new(wake.clone());
-            let mut app = App::new(|ui| build(ui, services.address()));
+            let system = crate::PortableFonts::with_faces(fonts.iter().map(|(face, _)| face));
+            let mut app = App::with_text_system(system, |ui| build(ui, services.address()));
             app.set_waker(move || wake());
             Self::new(
                 app,
