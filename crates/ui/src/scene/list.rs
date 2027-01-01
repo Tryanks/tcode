@@ -18,6 +18,7 @@ struct Rows {
     next: Cell<u64>,
     overscan: f32,
     estimate: Cell<f32>,
+    leading: Cell<f32>,
     info: RefCell<ListInfo>,
     viewport: Cell<Rect>,
     metrics: RefCell<Option<ListMetrics>>,
@@ -56,6 +57,7 @@ impl RowList {
             keys: RefCell::new((0..count as u64).collect()),
             next: Cell::new(count as u64),
             estimate: Cell::new(28.),
+            leading: Cell::default(),
             overscan,
             info: Default::default(),
             viewport: Default::default(),
@@ -265,6 +267,12 @@ impl RowList {
         }
         self.schedule();
     }
+    pub fn reserve_leading_space(&self, height: f32) {
+        if self.0.leading.replace(height) != height {
+            self.remeasure_rows(0..1);
+        }
+    }
+
     pub fn remeasure(&self) {
         self.remeasure_rows(0..self.len());
     }
@@ -299,8 +307,19 @@ impl RowList {
                 items.insert(cx, k, index);
             }
         }
-        for range in pending.remeasure {
-            target.remeasure(cx, range);
+        let leading = self.0.leading.get();
+        let mut first = pending.replace;
+        for mut range in pending.remeasure {
+            if leading > 0. && range.contains(&0) {
+                first = true;
+                range.start = 1;
+            }
+            if !range.is_empty() {
+                target.remeasure(cx, range);
+            }
+        }
+        if first && leading > 0. {
+            target.remeasure_with_estimate(cx, 0..1, leading + self.0.estimate.get());
         }
         if let Some(enabled) = pending.follow {
             target.follow_tail(cx, enabled);

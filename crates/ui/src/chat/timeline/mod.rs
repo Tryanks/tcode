@@ -448,7 +448,7 @@ impl Component for TimelineView {
         if placeholder != self.history_placeholder_height && !self.rows.is_empty() {
             let anchor = self.list_state.top();
             let following = self.list_state.following();
-            self.list_state.remeasure_rows(0..1);
+            self.list_state.reserve_leading_space(placeholder);
             if anchor.index == 0 && !following {
                 if self.sees_only_reservation(anchor.offset) {
                     self.carried_anchor = true;

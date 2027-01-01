@@ -284,6 +284,11 @@ impl ChatView {
         });
         let focus_handle = cx.focus_handle();
         let mut subscriptions = vec![
+            cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_active() {
+                    this.dismiss_highlight(cx);
+                }
+            }),
             cx.on_focus_out(&focus_handle, window, |this, _, _, cx| {
                 this.timeline.update(cx, |timeline, cx| {
                     timeline

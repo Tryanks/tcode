@@ -208,6 +208,13 @@ impl<const M: bool> Decorate for Field<M> {
 
 impl<const M: bool> Control for Field<M> {
     fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
+        if let Some(placeholder) = &self.placeholder
+            && self.state.read(cx).hint() != placeholder.as_str()
+        {
+            self.state.update(cx, |state, cx| {
+                state.set_placeholder(placeholder.clone(), window, cx)
+            });
+        }
         if self.state.read(cx).disabled != self.disabled {
             self.state.update(cx, |state, cx| {
                 if self.disabled {
@@ -221,10 +228,7 @@ impl<const M: bool> Control for Field<M> {
         let focused = focus.is_focused(window) && !self.disabled;
         let buffer = state.buffer.clone();
         let lines = state.lines;
-        let placeholder = self
-            .placeholder
-            .clone()
-            .unwrap_or_else(|| state.placeholder.clone());
+        let placeholder = state.placeholder.clone();
         let label = self
             .aria_label
             .clone()

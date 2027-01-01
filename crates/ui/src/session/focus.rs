@@ -29,6 +29,7 @@ struct Destination {
     pending: Cell<bool>,
     focused: Cell<bool>,
     contains: Cell<bool>,
+    leaving: Cell<bool>,
     watch: RefCell<Vec<Watch>>,
     viewer: Cell<Option<super::ModelId>>,
     key: RefCell<Option<FocusKey>>,
@@ -89,7 +90,17 @@ impl Focus {
 
     pub fn focus(&self, _: &mut Surface, cx: &mut ClientUi) {
         if let Some(target) = self.target() {
+            let focus = self.downgrade();
             cx.request(move |_, cx| target.focus(cx));
+            cx.after_requests(move |_, cx| {
+                if let Some(focus) = focus.upgrade()
+                    && !focus.0.focused.get()
+                    && let Some(current) = focus.target()
+                    && current.id() != target.id()
+                {
+                    cx.request(move |_, cx| current.focus(cx));
+                }
+            });
         } else {
             self.0.pending.set(true);
         }
@@ -188,15 +199,21 @@ impl Focus {
                     surface.focused = None;
                 }
             }
-            Event::FocusWithin(value) if self.0.contains.replace(value) != value => {
-                self.entered(
-                    if value {
-                        Interest::Enter
-                    } else {
-                        Interest::Leave
-                    },
-                    cx,
-                );
+            Event::FocusWithin(true) if !self.0.contains.replace(true) => {
+                if !self.0.leaving.take() {
+                    self.entered(Interest::Enter, cx);
+                }
+            }
+            Event::FocusWithin(false) if self.0.contains.replace(false) => {
+                self.0.leaving.set(true);
+                let focus = self.downgrade();
+                cx.after_requests(move |_, cx| {
+                    if let Some(focus) = focus.upgrade()
+                        && focus.0.leaving.take()
+                    {
+                        focus.entered(Interest::Leave, cx);
+                    }
+                });
             }
             _ => {}
         }

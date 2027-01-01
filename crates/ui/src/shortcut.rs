@@ -31,29 +31,28 @@ pub(crate) fn init(cx: &mut ClientUi) {
     cx.on_action(crate::shell::undo_thread_action);
     let bindings = [
         secondary("secondary-z", crate::sidebar::ThreadUndo, None, cx),
-        secondary(
-            "secondary-c",
-            crate::widgets::input::Copy,
-            Some("TcodeDiff"),
-            cx,
-        ),
-        Shortcut::new("secondary-c", crate::widgets::input::Copy, Some("Input")),
+        Shortcut::new("secondary-c", crate::widgets::input::Copy, None),
         Shortcut::new("secondary-x", crate::widgets::input::Cut, Some("Input")),
         Shortcut::new("secondary-z", crate::widgets::input::Undo, Some("Input")),
     ];
     cx.bind_keys(bindings);
     for number in 1..=9 {
         let key = format!("secondary-{number}");
-        let bindings = [
-            secondary(&key, NavigateThread::Index(number - 1), None, cx),
-            secondary(&key, BlockKey, Some("ModelPicker"), cx),
-        ];
-        cx.bind_keys(bindings);
+        cx.bind_keys([secondary(&key, BlockKey, Some("ModelPicker"), cx)]);
     }
-    cx.bind_keys([
-        Shortcut::new("ctrl-tab", NavigateThread::Next, None),
-        Shortcut::new("ctrl-shift-tab", NavigateThread::Previous, None),
-    ]);
+    for area in [None, Some("PageDialog")] {
+        cx.bind_keys((1..=9).map(|number| {
+            Shortcut::new(
+                &format!("secondary-{number}"),
+                NavigateThread::Index(number - 1),
+                area,
+            )
+        }));
+        cx.bind_keys([
+            Shortcut::new("ctrl-tab", NavigateThread::Next, area),
+            Shortcut::new("ctrl-shift-tab", NavigateThread::Previous, area),
+        ]);
+    }
     let panes = pane_bindings(cx);
     let terminal = Some(crate::terminal_drawer::CONTEXT);
     let undo = secondary("secondary-z", BlockKey, terminal, cx);

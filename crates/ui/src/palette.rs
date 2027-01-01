@@ -1309,10 +1309,7 @@ impl Component for CommandPalette {
             .id_dbg("palette-card")
             .intercept_pointer()
             .on_key(cx.handler(Self::on_key))
-            .on_press(crate::scene::PointerButton::Primary, |_, window, cx| {
-                window.prevent_default();
-                cx.stop_propagation();
-            });
+            .stop_press();
         let palette = cx.owner();
         if compact {
             let close = palette.clone();

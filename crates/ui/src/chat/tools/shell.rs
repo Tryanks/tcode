@@ -263,6 +263,7 @@ fn output_handlers(id: &str, ctx: &mut ToolCtx<'_, '_>) -> OutputHandlers {
             );
             if let Some(focus) = focus {
                 window.focus(&focus, cx);
+                cx.capture_pointer();
                 cx.stop_propagation();
                 cx.changed();
             }

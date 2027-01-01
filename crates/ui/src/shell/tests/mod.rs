@@ -1154,6 +1154,7 @@ fn mount_on_host(
 pub(crate) fn shell_behind(store: &Model<WorkspaceStore>, cx: &mut Driver) {
     let (shell, host, cx) = mount(cx);
     let own = store_of(&shell, cx);
+    cx.keep(shell);
     cx.update(|_, cx| {
         cx.subscribe(store, move |_, shown: &ShowThread, cx| {
             let _ = &host;

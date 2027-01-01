@@ -255,7 +255,9 @@ impl Control for Popover {
                 .id("popover-trigger")
                 .shortcuts("Popover")
                 .on_action(move |_: &crate::shortcut::Confirm, w, cx| confirm(w, cx))
-                .when(primary, |el| el.on_activate(move |_, w, cx| click(w, cx)))
+                .when(primary, |el| {
+                    el.stop_press().on_activate(move |_, w, cx| click(w, cx))
+                })
                 .when(!primary, |el| {
                     el.on_press(
                         self.mouse_button,

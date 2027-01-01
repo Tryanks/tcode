@@ -87,9 +87,13 @@ impl<K: Copy + Eq> PageDialog<K> {
                 origin,
                 focus: DialogFocus::take(window, cx),
             });
-            if topmost && (active.page != page || !active.focus.handle.contains_focused(window, cx))
-            {
-                active.focus.handle.focus(window, cx);
+            if topmost && !active.focus.handle.contains_focused(window, cx) {
+                let focus = active.focus.handle.clone();
+                cx.after_requests(move |w, cx| {
+                    if focus.is_rendered(w) && !focus.contains_focused(w, cx) {
+                        focus.focus(w, cx);
+                    }
+                });
             }
             if active.page != page || presence.phase == PresencePhase::Present {
                 active.origin = origin;
@@ -639,7 +643,17 @@ impl Control for Dialog {
                 backdrop,
                 popup,
             )
-            .shortcuts("Dialog")
+            .map_view(|host| {
+                if self.page_height.is_some() {
+                    host.shortcuts("Dialog PageDialog").on_action(
+                        |action: &crate::shortcut::NavigateThread, _, cx| {
+                            crate::shell::navigate_thread(action, cx)
+                        },
+                    )
+                } else {
+                    host.shortcuts("Dialog")
+                }
+            })
             .on_action(move |_: &crate::shortcut::Confirm, w, cx| confirm(w, cx))
             .on_key(move |key, w, cx| {
                 if key.key == "Enter" && key.modifiers == Default::default() {

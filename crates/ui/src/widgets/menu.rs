@@ -815,6 +815,7 @@ impl Component for PopupMenu {
                 .id("tcode-popup-menu")
                 .test_id(|| "tcode-popup-menu".into())
                 .shortcuts(CONTEXT)
+                .stop_press()
                 .focus_target(&self.focus),
             cx => Self::cancel, Self::confirm, Self::up, Self::down, Self::left, Self::right
         )

@@ -213,7 +213,7 @@ impl<const M: bool> FieldState<M> {
             e.sync(text);
             e.select(text.len(), text.len());
         }
-        self.refresh(None, cx);
+        self.sync_buffer(cx);
     }
 
     pub fn replace_all(&mut self, text: impl AsRef<str>, _: &mut Surface, cx: &mut ModelCx<Self>) {
@@ -257,6 +257,17 @@ impl<const M: bool> FieldState<M> {
     }
 
     pub(super) fn refresh(&mut self, edit: Option<Replacement>, cx: &mut ModelCx<Self>) {
+        let old_len = self.committed.len();
+        if self.sync_buffer(cx) {
+            cx.emit(edit.unwrap_or_else(|| Replacement {
+                range: 0..old_len,
+                end: self.committed.len(),
+            }));
+            cx.emit(InputEvent::Change);
+        }
+    }
+
+    fn sync_buffer(&mut self, cx: &mut ModelCx<Self>) -> bool {
         let e = self.buffer.borrow();
         let selection = e.presented_selection();
         let marked = e.marked_range();
@@ -267,22 +278,17 @@ impl<const M: bool> FieldState<M> {
             if dirty {
                 cx.changed();
             }
-            return;
+            return false;
         }
-        let old = std::mem::replace(&mut self.committed, SmolStr::new(e.text()));
+        self.committed = SmolStr::new(e.text());
         drop(e);
         self.tokens.clear();
         self.touch = false;
         self.menu = false;
         self.drag = None;
         self.revision = self.revision.wrapping_add(1);
-        let replacement = edit.unwrap_or_else(|| Replacement {
-            range: 0..old.len(),
-            end: self.committed.len(),
-        });
-        cx.emit(replacement);
-        cx.emit(InputEvent::Change);
         cx.changed();
+        true
     }
 
     pub(super) fn step_by(&mut self, delta: f64, window: &mut Surface, cx: &mut ModelCx<Self>) {

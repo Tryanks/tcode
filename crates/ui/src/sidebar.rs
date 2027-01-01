@@ -1498,7 +1498,17 @@ fn replace_rows<K: PartialEq>(
         ) || neighbour_kept(after, keys.get(index + 1)))
         .then_some(index)
     });
-    state.splice(0..state.len(), count);
+    let old_len = state.len();
+    let shared = old_len.min(count);
+    let same = |old, new: usize| previous_key(old).as_ref() == keys.get(new);
+    let head = (0..shared).take_while(|&i| same(i, i)).count();
+    let tail = (1..=shared - head)
+        .take_while(|&i| same(old_len - i, count - i))
+        .count();
+    if head == old_len && head == count {
+        return;
+    }
+    state.splice(head..old_len - tail, count - head - tail);
     if at_top || count == 0 {
         return;
     }
