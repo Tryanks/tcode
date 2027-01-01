@@ -119,12 +119,22 @@ pub struct InputStatus {
     pub pressed: Option<NodeId>,
 }
 
+/// A held middle button. The origin is fixed in window coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanOrigin {
+    pub target: NodeId,
+    pub position: Point,
+    pub horizontal: bool,
+    pub vertical: bool,
+}
+
 /// A weak, UI-thread-local address for the containing window.
 #[derive(Clone, Copy)]
 pub struct WindowHandle {
     info: State<WindowInfo>,
     input: State<InputStatus>,
     pointer: State<Option<Point>>,
+    middle: State<Option<PanOrigin>>,
     drag: State<Option<DragData>>,
     pub(super) fonts: State<Rc<dyn TextSystem>>,
     language: State<String>,
@@ -141,6 +151,7 @@ impl WindowHandle {
             info: rt.state(root, WindowInfo::default()),
             input: rt.state(root, InputStatus::default()),
             pointer: rt.state(root, None),
+            middle: rt.state(root, None),
             drag: rt.state(root, None),
             fonts: rt.state(root, fonts),
             language: rt.state(root, String::new()),
@@ -159,6 +170,10 @@ impl WindowHandle {
     /// focus loss, and when touch ends.
     pub fn pointer(self) -> Read<Option<Point>> {
         self.pointer.read()
+    }
+    /// Use this to draw a marker for [View::middle_scroll].
+    pub fn middle_scroll(self) -> Read<Option<PanOrigin>> {
+        self.middle.read()
     }
     /// The active drag payload. A drag may outlive its source view.
     pub fn drag(self) -> Read<Option<DragData>> {
@@ -291,10 +306,12 @@ impl App {
             pressed: self.pressed,
         };
         let point = self.pointer.present.then(|| self.pointer_position());
+        let middle = self.pointer.middle;
         let drag = self.drag_data().cloned();
         self.rt.run(self.rt.root(), |cx| {
             w.input.set(cx, status);
             w.pointer.set(cx, point);
+            w.middle.set(cx, middle);
             w.drag.set(cx, drag);
         });
     }

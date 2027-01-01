@@ -16,7 +16,6 @@ pub use geometry::*;
 mod gestures;
 pub(crate) use drag::DragSource;
 pub use drag::{DragData, DragPhase};
-pub use gestures::PanOrigin;
 mod input;
 mod layout;
 mod route;

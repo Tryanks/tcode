@@ -19,6 +19,7 @@ pub struct Presentation {
     pub cursor: Option<Cursor>,
     pub clip: bool,
     pub user_scroll: bool,
+    pub middle_scroll: bool,
     pub transform: Affine,
     pub color: Option<Color>,
     pub background: Color,
@@ -65,6 +66,7 @@ impl Default for Presentation {
             cursor: None,
             clip: false,
             user_scroll: true,
+            middle_scroll: false,
             transform: Affine::IDENTITY,
             color: None,
             background: Color::TRANSPARENT,
@@ -164,6 +166,7 @@ impl Presentation {
             || n.cursor != self.cursor
             || n.clip != self.clip
             || n.user_scroll != self.user_scroll
+            || n.middle_scroll != self.middle_scroll
             || n.transform != self.transform
             || n.color != self.color
             || n.bg != self.background
@@ -233,6 +236,7 @@ impl Presentation {
         n.cursor = self.cursor;
         n.clip = self.clip;
         n.user_scroll = self.user_scroll;
+        n.middle_scroll = self.middle_scroll;
         n.transform = self.transform;
         n.color = self.color;
         n.bg = self.background;

@@ -31,6 +31,7 @@ pub(super) enum Property {
     Cursor,
     PointerEvents,
     UserScroll,
+    MiddleScroll,
     Accessibility,
     Name,
     FieldOptions,
@@ -122,7 +123,7 @@ impl View<'_> {
                     match name {
                         // Placement and semantics are applied to retained draws.
                         Transform | Opacity | Selected | Enabled | Cursor | PointerEvents
-                        | UserScroll | Accessibility | Name => tree.changed = true,
+                        | UserScroll | MiddleScroll | Accessibility | Name => tree.changed = true,
                         Color | Corners | Background | Gradient | Border | BorderColor
                         | Shadows => tree.change(id, false),
                         Width | Height | Position | Gap | Padding | Font | FontSize | Spans

@@ -232,6 +232,7 @@ pub(crate) struct Node {
     pub clips: Arc<[ClipShape]>,
     pub scrollable: bool,
     pub user_scroll: bool,
+    pub middle_scroll: bool,
     pub scroll: Point,
     pub scroll_max: Point,
     pub scroll_source: ScrollSource,
@@ -299,7 +300,6 @@ pub(crate) struct Tree {
     pub requests: State<Vec<Request>>,
     pub window: WindowHandle,
     pub host: crate::app::WindowHost,
-    pub pan: Option<State<Option<crate::PanOrigin>>>,
     pub nodes: SlotMap<NodeId, Node>,
     pub root: NodeId,
     pub paint_order: Vec<(NodeId, bool)>,
@@ -317,7 +317,6 @@ impl Tree {
             requests,
             window,
             host: Default::default(),
-            pan: None,
             nodes: SlotMap::with_key(),
             root: NodeId::default(),
             paint_order: vec![],
@@ -383,6 +382,7 @@ impl Tree {
             clips: Default::default(),
             scrollable: false,
             user_scroll: true,
+            middle_scroll: false,
             scroll: Point::ZERO,
             scroll_max: Point::ZERO,
             scroll_source: Default::default(),
@@ -483,12 +483,6 @@ pub struct Ui<'a> {
 impl Ui<'_> {
     pub fn state<T: 'static>(&mut self, v: T) -> State<T> {
         self.rt.state(self.scope, v)
-    }
-    pub fn middle_scroll(&mut self) -> Read<Option<crate::PanOrigin>> {
-        let mut tree = self.tree.borrow_mut();
-        tree.pan
-            .get_or_insert_with(|| self.rt.state(self.rt.root(), None))
-            .read()
     }
     pub fn keyed<K: Eq + Hash + Clone + 'static, V: 'static>(&mut self) -> Keyed<K, V> {
         self.rt.keyed(self.scope)
@@ -1014,6 +1008,10 @@ impl View<'_> {
     pub fn pointer_events(self, mode: impl Input<PointerEvents>) -> Self {
         self.property(Property::PointerEvents, mode, |n, m| n.pointer_events = m)
     }
+    /// Hold the middle mouse button to pan an overflowing viewport. Off by default.
+    pub fn middle_scroll(self, enabled: impl Input<bool>) -> Self {
+        self.property(Property::MiddleScroll, enabled, |n, b| n.middle_scroll = b)
+    }
     /// Disable user scrolling while allowing programmatic movement.
     pub fn user_scroll(self, enabled: impl Input<bool>) -> Self {
         self.property(Property::UserScroll, enabled, |n, b| n.user_scroll = b)
@@ -1186,8 +1184,7 @@ pub(crate) enum Request {
     Action(NodeId, Box<dyn std::any::Any>),
     FocusAction(Box<dyn std::any::Any>),
     Hold(u64),
-    Fling(NodeId, u64, Point),
-    Pan(crate::PanOrigin, f32),
+    ScrollMotion(NodeId, u64, Point),
     Blur(NodeId),
 }
 

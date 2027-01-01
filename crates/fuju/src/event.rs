@@ -45,6 +45,11 @@ pub enum Event {
         position: Point,
     },
     /// Scale is relative to gesture start, rotation is clockwise in radians.
+    Pan {
+        phase: Touch,
+        origin: Point,
+        travel: Point,
+    },
     Pinch {
         phase: Touch,
         center: Point,
@@ -147,6 +152,7 @@ pub enum ScrollSource {
     Focus,
     Wheel,
     Trackpad,
+    MiddleButton,
     Touch,
     Keyboard,
 }
@@ -154,7 +160,7 @@ impl ScrollSource {
     pub fn is_user(self) -> bool {
         matches!(
             self,
-            Self::Wheel | Self::Trackpad | Self::Touch | Self::Keyboard
+            Self::Wheel | Self::Trackpad | Self::MiddleButton | Self::Touch | Self::Keyboard
         )
     }
 }
