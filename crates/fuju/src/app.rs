@@ -274,7 +274,7 @@ impl App {
         self.placements.clear();
         let mut changed = self.publish_shortcuts();
         let t = self.tree.borrow();
-        for (id, n) in &t.nodes {
+        t.visit(t.root, &mut |id, n| {
             if n.list.is_some() {
                 changed |= t.publish_list(&mut self.rt, id);
             }
@@ -297,7 +297,7 @@ impl App {
             if n.observations.is_some() {
                 self.placements.push(id);
             }
-        }
+        });
         changed
     }
     fn notify_placements(&mut self) -> bool {
@@ -543,6 +543,15 @@ impl App {
     }
 }
 impl Tree {
+    // Placement callbacks follow the source tree even after a keyed reorder
+    // or a slot reuse. Hidden children also publish their loss of geometry.
+    fn visit(&self, id: NodeId, f: &mut impl FnMut(NodeId, &Node)) {
+        let n = &self.nodes[id];
+        f(id, n);
+        for &child in &n.children {
+            self.visit(child, f);
+        }
+    }
     fn field(&self, id: NodeId) -> Option<Field> {
         let node = self.nodes.get(id)?;
         node.editor.as_ref()?;

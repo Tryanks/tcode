@@ -320,6 +320,7 @@ pub struct Cx<'a> {
     pub(crate) key: Option<Rc<crate::KeyInput>>,
     pub(crate) capture: bool,
     pub(crate) prevent: bool,
+    pub(crate) keep_focus: bool,
     scope: ScopeId,
 }
 
@@ -350,6 +351,9 @@ impl Cx<'_> {
     /// Keep mouse movement and release routed to this receiver.
     pub fn capture_pointer(&mut self) {
         self.capture = true
+    }
+    pub fn keep_focus_on_press(&mut self) {
+        self.keep_focus = true
     }
     /// Suppress default handling without stopping other event listeners.
     pub fn prevent_default(&mut self) {
@@ -614,6 +618,7 @@ impl Runtime {
                 key: None,
                 capture: false,
                 prevent: false,
+                keep_focus: false,
                 scope,
             })
         })

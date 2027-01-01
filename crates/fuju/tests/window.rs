@@ -1034,3 +1034,29 @@ fn measuring_a_filling_child_tracks_its_parent_as_the_panel_opens_and_closes() {
         assert_eq!(app.bounds(body).map(|r| r.height), (h > 0.).then_some(h));
     }
 }
+
+#[test]
+fn placement_observers_follow_siblings_even_when_the_first_mounts_later() {
+    let bottom = Rc::new(Cell::new(0.));
+    let space = Rc::new(Cell::new(0.));
+    let mut shown = None;
+    let mut app = App::new(|ui| {
+        let open = ui.state(false);
+        shown = Some(open);
+        ui.column(|ui| {
+            let preceding = bottom.clone();
+            ui.show(open, move |ui| {
+                let preceding = preceding.clone();
+                let mut card = ui.column(|_| {}).height(72.);
+                card.observe_geometry(move |_, g| preceding.set(g.bounds.bottom()));
+            });
+            let gap = space.clone();
+            let mut footer = ui.column(|_| {}).height(19.);
+            footer.observe_geometry(move |_, g| gap.set(g.bounds.y - bottom.get()));
+        })
+        .gap(8.);
+    });
+    app.flush();
+    app.update(|cx| shown.unwrap().set(cx, true));
+    assert_eq!(space.get(), 8.);
+}

@@ -365,7 +365,8 @@ impl View<'_> {
     }
 
     /// Receive completed placements and changes, including scrolling.
-    /// Geometry and list bindings have run for this placement.
+    /// Geometry and list bindings have run for this placement. Callbacks
+    /// visit parents before descendants and siblings in declaration order.
     /// Replaces the previous handler. A refresh with unchanged geometry
     /// does not trigger another call.
     pub fn observe_geometry(&mut self, f: impl FnMut(&mut Cx, Geometry) + 'static) {

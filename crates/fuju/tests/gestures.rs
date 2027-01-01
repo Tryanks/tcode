@@ -653,3 +653,55 @@ fn tracking_a_passive_ancestor_does_not_take_the_drag_from_selectable_text() {
     });
     assert_eq!(app.peek(|rx| seen.unwrap().cloned(rx)), [end, end]);
 }
+
+#[test]
+fn a_toolbar_press_can_activate_without_moving_the_caret() {
+    let clicks = Rc::new(std::cell::Cell::new(0));
+    let record = clicks.clone();
+    let mut app = App::new(|ui| {
+        ui.text("draft").test_id("draft").focusable().size(90., 24.);
+        ui.text("action")
+            .test_id("action")
+            .focusable()
+            .size(90., 24.)
+            .on_event(|cx, event| {
+                if matches!(event, Event::PointerDown { .. }) {
+                    cx.keep_focus_on_press();
+                    return true;
+                }
+                false
+            })
+            .on_activate(move |_| record.set(record.get() + 1));
+        ui.text("other").test_id("other").focusable().size(90., 24.);
+    });
+    app.flush();
+    let draft = app.find("draft").unwrap();
+    app.focus(Some(draft));
+    let position = app.bounds(app.find("action").unwrap()).unwrap().center();
+    let modifiers = Modifiers::default();
+    let button = Button::Primary;
+    app.event(Event::PointerDown {
+        position,
+        modifiers,
+        button,
+    });
+    assert_eq!(app.focused(), Some(draft));
+    app.event(Event::PointerUp {
+        position,
+        modifiers,
+        button,
+    });
+    assert_eq!(clicks.get(), 1);
+    app.touch(1, Touch::Start, position);
+    app.touch(1, Touch::End, position);
+    assert_eq!(clicks.get(), 2);
+    assert_eq!(app.focused(), Some(draft));
+    let other = app.find("other").unwrap();
+    let position = app.bounds(other).unwrap().center();
+    app.event(Event::PointerDown {
+        position,
+        modifiers,
+        button,
+    });
+    assert_eq!(app.focused(), Some(other));
+}
