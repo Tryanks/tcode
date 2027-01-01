@@ -80,7 +80,7 @@ pub(crate) enum ListRequest {
     Row(usize, ListAlign),
     Position(ListPosition),
     Follow(bool),
-    Remeasure(Range<usize>),
+    Remeasure(Range<usize>, Option<f32>),
 }
 
 #[derive(Default)]
@@ -132,7 +132,13 @@ impl Target {
     }
     /// Discard stale intrinsic sizes, including estimates for offscreen rows.
     pub fn remeasure(self, cx: &mut Cx, rows: Range<usize>) {
-        self.list(cx, ListRequest::Remeasure(rows))
+        self.list(cx, ListRequest::Remeasure(rows, None))
+    }
+
+    pub fn remeasure_with_estimate(self, cx: &mut Cx, rows: Range<usize>, estimate: f32) {
+        if estimate.is_finite() && estimate > 0. {
+            self.list(cx, ListRequest::Remeasure(rows, Some(estimate)));
+        }
     }
 }
 

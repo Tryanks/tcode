@@ -336,12 +336,24 @@ pub(crate) fn refresh_lists(rt: &mut Runtime, tree: &TreeRef) -> bool {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct RowHeight {
+    measured: Option<f32>,
+    estimate: Option<f32>,
+}
+
+impl RowHeight {
+    fn value(self, fallback: f32) -> f32 {
+        self.measured.or(self.estimate).unwrap_or(fallback)
+    }
+}
+
 /// A Fenwick tree over measured and estimated heights. Height changes and
 /// offset lookups are logarithmic. Middle edits rebuild sums once per batch,
 /// while appending at the tail extends the tree in place.
 #[derive(Default)]
 struct Heights {
-    rows: Vec<Option<f32>>,
+    rows: Vec<RowHeight>,
     sums: Vec<f64>,
     estimate: f32,
     gap: f32,
@@ -350,7 +362,7 @@ struct Heights {
 
 impl Heights {
     fn insert(&mut self, index: usize) {
-        self.rows.insert(index, None);
+        self.rows.insert(index, RowHeight::default());
         if index == self.sums.len() && self.rows.len() == index + 1 {
             let low = index & (index + 1);
             let sum = self.prefix(index) - self.prefix(low) + f64::from(self.estimate);
@@ -363,7 +375,9 @@ impl Heights {
     fn prepare(&mut self, estimate: f32, width: f32, gap: f32) {
         self.gap = gap;
         if width != self.width {
-            self.rows.fill(None);
+            for row in &mut self.rows {
+                row.measured = None;
+            }
             self.width = width;
             self.sums.clear();
         }
@@ -374,7 +388,7 @@ impl Heights {
         self.sums.clear();
         self.sums.resize(self.rows.len(), 0.);
         for (i, height) in self.rows.iter().enumerate() {
-            self.sums[i] += f64::from(height.unwrap_or(estimate));
+            self.sums[i] += f64::from(height.value(estimate));
             let parent = i | (i + 1);
             if parent < self.sums.len() {
                 self.sums[parent] += self.sums[i]
@@ -383,7 +397,8 @@ impl Heights {
     }
 
     fn measured(&mut self, mut i: usize, height: f32) {
-        let previous = self.rows[i].replace(height).unwrap_or(self.estimate);
+        let previous = self.rows[i].value(self.estimate);
+        self.rows[i].measured = Some(height);
         if height == previous {
             return;
         }
@@ -500,7 +515,7 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
                 }
                 self.rows = next;
                 self.anchor = anchor;
-                self.heights.rows = vec![None; keys.len()];
+                self.heights.rows = vec![RowHeight::default(); keys.len()];
                 self.heights.sums.clear();
             }
             KeyDelta::Insert { index, .. } => {
@@ -579,8 +594,13 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
                         self.jump = None
                     }
                 }
-                ListRequest::Remeasure(range) if range.start < count && !range.is_empty() => {
-                    self.heights.rows[range.start..range.end.min(count)].fill(None);
+                ListRequest::Remeasure(range, estimate)
+                    if range.start < count && !range.is_empty() =>
+                {
+                    self.heights.rows[range.start..range.end.min(count)].fill(RowHeight {
+                        estimate,
+                        measured: None,
+                    });
                     self.heights.sums.clear();
                     for row in self.rows.values().filter(|row| range.contains(&row.index)) {
                         invalidate(&mut tree.borrow_mut(), row.id);
@@ -606,7 +626,6 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
         });
         let view = f64::from(clipped.height);
         let overscan = f64::from(opts.overscan);
-        let width = node.content_size.width;
         let pad = f64::from(node.padding.y - clipped.y);
         let viewport = f64::from(node.content_size.height);
         let gap = node
@@ -635,7 +654,8 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
             });
         }
 
-        self.heights.prepare(opts.estimate, width, gap);
+        self.heights
+            .prepare(opts.estimate, node.content_size.width, gap);
         for row in self.rows.values() {
             self.heights
                 .measured(row.index, t.nodes[row.id].local_size.height);

@@ -469,6 +469,21 @@ fn virtual_row_offsets_reuse_measured_heights_across_a_prepend_and_jump() {
         metrics.position(app.list_info(list).unwrap().offset),
         Some(position)
     );
+    app.update(|cx| {
+        rows.insert(cx, 10001, 1018.5);
+        target.remeasure_with_estimate(cx, 0..1, 1020.);
+    });
+    assert_eq!(metrics.measured(0), Some(false));
+    assert_eq!(metrics.extent(), Some(201020.));
+    app.resize(Size::new(360., 100.), 1.25);
+    app.flush();
+    assert_eq!(metrics.measured(0), Some(false));
+    assert_eq!(metrics.extent(), Some(201020.));
+    assert_eq!(app.list_info(list).unwrap().top, Some(position));
+    app.update(|cx| target.restore_position(cx, ListPosition::default()));
+    assert_eq!(metrics.measured(0), Some(true));
+    assert_eq!(metrics.row(0), Some(0.0..1018.5));
+    assert_eq!(metrics.extent(), Some(201018.5));
 }
 
 #[test]
