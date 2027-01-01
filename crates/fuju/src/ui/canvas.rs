@@ -1,7 +1,5 @@
 use super::*;
 
-/// The retained part of a draw is in element coordinates. Window placement
-/// and clipping are resolved on each replay, including after scrolling.
 pub(crate) struct LocalPaint {
     pub paint: Paint,
     pub transform: Affine,
@@ -44,7 +42,6 @@ impl LocalPaint {
 }
 
 impl Canvas<'_> {
-    /// Changes to the drawing state end with the callback, even on early return.
     pub fn with_transform<R>(&mut self, map: Affine, draw: impl FnOnce(&mut Canvas) -> R) -> R {
         let mut child = Canvas {
             transform: self.transform * map,
@@ -55,7 +52,6 @@ impl Canvas<'_> {
         };
         draw(&mut child)
     }
-    /// Multiplies the opacity of each enclosed command.
     pub fn with_opacity<R>(&mut self, value: f32, draw: impl FnOnce(&mut Canvas) -> R) -> R {
         let mut child = Canvas {
             opacity: self.opacity * value.clamp(0., 1.),
@@ -77,8 +73,6 @@ impl Canvas<'_> {
     ) -> R {
         self.with_clip_shape(rect, corners, 0., draw)
     }
-    /// Clip and attenuate the right edge of the enclosed content. Use a
-    /// negative width for the left edge. Units are local logical pixels.
     pub fn with_fade<R>(
         &mut self,
         rect: Rect,
@@ -226,8 +220,6 @@ impl Canvas<'_> {
                 return;
             }
         }
-        // A rule can be a single edge. Start its dash pattern at that
-        // edge, independent of the lengths of the other sides.
         self.with_rounded_clip(rect, corners, |canvas| {
             let p = Point::new;
             let [l, t, r, b] = widths.values();

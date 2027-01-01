@@ -1,4 +1,3 @@
-//! Atlas pages share one texture binding across glyphs or images in a batch.
 use super::{Pipeline, data, text::Shaper};
 use crate::{
     PortableFonts, Scene, Size,
@@ -58,8 +57,6 @@ impl atlas::Device for Pages<'_> {
         self.device.limits().max_texture_dimension_2d.min(16384)
     }
 
-    // A large photo or path may exceed a mobile device's texture limit.
-    // Preserve its logical rectangle when filtering the oversized axes.
     fn fit(
         &self,
         width: u32,

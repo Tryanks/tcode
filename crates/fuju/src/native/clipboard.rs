@@ -1,5 +1,3 @@
-// Linux selections can disappear when the last clipboard handle is dropped.
-// Share one lazy handle across windows for the lifetime of the event loop.
 #[derive(Default)]
 pub struct Clipboard {
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -71,7 +69,6 @@ mod linux;
 mod windows;
 
 impl Clipboard {
-    /// Offer a PNG and use the platform's own image handling for decoded data.
     pub fn write_png(&mut self, bytes: &[u8]) -> bool {
         if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
             return false;

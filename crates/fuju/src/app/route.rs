@@ -207,8 +207,6 @@ impl App {
             Dismiss::Blur => false,
         }
     }
-    /// Whether the current, flushed UI has a system Back destination.
-    /// A host can use this to register a platform callback only when needed.
     pub fn can_go_back(&self) -> bool {
         if self.rt.is_failed() {
             return false;
@@ -218,8 +216,6 @@ impl App {
             || self.has_handler::<ui::NavigateBack>()
     }
 
-    /// Offer system Back to the top popup, full screen, then the focus path.
-    /// False leaves navigation to the host.
     pub fn go_back(&mut self) -> bool {
         if !self.begin_input() {
             return false;
@@ -231,7 +227,6 @@ impl App {
 
     fn back_inner(&mut self) -> bool {
         if let Some(popup) = self.top_popup() {
-            // A protected popup must never navigate the window underneath it.
             if !self.dismiss(Dismiss::Escape) {
                 let path = self.path(Some(self.action_target()));
                 if let Some(index) = path.iter().position(|id| *id == popup) {
@@ -249,7 +244,6 @@ impl App {
         self.action_inner(self.action_target(), &ui::NavigateBack)
     }
 
-    /// Menu and command invocations follow the same logical focus chain as keys.
     pub fn action<A: 'static>(&mut self, action: A) -> bool {
         if !self.begin_input() {
             return false;
@@ -258,8 +252,6 @@ impl App {
         self.flush();
         handled
     }
-    /// Dispatch a typed action starting at this view. Returns false when the target is
-    /// unavailable or no handler consumes it.
     pub fn action_at<A: 'static>(&mut self, id: NodeId, action: A) -> bool {
         if !self.begin_input() {
             return false;
@@ -274,8 +266,6 @@ impl App {
             .unwrap_or_else(|| self.tree.borrow().root)
     }
 
-    /// Whether a handler for this type exists along the current focus path.
-    /// A handler may still decline a particular value.
     pub fn has_action<A: 'static>(&mut self) -> bool {
         if !self.begin_input() {
             return false;
@@ -376,8 +366,6 @@ impl App {
         }
         ids
     }
-    /// Locate the frontmost eligible view at a logical window position using the latest
-    /// placement.
     pub fn hit_test(&self, p: Point) -> Option<NodeId> {
         if self.rt.is_failed() {
             return None;
@@ -408,8 +396,6 @@ impl App {
         let within = self.window_focused && self.path(self.focus).contains(&id);
         let mut t = self.tree.borrow_mut();
         let Some(n) = t.nodes.get_mut(id) else { return };
-        // A child can start observing its parent after the pointer entered.
-        // Retain the current state even before anyone subscribes.
         n.input = Interaction {
             hovered: n.input.hovered,
             pressed: self.pressed == Some(id),
@@ -636,16 +622,12 @@ impl App {
                 focus = Some(id);
                 break;
             }
-            // Auxiliary actions such as a selection menu operate on the
-            // current focus. Do not blur it or focus the popup's anchor.
             if n.overlay
                 .is_some_and(|p| p.options.mode == PopupMode::NonModal)
             {
                 return;
             }
         }
-        // An inline suggestion can act on the marked text. Blurring on
-        // pointer down would dismiss it before the activation arrives.
         if action && focus.is_none() {
             return;
         }
@@ -685,8 +667,6 @@ impl App {
             }
         }
     }
-    /// Move keyboard focus to an available focusable target in the current scope. Pass `None` to
-    /// clear it.
     pub fn focus(&mut self, target: Option<NodeId>) {
         if !self.begin_input() {
             return;
@@ -701,7 +681,6 @@ impl App {
         self.focus_inner(target);
         self.flush()
     }
-    /// Scroll each containing viewport just far enough to show a descendant.
     pub fn reveal(&mut self, id: NodeId) {
         if let Some(rect) = self.bounds(id) {
             self.reveal_rect(&self.path(Some(id)), rect, None, None);
@@ -720,9 +699,6 @@ impl App {
         let window = self.window_info();
         let screen = window.visual_viewport();
         let t = self.tree.borrow();
-        // The first layout after a keyboard opens can have no scroll
-        // range yet. Keep following through subsequent inset animations,
-        // even if the caret was briefly visible on an intermediate frame.
         let field = if window.keyboard != Edges::ZERO {
             let mut adjusted = false;
             for &node in &self.focus_path {
@@ -730,7 +706,7 @@ impl App {
                 match n.scroll_source {
                     ScrollSource::Layout => (),
                     ScrollSource::Focus => adjusted |= node != id,
-                    _ => return false, // Respect an explicit scroll.
+                    _ => return false,
                 }
                 if n.overlay.is_some() {
                     break;
@@ -738,7 +714,7 @@ impl App {
             }
             self.follow_caret = Some(id);
             if adjusted {
-                return false; // Wait for the previous scroll to be published.
+                return false;
             }
             Some(t.nodes[id].bounds)
         } else {
@@ -764,8 +740,6 @@ impl App {
         mut field: Option<Rect>,
     ) {
         let mut t = self.tree.borrow_mut();
-        // A popup has its own surface placement, even when it bubbles
-        // events to its owner. Scrolling the owner cannot move its contents.
         let last = path
             .iter()
             .position(|id| t.nodes[*id].overlay.is_some())
@@ -792,8 +766,6 @@ impl App {
                     break;
                 }
             }
-            // Allow one line around a caret above the keyboard. In a short
-            // viewport give up that margin before hiding any of the line.
             let margin = if field.is_some() {
                 local.height.min((view.height - local.height).max(0.) * 0.5)
             } else {
@@ -806,7 +778,6 @@ impl App {
                     .min(local.y - view.y - margin),
             );
             if let Some(field) = field {
-                // Keep a short editor fully visible when it fits.
                 let bounds = inv.bounds(field);
                 if bounds.height <= view.height
                     && bounds.y <= local.y
@@ -828,7 +799,6 @@ impl App {
             }
         }
     }
-    /// Route [Event::Activate] to the given view and return whether it was handled.
     pub fn activate(&mut self, id: NodeId) -> bool {
         if !self.begin_input() {
             return false;
@@ -882,8 +852,6 @@ impl App {
             self.send(id, &Event::PointerCancel, false);
         }
     }
-    /// Dispatch input and settle resulting UI changes. Hosts with a system clipboard should use
-    /// [Self::event_with_clipboard].
     pub fn event(&mut self, event: Event) -> bool {
         let mut copied = None;
         let handled = self.event_with_clipboard(event, |text| {
@@ -895,9 +863,6 @@ impl App {
         }
         handled
     }
-    /// Dispatch an event with a synchronous clipboard writer. Return true
-    /// from the writer only after the clipboard accepts the text. A failed
-    /// cut is consumed and leaves the editor and its undo history untouched.
     pub fn event_with_clipboard(
         &mut self,
         event: Event,
@@ -921,8 +886,6 @@ impl App {
         self.dispatch_input(event, input, write)
     }
 
-    /// Route a physical key without inserting its prospective text. The
-    /// host delivers committed text separately in Event::Text.
     pub fn key_input(&mut self, input: KeyInput) -> bool {
         let mut copied = None;
         let handled = self.key_input_with_clipboard(input, |text| {
@@ -935,8 +898,6 @@ impl App {
         handled
     }
 
-    /// Route a key with its physical and logical details. The writer must report success before
-    /// a cut deletes any text.
     pub fn key_input_with_clipboard(
         &mut self,
         input: KeyInput,
@@ -961,8 +922,6 @@ impl App {
         self.key = None;
         let handled = handled || paste && self.dispatch(Event::TextCommand(TextCommand::Paste));
         if let Some((id, op)) = self.transfer.take() {
-            // No tree or runtime borrow crosses the platform call. Dispatch
-            // stopped at the editor and structural updates are still queued.
             let text = {
                 let t = self.tree.borrow();
                 t.nodes[id]
@@ -985,8 +944,6 @@ impl App {
         self.flush();
         handled
     }
-    // Run before a contact reaches its target, including its raw Touch::Start.
-    // The dismissing view can disappear before the corresponding release.
     pub(super) fn outside_press(
         &mut self,
         hit: Option<NodeId>,
@@ -1043,8 +1000,6 @@ impl App {
         self.route_input(event)
     }
     pub(super) fn route_input(&mut self, event: Event) -> bool {
-        // Until the input method commits, even a capture listener must not
-        // submit the form or dismiss a popup on a composition key.
         if let Event::Key {
             key, down: true, ..
         } = &event

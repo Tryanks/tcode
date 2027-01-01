@@ -1,5 +1,4 @@
 // Adapted from Fuju.storage.wgsl, eimsound/Fuju. Copyright 2026 Tryanks, Apache-2.0.
-// Only the definitions used by the Rust scene pipelines are included.
 
 @group(0) @binding(1) var<storage, read> quads: array<Quad>;
 @group(0) @binding(2) var<storage, read> sprites: array<MonoSprite>;

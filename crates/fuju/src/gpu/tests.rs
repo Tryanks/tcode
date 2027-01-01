@@ -2,7 +2,6 @@ use super::*;
 use crate::{Affine, Color, Draw, Font, Image, NodeId, Paint, Path, Point, Rect, Verb};
 #[test]
 fn upload_paths_draw_and_rebind_arrays_that_grow() {
-    // A software Vulkan adapter is sufficient. No window is required.
     let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
     let adapter =
         pollster::block_on(instance.request_adapter(&RequestAdapterOptions::default())).unwrap();
@@ -101,8 +100,6 @@ fn upload_paths_draw_and_rebind_arrays_that_grow() {
         radius: 0.,
     }));
     large.items.push(shape);
-    // The quad array crosses a texel row. A final separate batch exercises
-    // non-zero first_instance after a change of pipeline.
     for storage in [true, false] {
         if storage && !supports_storage(&adapter) {
             continue;
@@ -115,7 +112,6 @@ fn upload_paths_draw_and_rebind_arrays_that_grow() {
             Default::default(),
         )
         .unwrap();
-        // The staging stride is larger than an image row at this width.
         let image = painter
             .pixels(&scene, Size::new(61., 43.), 1.25, format)
             .unwrap();
@@ -132,8 +128,6 @@ fn upload_paths_draw_and_rebind_arrays_that_grow() {
                 assert!(painter.textures.atlas.uploads.is_empty());
             }
         }
-        // One RGBA bitmap for this line would exceed the raster budget.
-        // Moving deep into the line must still emit only nearby glyphs.
         let mut log = Scene::default();
         log.items.push(draw(Paint::Text {
             text: "W".repeat(9000).into(),

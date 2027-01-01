@@ -1,5 +1,3 @@
-//! AppKit asks synchronous questions inside keyDown. The answers use the
-//! most recent completed layout and never enter the application runtime.
 use super::*;
 
 pub(super) struct Geometry {
@@ -78,11 +76,9 @@ unsafe extern "C" fn rect(
     actual: *mut usize,
 ) -> bool {
     std::panic::catch_unwind(|| {
-        // All callbacks run on the main thread before the client is detached.
         let sender = unsafe { &*owner.cast::<Sender>() };
         let geometry = sender.geometry.try_borrow().ok()?;
         let (r, length) = geometry.as_ref()?.rect(at, len)?;
-        // The caller supplies a four-float rectangle and an actual length.
         unsafe {
             out.cast::<[f32; 4]>().write([r.x, r.y, r.width, r.height]);
             actual.write(length);

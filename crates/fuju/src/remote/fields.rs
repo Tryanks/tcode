@@ -1,6 +1,3 @@
-//! Native input stays in the browser. A report is relative to the last server
-//! text the browser has read. The browser replays unacknowledged edits after
-//! receiving a newer text, so stale reports must not be applied twice.
 use super::wire::{Bytes, Callback, WINDOW, byte_offset, family, invalid};
 use crate::{App, Field, InputPurpose, NodeId, TextAlign};
 use std::{collections::HashMap, io};
@@ -18,8 +15,6 @@ struct Entry {
     focused: bool,
     version: i32,
     field: Field,
-    // While composing, the browser owns the displayed draft. The model only
-    // gets the committed edit. Never echo an intermediate spelling into an IME.
     composition_base: Option<String>,
     shortcuts: Vec<crate::Shortcut>,
     shortcut_version: i32,
@@ -83,8 +78,6 @@ impl Fields {
         self.entries.get(&node).map(|e| e.id)
     }
 
-    // An editable DOM field has to decide whether to insert a character
-    // before it can wait for Rust. Only declared captures may stop its edit.
     pub fn sync_shortcuts(&mut self, app: &App, out: &mut Vec<Bytes>) {
         for (&node, entry) in &mut self.entries {
             let shortcuts = app.captured_shortcuts(node);
@@ -178,15 +171,10 @@ impl Fields {
             self.sync_focus(app.focused(), out);
             return Ok(false);
         }
-        // A preceding key (for example Enter to submit) may have rewritten
-        // the model before the next frame. Publish it as of the previous
-        // report so the client can replay what was typed in the meantime.
         app.flush();
         let Some(current) = app.field(node) else {
             return Ok(false);
         };
-        // A paste carries no offsets into a particular text version. It
-        // still belongs to this focused editor, never to a replacement.
         if kind == 4 {
             return Ok(current.reports_paste
                 && !current.disabled
@@ -218,8 +206,6 @@ impl Fields {
             if len != c.strings[0].len() as f64 {
                 return Err(invalid());
             }
-            // The browser diffs UTF-16. Two emoji can have the same first
-            // surrogate, so decoding the insertion on its own would corrupt it.
             replace(&mut e.field, a as usize, b as usize, &c.strings[0])?;
         } else {
             let anchor = byte_offset(&e.field.text, a as usize).ok_or_else(invalid)?;
@@ -239,7 +225,6 @@ impl Fields {
                     e.field = f;
                 }
             } else if let Some(f) = app.field(node) {
-                // Force a fresh authoritative text after a rejected composition.
                 if kind == 3 || f.text != e.field.text {
                     e.replace_from_model(&f, self.seen, out);
                 } else {

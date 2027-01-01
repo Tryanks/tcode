@@ -73,7 +73,6 @@ fn browser_handshake_first_frame_and_reset_after_refusal() {
     receive(&mut ws, 4);
     ws.send(Message::binary(tick.clone())).unwrap();
     assert_eq!(receive(&mut ws, 5)[16], 1);
-    // A background sender wakes a sleeping page even when no input is due.
     let address = receive_addr.recv_timeout(Duration::from_secs(2)).unwrap();
     address.send(String::from("World")).unwrap();
     receive(&mut ws, 4);
@@ -113,9 +112,9 @@ fn same_order_updates_only_changed_content_and_releases_unused_bitmaps() {
         },
     };
     let first = paint(&mut dom, std::slice::from_ref(&draw));
-    assert_eq!(first[0][16], 1); // Reset
+    assert_eq!(first[0][16], 1);
     let same = paint(&mut dom, std::slice::from_ref(&draw));
-    assert_eq!(same[0][21], 5); // RetainNode
+    assert_eq!(same[0][21], 5);
     let image = Image::rgba(1, 1, [255, 128, 0, 128].as_slice()).unwrap();
     let pic = Draw {
         paint: Paint::Image {
@@ -128,24 +127,22 @@ fn same_order_updates_only_changed_content_and_releases_unused_bitmaps() {
     let mut items = [draw.clone(), pic];
     let added = paint(&mut dom, &items);
     assert_eq!(&added[0][20..], [128, 64, 0, 128]);
-    assert_eq!(added[1][21], 3); // BeginNode, reordered
+    assert_eq!(added[1][21], 3);
     items[0].opacity = 0.25;
     items[0].clip = Rect::new(0., 10., 110., 60.);
     items[0].transform = Affine::translate(8., 11.);
     let changed = paint(&mut dom, &items);
     assert_eq!(changed.len(), 1);
-    assert_eq!(changed[0][21], 24); // KeepNode, with changed child
-    // The first child needs a bounded opacity layer in window coordinates.
-    // WebKit can cull transformed content inside a zero-size layer in a clip.
-    let start = 21 + 13 + 29; // header + KeepNode + BeginNode
+    assert_eq!(changed[0][21], 24);
+    let start = 21 + 13 + 29;
     let layer = &changed[0][start..];
-    assert_eq!(&layer[..2], &[12, 1]); // PushLayer, hasBounds
+    assert_eq!(&layer[..2], &[12, 1]);
     let rect = [0_f32, 10., 110., 60.].map(f32::to_le_bytes);
     assert_eq!(&layer[6..22], rect.as_flattened());
-    assert_eq!(layer[38], 14); // PushTransform
+    assert_eq!(layer[38], 14);
     let removed = paint(&mut dom, &items[..1]);
-    assert_eq!(removed[0][21], 6); // DropNode
-    assert_eq!(removed[0][26], 21); // ReleaseBitmap
+    assert_eq!(removed[0][21], 6);
+    assert_eq!(removed[0][26], 21);
 }
 
 #[test]
@@ -191,8 +188,6 @@ fn native_composition_is_private_until_commit_and_stale_edits_are_replayed_by_th
     assert_eq!(app.field(id).unwrap().text, "");
     report(&mut app, 3, 0, 3, "");
     assert_eq!(app.field(id).unwrap().text, "中文");
-    // The handler cleared the field after the third report. A fourth,
-    // already sent on the old base, must not put the submitted text back.
     assert!(app.edit(id, String::new(), 0..0));
     let sent = report(&mut app, 0, 2, 4, "a");
     assert_eq!(app.field(id).unwrap().text, "");
@@ -426,7 +421,6 @@ fn a_delayed_enter_cannot_submit_a_different_field_or_an_expired_binding() {
     page.app.focus(Some(first));
     page.callback(key()).unwrap();
     assert_eq!(page.app.field(first).unwrap().text, "sent");
-    // The declaration changed before the next frame acknowledged the key.
     page.callback(key()).unwrap();
     assert_eq!(page.app.field(first).unwrap().text, "sent");
     page.present();
@@ -456,7 +450,7 @@ fn a_background_page_can_process_inbox_work_and_close_without_a_frame() {
         || {},
     )
     .unwrap();
-    session.take_messages(); // No animation tick from the page.
+    session.take_messages();
     let port = receive.recv().unwrap();
     for _ in 0..3 {
         port.send(Some("Ready".into())).unwrap();
@@ -501,15 +495,15 @@ fn scrolling_moves_retained_runs_under_their_shared_clip_without_sending_text_ag
         d.origin.y -= 3.25;
     }
     let frame = paint(&mut dom, &lines).pop().unwrap();
-    assert_eq!(&frame[12..16], &[0; 4]); // No UTF-16 payload.
+    assert_eq!(&frame[12..16], &[0; 4]);
     assert_eq!(frame[21], 3);
-    assert_eq!(frame[50], 10); // one clip outside all four nodes
+    assert_eq!(frame[50], 10);
     for (i, d) in lines.iter().enumerate() {
         let start = 83 + i * 13;
         assert_eq!(frame[start], 5);
         assert_eq!(&frame[start + 9..start + 13], &d.origin.y.to_le_bytes());
     }
-    assert_eq!(&frame[135..137], &[11, 4]); // PopClip, EndNode
+    assert_eq!(&frame[135..137], &[11, 4]);
     lines[1].paint = lines[0].paint.clone();
     let changed = paint(&mut dom, &lines).pop().unwrap();
     assert_eq!(changed[21], 24);
@@ -553,7 +547,6 @@ fn a_focused_field_remains_attached_and_clipped_when_scrolled_out_during_composi
     page.present();
     assert_eq!(page.dom.fields.id(edit), Some(input));
     assert!(!page.take_messages().iter().any(|m| m[0] == 25));
-    // Once blurred, an offscreen native field can be released again.
     page.app.focus(None);
     page.app.scroll_to(scroller, Point::new(0., 157.25));
     page.present();

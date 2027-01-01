@@ -1,7 +1,5 @@
 use super::*;
 
-/// An immutable snapshot of a file kept by the page. Independent, bounded
-/// reads may run concurrently. A new open obtains a fresh snapshot.
 #[derive(Clone)]
 pub struct FileReader {
     file: Arc<Lease>,
@@ -21,8 +19,6 @@ impl FileReader {
         self.len == 0
     }
 
-    /// Fetch at most 60 KiB and return the number of bytes read. Returns
-    /// zero at or beyond EOF, or for an empty buffer.
     pub async fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
         let count = self
             .len
@@ -41,7 +37,6 @@ impl FileReader {
         Ok(count)
     }
 
-    /// Only fetch a whole file when it fits the caller's size limit.
     pub async fn read(&self, max_bytes: usize) -> io::Result<Vec<u8>> {
         if self.len > max_bytes as u64 {
             return Err(io::ErrorKind::FileTooLarge.into());
@@ -57,8 +52,6 @@ impl FileReader {
     }
 }
 
-/// A browser file stream or pending download. Drop without [Self::finish]
-/// to abort. Losing a write's acknowledgement prevents committing a prefix.
 pub struct FileWriter {
     stream: Lease,
     interrupted: bool,
@@ -81,7 +74,6 @@ impl FileWriter {
         Ok(())
     }
 
-    /// Wait for each chunk to be accepted before sending another one.
     pub async fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.ready()?;
         self.interrupted = true;
@@ -94,8 +86,6 @@ impl FileWriter {
         Ok(())
     }
 
-    /// Commit a write or offer the completed download to the user.
-    /// Once this request reaches the page it cannot be undone.
     pub async fn finish(mut self) -> io::Result<()> {
         self.ready()?;
         let mut msg = self.stream.request(50);
@@ -108,8 +98,6 @@ impl FileWriter {
 }
 
 impl Browser {
-    /// Create a pending download. The browser buffers this file until
-    /// [FileWriter::finish] offers it for download.
     pub async fn download(&self, name: &str) -> io::Result<FileWriter> {
         files::check_name(name)?;
         let mut msg = Bytes::message(53, 0);
@@ -122,7 +110,6 @@ impl Browser {
 }
 
 impl BrowserFile {
-    /// Open a snapshot of a selected, pasted or dropped file.
     pub async fn open(&self) -> io::Result<FileReader> {
         if self.kind() == FileKind::Directory {
             return Err(bad_input());
@@ -134,8 +121,6 @@ impl BrowserFile {
         Ok(r)
     }
 
-    /// Replace the content of a file selected through File System Access.
-    /// A dropped file or an input element only gives read access.
     pub async fn create_writer(&self) -> io::Result<FileWriter> {
         if self.kind() != FileKind::File {
             return Err(io::ErrorKind::Unsupported.into());

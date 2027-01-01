@@ -1,5 +1,3 @@
-//! Shape at the same logical scale as layout. Upload only glyphs near
-//! the current clip, even if a single line spans many screens.
 use super::textures::Page;
 use crate::{
     Color, Draw, Paint, Point, PortableFonts, Rect,
@@ -58,8 +56,6 @@ impl Shaper {
             if !visible.contains(&g.x) {
                 continue;
             }
-            // The outline's Y axis points up. Negate before binning so
-            // a downward fractional movement shifts coverage down too.
             let px = (origin.x + g.x + g.font_size * g.x_offset) * scale + offset.x;
             let py = (origin.y + g.y - g.font_size * g.y_offset) * scale + offset.y;
             let (key, x, y) = CacheKey::new(
@@ -84,7 +80,6 @@ impl Shaper {
                 let colored = match image.content {
                     SwashContent::Mask => false,
                     SwashContent::Color => {
-                        // Layered outlines have already been composited.
                         if matches!(image.source, Source::ColorBitmap(_)) {
                             premultiply(&mut image.data);
                         }

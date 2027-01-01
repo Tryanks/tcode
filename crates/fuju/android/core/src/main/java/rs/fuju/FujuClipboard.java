@@ -23,8 +23,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 
-/** The application opts into copying files by registering this read-only
- * provider under its own authority. Pasting needs no provider registration. */
 public final class FujuClipboard extends ContentProvider {
     private static String authority(Context app) {
         return app.getPackageName() + ".fuju.clipboard";
@@ -34,8 +32,6 @@ public final class FujuClipboard extends ContentProvider {
         return new File(app.getCacheDir(), "fuju-clipboard");
     }
 
-    // A new name for every item of every write. An earlier URI cannot
-    // point at the data from a subsequent copy, even with the same title.
     private static final String ITEM = "[0-9a-f-]{36}-[0-9]+";
 
     private File lookup(Uri uri) {
@@ -120,7 +116,6 @@ public final class FujuClipboard extends ContentProvider {
         } catch (IOException | RuntimeException ignored) {
             return false;
         } finally {
-            // Retain the previous copy if preparing this one failed.
             File[] entries = folder.listFiles();
             if (entries != null) for (File item : entries) {
                 String id = item.getName();

@@ -1,24 +1,3 @@
-//! Build a retained user interface with Rust functions.
-//!
-//! A builder receives a mutable [Ui] and runs once per mount. Add a container
-//! with [Ui::row] or [Ui::column] and modify its [View] as you go. Application
-//! components use the same builders. Use [Element] for custom drawing or layout.
-//!
-//! - **Values.** Allocate local [State] and share a [Read] with descendants.
-//!   Read through [Rx] inside [bind] to subscribe a property to several values.
-//!   Event handlers write through [Cx]. Use [Ui::memo] to share a derived value.
-//! - **Structure.** Use [Ui::show] for a conditional subtree, [Ui::each] for
-//!   keyed children and [Ui::list] for a virtual viewport. [Keyed] stores ordered
-//!   data with separate subscriptions to individual entries.
-//! - **Events.** Dispatch [Event] through the tree. Send deferred operations
-//!   to a [Target] or [WindowHandle]. Worker threads can post to a local
-//!   [Ui::inbox] through its [Addr].
-//! - **Hosts.** Use [App] directly in tests and custom hosts. The `native`
-//!   feature adds platform windows. The `remote-web` feature serves the same
-//!   view through a browser session.
-//!
-//! The [repository guides](https://github.com/Tryanks/Fuju.rs#build-on-the-core)
-//! include runnable examples and platform setup.
 #![deny(unsafe_op_in_unsafe_fn)]
 #[cfg(all(
     any(feature = "native", feature = "remote-web"),

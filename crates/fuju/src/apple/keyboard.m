@@ -4,8 +4,6 @@
 
 typedef void (*FjPaste)(const void *, int64_t, const uint8_t *, size_t);
 
-// The system performs synchronous UITextInput queries against this private
-// view. Drawing, hit testing and the accessibility tree belong to Fuju.
 @interface FjInput : UITextView <UITextViewDelegate> {
 @public
     const void *owner;
@@ -133,8 +131,6 @@ typedef void (*FjPaste)(const void *, int64_t, const uint8_t *, size_t);
                 NSData *data = [(NSString *)value dataUsingEncoding:NSUTF8StringEncoding];
                 dispatch_async(dispatch_get_main_queue(), ^{
                     FjInput *client = weak;
-                    // A reply for a replaced field, a moved caret or a
-                    // previous paste must never edit the new selection.
                     if (!client || !client->owner || !client.isFirstResponder
                         || client->revision != ticket) return;
                     client->pasted(client->owner, client->session, data.bytes, data.length);
@@ -142,7 +138,6 @@ typedef void (*FjPaste)(const void *, int64_t, const uint8_t *, size_t);
             }];
         return;
     }
-    // A handler may want to read an image from this paste gesture.
     pasted(owner, session, NULL, 0);
 }
 
@@ -198,7 +193,6 @@ void fj_input_bind(void *peer, int64_t session, const FjInputBuffer *value, int 
             case 6: type = UIKeyboardTypeURL; break;
             case 7: type = UIKeyboardTypeWebSearch; break;
         }
-        // UIKit has no Previous label. Keep the action and show Return.
         UIReturnKeyType key = UIReturnKeyDefault;
         switch (action) {
             case 2: key = UIReturnKeyGo; break;

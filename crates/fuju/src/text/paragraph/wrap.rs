@@ -1,6 +1,3 @@
-//! Choose breaks in logical order. A system shaper may search every fallback
-//! run when asked for a caret, so bound the text used to estimate a wrap.
-//! Visible lines are always shaped as complete lines.
 use super::*;
 
 pub(super) fn fits(x: f32, limit: f32) -> bool {
@@ -28,7 +25,6 @@ impl Paragraph<'_> {
             .map(|(i, _)| i)
             .peekable();
         let mut add = |runs: &[TextRun], stops: &mut Vec<Stop>| {
-            // Never use the visual gap across a bidi boundary as a word width.
             let first = stops.len();
             for run in runs {
                 for (i, g) in run.text.grapheme_indices(true) {
@@ -86,8 +82,6 @@ impl Paragraph<'_> {
             }
             let mut end = stops[at - 1].end;
             let mut runs = self.shape(start..end);
-            // Breaking a ligature or joining script can increase the width.
-            // Always allow one oversized grapheme so layout makes progress.
             while at > index + 1 && !fits(width(&runs)) {
                 at -= 1;
                 if let Some(i) = stops[index..at].iter().rposition(|s| s.allowed) {
@@ -108,8 +102,6 @@ impl Paragraph<'_> {
     }
 }
 
-/// Prefer a word boundary. When a token is longer than the block keep
-/// the whole grapheme, including combining marks and emoji sequences.
 fn block_end(text: &str, target: usize) -> usize {
     if text.len() <= target {
         return text.len();

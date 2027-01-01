@@ -1,5 +1,3 @@
-//! A composited view does not own the desktop input-method connection.
-//! WebKit supplies its focus and cursor, the parent window supplies the edits.
 use crate::{Addr, Rect};
 use gtk::glib::{self, prelude::*, subclass::prelude::*, translate::ToGlibPtr};
 use std::cell::{Cell, OnceCell, RefCell};

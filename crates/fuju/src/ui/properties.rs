@@ -1,5 +1,3 @@
-//! Named setters replace earlier bindings. For compound values such as
-//! FieldOptions, keep later individual setters when the base value changes.
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -122,10 +120,8 @@ impl View<'_> {
                     set(n, v);
                     use Property::*;
                     match name {
-                        // Placement and semantics are applied to retained draws.
                         Transform | Opacity | Selected | Enabled | Cursor | PointerEvents
                         | UserScroll | MiddleScroll | Accessibility | Name => tree.changed = true,
-                        // Color is inherited. Corners affect descendant clips.
                         Color | Corners => tree.change(id, false),
                         Background | Gradient | Border | BorderColor | Shadows => tree.repaint(id),
                         Width | Height | Position | Gap | Padding | Font | FontSize | Spans

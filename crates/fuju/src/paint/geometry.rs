@@ -94,12 +94,9 @@ pub struct BoxShadow {
     pub inset: bool,
 }
 
-/// Bounds and radii are local. The transform maps them to window coordinates.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ClipShape {
     pub bounds: Rect,
-    /// Horizontal fade in local pixels. Positive fades to the right edge,
-    /// negative to the left. Zero keeps full opacity throughout the shape.
     pub fade: f32,
     pub corners: Corners,
     pub transform: Affine,
@@ -123,24 +120,17 @@ impl ClipShape {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ImageFit {
-    /// Stretch the source to fill the destination.
     #[default]
     Fill,
-    /// Show all pixels without changing the aspect ratio.
     Contain,
-    /// Fill the box without changing the aspect ratio. Crop any excess.
     Cover,
-    /// One image pixel per logical pixel, cropping to the available space.
     Original,
-    /// Contain the image without upscaling.
     ScaleDown,
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ImageOptions {
     pub fit: ImageFit,
-    /// Fractions of unused space. The default is centered.
     pub align: Point,
-    /// Crop in source pixels, before fitting into the destination box.
     pub source: Option<Rect>,
     pub tint: Color,
     pub nearest: bool,
@@ -157,7 +147,6 @@ impl Default for ImageOptions {
     }
 }
 impl ImageOptions {
-    /// Result is (source in pixels, destination in logical coordinates).
     pub fn placement(self, image: &Image, rect: Rect) -> Option<(Rect, Rect)> {
         let full = Rect::new(0., 0., image.width as f32, image.height as f32);
         let source = self.source.map_or(full, |r| full.intersection(r));

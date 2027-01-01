@@ -1,4 +1,3 @@
-//! Keyed children and a vertical list with measured row heights.
 use super::list_control::{Jump, ListControl, RetainedRow};
 use super::*;
 use std::collections::HashMap;
@@ -15,7 +14,6 @@ pub(super) fn reorder(tree: &TreeRef, parent: NodeId, children: Vec<NodeId>) -> 
     true
 }
 
-/// Each row owns its local state, independently of the collection entry.
 fn mount(
     rt: &mut Runtime,
     tree: &TreeRef,
@@ -64,8 +62,6 @@ pub(super) fn unmount(rt: &mut Runtime, tree: &TreeRef, id: NodeId, detached: bo
 }
 
 impl Ui<'_> {
-    /// Builds every entry once, preserving its children across moves and
-    /// replacements. Removing and re-inserting a key starts a new lifetime.
     pub fn each<K: Eq + Hash + Clone + 'static, T: 'static>(
         &mut self,
         items: Keyed<K, T>,
@@ -128,8 +124,6 @@ impl Ui<'_> {
         })
     }
 
-    /// Reconciles a snapshot by unique key. Prefer [Ui::each] for a model
-    /// that already supplies incremental updates.
     pub fn each_by<K: Eq + Hash + 'static, T: PartialEq + 'static>(
         &mut self,
         source: impl Input<Vec<T>>,
@@ -139,7 +133,6 @@ impl Ui<'_> {
         self.each_by_with(source, key, PartialEq::eq, build)
     }
 
-    /// Like [Ui::each_by], with a caller-supplied equality test for values.
     pub fn each_by_with<K: Eq + Hash + 'static, T: 'static>(
         &mut self,
         source: impl Input<Vec<T>>,
@@ -179,11 +172,6 @@ impl Ui<'_> {
         });
     }
 
-    /// A scrolling column that mounts the visible range and a margin around
-    /// it. A row with keyboard focus stays mounted until it loses focus or
-    /// leaves the collection. Other rows lose local state when scrolled out
-    /// of range. Keep persistent state in the model. Give the list a bounded
-    /// height or use [View::grow].
     pub fn list<K: Eq + Hash + Clone + 'static, T: 'static>(
         &mut self,
         items: Keyed<K, T>,
@@ -234,8 +222,6 @@ struct Options {
 mod metrics;
 pub use metrics::ListMetrics;
 
-// Both the layout pass and the public coordinate queries use the same
-// height index. Only the list and its key observer keep the rows alive.
 trait Rows {
     fn refresh(
         &self,
@@ -285,7 +271,6 @@ impl ListState {
             .retained
             .map(|r| (r.id, r.top - self.control.offset))
     }
-    /// First row of the scrolling range, before padding.
     pub(crate) fn origin_and_gap(&self) -> (f64, f64) {
         (
             self.control.first_top - self.control.offset,
@@ -299,20 +284,16 @@ impl View<'_> {
         self.modify(|n| f(&mut n.list.as_mut().expect("expected a virtual list").options))
     }
 
-    /// Height in logical pixels to reserve for each unmeasured row.
     pub fn estimated_row_height(self, px: f32) -> Self {
         assert!(px.is_finite() && px > 0.);
         self.list_option(|o| o.estimate = px)
     }
 
-    /// Extra logical pixels to materialize on both sides of the viewport.
     pub fn overscan(self, px: f32) -> Self {
         assert!(px.is_finite() && px >= 0.);
         self.list_option(|o| o.overscan = px)
     }
 
-    /// Start at the end and keep it visible as rows grow or arrive. Scrolling
-    /// up suspends following until the user returns to the end.
     pub fn follow_tail(self, follow: bool) -> Self {
         self.list_option(|o| o.follow = follow)
     }
@@ -322,8 +303,6 @@ pub(crate) fn refresh_lists(rt: &mut Runtime, tree: &TreeRef, focus_path: &[Node
     let mut changed = false;
     let mut cursor = 0;
     loop {
-        // The placement order stays fixed until the next layout. A row's
-        // removal may already have dropped a nested list from the slot map.
         let (id, mut state) = {
             let mut t = tree.borrow_mut();
             loop {
@@ -340,7 +319,6 @@ pub(crate) fn refresh_lists(rt: &mut Runtime, tree: &TreeRef, focus_path: &[Node
             .windows(2)
             .find(|pair| pair[1] == id)
             .map(|pair| pair[0]);
-        // No tree borrow can span user code, including row disposal.
         changed |= state.rows.refresh(
             rt,
             tree,
@@ -371,9 +349,6 @@ impl Height {
     }
 }
 
-/// A Fenwick tree over measured and estimated heights. Height changes and
-/// offset lookups are logarithmic. Middle edits rebuild sums once per batch,
-/// while appending at the tail extends the tree in place.
 #[derive(Default)]
 struct Heights {
     rows: Vec<Height>,
@@ -436,8 +411,6 @@ impl Heights {
 
     fn reset(&mut self, rows: std::ops::Range<usize>, estimate: Option<f32>) {
         let value = estimate.map_or(Height::Unknown, Height::Estimate);
-        // Update short ranges in place. When a rebuild costs less than
-        // the individual walks up the tree, defer it to prepare().
         if rows.len() > self.sums.len() / (self.rows.len().ilog2() as usize + 1) {
             self.rows[rows].fill(value);
             self.sums.clear();
@@ -531,8 +504,6 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
         self.changed = true;
         match change {
             KeyDelta::Reset(keys) => {
-                // Reset also covers a missed remove plus re-insert. A matching
-                // key alone is insufficient to preserve the old row's state.
                 let mut next = HashMap::new();
                 let mut anchor = None;
                 for (index, k) in keys.iter().enumerate() {
@@ -597,7 +568,6 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
         }
     }
 
-    /// Return whether to jump to the end even if the reader scrolled up.
     fn apply_requests(&mut self, opts: &mut Options, control: &mut ListControl) -> bool {
         let count = self.heights.rows.len();
         let mut force_end = false;
@@ -649,9 +619,6 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
         focused: Option<NodeId>,
     ) -> bool {
         let count = self.heights.rows.len();
-        // Invalidate mounted rows first. Keep the old prefix sums until
-        // the next layout so that a simultaneous scroll uses the old sizes
-        // to identify the reader's anchor. Apply estimates in request order.
         let mut remeasure = false;
         for req in &mut control.requests {
             if let ListRequest::Remeasure(range, estimate) = req {
@@ -685,8 +652,6 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
             .resolve_or_zero(Some(node.content_size.height), |_, _| 0.)
             .max(0.);
         let current = control.offset;
-        // A scroll reported by the host takes precedence over the anchor.
-        // A clamp caused by the last row shrinking is not a user scroll.
         let moved = self.previous.as_ref().is_some_and(|p| current != p.scroll);
         if moved && !self.changed && count > 0 {
             let index = self.heights.index(current - pad);
@@ -739,9 +704,6 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
 
         let mut start = self.heights.index(scroll - pad - overscan);
         let mut end = (self.heights.index(scroll - pad + view + overscan) + 1).min(count);
-        // A large estimate can predict only one new row per layout pass.
-        // Grow a short measured range geometrically while it still fails to
-        // fill the viewport. Once covered, trim to the requested overscan.
         if !moved && !self.changed && !self.rows.is_empty() {
             let first = control.first;
             let length = self.rows.len() - usize::from(control.retained.is_some());
@@ -756,8 +718,6 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
             }
         }
 
-        // Keep a focused editor alive without materializing every row
-        // between it and the viewport. Layout places it at its actual top.
         let retained = focused.and_then(|id| {
             let row = self.rows.values().find(|row| row.id == id)?;
             (!(start..end).contains(&row.index)).then(|| RetainedRow {
@@ -807,14 +767,11 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
             let mut height = self.heights.span(range.start, range.end);
             let mut missing = range.len();
             if let Some(r) = retained.filter(|r| range.contains(&r.index)) {
-                // Flex already accounts for this row and its gap.
                 height -= self.heights.top(r.index + 1) - r.top;
                 missing -= 1;
             }
             changed |= spacer(&mut t, id, height.max(0.) as f32, missing == 0);
         }
-        // Spacers reserve space in the parent flex layout. Never recover
-        // row positions from the rounded sum of a spacer and a row height.
         let first_top = self.heights.top(start);
         let first = self.heights.index(scroll - pad);
         self.anchor = (count > 0).then(|| Anchor {
@@ -833,8 +790,6 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
         });
         control.following = opts.follow && scroll >= max;
         if self.jump.is_some() || force_end {
-            // An explicit jump wins over automatic keyboard following,
-            // even if the focused row stays mounted in the overscan.
             t.nodes[parent].scroll_source = ScrollSource::Program;
         }
         if !changed {
@@ -856,7 +811,6 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
     }
 }
 
-// A missing spacer must take up no gap either.
 fn spacer(t: &mut Tree, id: NodeId, height: f32, hidden: bool) -> bool {
     let n = &mut t.nodes[id];
     if n.hidden == hidden && n.layout.style.size.height == length(height) {

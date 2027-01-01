@@ -2,8 +2,6 @@ use crate::Font;
 use std::{io, sync::Arc};
 use ttf_parser::{Face, Tag, name_id};
 
-/// One application-supplied OpenType or TrueType face. Clones share the
-/// encoded font. Supply trusted font data and only distribute licensed faces.
 #[derive(Clone)]
 pub struct Typeface {
     data: Arc<[u8]>,
@@ -14,9 +12,6 @@ pub struct Typeface {
 }
 
 impl Typeface {
-    /// Parse family and style metadata without installing the font. Give
-    /// each face separately. Font collections and webfont containers need
-    /// conversion to individual OpenType files before use.
     pub fn parse(bytes: impl Into<Arc<[u8]>>) -> io::Result<Self> {
         let data = bytes.into();
         let invalid = || {
@@ -71,7 +66,6 @@ impl Typeface {
         &self.data
     }
 
-    /// A font request using the face's embedded family and default style.
     pub fn at(&self, size: f32) -> Font {
         Font {
             family: self.family.clone(),

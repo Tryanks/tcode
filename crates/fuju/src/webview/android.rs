@@ -1,6 +1,3 @@
-//! Android system WebView. The Activity owns the Java UI thread while
-//! Fuju runs on NativeActivity's app thread. Only queued commands and weak
-//! event addresses cross this boundary.
 use super::*;
 use crate::native::android::{with_activity, with_context};
 use android_activity::AndroidApp;

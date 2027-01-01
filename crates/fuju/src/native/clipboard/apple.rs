@@ -15,7 +15,6 @@ fn read(copy: impl FnOnce(&mut usize) -> *mut u8) -> Option<Vec<u8>> {
     if ptr.is_null() {
         return None;
     }
-    // The bridge returns a malloc allocation of exactly len bytes.
     let bytes = unsafe { std::slice::from_raw_parts(ptr, len).to_vec() };
     unsafe { free(ptr.cast()) };
     Some(bytes)
@@ -37,7 +36,6 @@ impl Clipboard {
 #[cfg(target_os = "ios")]
 impl Clipboard {
     pub fn write(&mut self, text: String) -> bool {
-        // The main-thread bridge copies the borrowed UTF-8 bytes.
         unsafe { fj_ios_copy(text.as_ptr(), text.len(), std::ptr::null(), 0) }
     }
     pub fn write_html(&mut self, html: String, text: String) -> bool {

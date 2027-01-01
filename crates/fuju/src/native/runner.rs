@@ -35,7 +35,6 @@ pub fn run_windows(windows: Vec<WindowSpec>) -> Result<(), String> {
         windows,
     )
 }
-/// Event type for a caller-configured winit loop passed to [launch].
 pub struct HostEvent(Message);
 
 enum Message {
@@ -114,8 +113,6 @@ struct Surface {
     keyboard: Option<apple_input::Keyboard>,
     spec: WindowSpec,
 }
-/// Run the native host in a caller-built event loop. Configure platform
-/// initialization, app identity and activation policy on its builder.
 pub fn launch(events: EventLoop<HostEvent>, windows: Vec<WindowSpec>) -> Result<(), String> {
     if windows.is_empty() {
         return Ok(());
@@ -189,7 +186,6 @@ impl Surface {
         let renderer = {
             use raw_window_handle::HasWindowHandle;
             let handle = window.window_handle().map_err(|e| e.to_string())?.as_raw();
-            // The renderer is dropped before the associated window on its UI thread.
             let mut renderer = unsafe { Renderer::new(handle) }?;
             renderer.set_fonts(spec.fonts.clone());
             renderer
@@ -276,8 +272,6 @@ impl Surface {
 
     #[cfg(target_os = "windows")]
     fn replace_device(&mut self) -> Result<(), String> {
-        // Drop clients and the old composition target before replacing the
-        // swap chain. The next paint reattaches every visible client.
         #[cfg(feature = "composition")]
         {
             self.composition = Default::default();

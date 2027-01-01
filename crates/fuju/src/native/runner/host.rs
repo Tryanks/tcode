@@ -1,11 +1,9 @@
-//! UI-thread access to a live window. Native handles never enter the UI tree.
 use super::*;
 use std::{collections::VecDeque, sync::Weak};
 use winit::window::Theme;
 
 pub(super) type Posted = Box<dyn FnOnce(&mut WindowContext<'_>) + Send>;
 
-/// The context is valid for one event, after dropping all UI tree borrows.
 pub struct WindowContext<'a> {
     pub window: &'a Window,
     pub app: &'a mut App,
@@ -26,33 +24,25 @@ impl WindowContext<'_> {
         self.pacing.inactive = interval;
     }
 
-    /// A borrowed UIKit UIPasteConfigurationSupporting object. An application
-    /// can use it as the weak target of a UIPasteControl on the main thread.
-    /// The object belongs to the window. Do not modify it or retain the pointer.
     #[cfg(target_os = "ios")]
     pub fn ios_paste_target(&self) -> Option<std::ptr::NonNull<std::ffi::c_void>> {
         self.paste_target
     }
 
-    /// Enqueue another top-level window. This accepts UI-local captures.
     pub fn open(&mut self, window: WindowSpec) {
         self.pending.push_back(window);
     }
-    /// An address independent of this window's lifetime.
     pub fn application(&self) -> ApplicationProxy {
         ApplicationProxy(self.proxy.events.clone())
     }
     pub fn proxy(&self) -> WindowProxy {
         self.proxy.clone()
     }
-    /// Ask every live window for permission before exiting.
     pub fn quit(&self) {
         let _ = self.proxy.events.send_event(HostEvent(Message::Quit));
     }
 }
 
-/// A worker can schedule UI work without retaining a native surface.
-/// A replacement surface never receives callbacks for the old one.
 #[derive(Clone)]
 pub struct WindowProxy {
     events: EventLoopProxy<HostEvent>,
@@ -89,7 +79,6 @@ impl WindowProxy {
 }
 
 impl WindowSpec {
-    /// Configure the native window before it is created.
     pub fn attributes(mut self, attributes: winit::window::WindowAttributes) -> Self {
         self.attributes = attributes;
         self
@@ -106,8 +95,6 @@ impl Surface {
     pub(super) fn update_window(&mut self) {
         let window = &self.window;
         let scale = window.scale_factor();
-        // UIKit's inner size already excludes the safe area. Input,
-        // the Metal layer and the web children all use the full view.
         #[cfg(target_os = "ios")]
         let physical = window.outer_size();
         #[cfg(not(target_os = "ios"))]
@@ -193,8 +180,6 @@ impl Host {
             events.exit();
         }
     }
-    /// Commands can enqueue further work. Limit consecutive passes so
-    /// callbacks that continually enqueue themselves cannot stall dispatch.
     pub(super) fn service(&mut self, events: &ActiveEventLoop) -> Result<(), String> {
         if !self.active || events.exiting() {
             return Ok(());
@@ -281,7 +266,6 @@ impl Host {
         }
         for surface in &mut self.windows {
             if surface.frame_delay().is_some_and(|delay| delay.is_zero()) {
-                // A second key can arrive before the next display callback.
                 #[cfg(target_os = "macos")]
                 if let Some(input) = &mut surface.keyboard {
                     input.sync(&surface.spec.app)?;

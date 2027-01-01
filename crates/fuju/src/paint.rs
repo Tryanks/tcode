@@ -1,4 +1,3 @@
-//! Coordinates are logical pixels. Colors hold straight alpha in sRGB.
 use crate::{Field, NodeId};
 use std::sync::Arc;
 mod color;
@@ -87,7 +86,6 @@ impl Rect {
     pub const fn at(origin: Point, size: Size) -> Self {
         Self::new(origin.x, origin.y, size.width, size.height)
     }
-    /// The bounding rectangle of two points, in either order.
     pub fn from_corners(a: Point, b: Point) -> Self {
         Self::new(
             a.x.min(b.x),
@@ -135,7 +133,6 @@ impl Rect {
     pub fn offset(self, p: Point) -> Self {
         Self::new(self.x + p.x, self.y + p.y, self.width, self.height)
     }
-    /// True when the overlap has positive area. Touching edges do not count.
     pub fn intersects(self, other: Self) -> bool {
         !self.intersection(other).is_empty()
     }
@@ -267,7 +264,6 @@ impl std::ops::Mul for Affine {
         }
     }
 }
-/// A four-byte OpenType feature and its numeric parameter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(C)]
 pub struct FontFeature {
@@ -276,7 +272,6 @@ pub struct FontFeature {
 }
 
 impl FontFeature {
-    /// Select digits of equal width when the face provides them.
     pub const TABULAR_NUMBERS: Self = Self::new(*b"tnum", 1);
     pub const fn new(tag: [u8; 4], value: u32) -> Self {
         Self { tag, value }
@@ -289,7 +284,6 @@ pub struct Font {
     pub size: f32,
     pub weight: u16,
     pub italic: bool,
-    /// Preferred families to try before the system fallback.
     pub fallbacks: Arc<[Arc<str>]>,
     pub features: Arc<[FontFeature]>,
 }
@@ -444,7 +438,6 @@ pub struct Draw {
     pub origin: Point,
     pub transform: Affine,
     pub clip: Rect,
-    /// Additional transformed or rounded clips, from outermost to innermost.
     pub clips: Arc<[ClipShape]>,
     pub opacity: f32,
     pub paint: Paint,
@@ -454,14 +447,11 @@ pub trait PaintTarget {
     fn begin(&mut self, clear: Color);
     fn draw(&mut self, item: &Draw);
     fn end(&mut self);
-    /// A native client draws above this node's background and below its children.
     #[cfg(all(feature = "composition", not(target_os = "android")))]
     fn native_layer(&mut self, _id: NodeId) {}
     fn places_fields(&self) -> bool {
         false
     }
-    /// A focused input can have an empty clip. Keep it attached so the
-    /// platform can finish any ongoing composition while it is offscreen.
     fn field(&mut self, _id: NodeId, _field: &Field) {}
 }
 
@@ -471,8 +461,6 @@ pub struct Scene {
     pub clear: Color,
 }
 impl Scene {
-    /// Clip a snapshot in window coordinates and translate its drawing into
-    /// the local coordinates of the region. Use the region size to render it.
     pub fn crop(mut self, area: Rect) -> Self {
         let offset = Point::ZERO - area.origin();
         let shift = Affine::translate(offset.x, offset.y);

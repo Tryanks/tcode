@@ -1,6 +1,3 @@
-//! Linux and Android renderer. Both wgpu backends consume the same primitive
-//! arrays and use the WGSL scene shaders from Fuju. Each surface image receives
-//! a complete frame, with no assumptions about the order of image acquisition.
 #[cfg(all(feature = "composition", target_os = "linux"))]
 pub(crate) mod composition;
 mod data;
@@ -27,7 +24,6 @@ use winit::window::Window;
 const STORAGE_SHADER: &str = concat!(include_str!("scene.wgsl"), include_str!("storage.wgsl"));
 const TEXEL_SHADER: &str = concat!(include_str!("scene.wgsl"), include_str!("texels.wgsl"));
 
-/// Select a wgpu backend. The automatic mode tries Vulkan, then GL.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GpuBackend {
     #[default]
@@ -36,7 +32,6 @@ pub enum GpuBackend {
     Gl,
 }
 
-/// A window surface and the resources tied to its rendering device.
 pub struct Renderer {
     window: Option<Arc<Window>>,
     state: Option<State>,
@@ -59,12 +54,10 @@ impl Renderer {
         Self::create(Some(window), fonts, backend)
     }
 
-    /// A device for rendering images without an event loop or surface.
     pub fn offscreen() -> Result<Self, String> {
         Self::offscreen_with_backend(GpuBackend::Auto)
     }
 
-    /// Choose the same backend for headless rendering as for a window.
     pub fn offscreen_with_backend(backend: GpuBackend) -> Result<Self, String> {
         Self::create(None, crate::PortableFonts::default(), backend)
     }
@@ -83,7 +76,6 @@ impl Renderer {
         })
     }
 
-    /// Replace the shaping system and discard rasters made with the old faces.
     pub fn set_fonts(&mut self, fonts: crate::PortableFonts) {
         if let Some(state) = &mut self.state {
             state.painter.textures.set_fonts(fonts.clone());
@@ -111,8 +103,6 @@ impl Renderer {
         Ok(())
     }
 
-    /// Render to a separate texture and return straight RGBA without presenting.
-    /// The calling thread waits for the GPU copy.
     pub fn render_pixels(
         &mut self,
         scene: &Scene,
@@ -124,8 +114,6 @@ impl Renderer {
         state.painter.pixels(scene, size, scale, state.format)
     }
 
-    /// Render in logical pixels. A detached, minimized or occluded window can
-    /// skip a frame. Surface loss discards all device-specific cache entries.
     pub fn render(&mut self, scene: &Scene, size: Size, scale: f32) -> Result<(), String> {
         if size.width <= 0. || size.height <= 0. {
             return Ok(());
@@ -307,9 +295,6 @@ impl State {
         .map_err(|e| e.to_string())?;
         if automatic && cfg!(target_os = "android") && backends == Backends::VULKAN {
             let info = adapter.get_info();
-            // The emulator's gfxstream Vulkan driver can stall permanently
-            // compiling the quad pipeline on SwiftShader. Try wgpu's GLES
-            // backend before allocating a device on that adapter.
             if info.name.contains("SwiftShader")
                 && (info.name.contains("GFXStream") || info.driver.contains("gfxstream"))
             {
@@ -320,8 +305,6 @@ impl State {
             let mut config = surface
                 .get_default_config(&adapter, 1, 1)
                 .ok_or("No compatible surface format")?;
-            // Fuju blends premultiplied values in the sRGB transfer curve. Never
-            // apply a second transfer function on the way to the window.
             let caps = surface.get_capabilities(&adapter);
             let flags = adapter.get_downlevel_capabilities().flags;
             if let Some(format) = caps

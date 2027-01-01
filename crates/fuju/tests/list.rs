@@ -500,7 +500,6 @@ fn nested_sibling_keys_move_a_live_composition_and_revoke_removed_children() {
             move |rx| step.get(rx),
             move |out, i| {
                 if i == 3 {
-                    // Same key, incompatible kind. The old group's children must die.
                     out.once("main", |ui| {
                         ui.text("done");
                     });
@@ -777,8 +776,6 @@ fn an_offscreen_reservation_keeps_the_anchor_until_real_content_takes_its_place(
     assert_eq!(metrics.measured(0), Some(false));
     assert_eq!(metrics.row(1).unwrap().start, 15000.75);
 
-    // The placeholder can contain wrapped text. An estimate belongs to
-    // the width it was supplied for, just like a measured height.
     app.resize(Size::new(1024., 240.), 1.);
     app.flush();
     assert_eq!(app.bounds(target.id()).unwrap().width, 1024.);

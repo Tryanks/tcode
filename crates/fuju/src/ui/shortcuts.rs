@@ -24,11 +24,9 @@ pub(crate) struct Binding {
     pub enabled: bool,
 }
 impl View<'_> {
-    /// Register an action on the path from the focused element to the window.
     pub fn on_action<A: 'static>(self, handle: impl FnMut(&mut Cx, &A) -> bool + 'static) -> Self {
         self.register_action(false, handle)
     }
-    /// Advertise and receive an action only while its handler is available.
     pub fn on_action_when<A: 'static>(
         self,
         enabled: impl Input<bool>,
@@ -49,8 +47,6 @@ impl View<'_> {
         v
     }
 
-    /// Handle system Back while this view is on the focus path and navigation
-    /// is available. Register on [Ui::root] for application-wide navigation.
     pub fn on_back(
         self,
         enabled: impl Input<bool>,
@@ -62,8 +58,6 @@ impl View<'_> {
         })
     }
 
-    /// Inspect a typed action on the way to the focused element. Return
-    /// true to consume it before the element or its ancestors act.
     pub fn capture_action<A: 'static>(
         self,
         handle: impl FnMut(&mut Cx, &A) -> bool + 'static,
@@ -84,9 +78,6 @@ impl View<'_> {
             })
         })
     }
-    /// Take a key before a child editor's default behavior. During IME
-    /// composition the platform keeps the press. The browser knows these
-    /// reservations before keydown, so it can prevent a simultaneous edit.
     pub fn capture_shortcut(
         self,
         shortcut: Shortcut,
@@ -95,8 +86,6 @@ impl View<'_> {
         self.capture_shortcut_when(shortcut, true, handler)
     }
 
-    /// A disabled capture passes the key to the child. A held key is
-    /// consumed on repeats, but only repeating shortcuts call the handler again.
     pub fn capture_shortcut_when(
         self,
         shortcut: Shortcut,
@@ -127,11 +116,9 @@ impl View<'_> {
         self
     }
 
-    /// Offer a typed action to the focused path when a key reaches this view.
     pub fn bind_key(self, shortcut: Shortcut, action: impl std::any::Any) -> Self {
         self.bind_key_when(shortcut, true, action)
     }
-    /// Enable or disable a binding without remounting its children.
     pub fn bind_key_when(
         self,
         shortcut: Shortcut,
@@ -140,8 +127,6 @@ impl View<'_> {
     ) -> Self {
         self.bind_command_when(shortcut, enabled, Rc::new(action))
     }
-    /// Bind an existing command from a heterogeneous key map. Its concrete
-    /// type is preserved for dispatch and shortcut discovery.
     pub fn bind_command(self, shortcut: Shortcut, action: Rc<dyn std::any::Any>) -> Self {
         self.bind_command_when(shortcut, true, action)
     }
@@ -173,8 +158,6 @@ impl View<'_> {
         });
         self
     }
-    /// Reserve this combination after local event handling. Ancestors and
-    /// default focus traversal do not receive the matching press.
     pub fn block_shortcut(self, shortcut: Shortcut) -> Self {
         self.modify(|n| {
             n.shortcuts.push(Binding {
@@ -185,7 +168,6 @@ impl View<'_> {
         })
     }
 
-    /// Run a local callback, including on auto-repeat.
     pub fn on_shortcut(
         self,
         key: impl Into<String>,

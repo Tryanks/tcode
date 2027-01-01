@@ -1,10 +1,3 @@
-//! A single-threaded dependency graph. Each runtime owns all state, memo values,
-//! jobs and scopes. Handles name a particular slot generation in that runtime.
-//!
-//! Read operations track the current computation. Writes mark its dependants
-//! for a later flush. Effects and event handlers can read their own writes,
-//! including through chains of cached derived values.
-
 mod graph;
 mod input;
 mod keyed;
@@ -43,7 +36,6 @@ new_key_type! {
 
 static NEXT_WORLD: AtomicU64 = AtomicU64::new(1);
 
-/// The lifetime of a mounted part of the application. An ID does not keep it alive.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ScopeId {
     world: u64,
@@ -55,8 +47,6 @@ type Cleanup = Box<dyn FnOnce(&mut Tx)>;
 #[derive(Default)]
 struct Scope {
     parent: Option<OwnerId>,
-    // Teardown can run user destructors. Iteration by slot key keeps
-    // identical scope histories reproducible even when slots are reused.
     children: BTreeSet<OwnerId>,
     values: Vec<ValueId>,
     observers: Vec<ObserverId>,
@@ -66,7 +56,6 @@ struct Scope {
     cleanup: Vec<Cleanup>,
 }
 
-/// A handle referred to an instance which has already left its owner.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Gone;
 
@@ -97,19 +86,12 @@ impl Value {
     }
 }
 
-/// A subscription point for a model whose storage and mutation live outside
-/// the runtime. Call track while reading the model, and invalidate after
-/// writes, including removal. Ordinary state does both automatically.
-///
-/// One dependency can have readers in a single runtime at a time. The last
-/// reader releases its subscription table, even if the model outlives the UI.
 #[derive(Default)]
 pub struct Dependency {
     current: std::cell::RefCell<(u64, std::rc::Weak<Signal>)>,
 }
 
 impl Dependency {
-    /// Include this model in the current computation's dependencies.
     #[track_caller]
     pub fn track(&self, rx: &Rx) {
         if !rx.tracking() {
@@ -127,7 +109,6 @@ impl Dependency {
         rx.track(&signal);
     }
 
-    /// Schedule readers and make lazy projections see the new value immediately.
     #[track_caller]
     pub fn invalidate(&self, tx: &mut Tx) {
         let current = self.current.borrow();
@@ -140,16 +121,12 @@ impl Dependency {
 
 type LocalSlot<T> = PhantomData<(Rc<()>, fn(T) -> T)>;
 
-/// A read-only reference to a local value. Copying this handle never copies
-/// the value or extends its lifetime. Use `try_with` when the owner can go away.
 pub struct Read<T> {
     world: u64,
     id: ValueId,
-    // Invariant in T and local to one UI thread, even for Send values.
     marker: LocalSlot<T>,
 }
 
-/// A writable local value. Give a child [State::read] to share just its contents.
 pub struct State<T>(Read<T>);
 
 macro_rules! handle {
@@ -194,7 +171,6 @@ impl<T> State<T> {
         self.0.identity()
     }
 
-    /// A handle with no write methods.
     pub fn read(self) -> Read<T> {
         self.0
     }
@@ -208,7 +184,6 @@ impl<T> Deref for State<T> {
 }
 
 impl<T: 'static> Read<T> {
-    /// Reads a small copyable value and registers the dependency.
     #[track_caller]
     pub fn get(self, rx: &Rx) -> T
     where
@@ -217,7 +192,6 @@ impl<T: 'static> Read<T> {
         self.with(rx, |value| *value)
     }
 
-    /// Reads an owned copy. For large values prefer [Read::with].
     #[track_caller]
     pub fn cloned(self, rx: &Rx) -> T
     where
@@ -226,15 +200,11 @@ impl<T: 'static> Read<T> {
         self.with(rx, T::clone)
     }
 
-    /// Borrows the value only for the duration of the callback.
-    /// Panics on use after disposal or with a different runtime.
     #[track_caller]
     pub fn with<R>(self, rx: &Rx, read: impl FnOnce(&T) -> R) -> R {
         self.try_with(rx, read).expect("read of disposed state")
     }
 
-    /// Also subscribes to destruction. Once gone, this instance never returns.
-    /// A keyed lookup is a better fit when a replacement should be observed.
     #[track_caller]
     pub fn try_with<R>(self, rx: &Rx, read: impl FnOnce(&T) -> R) -> Result<R, Gone> {
         rx.check(self.world);
@@ -250,7 +220,6 @@ impl<T: 'static> Read<T> {
         }
     }
 
-    /// Projects a field for a single binding. This allocates no extra graph node.
     pub fn select<U, F>(self, f: F) -> Formula<U, impl Fn(&Rx) -> U + 'static>
     where
         F: Fn(&T) -> U + 'static,
@@ -260,7 +229,6 @@ impl<T: 'static> Read<T> {
 }
 
 impl<T: 'static> State<T> {
-    /// Writes only if the value differs. Returns whether it changed.
     #[track_caller]
     pub fn set(self, tx: &mut Tx<'_>, value: T) -> bool
     where
@@ -273,14 +241,11 @@ impl<T: 'static> State<T> {
         true
     }
 
-    /// Modifies the value and schedules its readers, without a comparison.
     #[track_caller]
     pub fn update<R>(self, tx: &mut Tx<'_>, edit: impl FnOnce(&mut T) -> R) -> R {
         self.try_update(tx, edit).expect("write to disposed state")
     }
 
-    /// Modifies this exact instance if it still exists. Marks it changed before
-    /// handing out a mutable reference, even when the edit returns an error.
     #[track_caller]
     pub fn try_update<R>(self, tx: &mut Tx<'_>, edit: impl FnOnce(&mut T) -> R) -> Result<R, Gone> {
         let runtime = &mut tx.runtime;
@@ -302,8 +267,6 @@ impl<T: 'static> State<T> {
     }
 }
 
-/// Restricted write access. A batch defers delivery to observers but does not
-/// roll back values on errors. No UI tree or platform call is exposed here.
 pub struct Tx<'a> {
     runtime: &'a mut Runtime,
 }
@@ -315,7 +278,6 @@ impl Deref for Tx<'_> {
     }
 }
 
-/// Event and task completion context, scoped to the owner of the callback.
 pub struct Cx<'a> {
     tx: Tx<'a>,
     pub(crate) input: Option<crate::EventInfo>,
@@ -340,48 +302,33 @@ impl DerefMut for Cx<'_> {
 }
 
 impl Cx<'_> {
-    /// Present only while handling routed input. The position is in window
-    /// coordinates. Positions in the event itself are local to the receiver.
     pub fn event_info(&self) -> Option<crate::EventInfo> {
         self.input
     }
-    /// The physical position, unmodified key and prospective text of the
-    /// current key event. Also available to a bound action during dispatch.
     pub fn key_input(&self) -> Option<&crate::KeyInput> {
         self.key.as_deref()
     }
-    /// Keep mouse movement and release routed to this receiver.
     pub fn capture_pointer(&mut self) {
         self.capture = true
     }
-    /// During a primary pointer down, leave focus alone for this press.
-    /// The pointer still captures and the release can still activate the
-    /// target. An explicit focus request from a handler still takes effect.
     pub fn keep_focus_on_press(&mut self) {
         self.keep_focus = true
     }
-    /// Suppress default handling without stopping other event listeners.
     pub fn prevent_default(&mut self) {
         self.prevent = true
     }
-    /// Check whether the default behavior of the current event has been suppressed.
     pub fn default_prevented(&self) -> bool {
         self.prevent
     }
-    /// Return the owner of this callback and the resources it creates.
     pub fn scope(&self) -> ScopeId {
         self.scope
     }
 
-    /// Groups writes with no UI access. The caller may use the result to run
-    /// platform commands once the mutable borrow of the model is over.
     pub fn batch<R>(&mut self, f: impl FnOnce(&mut Tx<'_>) -> R) -> R {
         f(&mut self.tx)
     }
 }
 
-/// One UI owner and its dependency graph. All entry points are synchronous
-/// except work explicitly posted to an [Addr] or scheduled by [Runtime::task].
 pub struct Runtime {
     rx: Rx,
     scopes: SlotMap<OwnerId, Scope>,
@@ -396,8 +343,6 @@ pub struct Runtime {
 impl Drop for Runtime {
     fn drop(&mut self) {
         self.mailbox.close();
-        // A host may already be unwinding a callback outside our entry
-        // points (e.g. building, measuring, or painting a custom element).
         if !self.is_failed() && !std::thread::panicking() {
             self.dispose_scope(self.root);
         }
@@ -434,9 +379,6 @@ impl Runtime {
         }
     }
 
-    /// Stop all further application callbacks after an uncaught panic. A host
-    /// catching a panic outside the runtime (such as in paint) should call this
-    /// before dropping the affected runtime. Rust destructors still run.
     pub fn mark_failed(&self) {
         self.failed.set(true);
         self.mailbox.close();
@@ -449,7 +391,6 @@ impl Runtime {
 
     fn finish<R>(&self, result: std::thread::Result<R>) -> R {
         result.unwrap_or_else(|payload| {
-            // A panic may leave the graph partly updated. Do not reuse it.
             self.mark_failed();
             resume_unwind(payload)
         })
@@ -491,19 +432,15 @@ impl Runtime {
         }
     }
 
-    /// Runs on ordinary disposal, after all the owner's child scopes.
     pub fn on_dispose(&mut self, scope: ScopeId, f: impl FnOnce() + 'static) {
         self.on_detach(scope, move |_| f());
     }
 
-    /// Internal bindings may have to clear state in a surviving owner.
     pub(crate) fn on_detach(&mut self, scope: ScopeId, f: impl FnOnce(&mut Tx) + 'static) {
         self.check_scope(scope);
         self.scopes[scope.key].cleanup.push(Box::new(f));
     }
 
-    /// Revokes all handles, pending callbacks, subscriptions and tasks in
-    /// the subtree. Returns false for an already disposed scope.
     pub fn dispose(&mut self, scope: ScopeId) -> bool {
         if self.is_failed() {
             return false;
@@ -543,8 +480,6 @@ impl Runtime {
         true
     }
 
-    // An observer can hold a weak read of one entry without ever
-    // subscribing to its collection. Wake it just as for ordinary state.
     fn remove_value(&mut self, key: ValueId) {
         if let Some(value) = self.rx.values.remove(key) {
             if let Some(on_remove) = value.on_remove {
@@ -577,13 +512,10 @@ impl Runtime {
         }
     }
 
-    /// Allocates a value belonging to the given scope.
     pub fn state<T: 'static>(&mut self, scope: ScopeId, value: T) -> State<T> {
         State(self.add_value(scope, value))
     }
 
-    /// Computes the first value on demand. Downstream jobs only run when
-    /// this memo's output changes, even if its inputs changed several times.
     pub fn memo<T: PartialEq + 'static>(
         &mut self,
         scope: ScopeId,
@@ -613,14 +545,11 @@ impl Runtime {
         read
     }
 
-    /// Reads a snapshot without subscribing the caller.
     pub fn peek<R>(&self, read: impl FnOnce(&Rx) -> R) -> R {
         assert!(!self.is_failed(), "runtime has failed");
         self.finish(catch_unwind(AssertUnwindSafe(|| read(&self.rx))))
     }
 
-    /// Enters an event scope. A host flushes before routing an input event
-    /// and again before measuring and painting the next frame.
     #[track_caller]
     pub fn run<R>(&mut self, scope: ScopeId, f: impl FnOnce(&mut Cx<'_>) -> R) -> R {
         self.check_scope(scope);
@@ -637,8 +566,6 @@ impl Runtime {
         })
     }
 
-    /// A structural observer. Runs once on registration, then before property
-    /// bindings at every flush which changed one of its dependencies.
     pub fn structure<T: 'static>(
         &mut self,
         scope: ScopeId,
@@ -657,8 +584,6 @@ impl Runtime {
         self.register(scope, Phase::Property, compute, apply);
     }
 
-    /// Side effects run after structure and property bindings. Only reads in
-    /// `compute` are tracked. Changes by `apply` join the current flush.
     pub fn effect<T: 'static>(
         &mut self,
         scope: ScopeId,
@@ -703,15 +628,12 @@ impl Runtime {
         }
     }
 
-    /// True for both local invalidations and work posted from another thread.
     pub fn has_pending(&self) -> bool {
         !self.is_failed()
             && self.is_alive(self.root)
             && (self.rx.graph.has_jobs() || self.mailbox.has_messages())
     }
 
-    /// Handles queued input in order, then settles local updates. Messages
-    /// posted during this call wake the following turn, avoiding starvation.
     pub fn flush(&mut self) {
         self.settle(true)
     }
@@ -744,8 +666,6 @@ impl<T> From<State<T>> for Read<T> {
     }
 }
 
-/// A property input can install zero (a constant), one, or several observers.
-/// Their generational IDs also remain in the owning scope for normal disposal.
 #[derive(Clone, Copy)]
 pub(crate) struct PropertyObserver(ObserverId);
 
@@ -764,9 +684,6 @@ impl Runtime {
             .map(PropertyObserver)
     }
 
-    // A directly presented box owns its configuration bindings. Its
-    // children have their own scopes. Leave the box's state and delivery
-    // addresses alone when replacing the bindings.
     pub(crate) fn clear_view_bindings(&mut self, scope: ScopeId) {
         self.check_scope(scope);
         for id in self.scopes[scope.key].observers.drain(..) {

@@ -1,14 +1,7 @@
 // Adapted for Fuju.rs, including field input, focus and accessibility placement.
-// The page side of Tryanks.Fuju.Web that applies frames and reports input: the same code in a WebAssembly page and
-// in a page served by a desktop application. Written as an Emscripten JavaScript library so that the wasm build links it;
-// a page that loads it as a plain script defines addToLibrary first.
 
 addToLibrary({
   $FujuDomWeb: {
-    // What the page reports to the application through, set by the page's adapter before anything else runs: the
-    // WebAssembly module's callbacks (fuju_domweb.lib.js) or a socket to the desktop application that serves the page
-    // (fuju_remote.js). call(slot, ...numbers) runs the callback numbered `slot`; the text or bytes a callback reads are
-    // staged first with writeStrings or writeBytes, which return false when they cannot be.
     port: null,
     busy: 0,
     queue: [],
@@ -35,14 +28,12 @@ addToLibrary({
     nextClipId: 0,
     frameLog: null,
 
-    // Bound the language list the page can send with the handshake (BrowserLocale.Read).
     locale() {
       const settings = new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions();
       const languages = navigator.languages?.length ? navigator.languages : [navigator.language];
       return [settings.locale, settings.hour12 ? 12 : 24, ...languages.slice(0, 32)].join(',');
     },
 
-    // Must match Browser.Callbacks in Interop/Browser.cs.
     FRAME: 0,
     RESIZE: 1,
     POINTER: 2,
@@ -66,7 +57,6 @@ addToLibrary({
     PINCH: 20,
     DROP: 21,
 
-    // Must match FrameOp in Presentation/FrameOp.cs.
     OP_RESET: 1,
     OP_FRAME_CLEAR: 2,
     OP_BEGIN_NODE: 3,
@@ -291,10 +281,7 @@ addToLibrary({
         if (ctx.canvas.lang !== lang) ctx.canvas.lang = lang;
         if ('lang' in ctx) ctx.lang = lang;
         ctx.font = font;
-        // Text spans set font-kerning: normal; the canvas's default (auto) leaves kerning to the browser, and Firefox
-        // then measures Japanese in its fallback font without the kerning it draws the span with.
         ctx.fontKerning = 'normal';
-        // And they advance by unhinted widths, which the canvas measures with where it can.
         if ('textRendering' in ctx) ctx.textRendering = 'geometricPrecision';
         ctx.direction = rtl ? 'rtl' : 'ltr';
         ctx.textAlign = 'left';
@@ -323,13 +310,11 @@ addToLibrary({
       FujuDomWeb.deliver(() => FujuDomWeb.call(FujuDomWeb.STATE, w.id, state));
     },
 
-    // Only the main window has a full screen, the browser's own; the browser allows it for a while after the user's click
-    // or key. A state the page does not take is answered with the state it is in.
     setState(id, state) {
       const w = FujuDomWeb.windows.get(id);
       if (!w || w.closed) return;
       w.wantsFullScreen = w.main && state === 3;
-      if (w.enteringFullScreen) return; // Answered once the browser has entered, and left again if not wanted then.
+      if (w.enteringFullScreen) return;
       const host = FujuDomWeb.hostElement();
       const full = FujuDomWeb.isFullScreen();
       const refused = () => {
@@ -347,8 +332,6 @@ addToLibrary({
               FujuDomWeb.setState(id, 0);
               return;
             }
-            // A person who leaves at once can be out before the first fullscreenchange, whose events then only say that
-            // the page is not in full screen, as a refusal does: the entry is reported from here.
             FujuDomWeb.reportState(w, 3);
             if (w.wantsFullScreen && !FujuDomWeb.isFullScreen()) FujuDomWeb.reportState(w);
           }, refused);
@@ -411,7 +394,6 @@ addToLibrary({
       'alias', 'context-menu', 'help', 'wait', 'progress', 'move', 'ew-resize', 'ns-resize', 'nwse-resize', 'nesw-resize',
       'col-resize', 'row-resize', 'zoom-in', 'zoom-out', 'none'],
 
-    // The CSS of each Fuju blend mode the sink sends, by its number.
     BLEND_MODES: ['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'color-dodge', 'color-burn', 'hard-light',
       'soft-light', 'difference', 'exclusion', 'hue', 'saturation', 'color', 'luminosity', 'plus-lighter'],
 
@@ -423,7 +405,6 @@ addToLibrary({
     createSurface(w) {
       const surface = document.createElement('div');
       surface.className = 'fuju-surface';
-      // Important: never set aria-hidden on the surface root itself so focusable native fields inside it remain valid.
       surface.style.cssText = 'position:absolute;inset:0;overflow:hidden;overflow:clip;isolation:isolate;' +
         'touch-action:none;user-select:none;-webkit-user-select:none;outline:none;cursor:' + FujuDomWeb.CURSORS[w.cursor];
       w.element.insertBefore(surface, w.element.firstChild);
@@ -559,7 +540,6 @@ addToLibrary({
         touches.delete(e.pointerId);
         FujuDomWeb.pointer(w, e, FujuDomWeb.CANCEL, 0, 0);
       });
-      // Safari also emits gesture events for fingers, which the core already follows through pointer events.
       let gesturing = false;
       const gesture = (e, phase) => {
         e.preventDefault();
@@ -579,7 +559,6 @@ addToLibrary({
         if (!FujuDomWeb.isNativeFieldTarget(e.target)) e.preventDefault();
       });
       on('wheel', (e) => {
-        // A multiline field that can still scroll that way scrolls itself; the rest goes to Fuju.
         if (FujuDomWeb.fieldScrolls(e.target, e.deltaX, e.deltaY)) return;
         e.preventDefault();
         const [x, y] = FujuDomWeb.position(w, e);
@@ -599,10 +578,6 @@ addToLibrary({
       }
     },
 
-    // The hidden inputs are hidden from assistive technology except while one has the focus, when hiding it would hide
-    // the focus (browsers warn of that): only while Fuju's focused element takes text without a native field, or while
-    // the window has no accessibility mirror. Then it is named after what has the focus in the mirror, or after the
-    // window, so that it is never an unnamed text box.
     exposeHiddenInput(w, input) {
       const focused = w.a11yFocused && w.a11yFocused.isConnected ? w.a11yFocused : null;
       const name = (focused && (focused.getAttribute('aria-label') || focused.textContent || '').trim()) ||
@@ -630,11 +605,6 @@ addToLibrary({
       if (document.activeElement !== input) input.focus({ preventScroll: true });
     },
 
-    // The element that has the page's focus while the window has it, where keys arrive and what assistive technology
-    // sees as focused: while text input is active without a native field, the hidden input of its kind; otherwise the
-    // mirror of Fuju's focused element, or the window's, or (without a mirror) the hidden input. A native field that has
-    // Fuju's focus takes the page's itself (fuju_domweb_textfield_set_focused); it is never the target here, so that
-    // a field Fuju takes the focus from (`leaving`) hands it to the window.
     focusTarget(w, leaving) {
       if (w.textInput.active) return w.textInput.purpose === 2 ? w.password : w.input;
       const focused = w.a11yFocused && w.a11yFocused.isConnected ? w.a11yFocused : null;
@@ -643,7 +613,6 @@ addToLibrary({
       return (w.a11yWindow && w.a11yWindow.isConnected ? w.a11yWindow : null) || w.input;
     },
 
-    // The window's own element: its place in the mirror, or the hidden input before there is one.
     focusWindowElement(w) {
       const target = w.a11yWindow && w.a11yWindow.isConnected ? w.a11yWindow : null;
       if (!target) {
@@ -781,10 +750,7 @@ addToLibrary({
     setFocus(w, focused) {
       if (w.closed || w.focused === focused) return;
       w.focused = focused;
-      // A window that loses the focus with the page is given it back when the page has it again (the window's focus
-      // event), even when the browser has no element to give it to.
       w.deactivated = !focused && !document.hasFocus();
-      // Counts the focus changes reported to Fuju; the verification scripts read it.
       w.element.__fujuFocusReports = (w.element.__fujuFocusReports || 0) + 1;
       if (!focused && w.composing) w.composing = false;
       FujuDomWeb.deliver(() => FujuDomWeb.call(FujuDomWeb.FOCUS, w.id, focused ? 1 : 0));
@@ -817,13 +783,9 @@ addToLibrary({
       return !!handled;
     },
 
-    // The kinds of a pending read that asks for a paste's files or its image; the others are ClipboardRead's.
     PASTED_FILES: -1,
     PASTED_IMAGE: -2,
 
-    // ClipboardRead in BrowserClipboard.cs: plain, HTML, has plain, has HTML. getData is available only
-    // during the event. What it carried answers every read until the next key, click or write, or for five seconds: an
-    // application may ask for HTML or files first and then for the plain text.
     rememberPaste(e) {
       const data = e.clipboardData;
       const read = (type) => data && data.types.includes(type) ? data.getData(type) : null;
@@ -839,7 +801,6 @@ addToLibrary({
       FujuDomWeb.pastedFiles = null;
     },
 
-    // Answers a file request with the files of the paste just made; status 1 when it carried none.
     readPastedFiles(request) {
       const files = FujuDomWeb.pastedFiles;
       FujuDomWeb.fileTask(request, () => {
@@ -848,8 +809,6 @@ addToLibrary({
       });
     },
 
-    // Answers a file request with the image of the paste just made, or the clipboard's at another time, as a PNG file;
-    // status 1 when there is none or the browser refuses it.
     readImage(request) {
       const files = FujuDomWeb.pastedFiles;
       FujuDomWeb.fileTask(request, async () => {
@@ -865,7 +824,7 @@ addToLibrary({
             }
           }
           if (image) png = image.type === 'image/png' ? image : await FujuDomWeb.encodePng(image);
-        } catch (_) { /* refused, or not an image the browser reads */ }
+        } catch (_) { }
         if (png) FujuDomWeb.fileItems(request, [new File([png], 'image.png', { type: 'image/png' })]);
         else FujuDomWeb.fileResult(request, 1);
       });
@@ -881,14 +840,13 @@ addToLibrary({
       return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
     },
 
-    // Puts a PNG file on the clipboard; whether the browser did.
     async writeImage(bytes) {
       FujuDomWeb.forgetPaste();
       try {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': new Blob([bytes], { type: 'image/png' }) })]);
         return true;
       } catch (_) {
-        return false; // refused, or a page without the asynchronous clipboard (plain HTTP)
+        return false;
       }
     },
 
@@ -905,7 +863,6 @@ addToLibrary({
           else FujuDomWeb.readClipboard(kind, paste).then((text) => FujuDomWeb.clipboardResult(request, text === null ? 0 : 1, text || ''));
         }
       } else if (w && w.textInput.active && e.clipboardData) {
-        // A paste from the browser's own menu: the application's paste command, whose reads the event answers.
         FujuDomWeb.rememberPaste(e);
         FujuDomWeb.sendText(w, 4, '', 0, 0);
       }
@@ -1008,27 +965,15 @@ addToLibrary({
       }
     },
 
-    // ---- The accessibility mirror ----
-    //
-    // C# (WebAccessibility.cs) sends the whole tree on each change as JSON: per element its id (lo, hi), tag, input type,
-    // attributes (role and ARIA, all decided in C#), text, value, checked, bounds relative to its parent's and what it
-    // does. The mirror keeps one DOM element per id across updates and changes only what differs, so the focused
-    // element, a screen reader's place in the page and live regions survive; the page's focus follows Fuju's. A native
-    // text field has no mirror element: it is the element, and takes the attributes (fieldAttrs); in its place the mirror
-    // keeps an empty element that owns it (aria-owns), so that it is read where it is in the tree.
 
     a11yFocusing: false,
 
-    // The keys a mirror element would act on by itself (a button's click, a check box's toggle, a slider's step, the
-    // page's scrolling) do nothing there even when Fuju leaves them: Fuju has had them.
     MIRROR_KEYS: ['Enter', ' ', 'Spacebar', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'],
 
     a11yKey(id, node) {
       return String(node.hi >>> 0) + ':' + String(node.lo >>> 0);
     },
 
-    // The mirror's root takes the keys, the focus and the clipboard of every mirror element, as the hidden inputs do
-    // theirs: a key is Fuju's, and a key Fuju leaves keeps no default action that would act on the mirror.
     createA11yRoot(w) {
       const root = document.createElement('div');
       root.className = 'fuju-a11y';
@@ -1049,7 +994,6 @@ addToLibrary({
       });
       on('focusin', (e) => {
         const target = e.target;
-        // A focus assistive technology moved to an element (not the one Fuju focused) is asked of Fuju.
         if (!FujuDomWeb.a11yFocusing && target.__fujuFocus && target !== w.a11yFocused) {
           FujuDomWeb.deliver(() => FujuDomWeb.call(FujuDomWeb.ACCESSIBILITY, w.id, target.__fujuLo, target.__fujuHi, 1, 0));
         }
@@ -1067,7 +1011,7 @@ addToLibrary({
       const tag = node.tag || 'div';
       const el = document.createElement(tag);
       if (tag === 'input') el.type = node.type || 'text';
-      if (tag === 'button') el.type = 'button'; // never a form's submit button
+      if (tag === 'button') el.type = 'button';
       el.__fujuTag = tag;
       el.__fujuType = node.type || '';
       el.__fujuField = node.field === undefined ? -1 : node.field;
@@ -1080,7 +1024,6 @@ addToLibrary({
       const act = (kind, length) => FujuDomWeb.deliver(() => FujuDomWeb.call(FujuDomWeb.ACCESSIBILITY, w.id, el.__fujuLo, el.__fujuHi, kind, length));
       el.addEventListener('click', (e) => {
         e.stopPropagation();
-        // A native check box or radio button changes only when Fuju says so.
         if (tag === 'input' && (el.type === 'checkbox' || el.type === 'radio')) e.preventDefault();
         if (el.__fujuClick) act(0, 0);
       });
@@ -1092,13 +1035,12 @@ addToLibrary({
               if (FujuDomWeb.writeStrings(val)) FujuDomWeb.call(FujuDomWeb.ACCESSIBILITY, w.id, el.__fujuLo, el.__fujuHi, 2, val.length);
             });
           }
-          el.value = el.__fujuValue; // until Fuju's value comes back
+          el.value = el.__fujuValue;
         });
       }
       return el;
     },
 
-    // Sets the attributes a list names and removes those the previous one named that this one does not.
     applyAttrs(el, old, attrs) {
       for (const name in old) {
         if (!(name in attrs)) el.removeAttribute(name);
@@ -1108,8 +1050,6 @@ addToLibrary({
       }
     },
 
-    // A native field's attributes from the mirror (or none, when no element of the tree is the field), and whether it
-    // is the focused element.
     applyFieldA11y(f, attrs, focused, key) {
       f.a11yAttrs = attrs;
       f.a11yKey = key;
@@ -1164,7 +1104,6 @@ addToLibrary({
       el.__fujuClick = !!node.click;
       el.__fujuFocus = !!node.focus;
       el.__fujuSetValue = !!node.setValue;
-      // Out of the page's tab order: Fuju moves the focus. Only what can take it is focusable.
       const tag = el.__fujuTag;
       const focusable = node.field === undefined && (top || node.focus || tag === 'button' || tag === 'input');
       if (focusable) {
@@ -1193,7 +1132,7 @@ addToLibrary({
       let el = w.a11yNodes.get(key);
       if (el && (el.__fujuTag !== (node.tag || 'div') || el.__fujuType !== (node.type || '') ||
           el.__fujuField !== (node.field === undefined ? -1 : node.field))) {
-        w.a11yStale.push(el); // its children move to the new element below; it goes once the focus is placed
+        w.a11yStale.push(el);
         el = null;
       }
       if (!el) {
@@ -1209,8 +1148,6 @@ addToLibrary({
       return el;
     },
 
-    // Puts an element's children in order after its text, moving the others around the one that holds the focus:
-    // moving that one would take the focus away.
     a11yOrder(parent, children) {
       let ref = parent.__fujuText ? parent.__fujuText.nextSibling : parent.firstChild;
       const focused = document.activeElement;
@@ -1231,10 +1168,8 @@ addToLibrary({
         }
         parent.insertBefore(el, ref);
       }
-      // What follows the last child is no longer in the tree; it goes when the focus is placed.
     },
 
-    // An announcement goes into a live region the mirror keeps: a region added with its text is not announced.
     a11yAnnounce(w, root, announce) {
       if (!announce) return;
       const key = FujuDomWeb.a11yKey(w, announce);
@@ -1256,7 +1191,6 @@ addToLibrary({
       setTimeout(() => { if (region.isConnected) region.textContent = announce.text || ''; }, 50);
     },
 
-    // keepFocus: the tree's focus is older than the page's (a served page's), which stays.
     a11ySync(w, data, keepFocus) {
       let root = w.a11yRoot;
       if (!root) {
@@ -1274,11 +1208,9 @@ addToLibrary({
       w.a11yWindow = top;
       w.a11yFocusedField = w.a11yNextFocusedField;
       w.a11yFocused = w.a11yNextFocused || (w.a11yFocusedField ? null : top);
-      // The fields of the window that no element of the tree is any longer lose what the mirror gave them.
       for (const f of FujuDomWeb.fields.values()) {
         if (f.rootWindowId === w.id && !w.a11ySeenFields.has(f.id) && (f.a11yAttrs || f.a11yKey)) FujuDomWeb.applyFieldA11y(f, null, false, null);
       }
-      // The focus moves before anything is removed, so that it never falls to the page's body.
       if (hadFocus && !keepFocus) FujuDomWeb.focusInput(w);
       for (const el of w.a11yStale) el.remove();
       w.a11yStale = [];
@@ -1292,8 +1224,6 @@ addToLibrary({
       FujuDomWeb.a11yAnnounce(w, root, data.announce);
       const active = document.activeElement;
       if (active === w.input || active === w.password) FujuDomWeb.exposeHiddenInput(w, active);
-      // In an inactive web view focus() can change activeElement without a blur event.
-      // Do not leave a second text box exposed after focus moves to the mirror.
       FujuDomWeb.hideInactiveInput(w.input);
       FujuDomWeb.hideInactiveInput(w.password);
     },
@@ -1320,8 +1250,6 @@ addToLibrary({
     fileRequests: new Set(),
     fileDatabase: null,
 
-    // The page only sees the type during hover. Capture the list before drop returns, and keep the
-    // File objects local until the application asks for the list and then opens an individual file.
     enableDrop(id) {
       const w = FujuDomWeb.windows.get(id) || FujuDomWeb.popups.get(id);
       if (!w || w.closed || w.drag) return;
@@ -1345,7 +1273,6 @@ addToLibrary({
         if (transfer && phase !== 2) transfer.dropEffect = copy && effect === 1 ? 'copy' : 'none';
       };
       const handle = (e) => {
-        // When moving between children, dragenter on the next comes before dragleave on the last.
         if (e.type === 'dragleave') {
           if (drag.depth && --drag.depth === 0) send(e, 2);
           return;
@@ -1502,7 +1429,6 @@ addToLibrary({
     createFieldElement(f, multiline) {
       const el = document.createElement(multiline ? 'textarea' : 'input');
       el.setAttribute('data-fuju-field', String(f.id));
-      // The id the field's place in the accessibility mirror owns it by (aria-owns).
       el.id = 'fuju-field-' + f.id;
       el.__fujuKind = 'field';
       el.__fujuFieldId = f.id;
@@ -1529,8 +1455,6 @@ addToLibrary({
         }
         FujuDomWeb.reportFieldSelection(f);
       });
-      // A composition is reported as it starts, as each change of the composed text, and as it ends; the core keeps
-      // it out of the bound value and the undo history until then.
       on('compositionstart', () => {
         if (f.disposed || f.composing || f.cancelling) return;
         FujuDomWeb.reportFieldDiff(f);
@@ -1539,8 +1463,6 @@ addToLibrary({
       });
       on('input', () => { if (!f.cancelling) FujuDomWeb.reportFieldDiff(f); });
       on('compositionend', () => FujuDomWeb.endFieldComposition(f));
-      // The application takes pastes in this field: it hears of the paste in place of the browser's own, and reads what
-      // the event carried.
       on('paste', (e) => {
         if (!f.reportsPaste || f.disposed || f.composing) return;
         e.preventDefault();
@@ -1563,9 +1485,7 @@ addToLibrary({
       });
       on('blur', () => {
         if (FujuDomWeb.applyingFrame || f.disposed) return;
-        // A composition the blur cut short ends here if the browser did not end it first.
         FujuDomWeb.endFieldComposition(f);
-        // The window's loss of focus comes first: the core then keeps the field focused for when the window is back.
         const owner = FujuDomWeb.windows.get(f.rootWindowId);
         if (owner && !owner.closed && !document.hasFocus()) FujuDomWeb.setFocus(owner, false);
         if (!f.suppressFocus) {
@@ -1580,7 +1500,6 @@ addToLibrary({
       return el;
     },
 
-    // Reports what the field holds at the end of its composition, then the end itself.
     endFieldComposition(f) {
       if (f.disposed || !f.composing) return;
       FujuDomWeb.reportFieldDiff(f);
@@ -1588,8 +1507,6 @@ addToLibrary({
       FujuDomWeb.deliver(() => FujuDomWeb.call(FujuDomWeb.TEXT_FIELD, f.id, 3, 0, 0, 0));
     },
 
-    // The call answers whether the application took the edit. Where it changed or refused it, it has set the field's text
-    // during the call; an edit it refused without doing so is undone here, unless the field has been edited since.
     reportFieldDiff(f) {
       if (f.disposed || f.suppressSelection) return;
       const el = f.el;
@@ -1609,8 +1526,6 @@ addToLibrary({
         const oldStart = f.selStart, oldEnd = f.selEnd;
         f.selStart = anchor;
         f.selEnd = caret;
-        // The text is written to the scratch buffer when the call is made: a call queued behind another must not find
-        // it overwritten.
         FujuDomWeb.deliver(() => {
           if (!FujuDomWeb.writeStrings(inserted)) return;
           if (!FujuDomWeb.call(FujuDomWeb.TEXT_FIELD, f.id, 0, prefix, removedLen, inserted.length) && f.value === newVal) {
@@ -1620,7 +1535,6 @@ addToLibrary({
         });
         const expectedCaret = prefix + inserted.length;
         if (!f.composing && (anchor !== expectedCaret || caret !== expectedCaret)) {
-          // A selection of a text the application has replaced since says nothing of the new one.
           FujuDomWeb.deliver(() => { if (f.value === newVal) FujuDomWeb.call(FujuDomWeb.TEXT_FIELD, f.id, 1, anchor, caret, 0); });
         }
       } else {
@@ -1637,11 +1551,6 @@ addToLibrary({
       FujuDomWeb.deliver(() => FujuDomWeb.call(FujuDomWeb.TEXT_FIELD, f.id, 1, anchor, caret, 0));
     },
 
-    // Moves the focus off a field that stops taking it (Fuju focused something else, or the field is going away or was
-    // disabled) straight to its window (the mirror of what Fuju focused, or the window's mirror until the mirror says
-    // what that is), so that the window never reports a loss of focus in between.
-    // The core ends a composition it takes the focus from (and commits what was composed): the browser's, which the
-    // blur ends, is neither reported nor echoed back.
     handFocusToWindow(f) {
       if (!f.el || document.activeElement !== f.el) return;
       const owner = FujuDomWeb.windows.get(f.rootWindowId);
@@ -1651,8 +1560,6 @@ addToLibrary({
       try {
         if (owner && !owner.closed && !document.hidden) {
           FujuDomWeb.focusInput(owner, f);
-          // Fuju's focus is another native field's (or is taken as it, until this frame's mirror says otherwise):
-          // the window's element holds the focus, which the core then moves.
           if (document.activeElement === f.el) FujuDomWeb.focusWindowElement(owner);
         }
         if (document.activeElement === f.el) f.el.blur();
@@ -1676,9 +1583,6 @@ addToLibrary({
       } catch (_) { }
     },
 
-    // The input type and keyboard of a field's purpose (TextInputPurpose). Only types that keep the selection API
-    // (setSelectionRange, selectionStart) are used: an email or number field has none, so those stay text fields and
-    // ask for their keyboard with inputmode.
     applyFieldPurpose(el, purpose) {
       if (el.tagName === 'INPUT') {
         const targetType = purpose === 2 ? 'password'
@@ -1691,10 +1595,7 @@ addToLibrary({
       el.setAttribute('inputmode', FujuDomWeb.INPUT_MODES[purpose] || 'text');
     },
 
-    // ---- Native text fields: what the application asks of a field, in a WebAssembly page (fuju_domweb_textfield_*)
-    // and in a page a desktop application serves (fuju_remote.js) alike ----
 
-    // Field `id`, placed by the frames of surface `surfaceId` in window `rootWindowId`.
     createField(id, surfaceId, rootWindowId) {
       const f = {
         id,
@@ -1719,11 +1620,6 @@ addToLibrary({
       FujuDomWeb.fields.set(id, f);
     },
 
-    // The field's purpose (TextInputPurpose), flags (1 multiline, 2 wraps lines, 4 read-only, 8 enabled, 16 right to
-    // left, 32 italic, 64 synthetic bold, 128 synthetic italic, 256 reports pastes, 512 autocorrect,
-    // bits 10–12 return key), length limit (0: none), weight,
-    // colours (0xRRGGBBAA), alignment (TextAlignment), font size and line height in CSS pixels, CSS family and language
-    // ('' for none).
     updateField(id, purpose, flags, lengthLimit, weight, fgRgba, selRgba, caretRgba, alignment, fontSize, lineHeight, family, lang, letterSpacing, features, variations) {
       const f = FujuDomWeb.fields.get(id);
       if (!f || f.disposed) return;
@@ -1799,12 +1695,9 @@ addToLibrary({
       FujuDomWeb.updateFieldSelectionStyle(id, FujuDomWeb.rgbaUintCss(selRgba));
     },
 
-    // Text the application sets, which reaches the element without being reported back.
     setFieldText(id, text) {
       const f = FujuDomWeb.fields.get(id);
       if (!f || f.disposed || !f.el) return;
-      // Text set by the core ends a composition, and the core needs no report of it: the browser's is ended by taking
-      // the focus away and giving it back, and what the browser commits as it ends is replaced by the text, not reported.
       const refocus = f.composing && document.activeElement === f.el;
       if (f.composing) FujuDomWeb.handFocusToWindow(f);
       f.composing = false;
@@ -1825,8 +1718,6 @@ addToLibrary({
           f.suppressFocus = false;
         }
       }
-      // The browser has moved the caret, to the end mostly, and says so later: not the user's selection, which would keep
-      // the application's, set right after its text, from the field.
       [f.selStart, f.selEnd] = FujuDomWeb.getFieldSelection(f.el);
     },
 
@@ -1842,7 +1733,6 @@ addToLibrary({
       }
     },
 
-    // Gives the field the page's focus, or hands it to its window.
     setFieldFocused(id, focused) {
       const f = FujuDomWeb.fields.get(id);
       if (!f || f.disposed || !f.el) return;
@@ -1884,8 +1774,6 @@ addToLibrary({
       return tl + 'px ' + tr + 'px ' + br + 'px ' + bl + 'px';
     },
 
-    // Styles and attributes the reconciler writes are remembered on the element and compared there: reading a style
-    // back from the element would make the browser serialise it, and it seldom reads back as written.
     setStyle(el, prop, value) {
       const cache = el.__fujuStyles || (el.__fujuStyles = Object.create(null));
       if (cache[prop] === value) return;
@@ -1901,8 +1789,6 @@ addToLibrary({
       else el.setAttribute(name, value);
     },
 
-    // 'clip' where the browser has it: unlike 'hidden' it makes no scroll container, so focusing a field inside cannot
-    // scroll the content.
     overflowClip: null,
     clipValue() {
       if (FujuDomWeb.overflowClip === null) {
@@ -1911,8 +1797,6 @@ addToLibrary({
       return FujuDomWeb.overflowClip;
     },
 
-    // Decodes `length` UTF-16 code units of `chars` (a Uint16Array) from `start`: a NUL character is part of the text,
-    // not its end.
     utf16(chars, start, length) {
       if (length <= 0) return '';
       if (length <= 1024) return String.fromCharCode.apply(null, chars.subarray(start, start + length));
@@ -1941,17 +1825,11 @@ addToLibrary({
       }
     },
 
-    // The base style of a text span. Kerning, ligatures and contextual alternates are on, as HarfRust shapes with
-    // them; the browser neither picks an optical size nor resizes text on its own; tabs never reach a span. Glyphs
-    // advance by the font's unhinted widths, as HarfRust's do: Chromium on Linux otherwise rounds each glyph's hinted
-    // advance to a whole pixel, which moves the glyphs inside a span by several pixels from where HarfRust put them.
     TEXT_CSS: 'position:absolute;white-space:pre;line-height:0;width:max-content;pointer-events:none;' +
       'user-select:none;-webkit-user-select:none;font-kerning:normal;font-variant-ligatures:normal;' +
       'font-feature-settings:normal;font-optical-sizing:none;-webkit-text-size-adjust:100%;text-size-adjust:100%;' +
       'text-rendering:geometricPrecision;',
 
-    // The distance from the top of a text span to its baseline, measured once per font and size with an empty
-    // inline-block, which sits on the baseline.
     baselineProbe: null,
     baselineOffsetCache: new Map(),
     getBaselineOffset(cssFamily, weight, italic, fontSize, lang, variations) {
@@ -1989,9 +1867,6 @@ addToLibrary({
       return offset;
     },
 
-    // Text spans are made as wide as HarfRust laid them out. Each new span's width is measured after its frame, once
-    // per content (and per set of loaded fonts): a span whose characters are each one glyph and do not join is spread
-    // with letter-spacing, any other is scaled horizontally.
     fontEpoch: 0,
     widthCorrections: new Map(),
     measureQueue: [],
@@ -2024,8 +1899,6 @@ addToLibrary({
       }
     },
 
-    // Each span keeps the width the browser gave it before any correction (__fujuNatural), which the verification
-    // scripts compare with HarfRust's.
     measureSpans() {
       const queue = FujuDomWeb.measureQueue;
       if (queue.length === 0) return;
@@ -2046,7 +1919,6 @@ addToLibrary({
         pending.push(el, key);
       }
       if (pending.length === 0) return;
-      // The used width, which no transform around the span (a node shown scaled) changes.
       const widths = [];
       for (let i = 0; i < pending.length; i += 2) {
         widths.push(parseFloat(getComputedStyle(pending[i]).width));
@@ -2059,8 +1931,6 @@ addToLibrary({
         const diff = info.expected - natural;
         let correction = null;
         if (Math.abs(diff) > 0.1) {
-          // A cluster of synthetic bold that letter-spacing would break apart (a ligature) keeps its glyphs and is
-          // made wider after them: it is one cluster, so nothing inside it moves.
           correction = info.safe && info.chars > 0
             ? { ls: diff / info.chars }
             : info.cluster && diff > 0
@@ -2074,7 +1944,6 @@ addToLibrary({
       }
     },
 
-    // A font finished loading: spans already shown are measured again and put back on their baselines.
     fontsChanged() {
       FujuDomWeb.fontEpoch++;
       FujuDomWeb.widthCorrections.clear();
@@ -2139,10 +2008,6 @@ addToLibrary({
       return el;
     },
 
-    // Applies one frame and returns whether it could: `opsLength` bytes of operations at `opsStart` in `bytes` (a
-    // Uint8Array), and the frame's strings, `chars` (a Uint16Array). A frame that throws part way leaves the surface as it
-    // got: the failure is logged once, and every frame is refused until one that starts with a reset, which the sink
-    // sends next.
     applyFrame(surfaceId, bytes, opsStart, opsLength, chars) {
       const w = FujuDomWeb.windows.get(surfaceId) || FujuDomWeb.popups.get(surfaceId);
       if (!w || w.closed || !w.surface || opsLength <= 0) return true;
@@ -2189,7 +2054,6 @@ addToLibrary({
       return applied;
     },
 
-    // Reads a frame the way DomPaintSink writes it (Presentation/DomPaintSink.cs); anything else throws.
     readFrame(w, bytes, opsStart, opsLength, chars) {
       const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
       const end = opsStart + opsLength;
@@ -2201,7 +2065,6 @@ addToLibrary({
         if (length < 0 || offset < 0 || offset + length > stringChars) throw new Error('Frame string out of range');
         return FujuDomWeb.utf16(chars, offset, length);
       };
-      // An affine map, as SVG's matrix(a b c d e f).
       const readMatrix = () => {
         const m = [];
         for (let i = 0; i < 6; i++) { m.push(dv.getFloat32(p, true)); p += 4; }
@@ -2219,7 +2082,6 @@ addToLibrary({
       };
       const clip = FujuDomWeb.clipValue();
 
-      // A kept frame is a node whose own elements stay as they are: only the nodes begun inside it are visited.
       const stack = [{ el: w.surface, cursor: 0, ox: 0, oy: 0, kept: false }];
       const stats = { bytes: opsLength, chars: stringChars, begun: 0, kept: 0, retained: 0, contentOps: 0 };
 
@@ -2259,7 +2121,6 @@ addToLibrary({
           const testOff = dv.getInt32(p, true); p += 4;
           const testLen = dv.getInt32(p, true); p += 4;
           stats.begun++;
-          // In a kept node the child is where it was; elsewhere it is placed at the parent's cursor.
           const el = top.kept ? FujuDomWeb.knownNode(w, id) : FujuDomWeb.reconcileNodeElement(w, top, id);
           if (!top.kept) {
             FujuDomWeb.setStyle(el, 'left', (x - top.ox) + 'px');
@@ -2474,10 +2335,6 @@ addToLibrary({
           stack.push({ el, cursor: 0, ox: x, oy: y, kept: false });
           break;
         }
-        // A path clip is an element as large as the path's bounds whose clip-path is an SVG clipPath (userSpaceOnUse:
-        // its units are the element's pixels, from its top-left corner) holding the path's layers, each placed as a drawn
-        // path is and filled by its own rule: it clips to their union, and to nothing without any. The clipPath's <svg> is the element's first child, before what the clip holds. A clip-path
-        // makes the element a backdrop root: a backdrop blur inside blurs only what is inside.
         case FujuDomWeb.OP_PUSH_CLIP_PATH: {
           const x = dv.getFloat32(p, true); p += 4;
           const y = dv.getFloat32(p, true); p += 4;
@@ -2604,7 +2461,6 @@ addToLibrary({
             el.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;overflow:visible;pointer-events:none;';
             el.__fujuStyled = true;
           }
-          // The map is of the node's coordinates, whose origin is the node's corner.
           el.__fujuMap = { matrix, ox: top.ox, oy: top.oy };
           FujuDomWeb.setStyle(el, 'transformOrigin', (-top.ox) + 'px ' + (-top.oy) + 'px');
           FujuDomWeb.setStyle(el, 'transform', 'matrix(' + matrix.join(',') + ')');
@@ -2679,7 +2535,6 @@ addToLibrary({
           base.family = cssFamily; base.weight = weight; base.italic = italic; base.size = fontSize; base.lang = lang; base.variations = variations; base.y = baselineY - top.oy;
           FujuDomWeb.setStyle(el, 'left', (x - top.ox) + 'px');
           FujuDomWeb.setStyle(el, 'top', (baselineY - top.oy - offset) + 'px');
-          // A span fills its glyphs or strokes along their outlines, never both.
           FujuDomWeb.setStyle(el, 'color', isStroke ? 'transparent' : FujuDomWeb.rgbaCss(r, g, b, a));
           if (isStroke || el.__fujuStroked) {
             el.__fujuStroked = true;
@@ -2687,7 +2542,6 @@ addToLibrary({
             FujuDomWeb.setStyle(el, 'strokeLinejoin', FujuDomWeb.LINE_JOINS[strokeJoin] || 'miter');
             FujuDomWeb.setStyle(el, 'filter', strokeBlur > 0 ? 'blur(' + strokeBlur + 'px)' : 'none');
           }
-          // What HarfRust laid the span out as, for the verification scripts.
           el.__fujuAdvance = expectedAdvance;
           el.__fujuBaselineY = baselineY;
           el.__fujuStroke = isStroke ? { width: strokeWidth, color: FujuDomWeb.rgbaCss(r, g, b, a) } : null;
@@ -2914,7 +2768,6 @@ addToLibrary({
             svg.__fujuDefs = null;
           }
 
-          // A path with a key is the same path wherever the key is: its data is read only when the key changes.
           if (pathKey === 0 || svg.__fujuPathKey !== pathKey) {
             svg.__fujuPathKey = pathKey;
             FujuDomWeb.setAttr(pathEl, 'd', readString(dOff, dLen));
@@ -2977,9 +2830,6 @@ addToLibrary({
           FujuDomWeb.setStyle(el, 'imageRendering', nearest ? 'pixelated' : 'auto');
           FujuDomWeb.setStyle(el, 'opacity', tA >= 255 ? '1' : (tA / 255).toFixed(4));
 
-          // The source canvas is part of the key: a bitmap id given out again is a new canvas. The canvas counts its
-          // uploads, and an upload redraws the elements that show it.
-          // The sink sends a bitmap's pixels before the frame that first draws it; a canvas made here is filled by them.
           const srcCanvas = FujuDomWeb.bitmapCanvas(w, bitmapId);
           el.__fujuImage = { sx, sy, sw, sh, cw, ch, tR, tG, tB, nearest };
           const imgKey = sx + '|' + sy + '|' + sw + '|' + sh + '|' + cw + '|' + ch + '|' + tR + '|' + tG + '|' + tB + '|' + (nearest ? 1 : 0);
@@ -3035,13 +2885,10 @@ addToLibrary({
       if (stack.length !== 1) throw new Error('Frame ended inside ' + (stack.length - 1) + ' pushes');
       FujuDomWeb.pruneChildren(w, w.surface, stack[0].cursor);
       if (w.operators || w.composites) FujuDomWeb.composeLayers(w);
-      // What the last frame held, for the verification scripts: its size, and how many nodes were begun, kept and
-      // retained, and how many ops drew or bracketed content.
       w.surface.__fujuFrameStats = stats;
       if (FujuDomWeb.frameLog) FujuDomWeb.frameLog.push(Object.assign({ surface: w.id }, stats));
     },
 
-    // The canvas that holds bitmap `id`'s pixels; one made here is filled by their upload.
     bitmapCanvas(w, id) {
       if (!w.bitmaps) w.bitmaps = new Map();
       let canvas = w.bitmaps.get(id);
@@ -3052,7 +2899,6 @@ addToLibrary({
       return canvas;
     },
 
-    // Says which bitmap's canvas (or null) `el` draws from, so that new pixels draw it again.
     useSource(el, source) {
       const before = el.__fujuSource;
       if (before && before !== source && before.__fujuUsers) before.__fujuUsers.delete(el);
@@ -3060,10 +2906,6 @@ addToLibrary({
       if (source) (source.__fujuUsers || (source.__fujuUsers = new Set())).add(el);
     },
 
-    // CSS has no operation that replaces the backdrop with a mask. Only the nearest isolated layer
-    // containing such an operation (or the surface when there is none) needs to be composed on a canvas.
-    // Keep the DOM as the display list, including retained nodes and live image canvases. Native fields
-    // and the accessibility mirror stay in place.
     composeLayers(w) {
       const roots = new Set();
       for (const op of w.operators) {
@@ -3094,7 +2936,6 @@ addToLibrary({
       w.surface.style.backgroundColor = roots.has(w.surface) ? 'transparent' : background;
       for (const root of roots) {
         const style = root.__fujuStyles || {};
-        // An unbounded layer has a zero-size DOM box. Its children may extend either way from its origin.
         const bounded = root.__fujuLayer?.hasBounds;
         const width = bounded ? parseFloat(style.width) : w.metrics.cssWidth;
         const height = bounded ? parseFloat(style.height) : w.metrics.cssHeight;
@@ -3144,7 +2985,6 @@ addToLibrary({
       return ctx;
     },
 
-    // One reusable surface per active nesting level, in device pixels.
     beginBuffer(state, width, height) {
       const i = state.depth++;
       const canvas = state.pool[i] || (state.pool[i] = document.createElement('canvas'));
@@ -3197,7 +3037,6 @@ addToLibrary({
       }
     },
 
-    // Calls `use` with a path clip's layer and its fill rule, the context in the layer's units meanwhile.
     withClipLayer(ctx, pathEl, use) {
       const m = pathEl.__fujuClip, t = ctx.getTransform();
       ctx.translate(m.dx, m.dy);
@@ -3206,8 +3045,6 @@ addToLibrary({
       ctx.setTransform(t.a, t.b, t.c, t.d, t.e, t.f);
     },
 
-    // A canvas clips by one path and one rule, which a union of layers with rules of their own is not. What the clip holds
-    // is painted over the whole canvas, and what was there before is put back outside the layers.
     paintClipUnion(ctx, el, layers, state) {
       const t = ctx.getTransform(), width = ctx.canvas.width, height = ctx.canvas.height;
       const before = FujuDomWeb.beginBuffer(state, width, height);
@@ -3324,14 +3161,12 @@ addToLibrary({
       const m = el.__fujuLayer, t = ctx.getTransform();
       let x = 0, y = 0, right = ctx.canvas.width, bottom = ctx.canvas.height;
       if (m.hasBounds) {
-        // Only the final replacement is clipped, so the edge's coverage is applied exactly once.
         ctx.clip(FujuDomWeb.roundedBox(width, height, el.__fujuStyles));
         x = Math.max(0, Math.floor(t.e + Math.min(0, t.a * width) + Math.min(0, t.c * height)));
         y = Math.max(0, Math.floor(t.f + Math.min(0, t.b * width) + Math.min(0, t.d * height)));
         right = Math.min(right, Math.ceil(t.e + Math.max(0, t.a * width) + Math.max(0, t.c * height)));
         bottom = Math.min(bottom, Math.ceil(t.f + Math.max(0, t.b * width) + Math.max(0, t.d * height)));
       }
-      // Even a completely clipped layer needs to hide newly retained DOM leaves.
       const w = Math.max(1, right - x), h = Math.max(1, bottom - y);
       const src = FujuDomWeb.beginBuffer(state, w, h);
       src.save();
@@ -3354,8 +3189,6 @@ addToLibrary({
       } else if (m.opacity === 1 && m.operator < FujuDomWeb.PORTER_DUFF.length) {
         ctx.globalCompositeOperation = FujuDomWeb.PORTER_DUFF[m.operator];
       } else {
-        // The canvas API has no luminance mattes, min/max or hard mix. globalAlpha would also fade the
-        // source before applying an operator, whereas Fuju interpolates the result with the backdrop.
         const result = ctx.getImageData(x, y, w, h);
         FujuDomWeb.combinePixels(result.data, src.getImageData(0, 0, w, h).data, m.operator, m.opacity);
         src.putImageData(result, 0, 0);
@@ -3364,7 +3197,6 @@ addToLibrary({
       ctx.drawImage(src.canvas, x, y);
     },
 
-    // ImageData is straight RGBA. Work in premultiplied colour, including luminance and opacity.
     combinePixels(dst, src, op, opacity) {
       for (let i = 0; i < dst.length; i += 4) {
         const sa = src[i + 3] / 255, da = dst[i + 3] / 255;
@@ -3403,10 +3235,7 @@ addToLibrary({
       }
     },
 
-    // ---- Paths with a paint SVG has none for: a sweep gradient or a picture. ----
 
-    // A canvas over the path's bounds, in device pixels, drawn again only when the paint, the path, the scale or the
-    // picture's pixels change.
     placePathCanvas(top, m, source) {
       const el = FujuDomWeb.reconcileElement(top, 'path-canvas', 'canvas', false);
       if (!el.__fujuStyled) {
@@ -3414,8 +3243,6 @@ addToLibrary({
         el.style.cssText = 'position:absolute;pointer-events:none;user-select:none;-webkit-user-select:none;';
         el.__fujuStyled = true;
       }
-      // The stroke's reach beyond the path, a pixel for the anti-aliased edge, and whole logical pixels, so that a path
-      // that moves by one keeps its pixels.
       const reach = m.isStroke ? m.strokeWidth * m.scale / 2 * Math.max(m.strokeJoin === 'miter' ? m.miterLimit : 1, 1.5) : 0;
       const left = Math.floor(m.x - reach) - 1, right = Math.ceil(m.x + m.width + reach) + 1;
       const upper = Math.floor(m.y - reach) - 1, lower = Math.ceil(m.y + m.height + reach) + 1;
@@ -3438,8 +3265,6 @@ addToLibrary({
       FujuDomWeb.drawPathCanvas(el);
     },
 
-    // The shape first, opaque, then the paint where the shape is: the paint has a map of its own, which must not bend
-    // the stroke.
     drawPathCanvas(el) {
       const m = el.__fujuPaint, source = el.__fujuSource;
       if (source) el.__fujuDrawn = source.__fujuUploads;
@@ -3473,12 +3298,10 @@ addToLibrary({
       }
     },
 
-    // Paint over the alpha of a path or glyphs. The current transform maps the brush's coordinates into the mask.
     paintMask(ctx, m, source) {
       ctx.globalCompositeOperation = 'source-in';
       ctx.globalAlpha = m.opacity;
       if (m.matrix) ctx.transform(...m.matrix);
-      // The canvas's box in the paint's own space.
       const t = ctx.getTransform();
       const det = t.a * t.d - t.b * t.c;
       let u0 = Infinity, v0 = Infinity, u1 = -Infinity, v1 = -Infinity;
@@ -3501,7 +3324,6 @@ addToLibrary({
       } else if (!flat && source && source.__fujuUploads) {
         FujuDomWeb.paintPicture(ctx, m, source, u0, v0, u1, v1);
       } else {
-        // A map that flattens the paint, or a picture without pixels, paints nothing.
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, m.cw, m.ch);
       }
@@ -3509,8 +3331,6 @@ addToLibrary({
       ctx.globalAlpha = 1;
     },
 
-    // Angles are clockwise from +x, from 0 up to 360 degrees, as a conic gradient's are from its start at 0; the first
-    // and last stops' colours lie outside the sweep.
     sweepPaint(ctx, m) {
       const stops = m.stops, sweep = m.endAngle - m.startAngle;
       const css = (c) => 'rgba(' + Math.round(c[0]) + ',' + Math.round(c[1]) + ',' + Math.round(c[2]) + ',' + (c[3] / 255).toFixed(4) + ')';
@@ -3534,8 +3354,6 @@ addToLibrary({
       return paint;
     },
 
-    // The picture over the area (u0, v0, u1, v1) of its own pixels, wrapped beyond its edges, drawn through the context's
-    // map at once: a canvas pattern only repeats, and WebKit's is smoothed whatever the context says and shows its seams.
     paintPicture(ctx, m, source, u0, v0, u1, v1) {
       const left = Math.floor(u0) - 1, right = Math.ceil(u1) + 1, upper = Math.floor(v0) - 1, lower = Math.ceil(v1) + 1;
       const w = Math.max(1, Math.round(m.sw)), h = Math.max(1, Math.round(m.sh));
@@ -3546,8 +3364,6 @@ addToLibrary({
       ctx.drawImage(area, left, upper, right - left, lower - upper);
     },
 
-    // A canvas of the pixels `from` to `to` along one axis of a w by h picture in `source`, the pixels beyond its edges
-    // being its edge's (0, clamp), those of a copy (1, repeat) or of a copy turned round every other time (2, mirror).
     wrapPicture(source, sx, sy, w, h, wrap, from, to, across) {
       const size = across ? w : h, length = to - from;
       const canvas = document.createElement('canvas');
@@ -3568,7 +3384,7 @@ addToLibrary({
         draw(0, size, 0, size, false);
         if (to > size) draw(size, to - size, size - 1, 1, false);
       } else if (length / size > pixels) {
-        draw(from, length, 0, size, false); // Copies smaller than a pixel: their mix.
+        draw(from, length, 0, size, false);
       } else {
         for (let i = Math.floor(from / size); i * size < to; i++) draw(i * size, size, 0, size, wrap === 2 && i % 2 !== 0);
       }
@@ -3597,17 +3413,13 @@ addToLibrary({
       }
     },
 
-    // The element of a node the page holds, where a kept node's child already is.
     knownNode(w, id) {
       const el = w.nodes.get(id);
       if (!el || !el.__fujuPainted) throw new Error('Node ' + id + ' inside a kept node is unknown');
       return el;
     },
 
-    // ---- What the application asks of the page: each adapter (the WebAssembly module's imports, the socket) calls
-    // these. ----
 
-    // Starts listening to the page and returns its flags (PageFlags in Interop/Browser.cs).
     start() {
       document.addEventListener('copy', (e) => FujuDomWeb.onCopy(e));
       document.addEventListener('cut', (e) => FujuDomWeb.onCopy(e));
@@ -3637,8 +3449,6 @@ addToLibrary({
         const key = (e.key || '').toLowerCase();
         FujuDomWeb.pasteKey = ((e.ctrlKey || e.metaKey) && (e.code === 'KeyV' || key === 'v')) || (e.shiftKey && key === 'insert');
       }, true);
-      // Firefox sends the paste to where the page's selection is, which with no text field focused is not the focused
-      // element: a read that waits for the event takes it from wherever it comes.
       window.addEventListener('paste', (e) => {
         if (FujuDomWeb.pendingReads) FujuDomWeb.onPaste(null, e);
       });
@@ -3659,9 +3469,6 @@ addToLibrary({
           if (FujuDomWeb.windowOwnsFocus(w)) {
             FujuDomWeb.setFocus(w, true);
           } else if (w.deactivated && nothing) {
-            // The page has the focus again and no element of it does (the browser gave it to none): the window that had
-            // it takes it. Fuju gives a focused native field the page's focus again as it hears of the activation; any
-            // other focused element's mirror takes it here.
             FujuDomWeb.setFocus(w, true);
             const now = document.activeElement;
             if (!now || now === document.body || now === document.documentElement) FujuDomWeb.focusInput(w);
@@ -3677,7 +3484,6 @@ addToLibrary({
       let flags = 0;
       if (globalThis.isSecureContext) flags |= 1;
       if (FujuDomWeb.isApple()) flags |= 2;
-      // A page under test can ask the sinks to check what they keep, or to send everything, and to log each frame.
       const debug = globalThis.FujuDomWebDebug;
       if (debug && debug.contentHint === 'verify') flags |= 4;
       if (debug && debug.contentHint === 'ignore') flags |= 8;
@@ -3686,8 +3492,6 @@ addToLibrary({
       return flags;
     },
 
-    // Creates window `id` (flags: 1 the main window, 2 shown without the focus) and returns its size in CSS pixels, its
-    // size in device pixels, the device pixel ratio and whether it has the focus.
     createWindow(id, title, width, height, flags) {
       const main = (flags & 1) !== 0;
       const element = document.createElement('div');
@@ -3742,14 +3546,7 @@ addToLibrary({
       FujuDomWeb.windows.delete(id);
     },
 
-    // ---- Popups ----
-    //
-    // A popup (a menu, a tooltip, a flyout, a combo box's list) is a surface of its own, fixed in the page's viewport
-    // above the windows, and a window of `windows` as well, where frames, bitmaps, input and frame requests find it. The
-    // WebAssembly module creates them through its imports, a page a desktop application serves from its messages.
 
-    // Surface `id`'s place in the page's viewport and the viewport's size: [left, top, width, height, viewport width,
-    // viewport height].
     viewportRect(id) {
       const w = FujuDomWeb.windows.get(id);
       const vv = window.visualViewport;
@@ -3760,8 +3557,6 @@ addToLibrary({
       return [r.left, r.top, r.width, r.height, vw, vh];
     },
 
-    // Creates popup `id` of window or popup `ownerId`, hidden until its first frame (showPopup), and returns its size in
-    // CSS pixels, in device pixels and the device pixel ratio.
     createPopup(id, ownerId, left, top, width, height, zIndex, opaque) {
       const element = document.createElement('div');
       element.className = 'fuju-popup';
@@ -3782,7 +3577,6 @@ addToLibrary({
       return [m.cssWidth, m.cssHeight, m.pxWidth, m.pxHeight, m.dpr];
     },
 
-    // Moves and sizes popup `id` and returns its metrics as createPopup does, or null for a popup that is gone.
     movePopup(id, left, top, width, height) {
       const w = FujuDomWeb.popups.get(id);
       if (!w || w.closed) return null;
@@ -3880,7 +3674,6 @@ addToLibrary({
         if (active && purpose === 7) input.setAttribute('enterkeyhint', 'search');
         else input.removeAttribute('enterkeyhint');
       }
-      // Text input moves the focus between the hidden input and the mirror while the window has it.
       const focused = document.activeElement;
       const hidden = focused === w.input || focused === w.password;
       if (!hidden && !(w.a11yRoot && w.a11yRoot.contains(focused))) return;
@@ -3888,8 +3681,6 @@ addToLibrary({
       FujuDomWeb.focusInput(w);
     },
 
-    // Gives bitmap `bitmapId` of a surface new pixels: `pixels` (a Uint8Array) holds width * height premultiplied RGBA
-    // pixels.
     uploadBitmap(surfaceId, bitmapId, width, height, pixels) {
       const w = FujuDomWeb.windows.get(surfaceId) || FujuDomWeb.popups.get(surfaceId);
       if (!w || w.closed || width <= 0 || height <= 0 || pixels.length < width * height * 4) return;
@@ -3918,8 +3709,6 @@ addToLibrary({
       }
       ctx.putImageData(new ImageData(out, width, height), 0, 0);
       canvas.__fujuUploads = (canvas.__fujuUploads || 0) + 1;
-      // New pixels for a bitmap already shown: every element showing it is drawn again, whether or not a node draws it
-      // in the frame that follows.
       if (canvas.__fujuUsers) {
         for (const el of canvas.__fujuUsers) {
           if (!el.isConnected || el.__fujuSource !== canvas) canvas.__fujuUsers.delete(el);
@@ -3931,8 +3720,6 @@ addToLibrary({
       }
     },
 
-    // Registers a face with the page as a FontFace of `family`; `source` is its bytes or its URL. The promise gives 0
-    // once the page has the face, -1 when it cannot.
     registerFont(family, source, isVariable, minWeight, maxWeight, weight, italic, deferred = false) {
       const descriptors = {
         weight: isVariable ? (Math.round(minWeight) + ' ' + Math.round(maxWeight)) : String(weight),

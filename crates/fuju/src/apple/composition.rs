@@ -19,7 +19,6 @@ pub(crate) struct Layer {
 impl Platform {
     pub(crate) fn new(_: &Arc<Window>, renderer: &mut Renderer) -> Result<Self, String> {
         let ctx = renderer.device.0;
-        // Hold the renderer until the last attached client is disconnected.
         unsafe { CFRetain(ctx.as_ptr()) };
         Ok(Self(Object(ctx)))
     }
@@ -66,7 +65,6 @@ impl Layer {
                 r.x, r.y, r.width, r.height, v.x, v.y, v.width, v.height, p.scale,
             ]
         });
-        // The bridge copies both rectangles during this call.
         unsafe {
             fj_layer_place(
                 self.group.0.as_ptr(),
@@ -85,8 +83,6 @@ impl Layer {
         scale: f32,
     ) -> Result<bool, String> {
         let show = !scene.items.is_empty();
-        // The group's transparent Metal layer uses the window device, queue
-        // and atlas. The client never sees or owns this layer.
         let raw =
             unsafe { fj_layer_foreground(self.group.0.as_ptr(), renderer.device.0.as_ptr(), show) };
         if show {

@@ -7,8 +7,6 @@ use std::{
     rc::Rc,
 };
 
-/// Read-only access during a binding or derived calculation.
-/// A nested memo registers its own inputs, while the caller watches its output.
 pub struct Rx {
     pub(super) world: u64,
     pub(super) values: SlotMap<ValueId, Value>,
@@ -19,7 +17,6 @@ pub struct Rx {
 pub(super) struct Signal {
     pub(super) producer: Cell<Option<ObserverId>>,
     revision: Cell<u64>,
-    // Observer -> the last evaluation of that observer that read this signal.
     readers: RefCell<HashMap<ObserverId, u64>>,
     cleanup: Option<Box<dyn Fn()>>,
 }
@@ -248,8 +245,6 @@ impl Rx {
         let parent = self.graph.active.replace(Some(id));
         let next = f(self);
         self.graph.active.set(parent);
-        // Keep subscriptions that survived this computation. In particular,
-        // repeatedly querying an absent key does not allocate a new source.
         for dep in obs.spare.borrow_mut().drain(..) {
             let mut readers = dep.signal.readers.borrow_mut();
             if readers.get(&id) != Some(&stamp) {
@@ -260,8 +255,6 @@ impl Rx {
         next
     }
 
-    /// Mark the reachable graph once. Memos are only recalculated on demand.
-    /// The heap runs structural parents before observers of disappearing rows.
     pub(super) fn changed(&mut self, signal: &Signal) {
         signal.advance();
         let graph = &mut self.graph;

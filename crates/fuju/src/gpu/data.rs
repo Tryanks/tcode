@@ -1,6 +1,3 @@
-//! Scene arrays are shared by both shader variants. ES 3.0 can lack storage
-//! reads in a vertex shader. There the same bytes are addressed as 16-byte
-//! texels, with the row pitch fixed by texels.wgsl.
 use wgpu::{
     BindingResource, Buffer, BufferDescriptor, BufferUsages, Device, Extent3d, Origin3d, Queue,
     TexelCopyBufferLayout, Texture, TextureDescriptor, TextureDimension, TextureFormat,
@@ -54,7 +51,6 @@ impl Data {
         }
     }
 
-    /// Returns whether bind groups using this array need to be renewed.
     pub fn write(&mut self, device: &Device, queue: &Queue, bytes: &[u8]) -> Result<bool, String> {
         if bytes.is_empty() {
             return Ok(false);

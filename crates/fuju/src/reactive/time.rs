@@ -1,6 +1,3 @@
-//! One scheduler for delayed callbacks, frame callbacks and local futures.
-//! No application callback, external waker or task destructor runs with a
-//! borrow of the schedule. Waking a future may synchronously drop other waits.
 use super::{Cx, Gone, Runtime, ScopeId, tasks::Scheduler};
 use std::{
     cell::{Cell, RefCell},
@@ -11,8 +8,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// A cancellation token for a scheduled callback. Dropping the token leaves
-/// the callback scheduled. Removing the owning scope cancels it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Timer {
     scope: ScopeId,
@@ -26,8 +21,6 @@ impl Timer {
     }
 }
 
-/// A local frame clock. Cloning it retains neither the owner nor its window.
-/// Durations on this clock advance on [Runtime::tick] or [Runtime::advance].
 #[derive(Clone)]
 pub struct Clock {
     scope: ScopeId,
@@ -45,21 +38,16 @@ impl Clock {
         Ok(timers)
     }
 
-    /// Timestamp of the latest frame, relative to the start of the runtime.
     pub fn elapsed(&self) -> Result<Duration, Gone> {
         Ok(self.scheduler()?.elapsed.get())
     }
 
-    /// Start counting at the first poll. A zero duration yields to the next tick.
     pub fn sleep(&self, delay: Duration) -> Wait {
         self.wait(Phase::Tick, delay)
     }
-    /// Resume on a frame tick, before layout.
     pub fn next_frame(&self) -> Wait {
         self.sleep(Duration::ZERO)
     }
-    /// Resume after the next primary paint. A secondary snapshot cannot
-    /// complete this wait. No GPU fence or monitor refresh is implied.
     pub fn after_frame(&self) -> Wait {
         self.wait(Phase::Paint, Duration::ZERO)
     }
@@ -73,8 +61,6 @@ impl Clock {
     }
 }
 
-/// An owned wait. Its output is the frame timestamp, or [Gone] if its owner
-/// was disposed. Dropping the future removes the deadline immediately.
 #[must_use = "the deadline is registered on the first poll"]
 pub struct Wait {
     clock: Clock,
@@ -211,8 +197,6 @@ impl Timers {
     }
 }
 impl Runtime {
-    /// Create a weak clock owned by one scope. A future may await it from a
-    /// longer-lived task on this thread to observe that the scope disappeared.
     pub fn clock(&self, scope: ScopeId) -> Clock {
         self.check_scope(scope);
         let owner = self.scopes[scope.key]
@@ -239,8 +223,6 @@ impl Runtime {
         Timer { scope, id }
     }
 
-    /// Duration until the next frame or timer callback. An idle runtime
-    /// returns None. Hosts should also respond to the mailbox waker.
     pub fn next_wake(&self) -> Option<Duration> {
         if self.has_pending() {
             return Some(Duration::ZERO);
@@ -273,12 +255,9 @@ impl Runtime {
             .min()
     }
 
-    /// Run due callbacks using elapsed wall time.
     pub fn tick(&mut self) {
         self.step(None)
     }
-    /// Advance pending callbacks and the frame timestamp by exactly this
-    /// interval. The clock stays manual until the next [Runtime::tick].
     pub fn advance(&mut self, dt: Duration) {
         self.step(Some(dt))
     }
@@ -311,21 +290,15 @@ impl Runtime {
         if ready.is_empty() {
             return;
         }
-        // New callbacks scheduled by another callback wait for the next turn.
         for (id, dt) in ready {
             self.run_timer(id, dt);
         }
         self.flush();
         if resumes_task {
-            // Waking a future enqueues its poll. Give that continuation
-            // one batch to send UI updates for this frame. Never drain to
-            // exhaustion or let layout retries advance the mailbox.
             self.flush();
         }
     }
 
-    /// Finish the primary frame in a custom host. [crate::App::paint] does
-    /// this automatically. Application code runs on a later flush.
     pub fn frame_finished(&mut self) {
         if self.is_failed() {
             return;
@@ -339,8 +312,6 @@ impl Runtime {
         }
         for (id, waiting) in posted {
             if waiting {
-                // Waking a local task already enqueues a poll. Posting twice
-                // would push its continuation back an additional UI turn.
                 self.run_timer(id, Duration::ZERO)
             } else {
                 self.mailbox.painted(id)
@@ -381,7 +352,6 @@ impl Runtime {
 }
 
 impl Cx<'_> {
-    /// Borrow the frame clock through a weak handle scoped to this callback's owner.
     pub fn clock(&self) -> Clock {
         self.tx.runtime.clock(self.scope)
     }
@@ -403,25 +373,18 @@ impl Cx<'_> {
             }),
         )
     }
-    /// Run once after a delay, on this owner's UI thread.
     pub fn after(&mut self, delay: Duration, f: impl FnOnce(&mut Cx) + 'static) -> Timer {
         self.once(self.scope, Phase::Tick, delay, f)
     }
-    /// Run once on the next clock tick if the current scope is still alive.
     pub fn next_frame(&mut self, f: impl FnOnce(&mut Cx) + 'static) -> Timer {
         self.after(Duration::ZERO, f)
     }
-    /// Schedule work for the whole window, even when the requesting view
-    /// unmounts before the next tick. Capture only window-lived or weak data.
     pub fn next_window_frame(&mut self, f: impl FnOnce(&mut Cx) + 'static) -> Timer {
         self.once(self.tx.runtime.root(), Phase::Tick, Duration::ZERO, f)
     }
-    /// Run on the next turn after the primary paint finishes.
     pub fn after_frame(&mut self, f: impl FnOnce(&mut Cx) + 'static) -> Timer {
         self.once(self.scope, Phase::Paint, Duration::ZERO, f)
     }
-    /// Return true to request another frame. The interval is measured from
-    /// registration on the first frame and from the last callback thereafter.
     pub fn on_frame(&mut self, f: impl FnMut(&mut Cx, Duration) -> bool + 'static) -> Timer {
         self.tx
             .runtime

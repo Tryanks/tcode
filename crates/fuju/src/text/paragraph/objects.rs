@@ -1,27 +1,20 @@
 use super::*;
 
-/// U+FFFC represents an embedded item only when a matching span supplies
-/// its geometry. An unstyled occurrence is ordinary text.
 pub const OBJECT_REPLACEMENT: char = '\u{fffc}';
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum InlineAlign {
-    /// Match the object's first baseline to the surrounding text.
     #[default]
     Baseline,
-    /// Center on the letters of the surrounding font.
     Center,
     Top,
     Bottom,
 }
 
-/// A measured object inside the text. Its width replaces the glyph
-/// advance. Its height can enlarge a line even with a fixed line height.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InlineObject {
     pub size: Size,
     pub align: InlineAlign,
-    /// Distance from the top of the box. Defaults to its bottom edge.
     pub baseline: Option<f32>,
 }
 
@@ -72,8 +65,6 @@ impl InlineObject {
 }
 
 impl TextSpan {
-    /// Reserve a box at a UTF-8 offset containing [OBJECT_REPLACEMENT].
-    /// Retrieve its position with [TextLayout::object_rect].
     pub fn object(offset: usize, object: InlineObject) -> Self {
         Self::replacement(
             offset..offset.saturating_add(OBJECT_REPLACEMENT.len_utf8()),
@@ -81,9 +72,6 @@ impl TextSpan {
         )
     }
 
-    /// Show one object in place of a range of source text, such as a
-    /// mention or attachment. Use UTF-8 boundaries within one paragraph.
-    /// The object has two caret stops, one at either end of the range.
     pub fn replacement(range: Range<usize>, object: InlineObject) -> Self {
         Self {
             range,
@@ -96,8 +84,6 @@ impl TextSpan {
 }
 
 impl TextLayout {
-    /// A box in paragraph coordinates. Missing, unmarked and elided items
-    /// have no box. The same range participates in caret and selection geometry.
     pub fn object_rect(&self, offset: usize) -> Option<Rect> {
         let line = self.line_at(offset)?;
         let run = line
@@ -114,9 +100,6 @@ impl TextLayout {
     }
 }
 
-// Present each replacement to bidi, line breaking and shaping as U+FFFC.
-// All public offsets (including run-local caret offsets) refer to the
-// source, so copying and undo keep the exact spelling of a token.
 struct Replacement {
     source: Range<usize>,
     displayed: usize,
@@ -165,7 +148,6 @@ impl Replacements {
         }
         text.push_str(&source[from..]);
 
-        // A style starting within an indivisible range takes effect after it.
         let project = |at| {
             let n = map.partition_point(|item| item.source.start < at);
             if n == 0 {

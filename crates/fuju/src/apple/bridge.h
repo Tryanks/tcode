@@ -1,4 +1,3 @@
-// C representations of the private types in apple/bridge.rs.
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>

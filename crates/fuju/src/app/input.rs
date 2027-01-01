@@ -1,8 +1,6 @@
 use super::*;
 
 impl Node {
-    /// Subscribers can read the committed value and the displayed input
-    /// together. Make both writes before the first flush after this edit.
     pub(super) fn publish_edit(&mut self, cx: &mut Cx, changed: bool) {
         let Some(editor) = &self.editor else { return };
         let editor = editor.borrow();
@@ -40,7 +38,6 @@ impl Node {
     }
 }
 impl App {
-    /// Set the keyboard editing rules for this window and its built-in fields.
     pub fn set_editing_convention(&mut self, convention: EditingConvention) {
         self.update_window(|w| w.convention = convention);
     }
@@ -56,13 +53,10 @@ impl App {
             }
         }
     }
-    /// Return the active text navigation and shortcut conventions.
     pub fn editing_convention(&self) -> EditingConvention {
         self.tree.borrow().editing_convention
     }
 
-    /// A snapshot for an input method. A custom element can supply its own
-    /// buffer, including an empty one for a terminal.
     pub fn text_input(&self, id: NodeId) -> Option<TextInputState> {
         let t = self.tree.borrow();
         let n = t.nodes.get(id)?;
@@ -72,8 +66,6 @@ impl App {
             None
         }
     }
-    /// Apply an operation to this particular mounted client. This also
-    /// works for application elements that consume Event::Edit.
     pub fn apply_edit(&mut self, id: NodeId, edit: TextEdit) -> bool {
         if !self.begin_input() {
             return false;
@@ -97,7 +89,6 @@ impl App {
             n.input_state().is_some_and(|s| s.marked.is_some())
         }
     }
-    /// Get the keyboard purpose of the focused editable client, if any.
     pub fn input_purpose(&self) -> Option<InputPurpose> {
         let t = self.tree.borrow();
         let n = t.nodes.get(self.focus?)?;
@@ -112,8 +103,6 @@ impl App {
             }
         }
     }
-    /// Input geometry in logical window coordinates. Empty ranges return
-    /// a caret. A mixed-direction selection can have several rectangles.
     pub fn text_rects(&self, id: NodeId, range: Range<usize>) -> Vec<Rect> {
         let t = self.tree.borrow();
         let Some(n) = t.nodes.get(id).filter(|n| n.layout.visible) else {
@@ -138,8 +127,6 @@ impl App {
             g.selection(range).collect()
         }
     }
-    /// Resolve a window point to a UTF-8 byte position and caret affinity using the last
-    /// placement.
     pub fn text_position(&self, id: NodeId, point: Point) -> Option<TextHit> {
         let t = self.tree.borrow();
         let n = t.nodes.get(id).filter(|n| n.layout.visible)?;
@@ -152,16 +139,12 @@ impl App {
 }
 
 impl Target {
-    /// Queue an operation after this event, without moving keyboard focus.
     pub fn edit(self, cx: &mut Cx, edit: TextEdit) {
         self.requests
             .update(cx, |q| q.push(ui::Request::Edit(self.id(), edit)))
     }
 }
 impl View<'_> {
-    /// Called after an input operation changes text, composition or selection.
-    /// The editor is released before the handler runs. Direct writes by the
-    /// application do not feed back through this callback.
     pub fn on_edit(self, f: impl FnMut(&mut Cx) + 'static) -> Self {
         self.tree.borrow_mut().nodes[self.id]
             .edits
@@ -169,8 +152,6 @@ impl View<'_> {
         self
     }
 
-    /// Observe displayed text, selection and marked range. For a plain
-    /// committed value read the field's `State<String>` instead.
     pub fn editing(&mut self) -> Read<Option<TextInputState>> {
         self.tree.borrow_mut().nodes[self.id]
             .editing

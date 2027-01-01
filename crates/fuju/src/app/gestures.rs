@@ -1,5 +1,3 @@
-//! Window-local pointer state. Scroll ownership is chosen once for a pan
-//! or phased wheel gesture, and is independent of the current hover path.
 mod motion;
 mod pan;
 use super::*;
@@ -133,11 +131,9 @@ fn distance(p: Point) -> f32 {
 }
 
 impl App {
-    /// Configure pointer and touch recognition for this window.
     pub fn gesture_settings(&mut self) -> &mut GestureSettings {
         &mut self.pointer.settings
     }
-    /// Resolve the cursor to show at the current pointer location.
     pub fn cursor(&self) -> Cursor {
         if self.pointer.middle.is_some() {
             return Cursor::Move;
@@ -176,17 +172,12 @@ impl App {
             })
             .unwrap_or_default()
     }
-    /// Read the most recent modifier state received from the host.
     pub fn modifiers(&self) -> Modifiers {
         self.pointer.modifiers
     }
-    /// Read the last window position in logical pixels. For a signal that clears on exit use
-    /// [WindowHandle::pointer].
     pub fn pointer_position(&self) -> Point {
         self.pointer.position
     }
-    /// Supply the platform click count when known. Zero lets the window
-    /// count clicks on the same target using its gesture settings.
     pub fn pointer_event(&mut self, kind: PointerKind, clicks: u8, event: Event) -> bool {
         self.pointer.incoming = Some((kind, clicks));
         self.event(event)
@@ -293,16 +284,12 @@ impl App {
         !changes.is_empty()
     }
 
-    // Last in the key route, after editors, application shortcuts and
-    // activation. A key press may pass an edge to an enclosing viewport.
     pub(super) fn scroll_key(&mut self, path: &[NodeId], key: &str, m: Modifiers) -> bool {
         if m.ctrl || m.meta || m.alt {
             return false;
         }
         if matches!(key, " " | "Space" | "ArrowUp" | "ArrowDown") && self.input_purpose().is_some()
         {
-            // Space still has to reach text input. A single-line editor
-            // leaves vertical arrows available to the application.
             return false;
         }
         let mut tree = self.tree.borrow_mut();
@@ -351,8 +338,6 @@ impl App {
         false
     }
 
-    /// A wheel delta is in logical pixels. Supply a phase for a continuous
-    /// trackpad gesture and its momentum, and None for independent events.
     pub fn wheel(
         &mut self,
         position: Point,
@@ -492,13 +477,9 @@ impl App {
         fallback
     }
 
-    /// Deliver a finger contact. A listener that consumes the raw touch
-    /// takes ownership of that contact instead of the built-in tap or pan.
     pub fn touch(&mut self, id: u64, phase: Touch, position: Point) -> bool {
         self.contact(id, PointerKind::Touch, phase, position, Instant::now())
     }
-    /// Process a timestamped touch or pen contact in window coordinates. Keep the same contact
-    /// ID from start to end or cancellation.
     pub fn contact(
         &mut self,
         id: u64,

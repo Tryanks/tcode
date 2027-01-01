@@ -1,4 +1,3 @@
-//! A draft can outlive the field that currently displays it.
 use super::*;
 use std::{cell::RefCell, rc::Rc};
 
@@ -7,8 +6,6 @@ pub(crate) type SharedEditor = Rc<RefCell<Editor>>;
 struct Document {
     editor: SharedEditor,
     mounted: Option<Attachment>,
-    // Programmatic edits need to invalidate the current view. Input
-    // already does so while routing the event.
     serial: u64,
     environment: Environment,
 }
@@ -30,8 +27,6 @@ impl Document {
     }
 
     fn attach(&mut self, view: NodeId) -> SharedEditor {
-        // Structural bindings may mount the replacement before retiring
-        // the old view. Validate uniqueness once the tree has settled.
         if self.mounted.is_some() {
             self.detach();
             let editor = self.editor.take();
@@ -85,29 +80,22 @@ impl From<&Editor> for Environment {
     }
 }
 
-/// A scope-owned draft with one active view. Copying the handle does not
-/// copy the document or prolong its lifetime. Keep it in a parent scope to
-/// preserve selection and undo history while replacing the field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EditBuffer(State<Document>);
 
 impl Ui<'_> {
-    /// A persistent draft owned by this scope.
     pub fn edit_buffer(&mut self, editor: Editor) -> EditBuffer {
         EditBuffer(self.state(Document::new(editor)))
     }
 }
 
 impl EntryScope<'_> {
-    /// The draft lives as long as the keyed entry, including while the
-    /// corresponding row is outside a virtual list's visible range.
     pub fn edit_buffer(&mut self, editor: Editor) -> EditBuffer {
         EditBuffer(self.state(Document::new(editor)))
     }
 }
 
 impl EditBuffer {
-    /// Track the displayed and committed state of this draft.
     pub fn with<R>(self, rx: &Rx, read: impl FnOnce(&Editor) -> R) -> R {
         self.0.with(rx, |d| read(&d.editor.borrow()))
     }
@@ -123,7 +111,6 @@ impl EditBuffer {
         bind(move |rx| self.with(rx, &f))
     }
 
-    /// Change the document in place, including when no view is attached.
     #[track_caller]
     pub fn update<R>(self, tx: &mut Tx, edit: impl FnOnce(&mut Editor) -> R) -> R {
         self.try_update(tx, edit).expect("write to disposed editor")

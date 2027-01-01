@@ -3,8 +3,6 @@
 
 typedef void (*FjCapture)(void *, const unsigned char *, size_t);
 
-// The block can be discarded when a tab closes. Release the Rust receiver
-// even if WebKit never invokes the block.
 @interface FjWebCapture: NSObject {
 @public
     void *context;
@@ -50,8 +48,6 @@ void fj_web_snapshot(void *raw, void *context, FjCapture complete) {
     }
 }
 
-// Only the outer view tracks the visible area. Resizing WebKit on every
-// scroll would reflow the document and change the page's own scroll offset.
 #if TARGET_OS_OSX
 @interface FjWebPort : NSView
 @end

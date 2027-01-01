@@ -1,5 +1,3 @@
-//! Device-independent placement and caching shared by the native renderers.
-//! Each renderer drains pending uploads before encoding the first draw.
 use super::Instances;
 use crate::{Color, Draw, Image, Paint, Path, Point, Rect, Scene, Size, Verb, rasterize_path};
 use std::{
@@ -55,8 +53,6 @@ pub(crate) trait Device {
     type Texture;
     fn texture(&self, w: u32, h: u32, color: bool) -> Result<Self::Texture, String>;
 
-    /// A constrained device may have to resample large images or paths.
-    /// The caller supplies premultiplied RGBA or one byte of coverage.
     fn max_edge(&self) -> u32 {
         16384
     }
@@ -74,9 +70,6 @@ pub(crate) trait Device {
 type VectorCache = HashMap<(usize, u32), (Arc<crate::Vector>, Rect, Tile)>;
 type ImageCache = HashMap<(usize, u32, u32), (Arc<[u8]>, Tile)>;
 
-// Paths can occur many times in a scene (for example, identical icons in
-// different rows). Hash geometry without allocating a byte representation.
-// Equality is checked on a hit so even colliding keys cannot display stale art.
 fn path_hash(path: &Path) -> u64 {
     let mut hash = DefaultHasher::new();
     fn point(hash: &mut DefaultHasher, p: Point) {
@@ -108,7 +101,6 @@ pub(crate) struct Atlas<T> {
     pub pixels: Vec<u8>,
     shelves: [Shelf; 2],
     bytes: usize,
-    // Keep the Arc alive while its allocation address is a cache key.
     images: ImageCache,
     vectors: VectorCache,
     paths: HashMap<(u64, u32, u32), (Path, Rect, Tile)>,
@@ -221,8 +213,6 @@ impl<T> Atlas<T> {
         if let Some((_, tile)) = self.images.get(&key) {
             return Ok(*tile);
         }
-        // Caller-supplied RGBA is straight. Premultiply before any
-        // filtering. Normally this can happen in the staging buffer.
         let large = image.width.max(image.height) > device.max_edge();
         let mut resized;
         let bytes = if large {
@@ -292,8 +282,6 @@ impl<T> Atlas<T> {
         scale: f32,
         mut text: impl FnMut(&mut Self, &mut Instances, &Draw, u32) -> Result<(), String>,
     ) -> Result<(), String> {
-        // Never evict tiles referenced by this frame. Outstanding GPU work
-        // holds native resource references until the command buffer completes.
         if self.bytes > MAX_BYTES
             || self.paths.len() + self.vectors.len() > 2048
             || self.glyphs.len() > 128 * 1024
@@ -302,8 +290,6 @@ impl<T> Atlas<T> {
         }
         self.uploads.clear();
         self.pixels.clear();
-        // A one-off photo must not leave a full extra copy in staging until
-        // the window closes. Keep capacity for ordinary glyph uploads.
         if self.pixels.capacity() > 8 * 1024 * 1024 {
             self.pixels = Vec::new();
         }
@@ -327,7 +313,6 @@ impl<T> Atlas<T> {
                         let Some((rect, pix)) = vector.pixmap(scale) else {
                             continue;
                         };
-                        // tiny-skia already supplies premultiplied RGBA.
                         let tile = self.upload(
                             device,
                             pix.width(),
@@ -380,7 +365,6 @@ impl<T> Atlas<T> {
                     let scale = a.hypot(b).max(c.hypot(d));
                     if let Some((rect, tile)) = self.path(device, path, *stroke, scale)? {
                         instances.mask(clip, rect, tile.texture, tile.rect, *color, draw.opacity);
-                        // Image coverage is already final. Exclude paths from DirectWrite gamma correction.
                         instances.masks.last_mut().unwrap().reserved = 1;
                     }
                 }
@@ -394,8 +378,6 @@ impl<T> Atlas<T> {
     }
 }
 
-/// A scaled and translated run is rasterized at its final device positions.
-/// General affine maps retain their linear part for texture filtering.
 pub(crate) fn glyph_space(instances: &mut Instances, clip: u32) -> (u32, f32, Point) {
     let mut c = instances.clips[clip as usize];
     let [a, b, s, d] = c.transform;
@@ -409,8 +391,6 @@ pub(crate) fn glyph_space(instances: &mut Instances, clip: u32) -> (u32, f32, Po
     (instances.push_clip(c), scale, offset)
 }
 
-/// Keep overhangs around the visible part of a long run. Pens and clip
-/// edges live in local logical pixels, before subpixel raster placement.
 pub(crate) fn pen_range(draw: &Draw, x: f32, em: f32) -> std::ops::RangeInclusive<f32> {
     let Some(inverse) = draw.transform.inverse() else {
         return f32::NEG_INFINITY..=f32::INFINITY;

@@ -32,9 +32,7 @@ import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 
-/** Companion for the Rust webview feature. The Activity need not extend a framework class. */
 public final class FujuWebView {
-    /** Optional host extension. Called on the main thread before the first load. */
     public interface Host {
         void configureBrowser(WebView page);
     }
@@ -59,7 +57,6 @@ public final class FujuWebView {
     private boolean capturing;
     private float zoom = 1;
 
-    // NativeActivity calls this constructor on its native event thread.
     public FujuWebView(Activity activity, long id, boolean listen, String script, String agent, int width, int height) {
         this.activity = activity;
         this.id = id;
@@ -79,9 +76,6 @@ public final class FujuWebView {
         deliver(id, kind, request, null, reason, null);
     }
 
-    // NativeActivity's main input queue belongs to the renderer. A child
-    // panel receives input directly and crops the full document without
-    // resizing it as the containing scroll view moves.
     private final class Panel extends FrameLayout {
         private final WindowManager manager;
         private final WindowManager.LayoutParams layout;

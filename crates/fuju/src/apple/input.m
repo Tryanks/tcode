@@ -1,8 +1,6 @@
 #import <AppKit/AppKit.h>
 #import "input.h"
 
-// A first responder with no pixels or mouse region. The window view keeps
-// handling raw keys, modifiers, pointer events and accessibility.
 typedef bool (*FjInputRect)(const void *, size_t, size_t, float *, size_t *);
 typedef size_t (*FjInputIndex)(const void *, float, float);
 typedef void (*FjEditCommand)(const void *, int64_t, uint8_t);
@@ -82,7 +80,6 @@ static BOOL valid(NSString *s, NSRange r) {
     return at <= text.length ? at : NSNotFound;
 }
 
-// Keep the same-event answers up to date before posting an edit to Rust.
 - (void)publish {
     if (!session || !owner) return;
     consumed = YES;
@@ -138,8 +135,6 @@ static BOOL valid(NSString *s, NSRange r) {
     BOOL marked = [self hasMarkedText];
     if (r.location == NSNotFound) r = marked ? mark : selection;
     if (!valid(text, r)) return;
-    // A regular keystroke goes through the focused Rust shortcut path. Its
-    // text is inserted there only when no handler took the key.
     if (editing && !marked && !consumed && NSEqualRanges(r, selection) &&
         [s isEqualToString:key.characters]) return;
     text = [text stringByReplacingCharactersInRange:r withString:s];
@@ -239,8 +234,6 @@ void fj_input_caret(void *raw, float x, float y, float w, float h) {
     BOOL moved = c->waitingForLayout || !NSEqualRects(next, c->caret);
     c->waitingForLayout = NO;
     c->caret = next;
-    // Clicking the host view can restore it as first responder without
-    // changing the logical selection. Leave other native children alone.
     if (c->session && c.window.firstResponder == c.superview) fj_input_show(raw);
     if (moved && c->session) [c.inputContext invalidateCharacterCoordinates];
 }

@@ -1,4 +1,3 @@
-//! The browser mirrors the semantic tree and sends actions by generational id.
 use super::{
     fields::Fields,
     wire::{Bytes, WINDOW},
@@ -9,8 +8,6 @@ use crate::{
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-// The v5 baseline is always a complete tree. Only a client that requests
-// subsequent patches in Hello can receive message 130.
 const PATCHES: i32 = 1 << 24;
 
 pub(super) struct Mirror {
@@ -31,8 +28,6 @@ impl Mirror {
     }
 
     pub fn reset(&mut self) {
-        // A refused paint frame does not discard the v5 mirror. Only
-        // clients using deltas need a new baseline for later patches.
         if self.patches {
             self.size = None;
         }
@@ -114,8 +109,6 @@ impl Tree {
     fn new(nodes: Vec<SemanticNode>, fields: &Fields) -> Self {
         let mut entries: HashMap<u64, Entry> = HashMap::with_capacity(nodes.len());
         let mut roots = Vec::new();
-        // Parents precede children. Store relative geometry separately from
-        // the attributes so a scroll doesn't invalidate descendant labels.
         for mut data in nodes {
             let id = data.id.to_u64();
             let field = fields.id(data.id);
@@ -181,8 +174,6 @@ impl Tree {
     }
 }
 
-// JS numbers cannot represent a full generational id. Match the key of
-// the browser's existing accessibility elements exactly.
 fn key(id: u64) -> String {
     format!("{}:{}", id >> 32, id as u32)
 }
@@ -207,8 +198,6 @@ impl Patch {
             let first = &ids[0];
             let delta =
                 tree.entries[first].bounds.origin() - previous.entries[first].bounds.origin();
-            // Only coalesce an exactly representable move. A nearby edge
-            // can have a different f32 remainder even in the same list.
             if delta != Point::ZERO
                 && ids
                     .iter()

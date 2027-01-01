@@ -1,4 +1,3 @@
-//! HarfRust shaping and system font discovery for Linux, Android and the headless server.
 use super::*;
 use crate::Rect;
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, Weight, Wrap};
@@ -6,8 +5,6 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
 type FaceId = cosmic_text::fontdb::ID;
 
-/// Fallback spans are made before the shaper sees a run. Avoid a linear scan
-/// of the installed fonts on every measurement, including for missing names.
 #[derive(Default)]
 struct Families(HashMap<(Arc<str>, u16, bool), Option<FaceId>>);
 
@@ -41,7 +38,6 @@ impl Families {
     }
 }
 
-/// A clone shares the same font inventory, shaping cache and fallback choices.
 #[derive(Clone)]
 pub struct PortableFonts {
     pub(crate) system: Rc<RefCell<FontSystem>>,
@@ -53,14 +49,10 @@ impl Default for PortableFonts {
     }
 }
 impl PortableFonts {
-    /// Register application faces before building shaping and fallback caches.
-    /// Font data is shared when several UI instances use the same face.
     pub fn with_faces<'a>(faces: impl IntoIterator<Item = &'a Typeface>) -> Self {
         let system = FontSystem::new_with_fonts(faces.into_iter().map(Typeface::source));
         #[cfg(target_os = "android")]
         let system = {
-            // fontdb's Unix discovery excludes Android. Load the platform
-            // families before cosmic-text builds its font indices.
             let (locale, mut db) = system.into_locale_and_db();
             for dir in [
                 "/system/fonts",
@@ -98,7 +90,6 @@ impl PortableFonts {
             families: Rc::default(),
         }
     }
-    /// Register fonts before the first layout and rasterization.
     pub fn add_font(&mut self, bytes: Vec<u8>) {
         self.families.borrow_mut().0.clear();
         self.system.borrow_mut().db_mut().load_font_data(bytes)
@@ -190,7 +181,6 @@ impl TextSystem for PortableFonts {
     }
 }
 impl PortableFonts {
-    /// A single shaped line, with its bitmap positioned relative to the baseline.
     pub fn raster(
         &self,
         text: &str,
@@ -240,8 +230,6 @@ impl PortableFonts {
     }
 }
 
-// Prefer explicit fallback families for whole graphemes. Adjacent choices
-// share a shaping run so kerning and ligatures are still available.
 fn fallback_runs<'a>(
     fs: &mut FontSystem,
     cache: &mut Families,

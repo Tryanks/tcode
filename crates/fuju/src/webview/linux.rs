@@ -1,5 +1,3 @@
-//! A GTK child for X11. Wayland connections cannot exchange child
-//! windows. There we put WebKit's frames into the ordinary paint stream.
 use super::*;
 use crate::{Canvas, Element, Event, Font, Image, Invalidate, Rx, Size};
 use gtk::prelude::*;
@@ -178,8 +176,6 @@ impl Host {
         }
         host.place(&engine, bounds);
         if let Self::Child { parent, top } = &host {
-            // Use a real GTK-owned surface with its own frame clock. Giving
-            // GTK a foreign XID as its own window loses that clock.
             top.realize();
             let child = top.window().ok_or("GTK failed to realize the browser")?;
             child.reparent(parent.upcast_ref(), 0, 0);
@@ -263,7 +259,6 @@ impl Drop for Host {
             layer.link.enabled.set(false);
             layer.link.reset();
         }
-        // The Wry child has been dropped or detached from this window.
         unsafe {
             self.window().destroy();
         }
@@ -319,9 +314,6 @@ impl Offscreen {
             let down = event.is_down();
             event.send(page, self.link.size.get(), &self.buttons, &self.ime);
             if down {
-                // WebKit queues pointer and keyboard input independently.
-                // Wait for a web process round trip after a press, or a key
-                // in the same batch can land in the previously focused field.
                 let done = self.awaiting_click.clone();
                 done.set(done.get() + 1);
                 page.run_javascript("0", None::<&gtk::gio::Cancellable>, move |_| {
@@ -337,8 +329,6 @@ impl Offscreen {
         let output = self.link.output.clone();
         let events = self.events.clone();
         let epoch = self.link.generation.get();
-        // One snapshot in flight. An intervening GTK draw sets dirty for
-        // the next pump, without keeping a continuous UI animation alive.
         page.snapshot(
             webkit2gtk::SnapshotRegion::Visible,
             webkit2gtk::SnapshotOptions::empty(),
@@ -394,9 +384,6 @@ fn pixels(surface: cairo::Surface) -> Result<Image, String> {
     Image::rgba(w, h, pixels)
 }
 
-// GDK defers a bounding shape until its next frame. A move takes effect
-// sooner, leaving the previous viewport exposed at the new position.
-// Enqueue both shapes with the move on GTK's own display connection.
 fn clip_child(window: &gtk::gdk::Window, b: Bounds, x: i32, y: i32) -> bool {
     use gdkx11::x11::xlib::{Display, Window, XRectangle};
     #[link(name = "Xext")]
@@ -439,8 +426,6 @@ fn clip_child(window: &gtk::gdk::Window, b: Bounds, x: i32, y: i32) -> bool {
         width,
         height,
     };
-    // ShapeSet, one unsorted rectangle in physical pixels. The display
-    // and realized GTK child stay alive on this thread throughout.
     unsafe {
         let native = gdkx11::ffi::gdk_x11_display_get_xdisplay(display.as_ptr());
         XShapeCombineRectangles(native, child.xid(), 0, 0, 0, &mut region, 1, 0, 0);

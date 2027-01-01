@@ -2,7 +2,6 @@ use crate::Font;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-/// Single-line font geometry in logical pixels, with UTF-8 byte offsets.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextMetrics {
     pub width: f32,
@@ -12,13 +11,10 @@ pub struct TextMetrics {
 }
 pub trait TextSystem {
     fn measure(&self, text: &str, font: &Font) -> TextMetrics;
-    /// Same width as `measure`, including trailing spaces. A platform can
-    /// skip computing caret positions for text drawn directly on a canvas.
     fn advance(&self, text: &str, font: &Font) -> f32 {
         self.measure(text, font).width
     }
 }
-/// Deterministic geometry for headless tests. Native and remote hosts install their own.
 #[derive(Default)]
 pub struct TestFonts;
 impl TextSystem for TestFonts {
@@ -43,7 +39,6 @@ mod typeface;
 #[cfg(any(feature = "native", feature = "remote-web"))]
 pub use typeface::Typeface;
 
-/// Layout and every renderer must reshape the same run when any shaping input changes.
 #[derive(PartialEq, Eq, Hash)]
 pub(crate) struct RunKey {
     text: std::sync::Arc<str>,
@@ -69,8 +64,6 @@ impl RunKey {
     }
 }
 
-/// Canvas draws often vary only in position and color. Keep two bounded
-/// generations of short runs in the window that owns the text system.
 #[derive(Default)]
 pub(crate) struct CanvasWidths {
     current: std::collections::HashMap<RunKey, f32>,

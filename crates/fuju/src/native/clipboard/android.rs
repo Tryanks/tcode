@@ -39,7 +39,6 @@ fn first(env: &mut JNIEnv, manager: &JObject, html: bool) -> Result<Option<Strin
             &[JValue::Int(0)],
         )?
         .l()?;
-    // A text paste must not implicitly load a URI from another app.
     let text = if html {
         env.call_method(item, "getHtmlText", "()Ljava/lang/String;", &[])?
             .l()?
@@ -87,8 +86,6 @@ impl super::Clipboard {
                 "(Landroid/content/ClipData;)V",
                 &[JValue::Object(&clip)],
             )?;
-            // setPrimaryClip has no return value. A denied write or a
-            // lost focus race must not silently delete a selection.
             Ok(first(env, manager, false)?.as_ref() == Some(&text))
         })
         .unwrap_or(false)
@@ -106,9 +103,6 @@ use super::super::android::{load_class, with_context};
 
 const PROVIDER: &str = "rs.fuju.FujuClipboard";
 
-/// A content URI on the Android clipboard. Read promptly. The grant may
-/// expire when the clipboard changes. The display name is a label supplied
-/// by another app and must not be used as a local path.
 #[derive(Clone, Debug)]
 pub struct ClipboardDocument {
     uri: String,
@@ -120,8 +114,6 @@ impl ClipboardDocument {
         &self.uri
     }
 
-    /// Read up to a fixed limit. Returns None for an oversized item or if
-    /// access was lost. A provider can block, so prefer a worker thread.
     pub fn read(&self, limit: usize) -> Option<Vec<u8>> {
         let limit = i32::try_from(limit).unwrap_or(i32::MAX);
         with_context(|env, app| {
@@ -184,7 +176,6 @@ impl super::Clipboard {
         offer(Some(bytes), &[])
     }
 
-    /// Copy regular files through the application's read-only content provider.
     pub fn write_files(&mut self, files: &[impl AsRef<std::path::Path>]) -> bool {
         if files.is_empty() {
             return false;
@@ -193,8 +184,6 @@ impl super::Clipboard {
         paths.is_some_and(|paths| offer(None, &paths))
     }
 
-    /// Enumerate content URIs without reading their bodies. Other types of URI
-    /// are ignored. Call from the focused application in response to a paste.
     pub fn read_documents(&mut self) -> Option<Vec<ClipboardDocument>> {
         with_context(|env, app| {
             let class = load_class(env, app, PROVIDER)?;
@@ -229,8 +218,6 @@ impl super::Clipboard {
         .flatten()
     }
 
-    /// Read the first supported encoded image, limited to 32 MiB. For a
-    /// different limit or asynchronous loading use [Self::read_documents].
     pub fn read_encoded_image(&mut self) -> Option<(&'static str, Vec<u8>)> {
         let types = [
             "image/png",

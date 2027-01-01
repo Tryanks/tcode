@@ -18,13 +18,9 @@ static NSString *string(FjSlice utf8) {
     return [[NSString alloc] initWithBytes:utf8.bytes length:utf8.len encoding:NSUTF8StringEncoding];
 }
 
-// The font stays private to the Rust font inventory. A descriptor from
-// immutable data does not register it in the process or on the machine.
 const void *fj_apple_descriptor(FjSlice bytes) {
     @autoreleasepool {
         NSData *data = [NSData dataWithBytes:bytes.bytes length:bytes.len];
-        // The plural API also returns named instances of a variable
-        // font. Ask for its base face and set the axis at shaping time.
         return CTFontManagerCreateFontDescriptorFromData((__bridge CFDataRef)data);
     }
 }
@@ -34,7 +30,7 @@ static CTFontDescriptorRef requestedDescriptor(FjFaceRequest request, CGFloat w)
         CTFontDescriptorRef base = request.descriptor;
         if (request.axis_weight > 0) {
             CTFontDescriptorRef weighted = CTFontDescriptorCreateCopyWithVariation(
-                base, (__bridge CFNumberRef)@(0x77676874), request.axis_weight); // wght
+                base, (__bridge CFNumberRef)@(0x77676874), request.axis_weight);
             if (weighted) return weighted;
         }
         return (CTFontDescriptorRef)CFRetain(base);
@@ -48,8 +44,6 @@ static CTFontDescriptorRef requestedDescriptor(FjFaceRequest request, CGFloat w)
 
 static CTFontRef createFont(FjFaceRequest primary, FjSlice fallbacks, FjSlice features,
                             float size, uint16_t weight, bool italic) {
-    // Weight knots are the native ultralight, thin, light, regular, medium,
-    // semibold, bold, heavy and black values of the two Apple UI frameworks.
     static const CGFloat knots[] = {-0.8, -0.6, -0.4, 0, 0.23, 0.30, 0.40, 0.56, 0.62};
     CGFloat f = MIN(8., MAX(0., weight / 100. - 1.));
     int i = MIN((int)f, 7);
@@ -115,7 +109,7 @@ const void *fj_apple_line(FjSlice text, FjFaceRequest primary, FjSlice fallbacks
         metrics->descent = MAX(descent, CTFontGetDescent(font));
         metrics->glyphs = CTLineGetGlyphCount(line);
         CFRelease(font);
-        return line; // +1 for Rust
+        return line;
     }
 }
 
@@ -131,10 +125,6 @@ static FjCaret *caretAt(FjCaret *indices, size_t n, CFIndex pos) {
 }
 
 void fj_apple_carets(const void *line, FjCaret *indices, size_t n) {
-    // Repeatedly asking Core Text to find a character in a long line
-    // scans the line again for each caret. Collect both logical edges at
-    // once, in the visual order supplied by Core Text. The trailing edge
-    // belongs to the position after the last UTF-16 unit of the cluster.
     if (n > 16) {
         CTLineEnumerateCaretOffsets(line, ^(double x, CFIndex unit, bool leading, bool *stop) {
             (void)stop;
@@ -145,8 +135,6 @@ void fj_apple_carets(const void *line, FjCaret *indices, size_t n) {
             caret->edges |= leading ? 1 : 2;
             caret->x = x;
         });
-        // At a reordered run boundary (including bidi controls and tabs),
-        // the visual edges may agree on the secondary position.
         CFArrayRef runs = CTLineGetGlyphRuns(line);
         for (CFIndex i = 0; i < CFArrayGetCount(runs); ++i) {
             CTRunRef run = CFArrayGetValueAtIndex(runs, i);
@@ -159,15 +147,11 @@ void fj_apple_carets(const void *line, FjCaret *indices, size_t n) {
         }
     }
     for (size_t i = 0; i < n; ++i) {
-        // Ask for the primary caret at a direction change or when Core
-        // Text did not report both sides of a grapheme boundary.
         if (indices[i].edges != 3)
             indices[i].x = CTLineGetOffsetForStringIndex(line, indices[i].utf16, NULL);
     }
 }
 
-// Fallback fonts are chosen by Core Text while shaping. A glyph index must be
-// interpreted with its actual run's font (including for emoji and CJK).
 void fj_apple_glyphs(const void *line, FjGlyph *output) {
     CFArrayRef runs = CTLineGetGlyphRuns(line);
     for (CFIndex i = 0; i < CFArrayGetCount(runs); ++i) {
@@ -241,7 +225,6 @@ bool fj_apple_raster(const void *raw, uint16_t glyph, uint8_t flags, float scale
     double dx = 0., dy = 0.;
     bool color = (flags & 1) != 0;
     if (flags & 2) {
-        // sbix edges always snap. Draw aligned, then compensate in the quad.
         dx = round(x) - x;
         dy = round(y) - y;
         x += dx;
@@ -251,7 +234,6 @@ bool fj_apple_raster(const void *raw, uint16_t glyph, uint8_t flags, float scale
         dx += (round(w) - w) * 0.5;
         dy += (round(h) - h) * 0.5;
     } else if (sy == 0) {
-        // Core Text changes the glyph shape exactly on an integral baseline.
         sy = 1. / 256.;
     }
     double left = floor(x)-3, bottom = floor(y)-3;
@@ -293,7 +275,6 @@ bool fj_apple_decode(FjSlice input, FjBitmap *out) {
         NSDictionary *meta = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
         NSUInteger w = [meta[(__bridge id)kCGImagePropertyPixelWidth] unsignedIntegerValue];
         NSUInteger h = [meta[(__bridge id)kCGImagePropertyPixelHeight] unsignedIntegerValue];
-        // Ask ImageIO to apply the EXIF orientation at the original resolution.
         CGImageRef image = NULL;
         if (w && h && w <= 16384 && h <= 16384 && w*h <= 64*1024*1024) {
             NSDictionary *options = @{

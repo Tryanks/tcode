@@ -1,7 +1,5 @@
 use super::*;
 
-/// The window's text editing conventions. A custom host can translate
-/// platform selectors directly to TextCommand instead of consulting this table.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum EditingConvention {
     #[default]
@@ -47,8 +45,6 @@ pub enum TextCommand {
 }
 
 impl EditingConvention {
-    /// Translate a press. A combination left free by the editor is available
-    /// for an application shortcut. Printable input arrives as text.
     pub fn command(self, key: &str, m: Modifiers) -> Option<TextCommand> {
         use Movement::*;
         use TextCommand::*;
@@ -144,7 +140,6 @@ impl EditingConvention {
     }
 }
 
-/// Common word and grapheme boundaries for editing and selectable elements.
 pub struct TextBoundaries<'a>(pub &'a str);
 impl TextBoundaries<'_> {
     pub fn word(&self, at: usize) -> Range<usize> {
@@ -178,7 +173,6 @@ impl TextBoundaries<'_> {
             .next()
             .map_or(at, |s| at + s.len())
     }
-    // The editor may already contain a newer value than the laid-out text.
     pub(super) fn object(&self, layout: &TextLayout, byte: usize) -> Option<Range<usize>> {
         let run = layout
             .line_at(byte)?
@@ -187,8 +181,6 @@ impl TextBoundaries<'_> {
             .find(|run| run.style.object.is_some() && run.range.contains(&byte))?;
         (self.0.get(run.range.clone()) == Some(&*run.text)).then(|| run.range.clone())
     }
-    // An object is an independent editing unit, even when followed by a
-    // combining mark or spelled as several words in the source.
     fn step(&self, layout: &TextLayout, at: usize, backward: bool) -> usize {
         let other = if backward {
             self.previous(at)
@@ -240,8 +232,6 @@ impl TextBoundaries<'_> {
 }
 
 impl TextLayout {
-    /// Nearest legal caret on the requested visual side, across runs
-    /// or across a soft line boundary.
     pub fn move_visually(&self, hit: TextHit, left: bool) -> TextHit {
         let Some(line) = self.line_at_caret(hit) else {
             return hit;

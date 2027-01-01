@@ -1,5 +1,3 @@
-//! Keep only complete paragraphs. A change inside a line can affect the
-//! paragraph direction, shaping on either side and every following wrap.
 use super::*;
 use crate::text::RunKey;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
@@ -13,9 +11,6 @@ pub(crate) struct Revision {
     pub margin: f32,
 }
 
-// Very long wrapped paragraphs can have thousands of unchanged lines.
-// Reuse only identical requests. Keep one bounded history per long view,
-// and never send an unmasked password through it.
 #[derive(Default)]
 struct History {
     runs: HashMap<RunKey, (TextMetrics, bool)>,
@@ -74,8 +69,6 @@ impl Revision {
             if p.width == self.width {
                 return;
             }
-            // A trial width cannot change the break points or glyphs of an
-            // unwrapped document. Keep any earlier geometry snapshot intact.
             if !self.options.wrap && !self.options.ellipsis && self.options.max_lines == usize::MAX
             {
                 let out = Rc::make_mut(layout);
@@ -121,8 +114,6 @@ impl Revision {
                 margin.max(2. * size + span.style.rise.unwrap_or_default().abs())
             });
             self.history = measure.map(|m| {
-                // Drop stale measurements without periodically throwing away
-                // the whole stable prefix when the budget fills.
                 let mut history = m.history.into_inner();
                 history.runs.retain(|_, (_, used)| std::mem::take(used));
                 history.bytes = history
@@ -168,7 +159,6 @@ impl Revision {
                 .take_while(|(a, b)| a == b)
                 .count()
         };
-        // Inserting LF after CR changes the start of the next paragraph.
         if shared > 0 && old.as_bytes()[shared - 1] == b'\r' {
             shared -= 1;
         }
@@ -181,7 +171,6 @@ impl Revision {
         let start = lines[head].range.start;
         let mut tail = lines.len();
         let mut stop = new.len();
-        // Spans use absolute offsets. A displaced suffix may have new styles.
         if spans.is_empty() || old.len() == new.len() {
             let suffix = old
                 .bytes()
@@ -201,7 +190,6 @@ impl Revision {
         if head == 0 && tail == lines.len() {
             return false;
         }
-        // An application may still hold the last TextGeometry snapshot.
         let out = Rc::make_mut(layout);
         let suffix = out.lines.split_off(tail);
         out.lines.truncate(head);

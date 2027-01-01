@@ -1,21 +1,13 @@
 use super::*;
 
-/// Input and focus policy for a floating subtree.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PopupMode {
-    /// Confine keyboard focus and pointer input to the popup.
     #[default]
     Modal,
-    /// Stay in the enclosing focus scope. An outside press can still
-    /// activate its target when it dismisses this popup. Pressing inside
-    /// preserves the current focus unless the popup offers a focus target
-    /// on the path from the hit to its root.
     NonModal,
-    /// Paint only. This subtree cannot take input or dismiss other popups.
     Passive,
 }
 
-/// Preferred side of a popup anchor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
     Top,
@@ -28,13 +20,8 @@ pub enum Side {
 pub enum Placement {
     #[default]
     Center,
-    /// Top left in window coordinates, for example a context menu.
     At(Point),
-    /// Follow the nearest enclosing layout box, including its transform.
-    /// A fully clipped parent hides this popup until it returns.
     Parent(Side),
-    /// Anchor to a caret, selection or other rectangle in window coordinates.
-    /// None hides the popup until the anchor is available.
     Relative {
         bounds: Option<Rect>,
         side: Side,
@@ -57,14 +44,10 @@ pub enum PopupAlign {
 pub struct PopupOptions {
     pub mode: PopupMode,
     pub placement: Placement,
-    /// Alignment along the chosen edge of the anchor.
     pub align: PopupAlign,
-    /// Constrain measurement, placement and clipping to this part of the
-    /// window. Bind to [WindowInfo::visual_viewport] to avoid an on-screen keyboard.
     pub work_area: Option<Rect>,
     pub gap: f32,
     pub offset: Point,
-    /// Minimum space to the window edges when there is room.
     pub margin: f32,
     pub dismiss_on_escape: bool,
     pub dismiss_on_outside: bool,
@@ -91,9 +74,6 @@ impl Default for PopupOptions {
 }
 
 impl PopupOptions {
-    /// Use the opposite side when the requested side would overflow
-    /// and the opposite side offers more room. A parent-relative popup
-    /// needs a parent rectangle supplied through [Self::position_in].
     pub fn position(
         self,
         window: Size,
@@ -103,8 +83,6 @@ impl PopupOptions {
         self.position_in(window, size, None, anchor)
     }
 
-    /// Position a popup in a custom host. Provide the parent's full bounds
-    /// in window coordinates when at least part of that box is visible.
     pub fn position_in(
         self,
         window: Size,
@@ -197,8 +175,6 @@ pub(crate) struct Overlay {
 }
 
 impl Ui<'_> {
-    /// A focus scope drawn above ordinary content. Anchor to a live node,
-    /// or pass None for a centered dialog. Escape and outside clicks close it.
     pub fn popup(
         &mut self,
         open: State<bool>,
@@ -214,9 +190,6 @@ impl Ui<'_> {
             build,
         )
     }
-    /// Position a floating subtree in the window, independent of the
-    /// parent's transforms and clips. Bound options can move it without
-    /// recreating its children.
     pub fn popup_with(
         &mut self,
         open: State<bool>,

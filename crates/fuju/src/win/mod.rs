@@ -1,4 +1,3 @@
-//! Native Windows backend using Direct3D 11, DirectWrite, and WIC.
 mod image;
 pub use image::decode_image;
 mod text;

@@ -1,5 +1,3 @@
-//! Offer a pan before choosing a scroll owner. Once accepted, the same
-//! listener phase receives every subsequent move, even outside its bounds.
 use super::*;
 
 #[derive(Clone, Copy)]

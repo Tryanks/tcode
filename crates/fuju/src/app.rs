@@ -25,7 +25,6 @@ pub use shortcuts::{ActionBinding, Shortcuts};
 mod text_geometry;
 pub use text_geometry::TextGeometry;
 
-/// A mounted window's UI runtime. Headless and native hosts use the same entry points.
 pub struct App {
     rt: Runtime,
     pub(crate) tree: TreeRef,
@@ -52,11 +51,9 @@ pub struct App {
     blink: caret::Blink,
 }
 impl App {
-    /// A deterministic application with fixed test metrics.
     pub fn new(build: impl FnOnce(&mut Ui)) -> Self {
         Self::with_text_system(TestFonts, build)
     }
-    /// Mount the initial tree with the host's text system already available.
     pub fn with_text_system(fonts: impl TextSystem + 'static, build: impl FnOnce(&mut Ui)) -> Self {
         let fonts: Rc<dyn TextSystem> = Rc::new(fonts);
         let mut rt = Runtime::new();
@@ -96,10 +93,6 @@ impl App {
         app
     }
 
-    /// Append content or register services on the existing window root.
-    /// The builder runs once and can return handles. Call [App::flush]
-    /// after the last mount to obtain geometry. For removable regions,
-    /// mount a structural binding and change its input.
     pub fn mount<T>(&mut self, build: impl FnOnce(&mut Ui) -> T) -> T {
         let parent = self.tree.borrow().root;
         let tree = self.tree.clone();
@@ -116,7 +109,6 @@ impl App {
         })
     }
 
-    /// Replace the text system and invalidate font measurements for the next layout.
     pub fn set_text_system(&mut self, fonts: impl TextSystem + 'static) {
         self.fonts = Rc::new(fonts);
         self.widths = Default::default();
@@ -134,51 +126,40 @@ impl App {
         t.layout_dirty = true;
         t.changed = true;
     }
-    /// Stop callbacks after catching an unwinding application panic in a custom host.
     pub fn mark_failed(&mut self) {
         self.rt.mark_failed()
     }
-    /// Set the color behind the root and request a redraw.
     pub fn set_clear(&mut self, c: Color) {
         self.clear = c;
         self.tree.borrow_mut().redraw_pending = true
     }
-    /// Install a thread-safe callback that wakes the host event loop when background work
-    /// arrives. The callback can run on a worker thread.
     pub fn set_waker(&mut self, f: impl Fn() + Send + Sync + 'static) {
         self.rt.set_waker(f)
     }
-    /// Supply the logical viewport size and device scale. Layout updates on the next flush.
     pub fn resize(&mut self, size: Size, scale: f32) {
         self.update_window(|info| {
             info.size = size;
             info.scale = scale;
         });
     }
-    /// Return the logical size supplied by the host.
     pub fn size(&self) -> Size {
         self.size
     }
-    /// Get the number of device pixels per logical pixel.
     pub fn scale(&self) -> f32 {
         self.scale
     }
-    /// Run a write callback in the root scope and flush its changes before returning.
     pub fn update<R>(&mut self, f: impl FnOnce(&mut Cx) -> R) -> R {
         self.rt.flush();
         let result = self.rt.run(self.rt.root(), f);
         self.flush();
         result
     }
-    /// Read local state without subscribing or flushing pending messages.
     pub fn peek<R>(&self, f: impl FnOnce(&Rx) -> R) -> R {
         self.rt.peek(f)
     }
-    /// Check whether work is due now. Use [Self::next_wake] to sleep until a future deadline.
     pub fn needs_frame(&self) -> bool {
         self.next_wake() == Some(std::time::Duration::ZERO)
     }
-    /// Next timer deadline, or zero when this window needs a frame now.
     pub fn next_wake(&self) -> Option<std::time::Duration> {
         if !self.rt.is_failed() && (self.has_window_requests() || self.rt.has_pending()) {
             return Some(std::time::Duration::ZERO);
@@ -194,13 +175,10 @@ impl App {
             self.rt.frame_delay()
         }
     }
-    /// Advance timers by elapsed wall time and settle the UI before drawing.
     pub fn tick(&mut self) {
         self.rt.tick();
         self.settle(false)
     }
-    /// Advance timers by exactly `dt` for a deterministic frame. The clock stays manual until
-    /// [Self::tick].
     pub fn advance(&mut self, dt: std::time::Duration) {
         self.rt.advance(dt);
         self.settle(false)
@@ -212,8 +190,6 @@ impl App {
         if t.layout_dirty || t.structure {
             t.compute(self.fonts.as_ref(), self.size);
         }
-        // Placing an editor consumes its one-shot request to follow the
-        // insertion point. Its containing scroll views need that request too.
         if let Some(id) = self.focus
             && let Some(editor) = t.nodes.get(id).and_then(|n| n.editor.as_ref())
             && editor.borrow().follow
@@ -222,15 +198,10 @@ impl App {
         }
         t.place_all(self.fonts.as_ref(), self.size);
     }
-    /// Receive one batch, then resolve bindings, geometry and visible rows.
-    /// New inbox messages wait for the next turn, regardless of how many
-    /// layout passes this batch requires.
     pub fn flush(&mut self) {
         self.settle(true)
     }
 
-    // A host can still have queued input and frame work between catching
-    // an application panic and retiring the window.
     fn begin_input(&mut self) -> bool {
         self.flush();
         !self.rt.is_failed()
@@ -266,8 +237,6 @@ impl App {
             {
                 return;
             }
-            // Focus, scroll and host callbacks can queue writes without
-            // moving any node. Finish publication even in that case.
             if self.sync_overlays()
                 || self.release_inactive_targets()
                 || self.reveal_caret()
@@ -275,8 +244,6 @@ impl App {
             {
                 continue;
             }
-            // A placement can invalidate a view which reads list metrics.
-            // Publish the whole viewport and let its bindings run first.
             if !matches!(phase, Phase::Published) && self.publish_geometry() {
                 phase = Phase::Published;
                 continue;
@@ -292,15 +259,11 @@ impl App {
             if self.after_requests.is_empty() {
                 return;
             }
-            // A command can queue focus and edits of its own. Let those
-            // settle and publish their geometry before running callbacks.
             for f in std::mem::take(&mut self.after_requests) {
                 self.rt.run(self.rt.root(), f);
             }
             phase = Phase::LaidOut;
         }
-        // Last-pass virtualization may have removed nodes from the old paint order.
-        // Defer further row changes, but always publish a valid layout to the host.
         self.rt.settle(false);
         self.layout();
         self.release_inactive_targets();
@@ -345,20 +308,15 @@ impl App {
         }
         changed
     }
-    /// Paint a primary frame and acknowledge the window's redraw request.
     pub fn paint(&mut self, target: &mut dyn PaintTarget) {
         self.flush();
         self.paint_current(target);
     }
-    /// A built-in host already settled the frame in tick. A second input
-    /// batch here could even move focus after the host sampled its target.
     pub(crate) fn paint_current(&mut self, target: &mut dyn PaintTarget) {
         self.draw(target);
         self.tree.borrow_mut().redraw_pending = false;
         self.rt.frame_finished();
     }
-    /// Visit the current frame without acknowledging a pending window redraw.
-    /// This does not advance animation time or deliver frame callbacks.
     pub fn paint_snapshot(&mut self, target: &mut dyn PaintTarget) {
         self.flush();
         self.draw(target);
@@ -377,8 +335,6 @@ impl App {
                 continue;
             }
             if n.viewport.is_empty() {
-                // A native input owns its composition. Scrolling it outside
-                // the clip must not destroy the input before the next edit.
                 if fields
                     && !after
                     && self.focus == Some(id)
@@ -420,8 +376,6 @@ impl App {
                 false
             });
             let n = &mut tree.nodes[id];
-            // A native plain input would obscure styled runs and inline
-            // children. Keep the editing path stable even for empty spans.
             let native = fields && n.editor.is_some() && !n.styled_text && active;
             if !native && !after {
                 n.prepare_text_paint();
@@ -456,21 +410,16 @@ impl App {
         }
         target.end();
     }
-    /// Return a secondary frame for capture or inspection.
     pub fn snapshot(&mut self) -> Scene {
         let mut scene = Scene::default();
         self.paint_snapshot(&mut scene);
         scene
     }
-    /// Produce a primary frame, consuming the pending redraw.
     pub fn scene(&mut self) -> Scene {
         let mut scene = Scene::default();
         self.paint(&mut scene);
         scene
     }
-    /// Look up a test ID, preferring the frontmost match in the viewport
-    /// in the same order as hit testing. A hidden or not yet placed view can still be found
-    /// when no visible instance matches.
     pub fn find(&self, key: &str) -> Option<NodeId> {
         let tree = self.tree.borrow();
         let mut placed = None;
@@ -491,8 +440,6 @@ impl App {
                 .find_map(|(id, n)| (n.key == key).then_some(id))
         })
     }
-    /// Get the last arranged box in logical window coordinates. Hidden or missing nodes return
-    /// `None`.
     pub fn bounds(&self, id: NodeId) -> Option<Rect> {
         self.tree
             .borrow()
@@ -501,11 +448,9 @@ impl App {
             .filter(|n| n.layout.visible)
             .map(|n| n.bounds)
     }
-    /// Read the node's current scroll offset in logical pixels.
     pub fn scroll_offset(&self, id: NodeId) -> Option<Point> {
         self.tree.borrow().nodes.get(id).map(|n| n.scroll)
     }
-    /// Set a programmatic scroll offset. Call [Self::flush] before querying the new placement.
     pub fn scroll_to(&mut self, id: NodeId, p: Point) {
         let mut t = self.tree.borrow_mut();
         if let Some(n) = t.nodes.get_mut(id)
@@ -516,17 +461,12 @@ impl App {
             t.changed = true
         }
     }
-    /// Return the view that owns keyboard focus within this window, if any.
     pub fn focused(&self) -> Option<NodeId> {
         self.focus
     }
-    /// Read the host-facing description of a built-in field. For custom input clients use
-    /// [Self::text_input].
     pub fn field(&self, id: NodeId) -> Option<Field> {
         self.tree.borrow().field(id)
     }
-    /// Submit the entire text and selection to a built-in field. Both selection endpoints must
-    /// be UTF-8 boundaries. Returns false on rejection.
     pub fn edit(&mut self, id: NodeId, text: String, selection: Range<usize>) -> bool {
         if !self.begin_input() {
             return false;
@@ -563,13 +503,9 @@ impl App {
         self.flush();
         true
     }
-    /// Take the text collected by the most recent copy or cut handled through the in-memory
-    /// clipboard.
     pub fn take_clipboard(&mut self) -> Option<String> {
         self.clipboard.take()
     }
-    /// Get the focused editable client's caret rectangle in logical window coordinates. A blink
-    /// never changes the rectangle reported to the IME.
     pub fn caret(&self) -> Option<Rect> {
         let t = self.tree.borrow();
         let n = t.nodes.get(self.focus?)?;
@@ -595,8 +531,6 @@ impl App {
     }
 }
 impl Tree {
-    // Placement callbacks follow the source tree even after a keyed reorder
-    // or a slot reuse. Hidden children also publish their loss of geometry.
     fn visit(&self, id: NodeId, f: &mut impl FnMut(NodeId, &Node)) {
         let n = &self.nodes[id];
         f(id, n);

@@ -52,8 +52,6 @@ impl WindowContext<'_> {
         self.capture_region(self.app.size().into())
     }
 
-    /// Capture the intersection with the window, in logical coordinates.
-    /// This does not advance the clock, swap buffers or eat the next redraw.
     pub fn capture_region(&mut self, rect: Rect) -> Result<Image, String> {
         let size = self.app.size();
         let area = rect.intersection(size.into());
@@ -68,8 +66,6 @@ impl WindowContext<'_> {
             .render_pixels(&scene, area.size(), self.app.scale())
     }
 
-    /// Replace this window's application fonts, including the set used on resume.
-    /// An empty slice restores system fonts alone.
     pub fn set_fonts(&mut self, faces: &[Typeface]) -> Result<(), String> {
         let fonts = load_faces(faces)?;
         self.app.set_text_system(fonts.clone());
@@ -103,8 +99,6 @@ fn load_faces(faces: &[Typeface]) -> Result<Fonts, String> {
     }
 }
 impl WindowSpec {
-    /// Create an independent target with the same font inventory and GPU
-    /// preference as this window. No native window or event loop is needed.
     pub fn offscreen_renderer(&self) -> Result<Renderer, String> {
         #[cfg(any(target_os = "linux", target_os = "android"))]
         let mut renderer = Renderer::offscreen_with_backend(self.backend)?;
@@ -114,8 +108,6 @@ impl WindowSpec {
         Ok(renderer)
     }
 
-    /// Use the same application fonts for layout and painting, without installing
-    /// them for other windows or applications.
     pub fn with_fonts(mut self, faces: &[Typeface]) -> Result<Self, String> {
         self.fonts = load_faces(faces)?;
         self.app.set_text_system(self.fonts.clone());
@@ -124,7 +116,6 @@ impl WindowSpec {
     pub fn new(title: impl Into<String>, build: impl FnOnce(&mut Ui)) -> Self {
         Self::mount(title, Fonts::default(), build)
     }
-    /// Install application fonts before the first binding or measurement runs.
     pub fn new_with_fonts(
         title: impl Into<String>,
         faces: &[Typeface],

@@ -1,4 +1,3 @@
-//! The native window and its accessibility preferences can change independently.
 use super::*;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 use std::time::Duration;
@@ -38,7 +37,6 @@ struct Notifier {
 #[cfg(any(target_vendor = "apple", target_os = "windows"))]
 impl Notifier {
     fn changed(&self) {
-        // A settings notification can be inside an OS call. Only enqueue work.
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _ = self
                 .proxy

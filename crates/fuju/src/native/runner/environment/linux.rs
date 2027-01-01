@@ -67,7 +67,6 @@ impl Desktop {
                 .or_else(|| s.window.theme().map(host::colors))
                 .unwrap_or_default()
         });
-        // GNOME reports the length of a full on/off cycle.
         s.spec.app.system_caret_blink(if self.blink == Some(false) {
             Duration::ZERO
         } else {
@@ -87,8 +86,6 @@ impl Desktop {
     }
 }
 
-/// One asynchronous portal subscription per application. Dropping the sender
-/// ends the task even while the session bus is unavailable.
 pub(in crate::native) struct Portal {
     _stop: async_channel::Sender<()>,
     pub(in crate::native) current: Desktop,

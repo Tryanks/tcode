@@ -1,14 +1,11 @@
 use super::{Read, Runtime, Rx, ScopeId, State};
 use std::{marker::PhantomData, rc::Rc, sync::Arc};
 
-/// A typed calculation accepted by a property. The result type is explicit
-/// so Rust can distinguish computations from constant values.
 pub struct Formula<T, F> {
     f: F,
     result: PhantomData<fn() -> T>,
 }
 
-/// Gives a binding closure a concrete `&Rx` argument for type inference.
 pub fn bind<T, F: Fn(&Rx) -> T + 'static>(f: F) -> Formula<T, F> {
     Formula {
         f,
@@ -16,7 +13,6 @@ pub fn bind<T, F: Fn(&Rx) -> T + 'static>(f: F) -> Formula<T, F> {
     }
 }
 
-/// The three kinds of input for a property are a value, a handle and a formula.
 pub trait Input<T>: Sized {
     #[doc(hidden)]
     fn mount_input(
@@ -94,8 +90,6 @@ impl Input<String> for &str {
     }
 }
 
-/// Text accepts borrowed strings at build time. Only values stored in a
-/// long-lived binding must outlive that call.
 pub trait TextInput {
     #[doc(hidden)]
     fn mount_text(self, runtime: &mut Runtime, scope: ScopeId, apply: impl FnMut(String) + 'static);
@@ -172,7 +166,6 @@ impl<T: AsRef<str> + 'static, F: Fn(&Rx) -> T + 'static> TextInput for Formula<T
 }
 
 impl Runtime {
-    /// Installs a property and immediately applies its initial value.
     pub fn bind<T: 'static>(
         &mut self,
         scope: ScopeId,
@@ -182,7 +175,6 @@ impl Runtime {
         self.enter(|rt| input.mount_input(rt, scope, false, move |_, value| apply(value)));
     }
 
-    /// Installs a text property.
     pub fn bind_text(
         &mut self,
         scope: ScopeId,
@@ -192,7 +184,6 @@ impl Runtime {
         self.enter(|rt| input.mount_text(rt, scope, apply));
     }
 
-    /// Use for properties which can insert or remove scopes.
     pub fn structure_input<T: 'static>(
         &mut self,
         scope: ScopeId,

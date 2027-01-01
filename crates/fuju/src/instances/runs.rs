@@ -1,5 +1,3 @@
-//! Keep recently shaped lines independent of atlas residency. Scrolling
-//! a few new rows into the viewport must not evict all the visible ones.
 use crate::text::RunKey;
 use lru::LruCache;
 
@@ -32,7 +30,6 @@ impl<G> Runs<G> {
             if let Some((_, old)) = self.recent.push(key, glyphs) {
                 self.glyphs -= old.len();
             }
-            // A single unwrapped line may exceed the budget on its own.
             while self.glyphs > MAX_GLYPHS && self.recent.len() > 1 {
                 let (_, old) = self.recent.pop_lru().unwrap();
                 self.glyphs -= old.len();

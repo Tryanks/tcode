@@ -1,6 +1,3 @@
-//! An HWND owns one topmost DirectComposition target. Hide a group by
-//! removing it from the visual tree. This also works on IDCompositionVisual
-//! without casting the host visual to a newer interface.
 use super::*;
 use crate::native::composition::{LayerPlacement, LayerTarget};
 use raw_window_handle::HasWindowHandle;
@@ -17,7 +14,6 @@ pub(crate) struct Platform {
     _target: IDCompositionTarget,
     root: IDCompositionVisual,
     device: IDCompositionDevice,
-    // Foreground passes are submitted in order and share a scratch texture.
     scratch: Option<((u32, u32), ID3D11Texture2D)>,
 }
 
@@ -43,7 +39,6 @@ impl Platform {
 
     fn attach(hwnd: HWND, renderer: &Renderer) -> Result<Self> {
         let dxgi: IDXGIDevice = renderer.gpu.device.cast()?;
-        // All visuals and update surfaces must belong to the same device.
         unsafe {
             let device: IDCompositionDevice = DCompositionCreateDevice(&dxgi)?;
             let target = device.CreateTargetForHwnd(hwnd, true)?;
@@ -120,9 +115,6 @@ impl Platform {
         }
         let source = &self.scratch.as_ref().unwrap().1;
         renderer.draw(source, clear, w, h)?;
-        // A composition surface can be an allocation inside a larger texture.
-        // Clear only the scratch target. Copy to the exact returned offset
-        // and pair every successful BeginDraw with EndDraw, even on failure.
         unsafe {
             let mut offset = POINT::default();
             let dest: IDXGISurface = surface.BeginDraw(None, &mut offset)?;
@@ -161,8 +153,6 @@ impl Layer {
         _: &mut Platform,
         placement: Option<LayerPlacement>,
     ) -> Fallible<()> {
-        // Hidden layers leave the root during finish. A visible visual always
-        // keeps the document's origin, even when clipped on the left or top.
         if let Some(p) = placement {
             let r = p.pixels();
             let visible = p.crop();

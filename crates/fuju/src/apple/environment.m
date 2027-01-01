@@ -38,7 +38,6 @@ void fj_environment(void *raw, FjEnvironment *out) {
         out->safe[2] = insets.right;
         out->safe[3] = insets.bottom;
         if (@available(iOS 15, *)) {
-            // The guide also covers the bottom safe area with the keyboard down.
             CGRect keyboard = view.keyboardLayoutGuide.layoutFrame;
             if (!CGRectIsEmpty(keyboard) && CGRectIntersectsRect(keyboard, view.bounds)) {
                 CGFloat height = CGRectGetMaxY(view.bounds) - CGRectGetMinY(keyboard);
@@ -100,8 +99,6 @@ void fj_unwatch_environment(void *observer) {
 }
 
 #if TARGET_OS_IOS
-// The host uses one application scene. Winit creates its window with
-// initWithFrame:, which can leave a perfectly live window off the screen.
 bool fj_attach_scene(void *raw, bool visible) {
     UIView *view = (__bridge UIView *)raw;
     UIWindow *window = view.window;
@@ -131,7 +128,6 @@ bool fj_attach_scene(void *raw, bool visible) {
         } else
 #endif
         {
-            // UIWindowSceneGeometry lacks coordinateSpace before iOS 26.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
             window.frame = scene.coordinateSpace.bounds;

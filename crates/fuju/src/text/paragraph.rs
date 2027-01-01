@@ -1,5 +1,3 @@
-//! Paragraph geometry belongs to the core. Each platform measures and draws
-//! the same single-line runs, using its own shaping and fallback fonts.
 mod objects;
 pub use objects::{InlineAlign, InlineObject, OBJECT_REPLACEMENT};
 mod reflow;
@@ -37,13 +35,9 @@ pub struct TextOptions {
     pub direction: TextDirection,
     pub align: TextAlign,
     pub wrap: bool,
-    /// Exact logical pixels between baselines for equal fonts.
     pub line_height: Option<f32>,
     pub max_lines: usize,
-    /// Fit an ellipsis on the last visible line or on an overflowing unwrapped line.
     pub ellipsis: bool,
-    /// Fade the trailing edge of a truncated line over this many logical
-    /// pixels. Ellipsis takes precedence. Zero disables fading.
     pub fade: f32,
 }
 impl Default for TextOptions {
@@ -60,8 +54,6 @@ impl Default for TextOptions {
     }
 }
 
-/// One byte offset can have two visual positions at a soft wrap or a
-/// direction change. Downstream follows the next character.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Affinity {
     Upstream,
@@ -74,8 +66,6 @@ pub struct TextHit {
     pub affinity: Affinity,
 }
 
-/// One styled and directed part of a line. Coordinates are relative to the
-/// paragraph. The run's caret offsets start at zero.
 #[derive(Debug, Clone)]
 pub struct TextRun {
     pub range: Range<usize>,
@@ -119,7 +109,6 @@ impl TextRun {
     }
 }
 impl TextMetrics {
-    /// Nearest legal stop by byte offset. Carets must be in logical order.
     pub fn x(&self, offset: usize) -> f32 {
         let i = self.carets.partition_point(|v| v.0 < offset);
         let after = self.carets.get(i);
@@ -142,12 +131,9 @@ pub struct TextLine {
     pub top: f32,
     pub height: f32,
     pub left: f32,
-    /// Left to right in visual order. Logical offsets may decrease.
     pub runs: Vec<TextRun>,
     pub rtl: bool,
     pub elided: bool,
-    /// Horizontal interval of the fade in paragraph coordinates. It ends
-    /// at the transparent edge for LTR text and starts there for RTL.
     pub fade: Option<Range<f32>>,
 }
 impl TextLine {
@@ -327,8 +313,6 @@ impl TextLayout {
     pub fn hit(&self, p: Point) -> usize {
         self.hit_caret(p).offset
     }
-    /// Start of the grapheme whose advance contains this point. Unlike a
-    /// caret hit, this rejects padding, space past a line end and ellipses.
     pub fn character_at(&self, p: Point) -> Option<usize> {
         let i = self.lines.partition_point(|l| l.top + l.height <= p.y);
         let line = self.lines.get(i)?;
@@ -405,12 +389,9 @@ impl TextLayout {
             .flat_map(move |l| l.selected(&range))
     }
 
-    /// Paint the measured runs, with their decorations and backgrounds.
     pub fn paint(&self, canvas: &mut Canvas<'_>, origin: Point, color: Color) {
         self.paint_lines(canvas, origin, color, 0..self.lines.len());
     }
-    /// Indices of line boxes intersecting this vertical interval in paragraph
-    /// coordinates. Add a margin for ink that extends beyond the line box.
     pub fn line_range(&self, y: Range<f32>) -> Range<usize> {
         let first = self.lines.partition_point(|l| l.top + l.height <= y.start);
         if y.is_empty() {
@@ -419,7 +400,6 @@ impl TextLayout {
         let end = self.lines.partition_point(|l| l.top < y.end);
         first..end.max(first)
     }
-    /// Paint a range of lines without moving the paragraph origin.
     pub fn paint_lines(
         &self,
         canvas: &mut Canvas<'_>,
@@ -597,8 +577,6 @@ impl<'a> Paragraph<'a> {
             Some(object) => object.metrics(font, bytes.len()),
             None => self.system.measure(text, font),
         };
-        // Some engines use the paragraph edge for the last position in
-        // an isolated RTL run. The run's own endpoints are unambiguous.
         if !text.is_empty() {
             let (start, end) = if rtl {
                 (metrics.width, 0.)
@@ -794,8 +772,6 @@ impl<'a> Paragraph<'a> {
 }
 
 impl TextLayout {
-    // Keep the grapheme-to-byte mapping, without retaining the source text
-    // in a paint command or asking the platform to shape it.
     pub(crate) fn masked(
         system: &dyn TextSystem,
         text: &str,

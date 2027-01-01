@@ -111,8 +111,6 @@ impl Response {
             Service::Writer if handle > 0 => Writer(FileWriter::new(lease(true))),
             Service::Write if handle == 0 => Done,
             Service::Close if handle >= 0 => {
-                // Completing an ordinary download creates a readable Blob.
-                // No readback was requested, so release that extra reference.
                 drop(lease(false));
                 Done
             }

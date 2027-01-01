@@ -1,4 +1,3 @@
-//! Reconcile an asynchronous input connection with the focused Rust client.
 use crate::*;
 
 #[cfg(any(target_vendor = "apple", target_os = "android"))]
@@ -99,8 +98,6 @@ impl InputMirror {
         }
     }
 
-    /// Only an external change or a rejected operation replaces the input
-    /// connection. An accepted edit may already have a successor in flight.
     pub fn refresh(&mut self, app: &App) -> bool {
         if !self.rejected && self.matches_client(app) {
             return false;
@@ -111,8 +108,6 @@ impl InputMirror {
         true
     }
     fn matches_client(&self, app: &App) -> bool {
-        // A frame that only moves the caret or scrolls the field must not
-        // allocate a second copy of the whole editing buffer.
         if let Some((id, state)) = &self.current {
             if app.focused() != Some(*id) || !app.window_info().focused {
                 return false;
@@ -156,8 +151,6 @@ impl InputMirror {
             state.text = text.into();
             state.selection = selection;
             state.marked = marked;
-            // If an application reformats its value, refresh must send the
-            // authoritative state before another input from this session.
             self.rejected = !self.matches_client(app);
         }
     }

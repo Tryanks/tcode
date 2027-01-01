@@ -1162,8 +1162,6 @@ fn keyboard_insets_can_arrive_before_a_scroll_view_shrinks() {
     resize(&mut app, 200.);
     resize(&mut app, 140.);
     assert!(app.caret().unwrap().bottom() <= 140.01);
-    // The editor reaches the keyboard edge before the panel finishes
-    // making space for the rest of the form.
     resize(&mut app, 96.);
     assert!(app.bounds(input).unwrap().bottom() <= 96.01);
     resize(&mut app, 24.);
@@ -1173,7 +1171,6 @@ fn keyboard_insets_can_arrive_before_a_scroll_view_shrinks() {
     assert!(!app.needs_frame());
     assert!(app.text_input(input).unwrap().marked.is_some());
 
-    // The next transition also starts before there is room to scroll.
     app.update_window(|w| w.keyboard.bottom = 0.);
     resize(&mut app, 360.);
     app.update_window(|w| w.keyboard.bottom = 220.);

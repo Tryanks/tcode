@@ -1,17 +1,12 @@
 use super::*;
 
-/// Kind of reference issued by a browser. No entry exposes a local path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileKind {
-    /// A read-only File from a drop, paste or input element.
     Blob,
-    /// A File System Access file. Writing can require user approval.
     File,
     Directory,
 }
 
-/// A reference to a page-owned file or directory. Dropping the last clone
-/// releases the browser handle. Treat names and content as untrusted.
 #[derive(Clone)]
 pub struct BrowserFile {
     name: Arc<str>,
@@ -29,7 +24,6 @@ impl BrowserFile {
         &self.handle
     }
 
-    /// List a directory chosen by the user, one level at a time.
     pub async fn entries(&self) -> io::Result<Vec<Self>> {
         if self.kind != FileKind::Directory {
             return Err(bad_input());
@@ -37,7 +31,6 @@ impl BrowserFile {
         self.handle.page.entries(self.handle.request(51)).await
     }
 
-    /// Obtain a named file in this directory, creating it if absent.
     pub async fn create_file(&self, name: &str) -> io::Result<Self> {
         if self.kind != FileKind::Directory {
             return Err(bad_input());
@@ -97,8 +90,6 @@ pub(super) fn parse(page: &Browser, text: &str) -> io::Result<Vec<BrowserFile>> 
         .collect()
 }
 
-/// Options shared by the file pickers. Filters associate a MIME type
-/// with extensions including their leading dots. Filters are hints only.
 #[derive(Clone, Default)]
 pub struct PickOptions {
     pub multiple: bool,
@@ -171,13 +162,9 @@ impl Browser {
         Ok(files)
     }
 
-    /// Prompt on a user gesture. An empty result means the picker was
-    /// cancelled or the browser declined to open it.
     pub async fn pick_files(&self, options: &PickOptions) -> io::Result<Vec<BrowserFile>> {
         self.pick(0, options, None).await
     }
-    /// Returns None on cancel or when the browser lacks a native save picker.
-    /// [Self::download] works without a save picker.
     pub async fn pick_save(
         &self,
         name: &str,
@@ -189,23 +176,18 @@ impl Browser {
         only(self.pick(2, options, None).await?)
     }
 
-    /// Ask for the files supplied by the current paste gesture.
     pub async fn pasted_files(&self) -> io::Result<Vec<BrowserFile>> {
         let mut msg = Bytes::message(57, 0);
         msg.byte(0);
         self.entries(msg).await
     }
 
-    /// Read an image as a PNG. Outside a paste gesture this may ask for
-    /// clipboard permission. Returns None if unavailable or declined.
     pub async fn clipboard_image(&self) -> io::Result<Option<BrowserFile>> {
         let mut msg = Bytes::message(57, 0);
         msg.byte(1);
         only(self.entries(msg).await?)
     }
 
-    /// Enable file-drop events for this page. Register
-    /// [crate::View::on_drop] with [FileDrop] to receive the files.
     pub fn enable_file_drop(&self) -> io::Result<()> {
         let s = self.services()?;
         if !s.drop_enabled.swap(true, Ordering::Relaxed) {
@@ -215,8 +197,6 @@ impl Browser {
     }
 }
 
-/// Payload of a browser file drag. The page only has access to the files
-/// at drop time. Clone this payload into a task to request its entries.
 #[derive(Clone)]
 pub struct FileDrop {
     pub modifiers: Modifiers,

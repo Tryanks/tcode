@@ -1,5 +1,3 @@
-//! A request log with a virtual viewport and a separate detail editor.
-//! All data is generated in memory. One view serves either host.
 mod model;
 mod view;
 

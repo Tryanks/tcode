@@ -1,5 +1,3 @@
-//! Positions in Rust use UTF-8. A host which counts UTF-16 code units can
-//! use these adapters without splitting a surrogate pair.
 use super::*;
 use std::sync::Arc;
 
@@ -17,7 +15,6 @@ pub fn byte_to_utf16(text: &str, offset: usize) -> Option<usize> {
     Some(text.get(..offset)?.encode_utf16().count())
 }
 
-/// Retains which end of the selection moves when extending it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TextSelection {
     pub anchor: usize,
@@ -63,16 +60,11 @@ pub enum InputPurpose {
     Search,
 }
 
-/// The action offered on the software keyboard. A hardware Return key
-/// keeps its regular shortcut and editing behavior.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum ReturnKey {
-    /// Newline for multiline fields, Search for a single-line search
-    /// field, Done for other single-line fields.
     #[default]
     Automatic = 0,
-    // Values shared with Android EditorInfo, UIKit's adapter and the browser.
     Newline = 1,
     Go = 2,
     Search = 3,
@@ -86,11 +78,8 @@ pub enum ReturnKey {
 pub struct FieldOptions {
     pub purpose: InputPurpose,
     pub return_key: ReturnKey,
-    /// Request spelling suggestions. Ignored for passwords and terminals.
     pub autocorrect: bool,
     pub read_only: bool,
-    /// Maximum number of UTF-16 units accepted from the user.
-    /// Zero means unlimited. Programmatic model updates remain authoritative.
     pub max_length: u32,
     pub selection_color: Color,
     pub caret_color: Option<Color>,
@@ -110,7 +99,6 @@ impl Default for FieldOptions {
 }
 
 impl FieldOptions {
-    /// A single-line editor cannot accept an explicit Newline.
     pub fn effective_return_key(self, multiline: bool) -> ReturnKey {
         match self.return_key {
             ReturnKey::Automatic | ReturnKey::Newline => {
@@ -135,8 +123,6 @@ impl FieldOptions {
     }
 }
 
-/// A snapshot of the displayed buffer for an input method. All offsets
-/// refer to this text, including the temporary marked range.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextInputState {
     pub text: Arc<str>,
@@ -161,13 +147,8 @@ impl TextInputState {
     }
 }
 
-/// A precise edit from a platform input method or application command.
-/// Explicit ranges refer to the displayed buffer, including preedit.
-/// An omitted replacement range means the marked range or the selection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TextEdit {
-    /// One completed native editing batch. All offsets refer to `text`,
-    /// including a selection that extends outside the marked range.
     Buffer {
         text: String,
         selection: TextSelection,
@@ -181,23 +162,18 @@ pub enum TextEdit {
         range: Option<Range<usize>>,
         text: String,
     },
-    /// The selection is relative to the newly inserted text.
     Mark {
         range: Option<Range<usize>>,
         text: String,
         selection: Option<TextSelection>,
     },
-    /// Accept the marked text and its selection.
     Unmark,
-    /// Restore the committed buffer and the selection from before marking.
     Cancel,
     Undo,
     Redo,
 }
 
 impl TextEdit {
-    /// Convert native offsets atomically. Reject an edit that splits a
-    /// surrogate pair, leaves the text or supplies a reversed marked range.
     pub fn buffer_from_utf16(
         text: String,
         anchor: usize,
@@ -350,8 +326,6 @@ impl Editor {
             self.select(end, end);
             return true;
         }
-        // A filter or a length limit must see a valid candidate before
-        // the document and journal change. Ordinary typing edits in place.
         let candidate = if self.filter.is_some() || self.options.max_length != 0 {
             let mut next = self.text().to_owned();
             next.replace_range(range.clone(), text);
@@ -360,8 +334,6 @@ impl Editor {
             }
             Some(next)
         } else {
-            // Imported text and undo can bring in line breaks. Once checked,
-            // only the inserted slice needs inspection on the next keystroke.
             let breaks = ['\n', '\r', '\u{2028}', '\u{2029}'];
             if !self.multiline
                 && (text.contains(breaks)

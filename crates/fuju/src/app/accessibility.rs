@@ -1,4 +1,3 @@
-//! Host-independent accessibility metadata and requests.
 use super::*;
 use std::collections::{HashMap, HashSet};
 
@@ -50,7 +49,6 @@ pub enum Role {
     Heading,
     Navigation,
     Main,
-    /// Supporting content such as a sidebar alongside the main document.
     Complementary,
     Region,
     Status,
@@ -108,7 +106,6 @@ pub enum LiveRegion {
     Assertive,
 }
 
-/// Native and browser adapters report the same numeric limits.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ValueRange {
     pub min: f64,
@@ -139,8 +136,6 @@ impl ValueRange {
     }
 }
 
-/// Extra properties for an application-defined control.
-/// Level and position start at one. Omit unknown or irrelevant properties.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Accessibility {
     pub description: String,
@@ -158,11 +153,8 @@ pub struct Accessibility {
     pub required: bool,
     pub read_only: bool,
     pub multiselect: bool,
-    /// Identify the active item of the nearest composite widget. This can
-    /// differ from selection, for example while navigating a multi-select list.
     pub active_option: bool,
     pub invalid: bool,
-    /// Excludes this subtree from the accessibility tree.
     pub hidden: bool,
 }
 
@@ -175,13 +167,11 @@ pub struct SemanticNode {
     pub bounds: Rect,
     pub disabled: bool,
     pub focused: bool,
-    /// The first mounted active item of this composite, in paint order.
     pub active_descendant: Option<NodeId>,
     pub selected: bool,
     pub focusable: bool,
     pub clickable: bool,
     pub modal: bool,
-    /// The current and maximum offsets in logical pixels.
     pub scroll: Option<(Point, Point)>,
     pub info: Accessibility,
 }
@@ -193,7 +183,6 @@ pub enum AccessAction {
     Blur,
     Reveal,
     ScrollTo(Point),
-    /// Move by a distance in local logical pixels, limited to this viewport.
     ScrollBy(Point),
     Expand(bool),
     SetValue(String),
@@ -204,8 +193,6 @@ pub enum AccessAction {
 }
 
 impl App {
-    /// Nodes in paint order, with parents preceding children. Virtual rows
-    /// are indexed against the full collection, including unmounted rows.
     pub fn semantics(&self) -> Vec<SemanticNode> {
         if self.rt.is_failed() {
             return vec![];
@@ -323,8 +310,6 @@ impl App {
         result
     }
 
-    /// Apply a request to a mounted accessible element. Requests from an
-    /// obsolete frame cannot address a later occupant of the same slot.
     pub fn access(&mut self, id: NodeId, action: AccessAction) -> bool {
         if !self.begin_input() {
             return false;

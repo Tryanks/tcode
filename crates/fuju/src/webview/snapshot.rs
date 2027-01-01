@@ -1,4 +1,3 @@
-//! Asynchronous engine commands. No UI callback runs on an engine's stack.
 use super::{Listeners, WebEvent};
 use std::sync::Arc;
 use wry::WebView;
@@ -13,7 +12,6 @@ use wry::WebViewExtWindows;
 use {webkit2gtk::WebViewExt, wry::WebViewExtUnix};
 
 fn finish(events: &Listeners, request: u64, result: Result<Arc<[u8]>, String>) {
-    // Native completion handlers cannot unwind across their foreign ABI.
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         events.emit(WebEvent::Captured { request, result });
     }));
@@ -21,7 +19,6 @@ fn finish(events: &Listeners, request: u64, result: Result<Arc<[u8]>, String>) {
 
 pub(super) fn stop(engine: &WebView) -> Result<(), String> {
     #[cfg(target_vendor = "apple")]
-    // The native child is still attached on its main thread.
     unsafe {
         engine.webview().stopLoading();
     }
@@ -43,8 +40,6 @@ pub(super) fn capture(engine: &WebView, request: u64, events: Listeners) -> Resu
         );
     }
     unsafe extern "C" fn complete(context: *mut c_void, data: *const u8, len: usize) {
-        // The native capture object releases the box exactly once, even
-        // on cancellation. The byte slice is valid during this callback.
         let (request, events) = *unsafe { Box::from_raw(context.cast::<(u64, Listeners)>()) };
         let result = if data.is_null() || len == 0 {
             Err("WebKit did not return a snapshot".into())
@@ -71,7 +66,6 @@ pub(super) fn capture(engine: &WebView, request: u64, events: Listeners) -> Resu
     };
     fn bytes(data: &IStream) -> Result<Arc<[u8]>, String> {
         let mut stat = STATSTG::default();
-        // Only WebView2 writes here. The callback runs after it finishes.
         unsafe { data.Stat(&mut stat, STATFLAG_NONAME) }.map_err(|e| e.to_string())?;
         if !(1..=256 * 1024 * 1024).contains(&stat.cbSize) {
             return Err("Invalid screenshot length".into());

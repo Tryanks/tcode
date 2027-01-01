@@ -1,8 +1,6 @@
 use super::*;
 use std::collections::BTreeSet;
 
-/// A partial style applied to UTF-8 byte offsets. Later spans override
-/// individual attributes, leaving other attributes in place.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextSpan {
     pub range: Range<usize>,
@@ -15,10 +13,7 @@ pub struct TextStyle {
     pub background: Option<Color>,
     pub underline: Option<bool>,
     pub strikethrough: Option<bool>,
-    /// Positive values move the baseline up.
     pub rise: Option<f32>,
-    /// Replace this nonempty, single-paragraph range with one measured
-    /// object. Keep ranges disjoint. See [TextSpan::replacement].
     pub object: Option<InlineObject>,
 }
 
@@ -35,9 +30,6 @@ impl TextStyle {
     }
 }
 
-/// Visit the document's span boundaries once, in byte order. Keep the
-/// indices in declaration order so a later span wins only the attributes
-/// it sets, including when two spans start on different lines.
 pub(super) struct SpanSweep<'a> {
     spans: &'a [TextSpan],
     text: &'a str,
@@ -77,9 +69,6 @@ impl<'a> SpanSweep<'a> {
         }
     }
 
-    // Run Unicode segmentation independently on either side of an object.
-    // A prepended character before it and combining marks after it must not
-    // become part of the object. Unstyled U+FFFC keeps its usual behavior.
     pub(super) fn segment_end(&mut self, start: usize, end: usize) -> usize {
         while let Some(&at) = self.object_edges.last() {
             if at > start {
@@ -95,8 +84,6 @@ impl<'a> SpanSweep<'a> {
         !self.active.is_empty() || self.edges.get(self.next).is_some_and(|e| e.0 < range.end)
     }
 
-    /// Only query at grapheme boundaries, in nondecreasing order. Edges
-    /// inside a grapheme take effect at the next stop.
     pub(super) fn at(&mut self, pos: usize) -> &TextStyle {
         let before = self.next;
         while let Some(&(at, index, add)) = self.edges.get(self.next) {

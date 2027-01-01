@@ -1,4 +1,3 @@
-//! Path coordinates, widths and gradient endpoints use the same local space.
 use super::*;
 
 impl Path {
@@ -28,7 +27,6 @@ impl Path {
     pub fn rect(&mut self, r: Rect) -> &mut Self {
         self.rounded_rect(r, Corners::ZERO)
     }
-    /// A clockwise contour, using a cubic for each nonzero quarter circle.
     pub fn rounded_rect(&mut self, r: Rect, corners: Corners) -> &mut Self {
         if r.is_empty() {
             return self;
@@ -66,7 +64,6 @@ impl Path {
             Corners::all(radius),
         )
     }
-    /// Start a new arc. Positive angles in radians run clockwise from the right.
     pub fn arc(&mut self, center: Point, radius: f32, start: f32, sweep: f32) -> &mut Self {
         if radius <= 0.
             || !radius.is_finite()
@@ -139,7 +136,6 @@ pub struct Stroke {
     pub cap: LineCap,
     pub join: LineJoin,
     pub miter_limit: f32,
-    /// Alternating lengths of ink and space. An odd list repeats twice.
     pub dash: Vec<f32>,
     pub dash_offset: f32,
 }
@@ -204,8 +200,6 @@ impl GradientStop {
     }
 }
 
-/// The angle follows CSS. Zero points up and 90 degrees points right.
-/// Endpoints are resolved when the box size is known.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LinearGradient {
     pub degrees: f32,
@@ -299,7 +293,6 @@ impl Brush {
     }
 }
 
-/// An immutable drawing. Keep an Arc to reuse a complex path across frames.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Vector {
     pub(crate) path: Path,
@@ -344,7 +337,6 @@ impl Vector {
                 .is_some_and(|s| s.width <= 0. || !s.width.is_finite())
     }
 
-    /// Returns straight-alpha pixels and their placement in local coordinates.
     pub fn rasterize(&self, scale: f32) -> Option<(Rect, Image)> {
         let (rect, pixmap) = self.pixmap(scale)?;
         let bytes: Vec<_> = pixmap

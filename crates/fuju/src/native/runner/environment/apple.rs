@@ -2,7 +2,6 @@ use super::*;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::ffi::c_void;
 
-// Matches FjEnvironment in environment.m. The caller supplies zeroed storage.
 #[repr(C)]
 struct Environment {
     safe: [f32; 4],
@@ -26,11 +25,9 @@ pub(in crate::native) struct Observer(*mut c_void);
 impl Observer {
     pub(in crate::native) fn new(id: WindowId, proxy: EventLoopProxy<HostEvent>) -> Self {
         unsafe extern "C" fn changed(context: *mut c_void) {
-            // The ObjC observer holds the box until after this call.
             unsafe { &*context.cast::<Notifier>() }.changed();
         }
         unsafe extern "C" fn release(context: *mut c_void) {
-            // Called once by the observer's dealloc.
             unsafe { drop(Box::from_raw(context.cast::<Notifier>())) };
         }
         let context = Box::into_raw(Box::new(Notifier { proxy, id })).cast();
@@ -39,7 +36,6 @@ impl Observer {
 }
 impl Drop for Observer {
     fn drop(&mut self) {
-        // This is the retained object returned by fj_watch_environment.
         unsafe { fj_unwatch_environment(self.0) };
     }
 }
@@ -53,7 +49,6 @@ pub(super) fn refresh(app: &mut App, window: &Window) {
         RawWindowHandle::AppKit(h) => h.ns_view.as_ptr(),
         _ => return,
     };
-    // Only floats, booleans and bytes. The view is borrowed on its UI thread.
     let mut env: Environment = unsafe { std::mem::zeroed() };
     unsafe { fj_environment(view, &mut env) };
     let [left, top, right, bottom] = env.safe;
@@ -83,7 +78,6 @@ pub(in crate::native) fn attach_scene(window: &Window, visible: bool) -> Result<
     let RawWindowHandle::UiKit(h) = handle.as_raw() else {
         return Err("Expected a UIKit view".into());
     };
-    // The event loop retains the UIWindow and runs here on the main thread.
     if unsafe { fj_attach_scene(h.ui_view.as_ptr(), visible) } {
         Ok(())
     } else {

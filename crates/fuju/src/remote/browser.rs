@@ -1,6 +1,3 @@
-//! Services requested by Rust and fulfilled by the connected browser.
-//! A browser or file reference is weak. A dropped future cannot prevent
-//! a late response from releasing the objects the browser created for it.
 use super::{App, Bytes, Modifiers, Point, WINDOW, invalid, modifiers};
 use futures_channel::oneshot;
 use std::{
@@ -90,7 +87,6 @@ impl Services {
             q.out.clear();
             std::mem::take(&mut q.pending)
         };
-        // Dropping a sender can wake a task on an application executor.
         drop(pending);
     }
 
@@ -152,21 +148,14 @@ impl Services {
             (pending.remove(&id).unwrap(), value)
         };
         let result = value.decode(self.address(), pending.service)?;
-        // The receiver may already be gone. Drop any returned leases
-        // outside the queue lock, even for an abandoned directory listing.
         let _ = pending.sender.send(result);
         Ok(())
     }
 }
 
-/// A thread-safe weak address for one page. Obtain it from
-/// [super::Server::start_with] or [super::Session::accept_with].
-/// Calls work in a scope task or on the application's executor.
 #[derive(Clone)]
 pub struct Browser(Weak<Services>);
 
-/// Native File System Access pickers available on the page. The fallback
-/// open picker and downloads also work without these APIs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PickerFeatures {
     pub open: bool,
@@ -184,7 +173,6 @@ impl Browser {
         response.await.map_err(|_| disconnected())?
     }
 
-    /// Initially empty until the page reports its capabilities.
     pub fn pickers(&self) -> PickerFeatures {
         let bits = self
             .0
@@ -197,8 +185,6 @@ impl Browser {
         }
     }
 
-    /// Ask the browser to open a web link during a user gesture.
-    /// The browser can decline, for example if activation has expired.
     pub async fn open_url(&self, url: &str) -> io::Result<bool> {
         if url.len() > 65_536
             || url.chars().any(|c| c.is_whitespace() || c.is_control())

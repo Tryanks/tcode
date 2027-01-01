@@ -1,6 +1,3 @@
-//! The protocol keeps DOM elements by a 32-bit id. A single node can paint
-//! several times, even around a child. Give each occurrence its own slot in
-//! paint order. Only this target owns the previous frame and bitmap handles.
 use super::{
     fields::Fields,
     wire::{Bytes, WINDOW, family},
@@ -12,8 +9,6 @@ use crate::{
 use std::{collections::HashMap, fmt::Write, ops::Range};
 
 const ROOT: i32 = 1;
-// Fields have a slot of their own. A changing number of background
-// draws must never replace a live input's DOM parent.
 type Key = (NodeId, Option<u32>);
 
 #[derive(PartialEq)]
@@ -61,7 +56,6 @@ pub(super) struct Dom {
     order: Vec<(i32, Placement)>,
     counts: HashMap<NodeId, u32>,
     records: Vec<Record>,
-    // A retained Arc in the slot protects the address until this frame ends.
     bitmaps: HashMap<(usize, u32, u32), Bitmap>,
     encoder: Encoder,
 }
@@ -92,9 +86,6 @@ impl PaintTarget for Dom {
             Paint::Image { .. } | Paint::ImageRegion { .. } => return,
             _ => 0,
         };
-        // A scroller changes placement without changing its children's
-        // local paint. Keep the rectangular viewport outside those nodes.
-        // A layer or a transformed clip still needs window coordinates.
         let mut item = d.clone();
         let mut place = Placement::default();
         let t = d.transform;
@@ -167,8 +158,6 @@ impl PaintTarget for Dom {
         if stable && self.encoder.ops.0.is_empty() {
             retained(&mut ops, 5, ROOT, Point::ZERO);
         } else {
-            // KEEP_NODE only accepts updates to previously painted children,
-            // not retain instructions. Reordering requires a new parent.
             if stable {
                 retained(&mut ops, 24, ROOT, Point::ZERO)
             } else {
@@ -176,8 +165,6 @@ impl PaintTarget for Dom {
             }
             let mut clip = None;
             for r in &self.records {
-                // In a kept root the client looks up a changed child by id.
-                // Its existing parent and position already match.
                 if !stable && r.place.clip != clip {
                     if clip.is_some() {
                         ops.byte(11);
@@ -227,7 +214,7 @@ fn begin_node(ops: &mut Bytes, id: i32, origin: Point, size: Size) {
     ops.int(id);
     ops.rect(Rect::from(size).offset(origin));
     ops.int(0);
-    ops.int(0); // no test id
+    ops.int(0);
 }
 fn retained(ops: &mut Bytes, tag: u8, id: i32, origin: Point) {
     ops.byte(tag);
@@ -302,8 +289,6 @@ impl Dom {
             } => self
                 .encoder
                 .draw_in(None, *clip, clips, *opacity, *t, |encoder| {
-                    // Reserve the placeholder slot even as the input becomes
-                    // empty or starts composing. Moving the field blurs it.
                     push_clip(&mut encoder.ops, *r);
                     if let Some((s, font, c, baseline)) = placeholder {
                         encoder.text(
@@ -340,7 +325,6 @@ impl Dom {
             }
         });
         if !b.used && (self.reset || fresh) {
-            // A page can request a full repaint after refusing a frame.
             self.messages.push(upload(b.id, image));
         }
         b.used = true;
@@ -416,14 +400,9 @@ impl Encoder {
         if shapes.iter().any(|c| c.transform.inverse().is_none()) {
             return;
         }
-        // Give the opacity layer the actual viewport before applying any
-        // transforms. In a clipped scroller WebKit can cull a zero-sized
-        // layer even when its transformed descendants are in view.
-        // A field (no viewport shortcut) must keep its wrappers even at
-        // opacity one and identity, so neither animation nor scroll reparents it.
         let pop = if viewport.is_none() || opacity < 1. {
             self.ops.byte(12);
-            self.ops.byte(1); // hasBounds
+            self.ops.byte(1);
             self.ops.float(opacity);
             self.ops.rect(clip);
             self.ops.floats([0.; 4]);

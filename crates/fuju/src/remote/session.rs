@@ -2,10 +2,6 @@ use super::*;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 impl Session {
-    /// Accept the first binary message of an already authorized WebSocket.
-    /// The wake callback may run on any thread. Have it notify the UI
-    /// thread to call [Self::wake]. It must not block or reenter the UI.
-    /// Send the initial [Self::take_messages] before waiting for more input.
     pub fn accept(
         hello: &[u8],
         title: &str,
@@ -15,7 +11,6 @@ impl Session {
         Self::accept_with(hello, title, |ui, _| build(ui), wake)
     }
 
-    /// Like [Self::accept], with a weak address for this page's services.
     pub fn accept_with(
         hello: &[u8],
         title: &str,
@@ -25,9 +20,6 @@ impl Session {
         Self::accept_with_fonts(hello, title, &[], build, wake)
     }
 
-    /// Begin a session with matching font data on both ends. The application
-    /// serves each trusted URL relative to the page. The browser waits for
-    /// these faces before applying the first frame.
     pub fn accept_with_fonts(
         hello: &[u8],
         title: &str,
@@ -68,7 +60,6 @@ impl Session {
         .map_err(|_| io::Error::other("page construction panicked"))
     }
 
-    /// Process the next binary message. An error ends the session.
     pub fn receive(&mut self, message: &[u8]) -> io::Result<()> {
         self.enter(|s| {
             if !s.dispatch(parse(message)?)? {
@@ -78,14 +69,10 @@ impl Session {
         })
     }
 
-    /// Process a batch after a wake callback. The client controls animation
-    /// and presentation, so receiving work never requires a visible tab.
-    /// Check [Self::is_closed] and drain any final messages afterwards.
     pub fn wake(&mut self) {
         if self.ended {
             return;
         }
-        // A failed callback closes this page via enter, just like receive.
         let _ = self.enter(|s| {
             s.app.flush();
             s.apply_requests();
@@ -94,8 +81,6 @@ impl Session {
         });
     }
 
-    /// Run a host action between messages. This can also install a custom
-    /// text system immediately after accepting the page.
     pub fn update<R>(&mut self, action: impl FnOnce(&mut App) -> R) -> io::Result<R> {
         self.enter(|s| {
             s.app.flush();
@@ -107,8 +92,6 @@ impl Session {
         })
     }
 
-    /// Send every returned buffer as a separate binary message in order.
-    /// Drain after accept, receive, update and wake, including a final close.
     pub fn take_messages(&mut self) -> Vec<Vec<u8>> {
         self.services.drain(&mut self.dom.messages);
         self.dom.messages.drain(..).map(|m| m.0).collect()

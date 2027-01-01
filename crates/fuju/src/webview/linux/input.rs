@@ -1,5 +1,3 @@
-//! Input for an offscreen GTK widget. Copy values during dispatch and only
-//! enter GTK once the node tree and its event handlers have been released.
 use crate::{Button, Cx, Event, Modifiers, Size};
 use gtk::{
     gdk,

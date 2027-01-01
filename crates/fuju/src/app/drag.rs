@@ -1,5 +1,3 @@
-//! Local typed drag data stays with the window for the duration of a gesture.
-//! It can outlive the source row when a virtual list scrolls.
 use super::*;
 use std::{any::Any, fmt, path::PathBuf, rc::Rc};
 
@@ -37,8 +35,6 @@ pub enum DragPhase {
 pub(crate) type DragSource = Box<dyn FnMut(&mut Cx, Point) -> Option<DragData>>;
 
 impl View<'_> {
-    /// Start a drag after the pointer moves past the threshold, or after a
-    /// held touch. The callback receives the grab point in local coordinates.
     pub fn drag_source<T: 'static>(
         self,
         mut start: impl FnMut(&mut Cx, Point) -> Option<T> + 'static,
@@ -47,8 +43,6 @@ impl View<'_> {
             Some(Box::new(move |cx, p| start(cx, p).map(DragData::new)));
         self
     }
-    /// Consume a matching payload on release. Returning false lets the
-    /// enclosing drop target decide.
     pub fn on_drop<T: 'static>(
         self,
         mut drop: impl FnMut(&mut Cx, &T, Point) -> bool + 'static,
@@ -84,7 +78,6 @@ struct Active {
 }
 
 impl App {
-    /// Borrow the payload for the drag currently over this window.
     pub fn drag_data(&self) -> Option<&DragData> {
         self.drag.active.as_ref().map(|active| &active.data)
     }
@@ -193,7 +186,6 @@ impl App {
         self.tree.borrow_mut().changed = true;
         accepted
     }
-    /// End the current drag without dropping its payload.
     pub fn cancel_drag(&mut self) {
         if self.rt.is_failed() {
             return;
@@ -201,9 +193,6 @@ impl App {
         self.finish_drag(None);
         self.flush();
     }
-    /// Native file drags use a `Vec<PathBuf>` payload. A web host may pass
-    /// its own typed file handles instead.
-    /// Returns true when a target accepts this payload during hover.
     pub fn drag_external(&mut self, data: DragData, position: Point) -> bool {
         if !self.begin_input() {
             return false;
@@ -231,8 +220,6 @@ impl App {
         self.flush();
         accepted
     }
-    /// Offer a host-provided payload at a window position and report whether the drop was
-    /// accepted.
     pub fn drop_external(&mut self, data: DragData, position: Point) -> bool {
         if self.rt.is_failed() {
             return false;
@@ -242,8 +229,6 @@ impl App {
         self.flush();
         accepted
     }
-    /// Offer file paths as drag data, falling back to [Event::Files] if no drop target accepts
-    /// them.
     pub fn drop_files(&mut self, files: Vec<PathBuf>, position: Point) -> bool {
         if self.rt.is_failed() {
             return false;

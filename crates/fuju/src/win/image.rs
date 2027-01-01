@@ -19,7 +19,6 @@ impl Drop for Apartment {
 }
 
 fn orientation(frame: &IWICBitmapFrameDecode) -> WICBitmapTransformOptions {
-    // JPEG holds IFD0 under APP1, TIFF exposes it directly.
     let Ok(reader) = (unsafe { frame.GetMetadataQueryReader() }) else {
         return WICBitmapTransformRotate0;
     };
@@ -53,8 +52,6 @@ fn orientation(frame: &IWICBitmapFrameDecode) -> WICBitmapTransformOptions {
 }
 
 fn decode(bytes: &[u8]) -> Result<Image> {
-    // WIC borrows the encoded buffer until the stream is released. All COM
-    // references, including the stream, are local to this synchronous decode.
     unsafe {
         let init = CoInitializeEx(None, COINIT_MULTITHREADED);
         if init != RPC_E_CHANGED_MODE {
@@ -106,7 +103,6 @@ fn decode(bytes: &[u8]) -> Result<Image> {
     }
 }
 
-/// Decode a WIC-supported image into straight RGBA, honoring EXIF orientation.
 pub fn decode_image(bytes: &[u8]) -> std::result::Result<Image, String> {
     if bytes.is_empty() || bytes.len() > u32::MAX as usize {
         return Err("Invalid WIC image length".into());

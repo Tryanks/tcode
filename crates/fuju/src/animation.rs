@@ -1,4 +1,3 @@
-//! Frame-driven transitions with deterministic time for headless hosts.
 use crate::*;
 use std::time::Duration;
 
@@ -72,8 +71,6 @@ impl Interpolate for Corners {
     }
 }
 impl Interpolate for Color {
-    /// Interpolate in premultiplied sRGB so a transparent endpoint cannot
-    /// tint the visible part of a fade.
     fn interpolate(self, end: Self, t: f32) -> Self {
         if t <= 0. || self == end {
             return self;
@@ -100,7 +97,6 @@ impl Interpolate for Color {
 }
 
 impl Ui<'_> {
-    /// Follow a value. Retargeting starts at the last interpolated value.
     pub fn animate<T: Interpolate>(
         &mut self,
         source: Read<T>,
@@ -110,8 +106,6 @@ impl Ui<'_> {
         self.animate_with(source, duration, move |t| easing.sample(t))
     }
 
-    /// Follow a value using an application easing function. The function
-    /// receives normalized elapsed time. Completion always uses the exact target.
     pub fn animate_with<T: Interpolate>(
         &mut self,
         source: Read<T>,
@@ -158,14 +152,10 @@ impl Ui<'_> {
         shown.read()
     }
 
-    /// Repeat a unit phase while the window can display motion. Use the
-    /// resting phase when motion is disabled or the period is zero.
     pub fn cycle(&mut self, period: Duration, rest: f32) -> Read<f32> {
         self.cycle_while(period, rest, |_| true)
     }
 
-    /// Start each active period at zero. Inactive or hidden cycles schedule
-    /// no frames. Track application visibility in `active` for offscreen items.
     pub fn cycle_while(
         &mut self,
         period: Duration,

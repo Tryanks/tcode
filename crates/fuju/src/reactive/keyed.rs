@@ -7,9 +7,6 @@ use std::{
     rc::{Rc, Weak},
 };
 
-/// The edits needed by a structural subscriber. A reset supplies all keys
-/// in current order. It occurs on first observation or after falling behind
-/// the bounded change log.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub enum KeyDelta<K> {
     Reset(Vec<K>),
@@ -18,9 +15,6 @@ pub enum KeyDelta<K> {
     Move { from: usize, to: usize },
 }
 
-/// An ordered, observable collection. Item replacement, membership and order
-/// are independent dependencies. A key kept across edits keeps its [Read]
-/// identity. Removing then reinserting it always creates a fresh instance.
 pub struct Keyed<K, V>(State<Map<K, V>>);
 
 impl<K, V> Copy for Keyed<K, V> {}
@@ -95,8 +89,6 @@ impl<K: Clone + Hash + Eq + 'static, V: 'static> Map<K, V> {
             && count <= self.log.len()
         {
             let delta = self.log.range(self.log.len() - count..);
-            // An insert followed by a removal in a single batch has no
-            // corresponding live item to mount during replay.
             if !delta.clone().enumerate().any(|(i, change)| {
                 if let KeyDelta::Remove { key, .. } = change {
                     delta
@@ -114,8 +106,6 @@ impl<K: Clone + Hash + Eq + 'static, V: 'static> Map<K, V> {
     }
 }
 
-/// Builder for state owned by a particular keyed entry. Its values and
-/// collections leave the graph when the entry is removed.
 pub struct EntryScope<'a> {
     runtime: &'a mut Runtime,
     scope: ScopeId,
@@ -151,7 +141,6 @@ impl Runtime {
         Keyed(key)
     }
 
-    /// Watches structure only. Read each row's fields separately using [Keyed::item].
     pub fn watch_keys<K: Clone + Eq + Hash + 'static, V: 'static>(
         &mut self,
         scope: ScopeId,
@@ -181,7 +170,6 @@ impl Runtime {
 }
 
 impl<K: Clone + Eq + Hash + 'static, V: 'static> Keyed<K, V> {
-    // Lookup by key does not subscribe to iteration order.
     #[track_caller]
     fn map(self, rx: &Rx) -> &Map<K, V> {
         rx.check(self.0.world);
@@ -193,14 +181,12 @@ impl<K: Clone + Eq + Hash + 'static, V: 'static> Keyed<K, V> {
             .unwrap()
     }
 
-    /// Subscribes to presence, even if the requested key is missing.
     pub fn item(self, rx: &Rx, key: &K) -> Option<Read<V>> {
         let map = self.map(rx);
         map.watch(rx, key);
         map.items.get(key).map(|entry| entry.value.read())
     }
 
-    /// Subscribes to presence and to changes of this one value.
     pub fn with<R>(self, rx: &Rx, key: &K, f: impl FnOnce(Option<&V>) -> R) -> R {
         match self.item(rx, key) {
             Some(value) => value.with(rx, |v| f(Some(v))),
@@ -208,39 +194,31 @@ impl<K: Clone + Eq + Hash + 'static, V: 'static> Keyed<K, V> {
         }
     }
 
-    /// Clone the keys in display order. Tracks insertions, removals and moves.
     pub fn keys(self, rx: &Rx) -> Vec<K> {
         self.0.with(rx, |map| map.order.clone())
     }
-    /// Clone the key at a zero-based index, tracking changes to the order.
     pub fn key_at(self, rx: &Rx, index: usize) -> Option<K> {
         self.0.with(rx, |map| map.order.get(index).cloned())
     }
-    /// Find an entry in the current order. Subscribes to order changes.
     pub fn index_of(self, rx: &Rx, key: &K) -> Option<usize> {
         self.0
             .with(rx, |map| map.order.iter().position(|k| k == key))
     }
-    /// Read the number of entries. This subscribes to the collection order.
     pub fn len(self, rx: &Rx) -> usize {
         self.0.with(rx, |map| map.order.len())
     }
-    /// Check whether there are any entries, subscribing to the order.
     pub fn is_empty(self, rx: &Rx) -> bool {
         self.len(rx) == 0
     }
 
-    /// Modifies a single existing value. A missing entry is left missing.
     pub fn update<R>(self, tx: &mut Tx<'_>, key: &K, f: impl FnOnce(&mut V) -> R) -> Option<R> {
         Some(self.map(tx).items.get(key)?.value.update(tx, f))
     }
 
-    /// Appends a new entry or replaces an existing value without moving it.
     pub fn insert(self, tx: &mut Tx<'_>, key: K, value: V) -> Read<V> {
         self.insert_at(tx, self.len(tx), key, value)
     }
 
-    /// Inserts a new key at an index. Existing entries stay at their current index.
     pub fn insert_at(self, tx: &mut Tx<'_>, index: usize, key: K, value: V) -> Read<V> {
         if let Some(old) = self.map(tx).items.get(&key) {
             let state = old.value;
@@ -248,8 +226,6 @@ impl<K: Clone + Eq + Hash + 'static, V: 'static> Keyed<K, V> {
             return state.read();
         }
         assert!(index <= self.len(tx), "insertion index out of range");
-        // Ordinary entries live in the collection. Only observed entries
-        // allocate a signal, and only nested state needs a child scope.
         let state = State(tx.runtime.allocate(value));
         self.link(
             tx,
@@ -262,7 +238,6 @@ impl<K: Clone + Eq + Hash + 'static, V: 'static> Keyed<K, V> {
         )
     }
 
-    /// Returns the existing entry, or creates it and the state it owns.
     pub fn or_insert_with(
         self,
         tx: &mut Tx<'_>,
@@ -304,8 +279,6 @@ impl<K: Clone + Eq + Hash + 'static, V: 'static> Keyed<K, V> {
         state
     }
 
-    /// Apply a full snapshot in iteration order. Existing keys keep their
-    /// identity and equal values keep their subscribers asleep.
     pub fn reconcile(self, tx: &mut Tx<'_>, rows: impl IntoIterator<Item = (K, V)>)
     where
         V: PartialEq,
@@ -313,7 +286,6 @@ impl<K: Clone + Eq + Hash + 'static, V: 'static> Keyed<K, V> {
         self.reconcile_by(tx, rows, PartialEq::eq)
     }
 
-    /// Like [Self::reconcile], with an application-defined equality test.
     pub fn reconcile_by(
         self,
         tx: &mut Tx<'_>,
@@ -386,7 +358,6 @@ impl<K: Clone + Eq + Hash + 'static, V: 'static> Keyed<K, V> {
         }
     }
 
-    /// Returns false if the key was absent.
     pub fn remove(self, tx: &mut Tx<'_>, key: &K) -> bool {
         let Some(index) = self.map(tx).order.iter().position(|k| k == key) else {
             return false;
@@ -413,7 +384,6 @@ impl<K: Clone + Eq + Hash + 'static, V: 'static> Keyed<K, V> {
         }
     }
 
-    /// Moves a key to a final index without invalidating item bindings.
     pub fn move_to(self, tx: &mut Tx<'_>, key: &K, to: usize) -> bool {
         let order = &self.map(tx).order;
         if to >= order.len() {

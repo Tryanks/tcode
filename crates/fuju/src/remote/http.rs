@@ -29,10 +29,6 @@ impl Drop for Registration {
     }
 }
 
-/// A browser host. Each connected page owns an isolated UI on its own thread.
-///
-/// Keep the server alive while pages are in use. Dropping it closes the listener
-/// and all client sockets. The application owns any state shared across pages.
 pub struct Server {
     address: SocketAddr,
     url: String,
@@ -40,8 +36,6 @@ pub struct Server {
     listener: Option<JoinHandle<()>>,
 }
 
-/// Static resources served by the built-in HTTP host. Only give the
-/// browser scripts and fonts the application intends to distribute.
 #[derive(Clone, Default)]
 pub struct PageAssets {
     script: Option<Arc<str>>,
@@ -49,13 +43,11 @@ pub struct PageAssets {
 }
 
 impl PageAssets {
-    /// Serve a font and install it in each page's text system.
     pub fn font(mut self, face: crate::Typeface) -> Self {
         self.fonts.push(face);
         self
     }
 
-    /// Run this trusted script once before the client opens its socket.
     pub fn script(mut self, javascript: impl Into<Arc<str>>) -> Self {
         self.script = Some(javascript.into());
         self
@@ -63,13 +55,6 @@ impl PageAssets {
 }
 
 impl Server {
-    /// Serve the application at an explicit IP address. Use `"127.0.0.1:0"`
-    /// for a private loopback listener on a free port. Port zero is resolved
-    /// before this returns. Only requests for the advertised host are accepted.
-    ///
-    /// The returned URL grants access. This server speaks unencrypted HTTP,
-    /// so bind to loopback unless the network is trusted. Each connection calls
-    /// `build` again, including a page reload or reconnect.
     pub fn start(
         addr: impl ToSocketAddrs,
         title: impl Into<String>,
@@ -78,7 +63,6 @@ impl Server {
         Self::start_with(addr, title, move |ui, _| build(ui))
     }
 
-    /// Like [Self::start], with a weak address for the connected browser.
     pub fn start_with(
         addr: impl ToSocketAddrs,
         title: impl Into<String>,
@@ -87,7 +71,6 @@ impl Server {
         Self::with_assets(addr, title, PageAssets::default(), build)
     }
 
-    /// Serve the UI with application resources under the same access token.
     pub fn with_assets(
         addr: impl ToSocketAddrs,
         title: impl Into<String>,
@@ -135,7 +118,6 @@ impl Server {
                     let registration = Registration(registry.clone(), id as u64);
                     let build = build.clone();
                     let site = site.clone();
-                    // A failed or dropped peer releases its own registration.
                     let _ = thread::Builder::new()
                         .name("fuju-page".into())
                         .spawn(move || {
@@ -160,12 +142,10 @@ impl Server {
         })
     }
 
-    /// The complete HTTP URL, including this server's temporary access token.
     pub fn url(&self) -> &str {
         &self.url
     }
 
-    /// The bound address, including the selected port.
     pub fn local_addr(&self) -> SocketAddr {
         self.address
     }
@@ -179,7 +159,6 @@ impl Drop for Server {
             let _ = socket.shutdown(Shutdown::Both);
         }
         drop(guard);
-        // Wake blocking accept without a timer or an idle polling loop.
         if TcpStream::connect_timeout(&self.address, Duration::from_secs(1)).is_ok()
             && let Some(listener) = self.listener.take()
         {
@@ -230,8 +209,6 @@ impl Site {
         }
     }
 
-    /// Serve a static resource or switch protocols and return bytes already
-    /// received after the Upgrade header. Reuse tungstenite's HTTP parser.
     fn serve(&self, mut stream: &TcpStream) -> io::Result<Option<Vec<u8>>> {
         stream.set_read_timeout(Some(Duration::from_secs(8)))?;
         stream.set_write_timeout(Some(Duration::from_secs(8)))?;

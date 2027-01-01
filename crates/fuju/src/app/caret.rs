@@ -1,8 +1,6 @@
 use super::*;
 use std::{cell::Cell, time::Duration};
 
-/// Only the focused editor can own a blink timer. Track the insertion point
-/// separately from the paint cache so a repaint never restarts the clock.
 #[derive(Default)]
 pub(super) struct Blink {
     interval: Duration,
@@ -14,9 +12,6 @@ pub(super) struct Blink {
 }
 
 impl App {
-    /// Set the time between changes of caret visibility in built-in editors.
-    /// Use `None` or zero for a steady caret. An explicit choice takes precedence
-    /// over native settings for this window. Custom hosts start with blinking off.
     pub fn set_caret_blink(&mut self, interval: Option<Duration>) {
         self.blink.overridden = true;
         self.blink_interval(interval.unwrap_or_default());

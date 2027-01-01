@@ -1,4 +1,3 @@
-//! Text editing works in UTF-8 offsets. Preedit is never committed to the model.
 use crate::*;
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -58,9 +57,6 @@ impl Editor {
             ..Default::default()
         }
     }
-    /// Last completed placement of the displayed text, including IME marked
-    /// text, field scrolling and parent transforms. Hidden or detached fields
-    /// have no geometry. This lookup does not subscribe to changes.
     pub fn geometry(&self) -> Option<TextGeometry> {
         self.placement.as_ref()?.text()
     }
@@ -86,7 +82,6 @@ impl Editor {
         self.current.anchor = floor(self.text(), anchor);
         self.current.cursor = floor(self.text(), cursor);
     }
-    /// Replace the document from an external model, discarding local history if it differs.
     pub fn sync(&mut self, text: &str) {
         if self.text() == text {
             return;
@@ -152,7 +147,6 @@ impl Editor {
     }
     fn go_hit(&mut self, hit: TextHit, extend: bool) {
         if let Some(c) = &self.composition {
-            // Hit offsets address the displayed buffer, including marked text.
             let anchor = if extend {
                 c.selection.anchor
             } else {
@@ -163,7 +157,6 @@ impl Editor {
                 self.affinity = hit.affinity;
                 return;
             }
-            // A filter rejected the commit when crossing the mark's edge.
             self.cancel_mark();
         }
         self.go(hit.offset, extend);
@@ -188,7 +181,6 @@ impl Editor {
             .min(caret.y)
             .max(0.);
     }
-    /// Input consumed by the editor never bubbles as an application shortcut.
     pub fn handle(
         &mut self,
         event: &Event,
@@ -205,8 +197,6 @@ impl Editor {
         }
         handled
     }
-    // A host may need to leave the editor borrow to write to the system
-    // clipboard. The caller owns the deletion once the write succeeds.
     pub(crate) fn handle_deferred(
         &mut self,
         event: &Event,

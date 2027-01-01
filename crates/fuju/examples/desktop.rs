@@ -6,6 +6,5 @@ fn main() -> Result<(), String> {
 }
 #[cfg(target_os = "android")]
 fn main() {
-    // An Android host passes its AndroidApp to native::run_android.
     let _ = shared::notes;
 }

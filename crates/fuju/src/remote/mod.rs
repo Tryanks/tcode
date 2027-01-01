@@ -1,20 +1,3 @@
-//! Serve a Rust UI with the Tryanks.Fuju.Web v5 DOM client. No WebAssembly,
-//! graphics device or native window is needed. The server lays out the tree
-//! with its installed fonts. The browser paints spans and owns text composition.
-//!
-//! ```no_run
-//! let server = fuju::remote::Server::start("127.0.0.1:0", "Example", |ui| {
-//!     ui.text("Hello from Rust");
-//! })?;
-//! println!("{}", server.url());
-//! std::thread::park();
-//! # Ok::<(), std::io::Error>(())
-//! ```
-//!
-//! Each page gets a fresh application. State persists until the socket closes.
-//! Use the URL locally. It contains a temporary access token and the transport
-//! is plain HTTP. This host serves a single surface per page.
-
 mod accessibility;
 mod browser;
 pub use browser::{
@@ -74,7 +57,6 @@ fn serve_page(
                 return Ok(());
             }
         }
-        // Drain readiness, including an initial message coalesced with Upgrade.
         loop {
             let input = match socket.read() {
                 Ok(Message::Binary(bytes)) => bytes,
@@ -149,12 +131,8 @@ fn preferences(flags: i32) -> crate::Preferences {
     }
 }
 
-/// The largest incoming binary WebSocket message the page host accepts.
 pub const MAX_MESSAGE_BYTES: usize = 128 * 1024;
 
-/// One connected DOM page. Keep the session on the UI thread which
-/// accepted it. Other threads may use [crate::Addr] to schedule work.
-/// A transport must deliver complete binary messages in order.
 pub struct Session {
     title: String,
     ended: bool,
@@ -220,7 +198,6 @@ impl Session {
         socket: &mut WebSocket<mio::net::TcpStream>,
     ) -> io::Result<bool> {
         for bytes in self.take_messages() {
-            // WouldBlock leaves the frame queued in tungstenite.
             pending(socket.write(Message::Binary(bytes.into())))?;
         }
         if self.ended {
@@ -268,7 +245,6 @@ impl Session {
         self.dom
             .fields
             .sync_focus(self.app.focused(), &mut self.dom.messages);
-        // Custom editors without a native field use the page's hidden input.
         let caret = self.app.caret().filter(|_| {
             self.app
                 .focused()
@@ -309,8 +285,6 @@ impl Session {
             Input::Features(bits) => self.services.set_features(bits),
             Input::Service(response) => {
                 self.services.answer(response)?;
-                // A pending file read can now request the next chunk.
-                // Browser animation frames may be paused in background tabs.
                 self.app.flush();
             }
             Input::Language(language) => self.app.set_language(language),
@@ -329,8 +303,6 @@ impl Session {
                 self.request();
             }
             Input::Sync(serial) => {
-                // A pointer or Tab may have created a field. Apply the focus
-                // before releasing keys the client has held in the meantime.
                 if self.app.needs_frame() {
                     self.present()
                 }
@@ -551,8 +523,6 @@ impl Session {
                     repeat: a[5] != 0.,
                 };
                 let key = &input.key;
-                // A delayed reservation can only be used on the same focused
-                // field and with the same active set of capture handlers.
                 if a.len() == 8 {
                     self.app.flush();
                     let Some(id) = self.app.focused() else {
@@ -571,8 +541,6 @@ impl Session {
                         }
                         return Ok(true);
                     }
-                    // The browser could already have edited an older view of
-                    // the field. Never apply a newly enabled capture to it.
                     if down
                         && self
                             .app
@@ -583,8 +551,6 @@ impl Session {
                         return Ok(true);
                     }
                 }
-                // Browser editing keys have already acted locally. Reapplying
-                // them in the Rust editor would delete or insert twice.
                 let command = self.app.editing_convention().command(key, modifiers);
                 let paste = command == Some(crate::TextCommand::Paste);
                 if let Some(id) = self.app.focused()

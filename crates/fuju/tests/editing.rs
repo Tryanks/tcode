@@ -540,7 +540,6 @@ fn an_entry_owns_its_draft_across_virtualization_and_retires_it_on_removal() {
         add(cx, 0);
         rows.move_to(cx, &0, 0);
     });
-    // Reinserting above the new anchor leaves the replacement out of view.
     app.scroll_to_row(list, 0, ListAlign::Start);
     let fresh = app.find("0").unwrap();
     assert_ne!(fresh, next);

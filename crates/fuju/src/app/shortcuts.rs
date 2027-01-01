@@ -1,11 +1,8 @@
-//! Keyboard shortcut labels for menus and application-defined controls.
 use super::*;
 use std::{any::Any, collections::HashSet};
 
-/// A typed action bound on the current keyboard path.
 #[derive(Clone, Debug)]
 pub struct ActionBinding {
-    /// The view on which the shortcut was declared.
     pub view: NodeId,
     pub shortcut: Shortcut,
     action: Rc<dyn Any>,
@@ -25,8 +22,6 @@ impl PartialEq for ActionBinding {
     }
 }
 
-/// Effective key declarations, from the nearest view to the scope root.
-/// A key handler can still decline an action or consume a particular press.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shortcuts {
     pub convention: EditingConvention,
@@ -60,8 +55,6 @@ impl Tree {
 }
 
 impl Ui<'_> {
-    /// Follow the current focus, including modal scope changes and
-    /// conditional key bindings. The first value arrives after layout.
     pub fn shortcuts(&mut self) -> Read<Shortcuts> {
         let root = self.rt.root();
         self.tree
@@ -78,8 +71,6 @@ impl Ui<'_> {
 }
 
 impl App {
-    /// The bindings that would apply if this view had keyboard focus.
-    /// Returns an empty set for an unavailable target. Does not move focus.
     pub fn shortcuts_at(&self, target: NodeId) -> Shortcuts {
         let convention = self.editing_convention();
         if !self.available(target) || !self.in_scope(target) {
@@ -134,7 +125,6 @@ impl App {
         }
     }
 
-    /// Inspect the declarations on the most recently settled focus path.
     pub fn shortcuts(&self) -> Shortcuts {
         self.shortcuts_at(self.action_target())
     }

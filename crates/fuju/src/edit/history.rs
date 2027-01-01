@@ -1,5 +1,3 @@
-//! Journal committed UTF-8 replacements. The cursor divides the applied
-//! prefix from the redo tail. Preedit never enters the journal.
 use super::{Snapshot, TextSelection};
 use std::{collections::VecDeque, ops::Range};
 use unicode_segmentation::UnicodeSegmentation;
@@ -40,8 +38,6 @@ impl Step {
     fn extend(&mut self, kind: Kind, at: usize, removed: &str, inserted: &str) -> bool {
         match kind {
             Kind::Type if at == self.start + self.inserted.len() && removed.is_empty() => {
-                // Keep a space with the word before it, so undoing the next
-                // word leaves the caret ready to type its replacement.
                 if self.inserted.ends_with(char::is_whitespace)
                     && !inserted.starts_with(char::is_whitespace)
                 {
@@ -113,7 +109,6 @@ impl History {
     ) {
         let removed = &old.text[range.clone()];
         if removed.len() + inserted.len() > MAX_BYTES {
-            // Discard the chain too: its byte offsets predate this edit.
             *self = Self::default();
             return;
         }
@@ -157,8 +152,6 @@ impl History {
         self.cursor = self.steps.len();
     }
 
-    /// Whole-buffer hosts send caret coordinates too. Try that location first:
-    /// the longest common prefix alone puts an insertion into "aaa" at the end.
     pub fn buffer(&mut self, old: &Snapshot, new: &str, after: TextSelection, composing: bool) {
         let text = &old.text;
         if !composing && old.anchor == old.cursor && after.anchor == after.cursor {
@@ -188,7 +181,6 @@ impl History {
                 }
             }
         }
-        // A selection replacement, reconversion or arbitrary host rewrite.
         let same = |(a, b): &(u8, u8)| a == b;
         let prefix = text.bytes().zip(new.bytes()).take_while(same).count();
         let start = text.floor_char_boundary(prefix);

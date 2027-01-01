@@ -1,5 +1,3 @@
-// Only Metal object lifetimes, command encoding and layer attachment cross
-// this bridge. Rust owns the frame's instance arrays and atlas layout.
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #import <TargetConditionals.h>
@@ -116,9 +114,6 @@ void fj_metal_release(void *value) {
 
 static size_t aligned(size_t len) { return (len + 255) & ~(size_t)255; }
 
-// Each slot holds its own prior bytes. A clean span in the previous
-// presentation may be stale in this slot. Compare the actual storage only
-// after the semaphore has released it, and never read newly allocated bytes.
 static void update(uint8_t *buffer, size_t used, size_t offset, FjSlice span) {
     const uint8_t *src = span.bytes;
     for (size_t at = 0; at < span.len; at += 4096) {
@@ -181,7 +176,6 @@ bool fj_metal_submit(void *raw, const FjFrame *f, uint8_t *readback, void *overl
             [CATransaction commit];
             drawable = [layer nextDrawable];
             target = drawable.texture;
-            // Even when occluded, submit pending atlas updates.
         }
 
         FjSlice spans[] = {f->quads, f->masks, f->shadows, {NULL, 0}, f->sprites};
@@ -250,8 +244,6 @@ bool fj_metal_submit(void *raw, const FjFrame *f, uint8_t *readback, void *overl
             [encoder endEncoding];
             if (drawable) [commands presentDrawable:drawable];
         }
-        // Private render targets work on both discrete and unified-memory
-        // Macs. Copy to CPU-readable storage only for explicit readback.
         id<MTLBuffer> output = nil;
         size_t rowBytes = aligned(f->width * 4);
         if (readback) {
@@ -282,8 +274,6 @@ bool fj_metal_submit(void *raw, const FjFrame *f, uint8_t *readback, void *overl
 }
 
 #ifdef FUJU_COMPOSITION
-// A group between two neighbouring drawing segments. Only the client
-// content inherits the viewport clip. Foreground commands use window space.
 @interface FjLayerGroup : NSObject {
 @public
     CALayer *group, *clip, *content;

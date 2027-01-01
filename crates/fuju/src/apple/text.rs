@@ -7,7 +7,6 @@ struct Owned(*const c_void);
 
 impl Drop for Owned {
     fn drop(&mut self) {
-        // Each instance owns exactly one CTLineCreate or CFRetain reference.
         unsafe { CFRelease(self.0) }
     }
 }
@@ -26,8 +25,6 @@ fn line(fonts: &Fonts, text: &str, font: &Font) -> (Owned, Metrics) {
         .filter(|s| !s.is_empty())
         .map(|family| fonts.request(family, font))
         .collect();
-    // The slices and borrowed descriptors all live through the call. Core
-    // Text returns a retained line with its own references to the run fonts.
     let raw = unsafe {
         fj_apple_line(
             Slice::new(text.as_bytes()),
@@ -44,14 +41,10 @@ fn line(fonts: &Fonts, text: &str, font: &Font) -> (Owned, Metrics) {
     (Owned(raw), m)
 }
 
-/// Native single-line shaping and caret geometry. Core Text resolves fallback
-/// fonts and returns the primary caret at a bidirectional boundary.
 #[derive(Default, Clone)]
 pub struct Fonts(std::rc::Rc<[(crate::Typeface, Owned)]>);
 
 impl Fonts {
-    /// Resolve the supplied faces in this inventory. System fallback
-    /// remains available and other windows keep their own inventories.
     pub fn with_faces(faces: &[crate::Typeface]) -> Result<Self, String> {
         let mut descriptors = Vec::with_capacity(faces.len());
         for face in faces {
@@ -100,8 +93,6 @@ impl TextSystem for Fonts {
         let mut indices = vec![Caret::default()];
         let mut carets = vec![(0, 0.)];
         let mut utf16 = 0;
-        // Index only legal caret stops. A UTF-8 byte offset and a UTF-16
-        // code-unit index are identical only before the first non-ASCII scalar.
         for (i, grapheme) in text.grapheme_indices(true) {
             utf16 += grapheme.encode_utf16().count() as i64;
             indices.push(Caret {
@@ -164,7 +155,6 @@ impl Shaper {
         let shaped = self.lines.shape(key, || {
             let (line, m) = line(&self.fonts, text, font);
             let mut raw = vec![Glyph::default(); m.glyphs];
-            // The count and run pointers are from the same immutable CTLine.
             unsafe { fj_apple_glyphs(line.0, raw.as_mut_ptr()) };
             let mut last = std::ptr::null();
             let mut face = 0;
@@ -178,8 +168,6 @@ impl Shaper {
                             .iter()
                             .position(|f| f.raw() == last || unsafe { CFEqual(f.raw(), last) != 0 })
                             .unwrap_or_else(|| {
-                                // CTRun's font is borrowed from the line. Retain it
-                                // before the line is released, including fallbacks.
                                 let font = Owned(unsafe { CFRetain(last) });
                                 let flags = unsafe { fj_apple_font_flags(last) };
                                 self.faces.push(Face { font, flags });
@@ -214,8 +202,6 @@ mod tests {
         assert!(m.carets.windows(2).all(|p| p[0].1 < p[1].1));
         assert!((m.carets.last().unwrap().1 - m.width).abs() < 0.001);
 
-        // Bulk lookup must preserve the primary edge even at reordering
-        // controls, tabs, ligatures and font fallback boundaries.
         let text = "שלום WAVE 한별〰♦️\u{202e}\t\u{2069}한🧑‍💻e\u{301}汉x";
         let fonts = Fonts::default();
         let font = Font::default();

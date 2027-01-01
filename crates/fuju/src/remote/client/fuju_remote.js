@@ -1,27 +1,16 @@
 // Adapted for Fuju.rs, including host messages, field shortcuts and accessibility patches.
-// The page side of a Fuju application that a desktop application serves to the browser (Tryanks.Fuju.Web's
-// RemoteBrowserServer): connects to the application over a WebSocket, applies what it sends with the page's core
-// (fuju_domweb.core.js, loaded before this as a plain script) and sends the page's input back. The messages are those of
-// Remote/RemoteProtocol.cs.
-//
-// The host element (id="fuju") carries the state as in a WebAssembly page: data-fuju-loading until the first frame has
-// been applied, data-fuju-exited (with the reason in .fuju-exited) once the connection has ended, and the events
-// fuju:first-frame and fuju:exit. Reloading the page connects again and opens a new window.
 
 (() => {
   'use strict';
 
   const VERSION = 5;
 
-  // From the application.
   const WELCOME = 1, WINDOW_CREATE = 2, WINDOW_DESTROY = 3, REQUEST_FRAME = 4, FRAME = 5, BITMAP = 6, TITLE = 7, CURSOR = 8,
     TEXT_INPUT = 9, FONT = 10, BYE = 11, LOG = 12, WINDOW_STATE = 13;
   const FRAME_HEADER = 16, BITMAP_HEADER = 20;
 
-  // From the page.
   const HELLO = 1, CALLBACK = 2, FRAME_REFUSED = 3, LOCALE = 4;
 
-  // The longest string a callback carries (RemoteProtocol.MaxPageString).
   const MAX_STRING = 16384;
 
   const core = globalThis.FujuDomWeb;
@@ -32,8 +21,6 @@
   let ended = false;
   let firstFrame = false;
 
-  // The Fuju.rs host lets an application attach its own script to this page.
-  // The port is scoped to this connection. Its payloads are opaque bytes.
   const APPLICATION = 128;
   const FIELD_SHORTCUTS = 129;
   const A11Y_PATCH = 130, ACCEPT_A11Y_PATCH = 1 << 24, ACCEPT_FADE_CLIP = 1 << 25;
@@ -49,7 +36,6 @@
     return true;
   }
 
-  // ---- To the application ----
 
   function send(buffer) {
     if (socket && socket.readyState === WebSocket.OPEN) socket.send(buffer);
@@ -78,9 +64,6 @@
     send(dv.buffer);
   }
 
-  // The application answers no key synchronously, so the page decides which keys' own actions it prevents: those that
-  // would move the page's focus out of the window or edit the hidden input that takes text, where Fuju acts on the key
-  // itself (Tab, Enter, deleting, moving the caret, undo). Never during a composition.
   const PREVENTED = new Set(['Tab', 'Enter', 'NumpadEnter', 'Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown',
     'Home', 'End', 'PageUp', 'PageDown']);
   function keyPrevented(code, key, modifiers) {
@@ -91,8 +74,6 @@
     return primary && (code === 'KeyZ' || code === 'KeyY');
   }
 
-  // A reserved key must prevent the native edit in this event turn. The
-  // server checks the field and reservation version before running a handler.
   function reservation(id, code, key, modifiers) {
     const table = fieldShortcuts.get(id);
     if (!table || key === 'Process' || key === 'Dead') return 0;
@@ -132,17 +113,13 @@
     },
   };
 
-  // ==== Native text fields (Remote/RemoteTextFields.cs, which says what the counts are for) ====
 
   const FIELD_CREATE = 20, FIELD_UPDATE = 21, FIELD_TEXT = 22, FIELD_SELECTION = 23, FIELD_FOCUS = 24, FIELD_DESTROY = 25,
     SYNCED = 26, FIELD_REFUSED = 27;
-  const SYNC = 20; // from the page
-  // The most edits of a field kept for the application to read; a text set on older ones keeps what the page holds.
+  const SYNC = 20;
   const FIELD_LOG = 512;
-  let fieldReports = 0;     // the field reports sent, which number them
-  let fieldFocusReport = 0; // the number of the last report of a field's focus
-  // Per field: the texts the application has set, the text as reported, the edits it has not read yet (each with
-  // what it removed, to be undone), the number of the field's last report and of the last edit no longer kept.
+  let fieldReports = 0;
+  let fieldFocusReport = 0;
   const fieldStates = new Map();
 
   function newFieldState() {
@@ -155,14 +132,10 @@
     return s;
   }
 
-  // Unreserved editing keys stay in the native field. Tab moves the application's focus.
   function fieldKeyPrevented(code, key) {
     return code === 'Tab' || key === 'Tab';
   }
 
-  // A field's callback from the core: numbered and stamped with the texts set, each edit kept until the application
-  // has read it; an insertion longer than a callback's string goes as several edits, never splitting a surrogate pair.
-  // Answers 1, taken: an application that gives a report up says so later (FIELD_REFUSED).
   function reportField(args, strings) {
     const [id, kind, a, b] = args;
     const s = fieldState(id);
@@ -194,19 +167,14 @@
     return 1;
   }
 
-  // Reports a field's callback the core queued while it was busy, stamped as it was made.
   function flushFieldReports() {
     while (core.queue.length > 0 && core.busy === 0) core.deliver(core.queue.shift());
   }
 
-  // What the application has read needs no undoing.
   function fieldRead(s, seen) {
     while (s.log.length > 0 && s.log[0].number <= seen) s.log.shift();
   }
 
-  // Where a position of `before` is in `after`, which changed one part of it, as the core maps a report onto text it
-  // was not made on (TextEditorNode's MapThroughRewrite): before the changed part it stays, after it it keeps its distance
-  // from the end, and inside it it keeps its offset, within the part that replaced it.
   function mapThrough(before, after, position) {
     const common = Math.min(before.length, after.length);
     let prefix = 0, suffix = 0;
@@ -217,10 +185,6 @@
     return fromEnd <= suffix ? after.length - fromEnd : Math.min(position, after.length - suffix);
   }
 
-  // Text the application set, its `texts`th, having read the page's reports up to `seen`. Edits of the field it had not
-  // read stay: each is made again on the application's text, its place mapped as the core maps a report made on older
-  // text, and the page reports the result, and the selection, as an edit of the application's text. Setting the text
-  // ends a composition: what was composed that the application had not read stays as typed text.
   function setFieldText(id, texts, seen, text) {
     flushFieldReports();
     const s = fieldState(id);
@@ -238,7 +202,6 @@
     let [anchor, caret] = core.getFieldSelection(f.el);
     let next = held;
     if (!lost) {
-      // What the application had read: what the page holds without the edits it had not.
       let base = held;
       for (let i = unread.length - 1; i >= 0; i--) {
         const e = unread[i];
@@ -261,14 +224,11 @@
       core.setFieldSelectionDom(f.el, anchor, caret);
       f.suppressSelection = false;
     });
-    // The application's selection was of its text: the field's is reported, as is what it holds if that differs.
     f.selStart = f.selEnd = -1;
     if (f.value !== next) core.reportFieldDiff(f);
     else core.reportFieldSelection(f);
   }
 
-  // The application gave up the edit it read last and set no text: its text is the one the edit was made on, found by
-  // undoing the edit and those after it, which are then made again on that text. An edit no longer kept stays.
   function refuseEdit(id, texts, seen) {
     flushFieldReports();
     const s = fieldState(id), f = core.fields.get(id);
@@ -314,14 +274,12 @@
     case FIELD_SELECTION: {
       const s = fieldState(id), seen = dv.getInt32(5, true);
       fieldRead(s, seen);
-      // The user has moved the selection or edited since the application read the field: theirs stays.
       if (s.last <= seen) core.guard(() => core.setFieldSelection(id, dv.getInt32(9, true), dv.getInt32(13, true)));
       return null;
     }
     case FIELD_FOCUS: {
       const seen = dv.getInt32(5, true);
       fieldRead(fieldState(id), seen);
-      // The user has moved the focus between fields since the application read it: theirs stays.
       if (fieldFocusReport <= seen) core.guard(() => core.setFieldFocused(id, dv.getUint8(9) !== 0));
       return null;
     }
@@ -331,7 +289,6 @@
       core.guard(() => core.destroyField(id));
       return null;
     case SYNCED:
-      // Out of the message's handling, where the core would queue the keys' callbacks until after the last of them.
       setTimeout(() => releaseKeys(id), 0);
       return null;
     default:
@@ -339,23 +296,10 @@
     }
   }
 
-  // ---- Keys typed while the application moves the focus ----
-  //
-  // Tab moves Fuju's focus in the application, a round trip away; the page's focus follows when the application says
-  // so. Keys typed in between would act where the page's focus still is (the field Tab left), so from Tab until the
-  // application answers a sync sent after it (it has acted on the key and sent the focus it moved), for at most
-  // HOLD_LIMIT, the page's keys are held, and then dispatched again where the focus is: to the field Fuju focused, or
-  // to the element that has the page's focus. The page dispatches them as its own events, which the browser gives no
-  // default action, so in a field the page applies a key's editing itself: a character, Backspace, Delete, and Enter in
-  // a multiline field. A Tab among them holds the keys after it again.
-  //
-  // A press in a window moves Fuju's focus as well, and an editor Fuju draws takes text in its hidden input only once
-  // the application has focused it, so the keys after a press are held in the same way, from the press's message on;
-  // not after a press in a native field, which the browser focuses at once and whose keys need no wait.
 
   const HOLD_LIMIT = 1000;
-  let hold = null;     // { number, keys: [{ type, init }], timer }
-  let syncs = 0;       // the syncs sent, which number them
+  let hold = null;
+  let syncs = 0;
   let replaying = false;
 
   function holdKeys() {
@@ -383,7 +327,7 @@
   window.addEventListener('keydown', heldKey, true);
   window.addEventListener('keyup', heldKey, true);
 
-  let holdAfterPointer = false; // the press being reported is not in a native field
+  let holdAfterPointer = false;
   window.addEventListener('pointerdown', (e) => { holdAfterPointer = !core.isNativeFieldTarget(e.target); }, true);
 
   function releaseKeys(number) {
@@ -396,7 +340,6 @@
         hold.keys.push(...keys.slice(i));
         return;
       }
-      // Not inside core.guard, which would queue the key's callback until after the loop, and a Tab's hold with it.
       replayKey(keys[i]);
     }
   }
@@ -422,15 +365,12 @@
     else if (key === 'Enter' && target.tagName === 'TEXTAREA') document.execCommand('insertLineBreak');
   }
 
-  // A field Fuju focused, or the input that takes the text of an editor Fuju draws; not a field Fuju has not focused.
   function editable(el, field) {
     if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) || el.readOnly || el.disabled) return false;
     return !!field || !core.isNativeFieldTarget(el);
   }
 
-  // ==== End of native text fields ====
 
-  // ---- From the application, applied in order; registering a face holds what follows until the page has it ----
 
   const queue = [];
   let pumping = false;
@@ -577,11 +517,6 @@
     }
   }
 
-  // ---- Popups and the accessibility mirror (RemoteProtocol.cs, kinds 30 to 39 each way) ----
-  //
-  // A popup is placed by the application, which knows where its owner is because the page reports where each window's
-  // surface is in the viewport (on creation, on a resize, when the viewport changes). The mirror is the window's
-  // accessibility tree as JSON, reconciled by the core as in WebAssembly.
 
   const POPUP_CREATE = 30, POPUP_MOVE = 31, POPUP_SHOW = 32, POPUP_DESTROY = 33, A11Y_SYNC = 34, A11Y_DESTROY = 35;
   const WINDOW_VIEWPORT = 30;
@@ -610,8 +545,6 @@
   window.addEventListener('resize', viewportChanged);
   if (window.visualViewport) window.visualViewport.addEventListener('resize', viewportChanged);
 
-  // Keep the last server data separate from DOM state. A full sync also
-  // replaces this index on recovery, including the synthetic root (0:0).
   function indexTree(w, root) {
     const nodes = new Map();
     function visit(node) {
@@ -634,8 +567,6 @@
     const placed = node => {
       if (layoutOnly) core.a11yBounds(w.a11yNodes.get(core.a11yKey(w, node)), node);
     };
-    // A shift applies to the old set of siblings. Each offset is exact in
-    // the same single precision as the server's parent-relative geometry.
     for (const [parent, x, y] of patch.shift) {
       for (const child of lookup(parent).children) {
         child.bounds[0] = Math.fround(Math.fround(child.bounds[0]) + Math.fround(x));
@@ -650,8 +581,6 @@
     }
     if (layoutOnly) return null;
 
-    // Parents keep references to their children. Replace all properties in
-    // place, including the disappearance of optional values and attributes.
     for (const node of patch.set) {
       const key = core.a11yKey(w, node);
       const saved = nodes.get(key);
@@ -696,8 +625,6 @@
         const data = JSON.parse(utf16.decode(new Uint8Array(buffer, 13, units * 2)));
         const tree = kind === A11Y_SYNC ? indexTree(w, data) : patchTree(w, data);
         if (!tree) break;
-        // A tree made before the application read the user's move of the focus into a field leaves the page's focus
-        // where the user put it, as a field's focus does (FIELD_FOCUS).
         const keepFocus = fieldFocusReport > seen;
         core.guard(() => core.a11ySync(w, tree, keepFocus));
       }
@@ -712,17 +639,12 @@
     return null;
   }
 
-  // ==== The page's services: clipboard, files, links (RemoteServices.cs; message kinds 40 to 59) ====
-  // What a person at this browser asks the application for happens here, in this browser: its clipboard, its file
-  // pickers and the files they give, and its tabs. The application asks with a request number; each request is answered
-  // once, a long answer in parts that stay within the 64 KB the application takes from a page.
 
   const CLIPBOARD_WRITE = 40, CLIPBOARD_READ = 41, OPEN_URI = 42, FILE_PICK = 43, FILE_CANCEL = 44, FILE_OPEN_READ = 45,
     FILE_READ = 46, FILE_RELEASE = 47, FILE_OPEN_WRITE = 48, FILE_WRITE = 49, FILE_CLOSE = 50, FOLDER_LIST = 51,
     FOLDER_CREATE_FILE = 52, DOWNLOAD_OPEN = 53, ENABLE_DROP = 54, READ_DROP = 55, DROP_EFFECT = 56,
     CLIPBOARD_FILES = 57, CLIPBOARD_WRITE_IMAGE = 58;
   const CLIPBOARD_ANSWER = 40, FILE_ANSWER = 41, FILE_DATA = 42, URI_ANSWER = 43, PAGE_FEATURES = 44;
-  // UTF-16 units per part of a long answer (RemoteProtocol.MaxPageMessage less the header).
   const PART_UNITS = 30000;
 
   function readLong(buffer, at) {
@@ -730,7 +652,6 @@
     return [utf16.decode(new Uint8Array(buffer, at + 4, length * 2)), at + 4 + length * 2];
   }
 
-  // A long text in parts: each message is the header (written by head) and up to PART_UNITS units of the text.
   function sendParts(headerSize, text, head) {
     let at = 0;
     do {
@@ -744,8 +665,6 @@
     } while (at < text.length);
   }
 
-  // The longest answers the application takes (RemoteServices.MaxClipboardChars, MaxAnswerChars); a longer one is refused
-  // here rather than ending the connection there.
   const MAX_CLIPBOARD = 8 * 1024 * 1024, MAX_ANSWER = 4 * 1024 * 1024;
 
   function clipboardAnswer(request, status, text) {
@@ -785,8 +704,6 @@
     send(dv.buffer);
   }
 
-  // The page's file pickers; a page under test can ask for the <input> and the download (FujuDomWebDebug.filePickers =
-  // 'input'), which a browser driven by a test can answer where the File System Access API's pickers cannot.
   function pickerFeatures() {
     const debug = globalThis.FujuDomWebDebug;
     if (debug && debug.filePickers === 'input') return 0;
@@ -802,7 +719,6 @@
     send(dv.buffer);
   }
 
-  // The core reports a file request's end through its file callback; here that becomes a FILE_ANSWER, its text whole.
   let serviceStrings = null;
   const portCall = core.port.call, portWriteStrings = core.port.writeStrings;
   core.port.writeStrings = (strings) => {
@@ -820,11 +736,6 @@
     return portCall(slot, ...args);
   };
 
-  // Clipboard. A paste the user starts with the key (Ctrl+V, Command+V, Shift+Insert) answers the read the application
-  // makes for it: the key goes to the application, and the browser's paste event, which follows the key at once, carries
-  // the clipboard's text and files, without a prompt and over plain HTTP as well. A paste from the browser's menu reaches the
-  // application as its paste command (the core's), and a native field pastes as the browser does unless the application
-  // takes its pastes.
   document.addEventListener('paste', (e) => {
     if (!core.pasteKey || core.isNativeFieldTarget(e.target)) return;
     core.pasteKey = false;
@@ -857,8 +768,6 @@
     }
   }
 
-  // Links: a web address in a new tab, without an opener or a referrer; the browser opens one only while the user's
-  // gesture is recent, and the application learns when it did not. Another scheme goes to the browser's handler.
   function openUri(url) {
     const scheme = url.slice(0, url.indexOf(':') + 1).toLowerCase();
     if (scheme === 'javascript:' || (navigator.userActivation && !navigator.userActivation.isActive)) return false;
@@ -869,7 +778,7 @@
         opened.opener = null;
         opened.location.href = url;
       } catch (_) {
-        try { opened.close(); } catch (__) { /* gone */ }
+        try { opened.close(); } catch (__) { }
         return false;
       }
       return true;
@@ -886,7 +795,6 @@
     return true;
   }
 
-  // Files: as the WebAssembly build's imports (fuju_domweb.lib.js), over the core's handles and answers.
   function filePick(request, kind, multiple, startIn, options, accept) {
     core.fileRequests.add(request);
     const refused = () => {
@@ -939,14 +847,11 @@
       else core.fileResult(request, 1);
     };
     input.addEventListener('change', () => answer(input.files));
-    // Firefox driven by Playwright reports a cancel before the change that brings the files; a cancel the user makes is
-    // never followed by one, and waits this long (ours) for nothing.
     input.addEventListener('cancel', () => setTimeout(() => answer(null), 500));
     document.body.appendChild(input);
     input.click();
   }
 
-  // A chunk the application asked for, straight from the file: the page reads no more than that.
   function fileRead(request, id, offset, count) {
     const file = core.files.get(id);
     const fail = (e) => core.fileError(request, e);
@@ -987,7 +892,6 @@
     core.files.delete(id);
     if (w && w.parts) {
       if (abort) return;
-      // A download: offered under its name, and kept so that the application can read back what it saved.
       const blob = new Blob(w.parts, { type: 'application/octet-stream' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -1056,7 +960,6 @@
       core.readDrop(request, dv.getInt32(5, true));
       return null;
     case DROP_EFFECT: {
-      // An answer may arrive after the drop or after the next drag has already entered the surface.
       const w = core.windows.get(request) || core.popups.get(request);
       if (w && w.drag && w.drag.sequence === dv.getInt32(5, true)) w.drag.effect = dv.getUint8(9);
       return null;
@@ -1130,9 +1033,7 @@
     }
   }
 
-  // ==== End of the page's services ====
 
-  // ---- The connection ----
 
   function end(reason) {
     if (ended) return;
@@ -1161,7 +1062,6 @@
     send(withLocale(LOCALE, 1).buffer);
   }
 
-  // Fuju.rs also observes changes after the v5 handshake.
   const appearanceQueries = globalThis.matchMedia ? [
     '(prefers-color-scheme: dark)', '(prefers-contrast: more)',
     '(forced-colors: active)', '(prefers-reduced-motion: reduce)'
@@ -1194,7 +1094,6 @@
     return dv.buffer;
   }
 
-  // The first frame is reported once it has been applied, not when the page asks for it.
   core.firstFrameReported = true;
   const flags = core.start();
   socket = host.fujuSocket ?? new WebSocket(new URL('socket?t=' + encodeURIComponent(token), location.href).href.replace(/^http/, 'ws'));
@@ -1217,14 +1116,11 @@
     if (!pumping) pump();
   };
   socket.onclose = (e) => {
-    const lost = opened && !ended; // Closed without the application's Bye: the network, or the application stopped.
+    const lost = opened && !ended;
     end(e.reason || null);
     if (lost) watchForApplication();
   };
 
-  // While the application runs, the same address (its token included) answers again once the network is back: the page
-  // then loads afresh and opens a new window. The token is made anew each time the application starts, so a restarted
-  // application answers this address with a refusal, and the page says to open the address it printed.
   function watchForApplication() {
     const box = host.querySelector('.fuju-exited');
     if (box) box.textContent = 'The connection to the application was lost. Reconnecting…';

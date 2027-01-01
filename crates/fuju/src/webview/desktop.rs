@@ -27,8 +27,6 @@ impl Bounds {
         use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn};
         let [l, t, r, b] = self.viewport;
         let partial = self.viewport != [self.left, self.top, self.right, self.bottom];
-        // Clip the child HWND, leaving the WebView2 document at full size.
-        // SetWindowRgn takes ownership of a region only on success.
         unsafe {
             let region = if partial {
                 let rect = CreateRectRgn(
@@ -77,8 +75,6 @@ mod apple {
             });
             let ptr = edges.as_ref().map_or(std::ptr::null(), |e| e.as_ptr());
             let scale = f64::from(bounds.map_or(1., |b| b.scale));
-            // Both view and coordinates stay borrowed on UIKit/AppKit's
-            // main thread for the duration of this call. Null hides the host.
             if unsafe { fj_web_place(std::ptr::from_ref(&*view).cast(), ptr, scale) } {
                 Ok(())
             } else {
@@ -90,7 +86,6 @@ mod apple {
     impl Drop for Page {
         fn drop(&mut self) {
             let view = self.engine.webview();
-            // Remove the clipping parent before Wry drops its child.
             unsafe { fj_web_detach(std::ptr::from_ref(&*view).cast()) };
         }
     }
@@ -280,7 +275,6 @@ fn a_moving_child_clips_in_local_pixels_then_releases_the_region() {
         },
         core::w,
     };
-    // A hidden window exercises the region used on the WebView2 child.
     unsafe {
         let hwnd = CreateWindowExW(
             Default::default(),

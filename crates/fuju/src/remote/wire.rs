@@ -1,5 +1,3 @@
-//! Tryanks.Fuju.Web RemoteProtocol v5. Integers and code units are little endian.
-//! The frame has its own string table. Other messages carry inline UTF-16.
 use crate::{Color, Font, Rect, Size};
 use std::io;
 
@@ -138,8 +136,6 @@ impl Reader<'_> {
             Err(invalid())
         }
     }
-    // The client writes an unprefixed UTF-16 list: locale, hour cycle,
-    // then the preferred browser languages in preference order.
     fn language(&self) -> io::Result<String> {
         if self.0.len() > 16_384 || !self.0.len().is_multiple_of(2) {
             return Err(invalid());
@@ -194,9 +190,8 @@ impl Input {
                 let features = r.int()?;
                 let (w, h) = (r.number()?, r.number()?);
                 r.number()?;
-                r.number()?; // physical width and height
+                r.number()?;
                 let (size, scale) = viewport(w, h, r.number()?)?;
-                // Optional locale follows.
                 return Ok(Self::Hello(size, scale, features, r.language()?));
             }
             2 => {

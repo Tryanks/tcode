@@ -1,14 +1,6 @@
-//! A value-based adapter for application-owned render trees.
 use super::*;
 use std::ops::Range;
 
-/// The current properties of one [Branch::node]. Use ordinary builders
-/// for views whose properties can subscribe directly to their inputs.
-///
-/// The layout defaults to a column with `flex_shrink = 0`. A panel that
-/// should compress in a narrow parent can set `layout.flex_shrink = 1.`.
-/// Border widths describe painting.
-/// Reserve space for a border with the corresponding layout properties.
 #[derive(Clone)]
 pub struct Presentation {
     pub layout: Style,
@@ -20,8 +12,6 @@ pub struct Presentation {
     pub popup: Option<PopupOptions>,
     pub test_id: String,
     pub enabled: bool,
-    /// Accept activation. If neither this view nor any ancestor takes
-    /// focus, pressing it leaves the current input session in place.
     pub clickable: bool,
     pub focusable: bool,
     pub focus_on_press: bool,
@@ -49,23 +39,15 @@ pub struct Presentation {
     pub text: Option<Arc<str>>,
     pub text_options: TextOptions,
     pub spans: Vec<TextSpan>,
-    /// Highlight backgrounds in UTF-8 byte ranges. Changing a mark does
-    /// not invalidate paragraph shaping or line breaks.
     pub text_marks: Vec<(Range<usize>, Color)>,
-    /// UTF-8 ranges where the pointer indicates an interactive link.
     pub links: Vec<Range<usize>>,
-    /// Byte offsets of U+FFFC, in the order of the inline child boxes.
     pub inline_offsets: Vec<usize>,
-    /// The application owns the buffer and undo history. Mount a given
-    /// editor in one view at a time and emit again after external writes.
     pub editor: Option<Rc<RefCell<Editor>>>,
     pub placeholder: String,
 }
 
 pub(super) fn column_style() -> Style {
     Style {
-        // Absolute children resolve against their immediate layout box,
-        // including boxes arranged by a custom Element.
         position: taffy::Position::Relative,
         flex_direction: taffy::FlexDirection::Column,
         flex_shrink: 0.,

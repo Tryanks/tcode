@@ -1,12 +1,8 @@
-//! Shared primitive ABI for Metal, D3D11 and wgpu. Coordinates in the primitive
-//! arrays are local. A clip carries both its window-space shape in device pixels
-//! and the full local-to-device transform. Index zero always means identity.
 //! Adapted from Fuju's Graphics/Primitives.cs, Copyright 2026 Tryanks (Apache-2.0).
 
 use crate::{Color, Draw, Image, Paint, Rect, Size};
 use bytemuck::{Pod, Zeroable};
 
-/// All hardware targets store premultiplied colors. Image uses straight RGBA.
 pub(crate) fn straight(w: u32, h: u32, mut pixels: Vec<u8>, bgra: bool) -> Result<Image, String> {
     for p in pixels.as_chunks_mut::<4>().0 {
         if bgra {
@@ -176,8 +172,6 @@ pub(crate) fn rgba(c: Color, opacity: f32) -> Vec4 {
     [r, g, b, a * opacity.clamp(0.0, 1.0)]
 }
 
-/// Convert straight RGBA to the atlas representation before bilinear
-/// filtering. Otherwise transparent texels darken or tint their neighbours.
 pub(crate) fn premultiply(pixels: &mut [u8]) {
     for pixel in pixels.as_chunks_mut::<4>().0 {
         let a = u16::from(pixel[3]);
@@ -217,7 +211,6 @@ impl Instances {
         });
     }
 
-    // A subpixel clip needs both the covering scissor and its exact edge.
     pub fn clip(&mut self, draw: &Draw) -> u32 {
         let a = draw.transform;
         let s = self.scale;
@@ -244,12 +237,8 @@ impl Instances {
                     clip.bounds = [0.; 4];
                     break;
                 };
-                // Each link maps device samples directly to a local shape.
-                // Only the last entry supplies the primitive transform.
                 let link = Clip {
                     frame: [inv.a / s, inv.b / s, inv.c / s, inv.d / s],
-                    // The spare channels hold a signed reciprocal length
-                    // and the transparent edge, both in local coordinates.
                     frame_offset: [
                         inv.tx,
                         inv.ty,
@@ -285,8 +274,6 @@ impl Instances {
     }
 
     fn batch(&mut self, kind: Kind, texture: u32, start: usize) {
-        // Only adjacent compatible draws may be combined. Translucency makes
-        // regrouping by texture across another primitive observably wrong.
         if let Some(last) = self.batches.last_mut()
             && last.kind() == kind
             && last.texture == texture

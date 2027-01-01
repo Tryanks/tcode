@@ -2,9 +2,6 @@ use super::*;
 use taffy::prelude::length;
 
 impl Node {
-    // Taffy lays overflowing RTL children out to the left of the viewport.
-    // Fuju's geometry, access actions and scroll offsets count from the
-    // physical left edge of the whole content on both writing directions.
     pub(super) fn content_shift_x(&self) -> f32 {
         if self.scrollable && self.editor.is_none() && self.layout.style.direction.is_rtl() {
             self.scroll_max.x
@@ -106,8 +103,6 @@ impl Node {
         let lines = self
             .text_layout
             .line_range(y - revision.margin..y + clip.height + revision.margin);
-        // Record small groups of lines. Fractional movement within the group
-        // replays its drawing with the current transform and clip.
         let band = lines.start / 16 * 16..lines.end.next_multiple_of(16).min(count);
         if revision.painted != band {
             self.redraw = true;
@@ -321,8 +316,6 @@ impl Tree {
             n.dirty = true;
             n.redraw = true
         }
-        // Most boxes hand their style directly to the layout engine. Only
-        // allocate a second copy when the parent or visibility overrides it.
         let stack_item = in_stack && n.overlay.is_none() && !n.fragment;
         let overridden = stack_item || n.hidden;
         let mut dirty = n.dirty || overridden != n.layout.override_style.is_some();
@@ -632,8 +625,6 @@ impl Tree {
                 )
             }
         } else if let Some(list) = &n.list {
-            // Keep the large leading/trailing boxes out of the transform
-            // chain. Only mounted rows need to be painted or hit tested.
             let (mut y, gap) = list.origin_and_gap();
             let padding = f64::from(n.padding.y);
             let retained = list.retained_origin();

@@ -24,13 +24,9 @@ pub(in crate::native) fn attach(
         let window = env
             .call_method(activity, "getWindow", "()Landroid/view/Window;", &[])?
             .l()?;
-        // Surface creation has already installed the decor. Avoid asking
-        // Android to construct a view on the native event thread.
         let view = env
             .call_method(&window, "peekDecorView", "()Landroid/view/View;", &[])?
             .l()?;
-        // A custom Activity may already provide its own hierarchy. AccessKit
-        // requires an unclaimed host and does the installation on the UI thread.
         let delegate = env
             .call_method(
                 &view,

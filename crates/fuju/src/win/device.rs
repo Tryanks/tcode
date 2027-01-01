@@ -72,7 +72,6 @@ impl Device for ID3D11Device {
 }
 
 fn blob_bytes(blob: &ID3DBlob) -> &[u8] {
-    // D3DCompile's blob owns its byte array for the lifetime of the interface.
     unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast(), blob.GetBufferSize()) }
 }
 
@@ -160,8 +159,6 @@ struct Storage {
     previous: Vec<u8>,
 }
 
-// Direct3D's DEFAULT buffers are not CPU-readable. Keep a shadow of each
-// structured buffer and upload at most one range, aligned to whole records.
 fn changed(previous: &[u8], next: &[u8], stride: usize) -> std::ops::Range<usize> {
     let shared = previous.len().min(next.len());
     let mut start = 0;
@@ -178,8 +175,6 @@ fn changed(previous: &[u8], next: &[u8], stride: usize) -> std::ops::Range<usize
 }
 
 impl Storage {
-    // Reuse the structured buffer. An explicit byte range prevents a short
-    // source slice from being read up to the buffer's previous high-water mark.
     fn update<T: Pod>(
         &mut self,
         device: &ID3D11Device,
@@ -321,8 +316,6 @@ impl Gpu {
             ..Default::default()
         };
         let (mut b, mut r, mut s, mut u) = (None, None, None, None);
-        // This immediate context belongs exclusively to the renderer, so bind
-        // immutable pipeline state once. The context retains bound objects.
         unsafe {
             device.CreateBlendState(&blend, Some(&mut b))?;
             device.CreateRasterizerState(&raster, Some(&mut r))?;
@@ -415,8 +408,6 @@ impl Gpu {
             ..Default::default()
         };
         let [r, g, b, a] = rgba(clear, 1.);
-        // Upload offsets, pitches, texture indices and primitive spans all
-        // belong to this same immutable frame.
         unsafe {
             for upload in &atlas.uploads {
                 let span = D3D11_BOX {
@@ -468,14 +459,12 @@ impl Gpu {
             bindings.fill(None);
             c.VSSetShaderResources(0, Some(&bindings));
             c.PSSetShaderResources(0, Some(&bindings));
-            // ResizeBuffers requires no outstanding back-buffer references.
             c.OMSetRenderTargets(None, None);
         }
         Ok(())
     }
 }
 
-/// One flip-model swap chain and immediate context per window.
 pub struct Renderer {
     gpu: Gpu,
     chain: Option<IDXGISwapChain1>,
@@ -488,7 +477,6 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    /// Share the inventory used by layout and reset the glyph cache.
     pub fn set_fonts(&mut self, fonts: super::Fonts) {
         self.shaper = Shaper::with_fonts(fonts);
         self.atlas = Atlas::new();
@@ -505,7 +493,6 @@ impl Renderer {
             .map_err(|e| format!("Direct3D initialization failed: {e}"))
     }
 
-    /// A Direct3D device without an HWND, using WARP if necessary.
     pub fn offscreen() -> std::result::Result<Self, String> {
         Self::device()
             .and_then(|gpu| Self::with_device(gpu, None))
@@ -571,8 +558,6 @@ impl Renderer {
         fonts: super::Fonts,
     ) -> std::result::Result<(), String> {
         use raw_window_handle::HasWindowHandle;
-        // Flip chains cannot share one HWND, even during replacement. Flush
-        // deferred destruction before creating the new device and chain.
         let handle = window.window_handle().map_err(|e| e.to_string())?.as_raw();
         self.chain = None;
         unsafe {
@@ -584,7 +569,6 @@ impl Renderer {
         Ok(())
     }
 
-    /// Redraw the current back buffer from the logical scene and present it.
     pub fn render(
         &mut self,
         scene: &Scene,
@@ -656,7 +640,6 @@ impl Renderer {
         }
     }
 
-    /// Draw the scene without touching the back buffer and read straight RGBA.
     pub fn render_pixels(
         &mut self,
         scene: &Scene,
@@ -713,8 +696,6 @@ impl Renderer {
         let row_bytes = w as usize * 4;
         let mut bytes = Vec::with_capacity(row_bytes * h as usize);
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        // The staging copy is readable only for the duration of the map. Its
-        // pitch is device-specific and includes padding the image must omit.
         unsafe {
             context.CopyResource(&copy, &target);
             context.Map(&copy, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
@@ -746,8 +727,6 @@ mod tests {
         assert_eq!(changed(&before[..2], &before, 2), 2..6);
     }
 
-    // Exercise shader compilation, instance layout and the atlas without
-    // requiring a desktop session or taking focus from the foreground app.
     #[test]
     fn warp_draws_cached_glyphs_with_subpixel_layout() {
         let gpu = Gpu::create(D3D_DRIVER_TYPE_WARP).unwrap();

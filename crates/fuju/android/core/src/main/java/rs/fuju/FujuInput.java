@@ -25,8 +25,6 @@ import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 
-/** Hosts Android's synchronous input queries on the main thread. The native
- * event loop receives immutable batches, never a borrowed Editable. */
 public final class FujuInput {
     private final Handler main = new Handler(Looper.getMainLooper());
     interface Output {
@@ -91,8 +89,6 @@ public final class FujuInput {
 
     public void blur() { main.post(() -> { if (view != null) view.blur(); }); }
 
-    // Let the platform handle the root destination and let a visible IME
-    // dismiss itself before the application's navigation stack changes.
     public void back(boolean enabled) {
         if (Build.VERSION.SDK_INT < 33) return;
         main.post(() -> {
@@ -324,7 +320,6 @@ public final class FujuInput {
         @Override public Editable getEditable() { return closed ? null : buffer; }
 
         @Override public void closeConnection() {
-            // Android can close the old connection after restartInput.
             closed = true;
             if (client.active == this) client.active = null;
         }
@@ -358,8 +353,6 @@ public final class FujuInput {
             Batch b = new Batch(buffer.toString(), Selection.getSelectionStart(buffer),
                     Selection.getSelectionEnd(buffer), from, to);
             if (b.matches(client.state)) return;
-            // A deleteSurroundingText call may split a UTF-16 pair even
-            // when both final offsets are legal. Ask for a fresh snapshot.
             for (int i = 0; i < b.text.length(); i++) {
                 char ch = b.text.charAt(i);
                 if (Character.isSurrogate(ch)) {
@@ -403,8 +396,6 @@ public final class FujuInput {
 
         private void action() {
             if (closed || client.active != this) return;
-            // A batch can commit a corrected word and press Send in one turn.
-            // Publish its final text before dispatching the action.
             if (depth > 0) pendingAction = true;
             else output.send(client.session, 1, null, 0, 0, 0, 0);
         }
@@ -439,7 +430,6 @@ public final class FujuInput {
             ClipData data = cb.getPrimaryClip();
             if (data == null || data.getItemCount() == 0) return;
             CharSequence text = data.getItemAt(0).getText();
-            // A content URI can still be meaningful to a paste handler.
             output.send(client.session, 3, text == null ? null : text.toString(), 0, 0, 0, 0);
         }
 

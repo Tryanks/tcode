@@ -1,5 +1,4 @@
 // Adapted from Fuju.texels.wgsl, eimsound/Fuju. Copyright 2026 Tryanks, Apache-2.0.
-// Only the definitions used by the Rust scene pipelines are included.
 
 @group(0) @binding(1) var quad_texels: texture_2d<u32>;
 @group(0) @binding(2) var sprite_texels: texture_2d<u32>;

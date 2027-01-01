@@ -10,8 +10,6 @@
 #define General UIPasteboard.generalPasteboard
 #endif
 
-// Each operation borrows bytes synchronously or returns a malloc copy. A
-// denied pasteboard read is an unavailable value for the application.
 static uint8_t *copyBytes(NSData *data, size_t *len) {
     if (!data || data.length > 256 * 1024 * 1024) return NULL;
     *len = data.length;

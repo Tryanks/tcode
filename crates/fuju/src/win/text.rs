@@ -12,13 +12,11 @@ use windows::{
     core::{BOOL, HSTRING, IUnknown, Interface, Ref, Result, implement, w},
 };
 
-/// DirectWrite layout and hit testing, in logical pixels.
 #[derive(Clone)]
 pub struct Fonts(IDWriteFactory2, Option<std::rc::Rc<FontFiles>>);
 
 struct FontFiles {
     collection: IDWriteFontCollection,
-    // Keep the registered loader until all copies of the collection go away.
     _registration: Registration,
 }
 
@@ -45,7 +43,6 @@ impl Fonts {
         }
     }
 
-    /// Combine in-memory application fonts and the system collection.
     pub fn with_faces(faces: &[crate::Typeface]) -> std::result::Result<Self, String> {
         Self::load(faces).map_err(|e| format!("DirectWrite could not load application fonts: {e}"))
     }
@@ -61,7 +58,6 @@ impl Fonts {
                 let builder = registered.0.CreateFontSetBuilder()?;
                 for face in faces {
                     let bytes = face.bytes();
-                    // No owner object requests DirectWrite's copy of the data.
                     let file = registered.1.CreateInMemoryFontFileReference(
                         &fonts.0,
                         bytes.as_ptr().cast(),
@@ -157,8 +153,6 @@ impl Fonts {
                 }
             }
             let mut count = 0;
-            // Explicit Unicode separators can force multiple lines even
-            // with wrapping disabled. Preserve the first line's baseline.
             if let Err(error) = layout.GetLineMetrics(Some(&mut line), &mut count) {
                 if count < 2 {
                     return Err(error);
@@ -250,8 +244,6 @@ impl IDWritePixelSnapping_Impl for Collector_Impl {
     }
 }
 
-// The callback is synchronous. Copy offsets and retain faces, since all
-// pointers in the run cease to be valid as soon as DrawGlyphRun returns.
 fn collect(
     output: &mut Vec<Glyph>,
     run: &DWRITE_GLYPH_RUN,
@@ -263,8 +255,6 @@ fn collect(
     if run.glyphIndices.is_null() {
         return Err(E_POINTER.into());
     }
-    // A color layer may omit advances when they equal the font's design
-    // widths. In that case the em scale belongs to the layer's fallback face.
     let mut metrics = DWRITE_FONT_METRICS::default();
     if run.glyphAdvances.is_null() {
         unsafe { face.GetMetrics(&mut metrics) };
@@ -323,8 +313,6 @@ impl IDWriteTextRenderer_Impl for Collector_Impl {
         desc: *const DWRITE_GLYPH_RUN_DESCRIPTION,
         _: Ref<IUnknown>,
     ) -> Result<()> {
-        // Only Shaper::shape constructs this private renderer and passes a
-        // mutable vector as its drawing context. No pointer escapes the call.
         let output = unsafe { (ctx as *mut Vec<Glyph>).as_mut() }.ok_or(E_POINTER)?;
         let run = unsafe { raw.as_ref() }.ok_or(E_POINTER)?;
         if let Ok(layers) = unsafe {
@@ -351,8 +339,6 @@ impl IDWriteTextRenderer_Impl for Collector_Impl {
         }
     }
 
-    // Only plain text is passed to this collector. Decorations and inline
-    // objects, when present, are separate primitives in the scene.
     fn DrawUnderline(
         &self,
         _: *const c_void,
@@ -393,8 +379,6 @@ pub(super) struct Shaper {
     fonts: Fonts,
     collector: IDWriteTextRenderer,
     cache: crate::instances::runs::Runs<Glyph>,
-    // The atlas uses the COM address as a key. Keep a reference even when
-    // the last shaped line using that face has been evicted.
     atlas_faces: HashMap<usize, IDWriteFontFace>,
 }
 
@@ -515,7 +499,6 @@ impl Shaper {
         };
         let (contrast, gamma) =
             unsafe { (params.GetGrayscaleEnhancedContrast(), params.GetGamma()) };
-        // Fuju GlyphCorrection / DWrite_GetGammaRatios, gamma 1.0 to 2.2.
         let table = [
             [0.0000, 0.0000, 0.0000, 0.0000],
             [0.0166, -0.0807, 0.2227, -0.0751],
@@ -559,8 +542,6 @@ fn raster(
         glyphAdvances: &zero,
         ..Default::default()
     };
-    // DirectWrite owns the analysis. The one COM reference added to the input
-    // ABI struct must be released on both the failure and success paths.
     let analysis = unsafe {
         factory.CreateGlyphRunAnalysis(
             &run,
@@ -583,7 +564,6 @@ fn raster(
     if r.right.abs_diff(r.left) > 8192 || r.bottom.abs_diff(r.top) > 8192 {
         return Err(E_INVALIDARG.into());
     }
-    // Transparent gutter for samples under rotated or scaled transforms.
     r.left -= 1;
     r.top -= 1;
     r.right += 1;

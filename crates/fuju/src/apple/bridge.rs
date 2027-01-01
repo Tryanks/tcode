@@ -1,5 +1,3 @@
-//! Mirrors bridge.h. All frame pointers borrow Rust memory for the duration of
-//! fj_metal_submit. Commands retain only Metal resources once it returns.
 use super::Object;
 use crate::instances::Batch;
 use std::ffi::c_void;
@@ -63,7 +61,6 @@ pub(super) struct Bitmap {
 }
 impl Drop for Bitmap {
     fn drop(&mut self) {
-        // Both bitmap-producing functions allocate with calloc.
         unsafe { free(self.pixels.cast()) }
     }
 }

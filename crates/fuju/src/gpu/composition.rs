@@ -1,6 +1,3 @@
-//! A Wayland child occupies the clipped portion of the document. Pass an
-//! empty input region to the compositor so the window continues to receive
-//! events for all children, including the transparent foreground.
 use super::{Present, Presentation, Renderer, Scene, Size, State};
 use crate::native::composition::{LayerPlacement, LayerTarget};
 use raw_window_handle::{
@@ -62,7 +59,6 @@ pub(crate) struct Platform {
     shm: WlShm,
     queue: EventQueue<Events>,
     conn: Connection,
-    // The guest connection and all of its objects drop before this window.
     window: Arc<Window>,
 }
 fn error(e: impl std::fmt::Display) -> String {
@@ -78,8 +74,6 @@ impl Platform {
         else {
             return Err("Expected a Wayland surface".into());
         };
-        // winit owns both objects. A guest backend uses a private callback
-        // queue on the original display and never disconnects it.
         let backend = unsafe { Backend::from_foreign_display(display.display.as_ptr().cast()) };
         let conn = Connection::from_backend(backend);
         let id =
@@ -129,8 +123,6 @@ impl Platform {
                 }
             }
         }
-        // Positions and stacking become visible with the parent presentation.
-        // Never wait for another event here. winit owns the display read.
         self.conn.backend().dispatch_inner_queue().map_err(error)?;
         self.queue.dispatch_pending(&mut Events).map_err(error)?;
         Ok(())
@@ -159,7 +151,6 @@ impl Plane {
         let empty = p.compositor.create_region(&q, ());
         surface.set_input_region(Some(&empty));
         empty.destroy();
-        // The client may set its own viewport on a document surface.
         let viewport = if full_window {
             p.viewporter
                 .as_ref()
@@ -185,8 +176,6 @@ impl Plane {
         })
     }
     fn hide(&mut self) {
-        // Destroying the role unmaps the child immediately. Its wl_surface
-        // stays alive and may take the subsurface role again on reappearance.
         if let Some(role) = self.role.take() {
             role.destroy()
         }
@@ -283,8 +272,6 @@ impl Layer {
                 || last.font_revision != state.font_revision
                 || last.items != scene.items
         }) {
-            // A cursor blink elsewhere in the window must not transfer a
-            // full-size static overlay through shared memory.
             fg.transfer(p, state, scene, size, scale)?;
             fg.last = Some(LastTransfer {
                 size,
@@ -306,7 +293,6 @@ struct LastTransfer {
 
 struct Foreground {
     last: Option<LastTransfer>,
-    // Drop the wgpu surface before destroying its wl_surface.
     target: Option<Presentation>,
     plane: Plane,
     device: Arc<std::sync::atomic::AtomicBool>,
@@ -327,8 +313,6 @@ impl Foreground {
         plane: &Plane,
         state: &State,
     ) -> Result<Option<Presentation>, String> {
-        // wgpu's GLES surface only advertises opaque composition. Use the
-        // same GPU shader with an alpha-preserving transfer on such devices.
         if state.adapter.get_info().backend != wgpu::Backend::Vulkan {
             return Ok(None);
         }
@@ -336,8 +320,6 @@ impl Foreground {
             raw_display_handle: Some(p.window.display_handle().map_err(error)?.as_raw()),
             raw_window_handle: plane.handle()?.as_raw(),
         };
-        // Stack drops the presentation, plane and guest connection in that
-        // order. The window keeps the original display alive throughout.
         let surface = unsafe { state.instance.create_surface_unsafe(raw) }.map_err(error)?;
         let caps = surface.get_capabilities(&state.adapter);
         let mut config = state.presentation.as_ref().unwrap().config.clone();
@@ -365,7 +347,6 @@ impl Foreground {
         scale: f32,
     ) -> Result<(), String> {
         let mut image = state.painter.readback(scene, size, scale, state.format)?;
-        // wl_shm ARGB8888 is a native-endian premultiplied word.
         for pixel in image.bytes.as_chunks_mut::<4>().0 {
             if !image.bgra {
                 pixel.swap(0, 2)
@@ -395,7 +376,6 @@ impl Foreground {
         self.plane.surface.attach(Some(&buffer), 0, 0);
         self.plane.surface.damage(0, 0, i32::MAX, i32::MAX);
         self.plane.surface.commit();
-        // The fd is unique to this commit and will never be written again.
         buffer.destroy();
         Ok(())
     }

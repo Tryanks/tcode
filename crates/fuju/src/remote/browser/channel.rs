@@ -1,10 +1,6 @@
-//! Binary messages between a trusted application script and its UI.
-//! No application payload is interpreted as a clipboard or file operation.
 use super::*;
 
 impl Browser {
-    /// Set the receiver for this page's application messages. The receiver
-    /// is weak and belongs to its UI scope. Senders supply untrusted bytes.
     pub fn set_receiver(&self, receiver: crate::Addr<Vec<u8>>) -> io::Result<()> {
         let s = self.services()?;
         let mut q = s.queue.lock().unwrap();
@@ -15,9 +11,6 @@ impl Browser {
         Ok(())
     }
 
-    /// Send opaque bytes to the application's 'fuju:message' listener.
-    /// A payload must be smaller than [crate::remote::MAX_MESSAGE_BYTES].
-    /// The undrained application queue is limited to 4 MiB per connection.
     pub fn post(&self, bytes: &[u8]) -> io::Result<()> {
         if bytes.len() >= crate::remote::MAX_MESSAGE_BYTES {
             return Err(bad_input());

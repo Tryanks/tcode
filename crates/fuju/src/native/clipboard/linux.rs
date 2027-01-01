@@ -22,7 +22,6 @@ impl Clipboard {
         .ok()
     }
 
-    /// Convert the current selection to PNG using the same Linux image codec.
     pub fn read_encoded_image(&mut self) -> Option<(&'static str, Vec<u8>)> {
         use image::{ImageEncoder, codecs::png::PngEncoder};
         let image = self.pixels()?;

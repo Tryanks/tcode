@@ -1,7 +1,3 @@
-//! Native child web views. The `webview` feature adds these methods to
-//! [Ui] and [View]. A host owns one [WebViews] for the lifetime of its window.
-//! Native overlays need an axis-aligned rectangular viewport. On Wayland,
-//! WebKit frames go through the ordinary clip, transform and opacity stack.
 #[cfg(target_os = "android")]
 use crate::native::Window;
 use crate::{Addr, App, Cx, Gone, NodeId, Rect, Role, TextInput, Ui, View};
@@ -29,31 +25,24 @@ type Configure =
 #[cfg(not(target_os = "android"))]
 type Opened = Rc<dyn Fn(Result<Rc<wry::WebView>, String>)>;
 
-/// Options applied before the first navigation. A hidden size permits
-/// loading a background page before it has a visible layout rectangle.
 #[derive(Default, Clone)]
 pub struct WebOptions {
     pub initialization_script: String,
     pub user_agent: Option<String>,
-    /// On Linux, draw WebKit into this node. Always enabled on Wayland.
     pub composited: bool,
     pub hidden_size: Option<crate::Size>,
 }
 
-/// Native callbacks enter the UI event queue. Treat page messages and
-/// reported URLs as untrusted input, including messages from subframes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum WebEvent {
     Started(String),
     Finished(String),
     Title(String),
-    /// A synchronous JavaScript expression returned a JSON value or threw.
     Evaluated {
         request: u64,
         result: Result<serde_json::Value, String>,
     },
-    /// A PNG of the visible viewport in the browser engine.
     Captured {
         request: u64,
         result: Result<Arc<[u8]>, String>,
@@ -62,9 +51,7 @@ pub enum WebEvent {
         url: String,
         text: String,
     },
-    /// An attempted popup, download or unsupported navigation.
     Blocked(String),
-    /// Failure to create, position, or send a command to the engine.
     Error(String),
 }
 
@@ -81,8 +68,6 @@ enum Command {
     Message { target: String, text: String },
 }
 
-/// A weak, thread-safe command address. Commands run after the next UI flush.
-/// [Gone] means the original node's scope has closed.
 #[derive(Clone)]
 pub struct WebViewHandle(Addr<Command>);
 
@@ -123,8 +108,6 @@ fn expression(js: &str) -> String {
 
 fn evaluated(events: &Listeners, request: u64, response: &str) {
     let result = (|| {
-        // All engines serialize a JavaScript string once. Its contents
-        // distinguish null from a script failure and retain error text.
         let json: String =
             serde_json::from_str(response).map_err(|_| "No script result".to_owned())?;
         let mut object: serde_json::Value =
@@ -157,27 +140,21 @@ impl WebViewHandle {
     pub fn stop(&self) -> Result<(), Gone> {
         self.send(Command::Stop)
     }
-    /// Give keyboard input to the page or return it to the parent.
     pub fn focus(&self, page: bool) -> Result<(), Gone> {
         self.send(Command::Focus(page))
     }
     pub fn zoom(&self, factor: f64) -> Result<(), Gone> {
         self.send(Command::Zoom(factor))
     }
-    /// Run trusted application code in the current document.
     pub fn run(&self, script: impl Into<String>) -> Result<(), Gone> {
         self.send(Command::Run(script.into()))
     }
-    /// Evaluate a synchronous expression after Finished. The event carries
-    /// this request number. Use post_message for asynchronous page code.
     pub fn evaluate(&self, request: u64, expression: impl Into<String>) -> Result<(), Gone> {
         self.send(Command::Evaluate(request, expression.into()))
     }
     pub fn capture(&self, request: u64) -> Result<(), Gone> {
         self.send(Command::Capture(request))
     }
-    /// Sends a string using `window.postMessage`. Supply the destination
-    /// origin explicitly. The page receives a standard `message` event.
     pub fn post_message(
         &self,
         target_origin: impl Into<String>,
@@ -221,13 +198,10 @@ pub(crate) struct Mount {
 }
 
 impl Ui<'_> {
-    /// Navigates when the bound HTTP(S) URL changes. Use a size modifier
-    /// or [View::grow] to give the page space.
     pub fn webview(&mut self, url: impl TextInput) -> View<'_> {
         self.webview_source(url, Source::Url)
     }
 
-    /// Displays an HTML document. Updating the input replaces the document.
     pub fn webview_html(&mut self, html: impl TextInput) -> View<'_> {
         self.webview_source(html, Source::Html)
     }
@@ -286,8 +260,6 @@ impl Ui<'_> {
 }
 
 impl View<'_> {
-    /// Set the initial browser options on a view created by [Ui::webview]. Panics on other
-    /// views.
     pub fn web_options(self, options: WebOptions) -> Self {
         self.tree.borrow_mut().nodes[self.id]
             .webview
@@ -296,8 +268,6 @@ impl View<'_> {
             .options = Rc::new(options);
         self
     }
-    /// Customize the system browser builder before loading the first document.
-    /// A replacement handler assumes responsibility for that event.
     #[cfg(not(target_os = "android"))]
     pub fn configure_webview(
         self,
@@ -306,8 +276,6 @@ impl View<'_> {
         self.try_configure_webview(move |builder| Ok(f(builder)))
     }
 
-    /// Configure the engine before the initial navigation. Returning an
-    /// error prevents creation. The same source is not retried every frame.
     #[cfg(not(target_os = "android"))]
     pub fn try_configure_webview(
         self,
@@ -321,9 +289,6 @@ impl View<'_> {
         self
     }
 
-    /// Receive the result of each engine creation attempt on the window
-    /// thread. An engine can exist before navigation finishes. Drop shared
-    /// references when the view leaves the window.
     #[cfg(not(target_os = "android"))]
     pub fn on_webview_opened(
         self,
@@ -337,8 +302,6 @@ impl View<'_> {
         self
     }
 
-    /// Subscribes to page events. Registering the first listener also enables
-    /// the page's `window.ipc.postMessage(string)` bridge.
     pub fn on_web_event(self, receive: impl FnMut(&mut Cx, WebEvent) + 'static) -> Self {
         let tx = self.rt.inbox(self.scope, receive);
         let mut tree = self.tree.borrow_mut();
@@ -351,7 +314,6 @@ impl View<'_> {
         self
     }
 
-    /// Get a handle for controlling the embedded browser. Panics if this view has no WebView.
     pub fn webview_handle(&self) -> WebViewHandle {
         self.tree.borrow().nodes[self.id]
             .webview
@@ -369,15 +331,11 @@ struct Bounds {
     right: i32,
     bottom: i32,
     scale: f32,
-    /// Visible device-pixel edges, relative to the window, before converting
-    /// to the browser child's coordinates.
     viewport: [i32; 4],
 }
 
 impl Bounds {
     fn new(bounds: Rect, scale: f32) -> Self {
-        // Child surfaces are rasterized by the OS. Snap the edges separately
-        // so two adjacent rectangles have exactly one common boundary.
         let left = (bounds.x * scale).round() as i32;
         let top = (bounds.y * scale).round() as i32;
         let right = (bounds.right() * scale).round() as i32;
@@ -419,14 +377,10 @@ impl Request {
     }
 }
 
-/// Snapshot everything before calling a browser. Native dispatch may pump a
-/// platform message loop and must never share a borrow of the mounted tree.
 fn requests(app: &App) -> Vec<Request> {
     let mut tree = app.tree.borrow_mut();
     let tree = &mut *tree;
     let mut result = Vec::new();
-    // Popups are placed last. The native child sits above everything drawn
-    // by the renderer, so restrict it to the topmost popup's subtree.
     let first = tree
         .order
         .iter()
@@ -504,8 +458,6 @@ fn navigable(url: &str) -> bool {
     })
 }
 
-/// Per-window native page owner. Drop this before destroying its window.
-/// The built-in host manages these calls automatically.
 #[derive(Default)]
 pub struct WebViews {
     pages: HashMap<NodeId, Page>,
@@ -515,8 +467,6 @@ pub struct WebViews {
 }
 
 impl WebViews {
-    /// Bind the live NativeActivity before syncing. The built-in host does this
-    /// at surface creation. Pages close before the activity is replaced.
     #[cfg(target_os = "android")]
     pub fn set_activity(&mut self, activity: &android_activity::AndroidApp) {
         if self.activity.as_ref() != Some(activity) {
@@ -524,8 +474,6 @@ impl WebViews {
             self.activity = Some(activity.clone());
         }
     }
-    /// Pause the pages when releasing the Android surface. Resume them
-    /// when the same Activity has a new drawing surface.
     #[cfg(target_os = "android")]
     pub fn pause(&mut self, paused: bool) -> Result<(), String> {
         for page in self.pages.values_mut() {
@@ -533,21 +481,16 @@ impl WebViews {
         }
         Ok(())
     }
-    /// A JNI global reference to the Android peer for a mounted page.
-    /// Its Java methods enqueue work on the Activity's main thread.
     #[cfg(target_os = "android")]
     pub fn android_peer(&self, id: NodeId) -> Option<&jni::objects::GlobalRef> {
         self.pages.get(&id).map(|p| &p.peer)
     }
 
-    /// A mounted browser borrowed on its owning UI thread. The reference
-    /// expires at the next synchronization or when the window closes.
     #[cfg(not(target_os = "android"))]
     pub fn engine(&self, id: NodeId) -> Option<&wry::WebView> {
         self.pages.get(&id).map(|p| p.engine.as_ref())
     }
 
-    /// Synchronizes the engines to the last layout, after painting.
     pub fn sync(&mut self, window: &Window, app: &App) -> Result<(), String> {
         let mounts = requests(app);
         self.pages
@@ -589,7 +532,6 @@ impl WebViews {
                     } else if self.failed.contains_key(&req.id) {
                         receive(Err("Navigation was blocked".into()));
                     }
-                    // An unplaced view without a hidden size is still pending.
                 }
             }
         }
@@ -653,13 +595,11 @@ impl WebViews {
         Ok(())
     }
 
-    /// Closes all pages, e.g. on window teardown.
     pub fn clear(&mut self) {
         self.pages.clear();
         self.failed.clear();
     }
 
-    /// Drives the GTK loop on Linux. When true, arrange another wakeup.
     #[cfg(target_os = "linux")]
     pub fn pump(&mut self) -> bool {
         if self.pages.is_empty() {

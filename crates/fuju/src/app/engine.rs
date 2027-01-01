@@ -1,4 +1,3 @@
-//! Run custom layout alongside flex and grid, with one cache per mounted node.
 use super::*;
 use slotmap::{KeyData, SlotMap};
 use taffy::{
@@ -15,8 +14,6 @@ pub(crate) struct LayoutNode {
     pub(super) cache: taffy::Cache,
     measured_parent_height: Option<f32>,
     pub(crate) visible: bool,
-    // An index is valid only if the parent's current list still points back.
-    // Changing layout methods can discard that list between passes.
     placement_index: usize,
     pub(crate) placed: Option<Vec<(NodeId, Option<Rect>)>>,
     grid: Option<taffy::DetailedLayoutInfo>,
@@ -79,8 +76,6 @@ pub(super) fn compute(tree: &mut Tree, fonts: &dyn TextSystem, size: Size) {
     );
 }
 
-/// A view of the mounted, visible children of a custom container. Structural
-/// branches are transparent. Popups have a separate layout against the window.
 pub struct LayoutChildren<'a> {
     engine: Engine<'a>,
     parent: NodeId,
@@ -123,21 +118,16 @@ impl LayoutChildren<'_> {
     pub fn font(&self) -> &Font {
         &self.engine.nodes[self.parent].inherited_font
     }
-    /// Only the final pass commits child rectangles. Keep any state used for
-    /// painting from this pass, never from an intrinsic measurement.
     pub fn is_final(&self) -> bool {
         self.final_pass
     }
-    /// First baseline in the content box, measured from the top.
     pub fn set_baseline(&mut self, y: f32) {
         assert!(y.is_finite());
         self.baseline = Some(y)
     }
-    /// Measure without committing a size, position, focus or scroll offset.
     pub fn measure(&mut self, index: usize, limits: Limits) -> Size {
         self.measure_inner(index, limits, false).0
     }
-    /// Return the child's first baseline when it supplies one.
     pub fn measure_with_baseline(&mut self, index: usize, limits: Limits) -> (Size, Option<f32>) {
         self.measure_inner(index, limits, true)
     }
@@ -150,16 +140,11 @@ impl LayoutChildren<'_> {
         let child = self.id(index);
         let key = child.to_u64().into();
         let mut input = self.input(limits, RunMode::ComputeSize);
-        // Custom containers can keep the same child limits as their own
-        // height changes. Taffy's size-only cache compares parent width
-        // alone, but percentages also need the current parent height.
         let child_layout = &mut self.engine.nodes[child].layout;
         if child_layout.measured_parent_height != input.parent_size.height {
             child_layout.measured_parent_height = input.parent_size.height;
             child_layout.cache.clear();
         }
-        // A width clamped by the parent can change wrapping and thus height.
-        // Taffy's size-only cache stores no baseline.
         for _ in 0..3 {
             let out = if baseline {
                 self.engine.uncached(key, input, None)
@@ -203,13 +188,9 @@ impl LayoutChildren<'_> {
             ..LayoutInput::HIDDEN
         }
     }
-    /// Set the border box relative to the parent's content origin. Children
-    /// draw and hit-test in placement order. Unplaced children stay mounted
-    /// and have no paint, hit area or accessibility entry.
     pub fn place(&mut self, index: usize, rect: Rect) {
         self.commit(index, rect, None)
     }
-    /// Clip the child and its descendants in the same coordinates as rect.
     pub fn place_clipped(&mut self, index: usize, rect: Rect, clip: Rect) {
         self.commit(index, rect, Some(clip))
     }
@@ -383,8 +364,6 @@ impl Engine<'_> {
                 }
             },
         );
-        // An explicitly sized leaf can skip measurement. Baseline alignment
-        // still needs its actual text metrics at the resolved width.
         if self.nodes[id].text.is_some() {
             let n = &mut self.nodes[id];
             n.typeset(self.fonts, (output.size.width - reserved.width).max(0.));
@@ -498,8 +477,6 @@ impl taffy::LayoutContainingBlock for Engine<'_> {
     fn get_oof_item_style(&self, key: Id) -> &Style {
         self.get_core_container_style(key)
     }
-    // Draws follow the logical tree. Hoisted IDs are only needed by Taffy's
-    // optional pixel-rounding walk.
     fn clear_hoisted_children(&mut self, _: Id) {}
     fn add_hoisted_children(&mut self, _: Id, _: &[Id]) {}
     fn get_detailed_layout_info(&self, key: Id) -> &taffy::DetailedLayoutInfo {

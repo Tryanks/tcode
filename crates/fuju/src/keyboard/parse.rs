@@ -1,17 +1,13 @@
-//! Parse one press. Sequences and user-defined action names belong to the
-//! application that owns the key map.
 use super::*;
 use std::{fmt, str::FromStr};
 use unicode_segmentation::UnicodeSegmentation;
 
-/// An error in a single key combination.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ParseKeyError {
     MissingKey,
     UnknownKey(String),
     UnknownModifier(String),
     RepeatedModifier(String),
-    /// A platform-relative shortcut needs a window's editing convention.
     NeedsConvention,
 }
 
@@ -92,8 +88,6 @@ fn logical(s: &str) -> Result<String, ParseKeyError> {
 impl FromStr for Shortcut {
     type Err = ParseKeyError;
 
-    /// Parse a logical key or a physical position in brackets. For example
-    /// `Primary+Shift+P`, `Ctrl-Enter`, `Ctrl++`, or `Alt+[KeyQ]`.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let mut rest = s.trim();
         let mut modifiers = Modifiers::default();
@@ -134,8 +128,6 @@ impl FromStr for Shortcut {
 }
 
 impl Shortcut {
-    /// Simulate a press, resolving Primary for the destination window.
-    /// This supplies no committed text or input method activity.
     pub fn press(&self, convention: EditingConvention) -> KeyInput {
         let mut press = KeyInput::press("", self.resolved_modifiers(convention));
         match &self.key {

@@ -1,4 +1,3 @@
-//! An application owns all of its visual components.
 use fuju::prelude::*;
 
 const INK: Color = Color::hex(0x162f29);

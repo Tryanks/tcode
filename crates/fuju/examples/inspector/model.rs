@@ -12,7 +12,6 @@ pub struct Request {
 }
 
 impl Request {
-    // All requests are synthetic. Sampling never opens a connection.
     pub fn sample(i: usize) -> Self {
         const PATHS: [&str; 7] = [
             "/api/projects",
@@ -94,8 +93,6 @@ impl Inspector {
             errors: ui.state(false),
             live: ui.state(false),
         };
-        // Only a filter change needs a scan. The projection reads committed
-        // input, so IME composition does not replace the result set.
         ui.effect(
             move |rx| model.filter(rx),
             move |cx, (query, errors)| {
@@ -125,7 +122,6 @@ impl Inspector {
     }
 
     pub fn stream(self, ui: &mut Ui) -> Addr<Vec<Request>> {
-        // A worker can deliver batches through this same weak address.
         let source = ui.inbox(move |cx, mut batch: Vec<Request>| {
             let (query, errors) = self.filter(cx);
             let start = self.records.with(cx, Vec::len);
@@ -160,7 +156,6 @@ impl Inspector {
     }
 
     pub fn inspect(self, cx: &mut Cx, index: usize, request: Request) {
-        // Ownership follows the record, independent of the visible rows.
         let note = self
             .notes
             .or_insert_with(cx, index, |owner| Note {

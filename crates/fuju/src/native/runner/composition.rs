@@ -1,6 +1,3 @@
-//! Native surfaces between ordinary drawing commands. The UI tree owns the
-//! factory. The window owns the client, its native handle and the transparent
-//! foreground above it, in that destruction order.
 use super::{Renderer, Window};
 use crate::{App, Color, Draw, NodeId, PaintTarget, Point, Rect, Scene, View, ui::Node};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -13,25 +10,16 @@ use crate::gpu::composition as platform;
 #[cfg(target_os = "windows")]
 use crate::win::composition as platform;
 
-/// The native object remains usable until the returned client is dropped.
-/// Keep platform resources on the window thread. Do not destroy the supplied
-/// surface or change its parent.
 pub struct LayerTarget<'a> {
     pub window: &'a Window,
-    /// Child wl_surface with an empty input region. Supply a buffer for only
-    /// the visible portion and size it to fit the logical viewport.
     #[cfg(target_os = "linux")]
     pub surface: raw_window_handle::WindowHandle<'a>,
-    /// A clipped, positioned child visual for the full content rectangle.
     #[cfg(target_os = "windows")]
     pub visual: &'a windows::Win32::Graphics::DirectComposition::IDCompositionVisual,
-    /// A borrowed CALayer in full content coordinates, with a top-left origin.
     #[cfg(target_vendor = "apple")]
     pub layer: std::ptr::NonNull<std::ffi::c_void>,
 }
 
-/// Test the window system before building the branch that hosts native content.
-/// On Linux this requires Wayland. Device initialization can still fail.
 pub fn supported(window: &Window) -> bool {
     match window.window_handle().map(|h| h.as_raw()) {
         #[cfg(target_os = "linux")]
@@ -44,7 +32,6 @@ pub fn supported(window: &Window) -> bool {
     }
 }
 
-/// One rectangle in physical pixels. Opposite edges are rounded independently.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PixelRect {
     pub x: i32,
@@ -66,7 +53,6 @@ impl PixelRect {
     }
 }
 
-/// Geometry in logical window coordinates, including ancestor scrolling.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LayerPlacement {
     pub bounds: Rect,
@@ -76,11 +62,9 @@ pub struct LayerPlacement {
     pub focused: bool,
 }
 impl LayerPlacement {
-    /// The complete document rectangle, even when partially clipped.
     pub fn pixels(self) -> PixelRect {
         PixelRect::new(self.bounds, self.scale)
     }
-    /// Visible pixels relative to the document's top left.
     pub fn crop(self) -> PixelRect {
         let mut r = PixelRect::new(self.viewport, self.scale);
         let full = self.pixels();
@@ -90,13 +74,9 @@ impl LayerPlacement {
     }
 }
 
-/// Drop the client to disconnect its native drawing or release an imported
-/// surface. Input is routed to the owning view through ordinary UI events.
 pub trait LayerClient: 'static {
     fn window_moved(&mut self) {}
 
-    /// Called on attachment and when the placement changes. None hides the
-    /// surface temporarily, preserving the client and its content.
     fn place(&mut self, placement: Option<LayerPlacement>) -> Result<(), String>;
 }
 impl<F: FnMut(Option<LayerPlacement>) -> Result<(), String> + 'static> LayerClient for F {
@@ -108,10 +88,6 @@ impl<F: FnMut(Option<LayerPlacement>) -> Result<(), String> + 'static> LayerClie
 pub(crate) type Factory = Rc<dyn Fn(LayerTarget<'_>) -> Result<Box<dyn LayerClient>, String>>;
 
 impl View<'_> {
-    /// Mount external content above the view's background and below its
-    /// children and foreground. The factory runs outside any tree borrow,
-    /// once per attachment. Keep a replacement factory available for a new
-    /// device. Send callbacks through an inbox owned by the mounted scope.
     pub fn native_layer<C: LayerClient>(
         self,
         create: impl Fn(LayerTarget<'_>) -> Result<C, String> + 'static,
@@ -122,8 +98,6 @@ impl View<'_> {
     }
 }
 
-/// External surfaces cannot reproduce a partial alpha, a rotation or a clip
-/// with a cut-out. Never let a client paint outside the visible area.
 pub(crate) fn visible(n: &Node, scale: f32) -> bool {
     let r = n.viewport;
     let px = PixelRect::new(r, scale);
@@ -153,8 +127,6 @@ struct Segment {
     above: Scene,
 }
 
-/// Split at the exact position of each layer, including a node that paints
-/// nothing. Children, foreground and popups retain their normal draw order.
 struct Plan<'a> {
     base: &'a mut Scene,
     segments: &'a mut Vec<Segment>,
@@ -236,8 +208,6 @@ impl Stack {
             self.platform = Some(platform::Platform::new(window, renderer)?);
         }
         let platform = self.platform.as_mut().unwrap();
-        // Release the tree before disconnecting clients. A platform destructor
-        // can enter a native message loop.
         self.mounted
             .retain(|id, _| app.tree.borrow().nodes.contains_key(*id));
         for (id, mount) in &mut self.mounted {

@@ -47,7 +47,6 @@ fn refresh_replaces_bindings_but_keeps_the_input_session_and_inbox() {
                     field,
                     |mut v, mounted| {
                         if !mounted {
-                            // Sibling overlays can still anchor to the last placement.
                             assert!(editor.borrow().geometry().is_some());
                         }
                         if mounted {

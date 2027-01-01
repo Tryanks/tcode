@@ -1,4 +1,3 @@
-//! Attach application-owned views to positions in a paragraph.
 use super::*;
 
 #[derive(Default)]
@@ -9,9 +8,6 @@ pub(crate) struct InlineData {
 }
 
 impl View<'_> {
-    /// Build views placed at object replacement characters in a text view
-    /// or field. Each direct child should supply [View::inline_at]. Use
-    /// structural builders inside this closure for a changing set of objects.
     pub fn inline_children(self, build: impl FnOnce(&mut Ui)) -> Self {
         assert!(
             !self.refreshed,
@@ -37,9 +33,6 @@ impl View<'_> {
         self
     }
 
-    /// Place this child at a U+FFFC in its parent's displayed text. Count
-    /// bytes from the start. Changes move the same mounted child. An absent
-    /// or elided character leaves it unplaced. The last child at an offset wins.
     pub fn inline_at(self, offset: impl Input<usize>, align: InlineAlign) -> Self {
         self.property(Property::InlineAt, offset, move |n, offset| {
             n.inline.get_or_insert_default().anchor = Some((offset, align));

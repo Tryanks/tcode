@@ -29,7 +29,6 @@ pub(in crate::native) fn observe(window: &Window, proxy: EventLoopProxy<HostEven
         proxy,
     }));
     let hwnd = HWND(handle.hwnd.get() as _);
-    // The callback takes ownership on success and runs on the window thread.
     if !unsafe { SetWindowSubclass(hwnd, Some(changed), context as usize, context as usize) }
         .as_bool()
     {
@@ -58,7 +57,6 @@ unsafe extern "system" fn changed(
 }
 
 pub(super) fn refresh(app: &mut App) {
-    // Both calls read process-independent user settings and take no pointers.
     let interval = unsafe {
         if GetSystemMetrics(SYSTEM_METRICS_INDEX(SM_CARETBLINKINGENABLED as i32)) == 0 {
             Duration::ZERO
@@ -77,7 +75,6 @@ pub(super) fn refresh(app: &mut App) {
     };
     let mut animate = BOOL(1);
     let mut language = [0u16; 85];
-    // All pointers are valid stack outputs with the type required for this setting.
     let n = unsafe {
         let _ = SystemParametersInfoW(
             SPI_GETHIGHCONTRAST,

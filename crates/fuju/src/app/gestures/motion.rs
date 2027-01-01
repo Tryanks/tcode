@@ -1,4 +1,3 @@
-//! Frame-driven movement for a held mouse button or a released finger.
 use super::*;
 
 impl App {

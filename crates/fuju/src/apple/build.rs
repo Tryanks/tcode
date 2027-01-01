@@ -1,4 +1,3 @@
-// Apple frameworks are linked only when this target is selected.
 pub fn build() {
     println!("cargo:rerun-if-changed=src/apple");
     let mut native = cc::Build::new();

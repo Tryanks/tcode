@@ -12,8 +12,6 @@ static NEXT: AtomicI64 = AtomicI64::new(1);
 #[cfg(target_os = "macos")]
 mod mac;
 
-/// A snapshot only lives for the duration of one call across this boundary.
-/// The four indices count UTF-16 units. Text bytes use UTF-8 in both directions.
 #[repr(C)]
 struct Buffer {
     text: *const u8,
@@ -58,7 +56,6 @@ pub(super) struct Keyboard {
     pub id: i64,
     pub mirror: InputMirror,
     peer: *mut c_void,
-    // Retain the address passed to the native view until after fj_input_drop.
     _sender: Box<Sender>,
     caret: Option<Rect>,
 }
@@ -80,7 +77,6 @@ impl Keyboard {
             #[cfg(target_os = "macos")]
             geometry: Default::default(),
         });
-        // The view is borrowed from the window and used only on its main thread.
         let peer = unsafe { fj_input_create(view, std::ptr::from_ref(&*owner).cast(), changed) };
         if peer.is_null() {
             return Err("Unable to create a native text input client".into());
@@ -117,7 +113,6 @@ impl Keyboard {
         if changed {
             self.caret = None;
             let Some((id, state)) = &self.mirror.current else {
-                // A null value resigns only our own input client.
                 unsafe { fj_input_bind(self.peer, 0, std::ptr::null(), 0, 0, false, false) };
                 return Ok(());
             };
@@ -140,7 +135,6 @@ impl Keyboard {
                 from,
                 to,
             };
-            // The native view makes its own copy before the call returns.
             unsafe {
                 fj_input_bind(
                     self.peer,
@@ -171,20 +165,17 @@ impl Keyboard {
 
 impl Drop for Keyboard {
     fn drop(&mut self) {
-        // Synchronously unregister the callback before releasing the sender.
         unsafe { fj_input_drop(self.peer) };
     }
 }
 
 unsafe extern "C" fn changed(sender: *const c_void, session: i64, input: *const Buffer) {
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // The main-thread client clears the pointer before it is detached.
         let sender = unsafe { &*sender.cast::<Sender>() };
         let change = if let Some(b) = unsafe { input.as_ref() } {
             let text = if b.len == 0 {
                 Some("")
             } else {
-                // The NSData backing the buffer remains live throughout this call.
                 std::str::from_utf8(unsafe { std::slice::from_raw_parts(b.text, b.len) }).ok()
             };
             let mark = (b.from != usize::MAX).then_some(b.from..b.to);
@@ -206,7 +197,6 @@ unsafe extern "C" fn changed(sender: *const c_void, session: i64, input: *const 
 #[cfg(target_os = "ios")]
 unsafe extern "C" fn paste(owner: *const c_void, session: i64, data: *const u8, len: usize) {
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // UIKit calls on the main thread with the keyboard still installed.
         let sender = unsafe { &*owner.cast::<Sender>() };
         let text = (!data.is_null()).then(|| {
             String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(data, len) }).into_owned()

@@ -1,22 +1,13 @@
-//! Logical shortcuts and keyboard positions for application-defined controls.
 mod parse;
 use crate::{EditingConvention, Event, Modifiers};
 pub use parse::ParseKeyError;
 
-/// The key that caused a routed [Event::Key]. The text is a preview.
-/// Committed text and IME updates arrive separately.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KeyInput {
-    /// Logical key, such as "ArrowLeft", "Enter" or "é".
     pub key: String,
-    /// Physical position in KeyboardEvent.code spelling, such as "KeyQ".
-    /// Empty if the host cannot identify a position.
     pub code: String,
-    /// The logical key without modifiers, where the platform supplies it.
     pub unmodified: Option<String>,
     pub text: Option<String>,
-    /// Set on Enter events synthesized from an explicit input-method action.
-    /// Such an event can run a shortcut but never inserts a newline.
     pub ime_action: Option<crate::ReturnKey>,
     pub modifiers: Modifiers,
     pub down: bool,
@@ -47,17 +38,13 @@ impl KeyInput {
 pub enum KeyMatch {
     Logical(String),
     Physical(String),
-    /// Fall back to the logical key when no unmodified key is available.
     Unmodified(String),
 }
 
-/// A key press on the path from the current focus to its enclosing window
-/// or modal. Bindings ignore auto-repeat unless explicitly enabled.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shortcut {
     pub key: KeyMatch,
     pub modifiers: Modifiers,
-    /// Also require Command on Apple platforms, Control elsewhere.
     pub primary: bool,
     pub repeat: bool,
 }

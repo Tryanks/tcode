@@ -20,8 +20,6 @@ impl Clipboard {
         let Some(png) = clipboard_win::register_format("PNG") else {
             return false;
         };
-        // Offer the original to readers that know PNG. Older clients use a
-        // top-down, straight-alpha BGRA bitmap with explicit channel masks.
         let mut dib = Vec::with_capacity(124 + image.pixels.len());
         for word in [
             124,

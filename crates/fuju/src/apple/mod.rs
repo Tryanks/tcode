@@ -1,5 +1,3 @@
-//! Native Apple backend. Core Text shapes and rasterizes runs, ImageIO decodes
-//! images, and a CAMetalLayer presents Metal draws on AppKit or UIKit.
 mod bridge;
 #[cfg(feature = "composition")]
 pub(crate) mod composition;
@@ -22,7 +20,6 @@ struct Object(NonNull<c_void>);
 
 impl Drop for Object {
     fn drop(&mut self) {
-        // Metal bridge constructors return retained objects.
         unsafe { fj_metal_release(self.0.as_ptr()) }
     }
 }
@@ -37,7 +34,6 @@ impl Device for Object {
     }
 }
 
-/// Decode the first frame in sRGB, applying any EXIF orientation.
 pub fn decode_image(bytes: &[u8]) -> Result<Image, String> {
     let mut bmp = Bitmap::default();
     if !unsafe { fj_apple_decode(Slice::new(bytes), &mut bmp) } {
@@ -45,14 +41,12 @@ pub fn decode_image(bytes: &[u8]) -> Result<Image, String> {
             "ImageIO could not decode this image or its dimensions exceed the limit".into(),
         );
     }
-    // On success ImageIO has filled width * height pixels, four bytes each.
     let pixels = unsafe {
         std::slice::from_raw_parts(bmp.pixels, bmp.width as usize * bmp.height as usize * 4)
     };
     straight(bmp.width, bmp.height, pixels.to_vec(), false)
 }
 
-/// A thread-bound renderer with its own Metal command queue and glyph atlas.
 pub struct Renderer {
     device: Object,
     shaper: Shaper,
@@ -62,15 +56,11 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    /// Set the font inventory used by the layout engine and discard
-    /// cached glyphs that belonged to the previous inventory.
     pub fn set_fonts(&mut self, fonts: Fonts) {
         self.shaper.reset(fonts);
         self.atlas = Atlas::new();
     }
 
-    /// Attach a layer to an existing NSView or UIView.
-    ///
     /// # Safety
     /// Call from the main thread with a live native view. Keep the view alive
     /// until the renderer is dropped, and render and drop on the same thread.
@@ -85,7 +75,6 @@ impl Renderer {
         Self::create(view)
     }
 
-    /// Create a Metal renderer for offscreen targets only.
     pub fn offscreen() -> Result<Self, String> {
         Self::create(ptr::null_mut())
     }
@@ -107,8 +96,6 @@ impl Renderer {
         })
     }
 
-    /// Present a frame. The logical viewport and backing-store scale are
-    /// independent, so a display change does not require another layout.
     pub fn render(&mut self, scene: &Scene, size: Size, scale: f32) -> Result<(), String> {
         if size.width == 0. || size.height == 0. {
             return Ok(());
@@ -116,7 +103,6 @@ impl Renderer {
         self.submit(scene, size, scale, false, None).map(|_| ())
     }
 
-    /// Render to an independent target and read back straight-alpha RGBA.
     pub fn render_pixels(
         &mut self,
         scene: &Scene,
@@ -159,7 +145,6 @@ impl Renderer {
             },
         );
         if let Err(error) = result {
-            // A failed frame may contain new cache entries not on the GPU.
             self.atlas = Atlas::new();
             return Err(error);
         }
@@ -189,8 +174,6 @@ impl Renderer {
         } else {
             ptr::null_mut()
         };
-        // Native code copies the borrowed frame contents before returning and
-        // waits for completion when a destination buffer is provided.
         if !unsafe {
             fj_metal_submit(
                 device.0.as_ptr(),
@@ -281,7 +264,6 @@ fn encode_text(
                 return Ok(None);
             }
             let len = bmp.width as usize * bmp.height as usize * if colored { 4 } else { 1 };
-            // The font color bit controls both the C allocation and its stride.
             let pixels = unsafe { std::slice::from_raw_parts(bmp.pixels, len) };
             a.upload(
                 device,

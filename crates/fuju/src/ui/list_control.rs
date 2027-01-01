@@ -1,20 +1,15 @@
-//! Commands and published geometry for variable-height virtual lists.
 use super::*;
 use std::ops::Range;
 
-/// How to bring a virtual row into the viewport.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ListAlign {
     Start,
     Center,
     End,
-    /// Move only far enough to reveal the row.
     #[default]
     Nearest,
 }
 
-/// A logical reading position relative to the start of a row.
-/// A positive offset puts that part of the row above the content origin.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ListPosition {
     pub index: usize,
@@ -29,24 +24,16 @@ pub struct ListRow {
     pub visible: Rect,
 }
 
-/// A snapshot published after layout. Only mounted rows occupy space here.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ListInfo {
     pub count: usize,
     pub top: Option<ListPosition>,
     pub following_tail: bool,
-    /// Total distance from the start, including offscreen estimates.
     pub offset: f64,
-    /// The furthest offset under the current estimates.
     pub max_offset: f64,
     pub rows: Vec<ListRow>,
 }
 impl ListInfo {
-    /// Compare scroll state and mounted row geometry, ignoring node identity.
-    ///
-    /// An overlay can use this to skip repositioning when new items fill the
-    /// same rectangles. Keep the new snapshot if you also need its node IDs.
-    /// Ordinary equality detects a remount even when every position matches.
     pub fn same_layout(&self, other: &Self) -> bool {
         let geometry = |r: &ListRow| (r.index, r.bounds, r.visible);
         self.count == other.count
@@ -87,7 +74,6 @@ pub(crate) enum ListRequest {
     ResetHeights(Range<usize>, Option<f32>),
 }
 
-/// The row holding keyboard focus can be separate from the scrolling range.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct RetainedRow {
     pub id: NodeId,
@@ -111,8 +97,6 @@ pub(super) struct ListControl {
 }
 
 impl View<'_> {
-    /// Observe the current logical position and the mounted rows. A list
-    /// that is hidden keeps its place but reports no visible rows.
     pub fn list_info(&mut self) -> Read<ListInfo> {
         let mut t = self.tree.borrow_mut();
         let state = t.nodes[self.id]
@@ -132,27 +116,19 @@ impl Target {
         self.requests
             .update(cx, |q| q.push(Request::List(self.id, request)));
     }
-    /// Resolve the index against the model at the next layout boundary.
     pub fn scroll_to_row(self, cx: &mut Cx, index: usize, align: ListAlign) {
         self.list(cx, ListRequest::Row(index, align))
     }
-    /// Ask a virtual list to restore a saved row anchor and its offset.
     pub fn restore_position(self, cx: &mut Cx, position: ListPosition) {
         self.list(cx, ListRequest::Position(position))
     }
-    /// Start following immediately, or suspend following at the current row.
     pub fn follow_tail(self, cx: &mut Cx, enabled: bool) {
         self.list(cx, ListRequest::Follow(enabled))
     }
-    /// Remeasure mounted rows and use the given height for each offscreen
-    /// row in this range until measured. Use logical pixels, excluding gaps.
-    /// Estimates apply at the current content width. Supply a new estimate
-    /// after a change of width, a collection reset or [Self::remeasure].
     pub fn remeasure_with_estimate(self, cx: &mut Cx, rows: Range<usize>, px: f32) {
         assert!(px.is_finite() && px > 0.);
         self.list(cx, ListRequest::Remeasure(rows, Some(px)))
     }
-    /// Discard stale intrinsic sizes, including estimates for offscreen rows.
     pub fn remeasure(self, cx: &mut Cx, rows: Range<usize>) {
         self.list(cx, ListRequest::Remeasure(rows, None))
     }
@@ -179,8 +155,6 @@ impl Node {
         }
     }
 
-    /// Keep the vertical component of a virtual list in double precision.
-    /// Return the distance actually consumed, local to this viewport.
     pub(crate) fn scroll_by(&mut self, delta: Point) -> Point {
         let old = self.scroll;
         self.scroll.x = (old.x + delta.x).clamp(0., self.scroll_max.x);
@@ -250,12 +224,9 @@ impl Tree {
 }
 
 impl App {
-    /// Return current scroll estimates and mounted row positions for a virtual list.
     pub fn list_info(&self, id: NodeId) -> Option<ListInfo> {
         self.tree.borrow().list_info(id)
     }
-    /// Ask a virtual list to align a zero-based row in its viewport and flush the resulting
-    /// layout.
     pub fn scroll_to_row(&mut self, id: NodeId, index: usize, align: ListAlign) {
         self.tree
             .borrow_mut()

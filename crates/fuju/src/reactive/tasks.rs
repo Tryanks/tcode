@@ -62,8 +62,6 @@ impl Dispatch {
     }
 }
 
-// Only addresses hold a strong reference. A worker can release the last
-// one, but the callback and its captures must be dropped on the UI thread.
 struct Sender {
     queue: Weak<Dispatch>,
     id: InboxId,
@@ -83,17 +81,12 @@ impl Sender {
 
 impl Drop for Sender {
     fn drop(&mut self) {
-        // All sends borrow an address, so this follows every delivery.
         if let Some(dispatch) = self.dispatch() {
             dispatch.push(Work::Release(self.id));
         }
     }
 }
 
-/// A thread-safe, weak address of a UI callback. No widget, value or runtime
-/// is retained. Delivery is FIFO across addresses in the same runtime.
-/// Dropping the last address schedules the callback for release after its
-/// queued messages. Disposing the scope closes the receiver immediately.
 pub struct Addr<M> {
     sender: Arc<Sender>,
     marker: std::marker::PhantomData<fn(M)>,
@@ -109,8 +102,6 @@ impl<M> Clone for Addr<M> {
 }
 
 impl<M: Send + 'static> Addr<M> {
-    /// Enqueues a message, or returns it if the receiver has already closed.
-    /// Disposing the receiver before delivery discards already queued messages.
     pub fn send(&self, message: M) -> Result<(), M> {
         let Some(dispatch) = self.sender.dispatch() else {
             return Err(message);
@@ -166,7 +157,6 @@ struct Task {
 
 impl Drop for Task {
     fn drop(&mut self) {
-        // A retained Waker must not wake the host after completion.
         self.ready.queued.store(true, Ordering::Release);
     }
 }
@@ -179,8 +169,6 @@ pub(super) struct Mailbox {
     draining: VecDeque<Work>,
 }
 
-/// Lets a locally polled future change the host deadline without keeping the
-/// runtime alive. Scheduling a deadline does not put a message in the queue.
 #[derive(Clone)]
 pub(super) struct Scheduler(Weak<Dispatch>);
 impl Scheduler {
@@ -208,8 +196,6 @@ impl Mailbox {
         !self.dispatch.queue.lock().unwrap().ready.is_empty()
     }
 
-    /// A layout pass may settle local subscriptions without consuming the
-    /// next input batch. Keep its wakeup if and only if work remains queued.
     pub(super) fn begin_turn(&mut self, receive: bool) -> bool {
         let mut queue = self.dispatch.queue.lock().unwrap();
         if receive && !queue.ready.is_empty() {
@@ -241,8 +227,6 @@ impl Mailbox {
 }
 
 impl Runtime {
-    /// Installs the host's thread-safe event-loop wakeup. It must only ask
-    /// for a later flush and must not synchronously reenter this runtime.
     pub fn set_waker(&mut self, notify: impl Fn() + Send + Sync + 'static) {
         if !self.is_alive(self.root) {
             return;
@@ -258,7 +242,6 @@ impl Runtime {
         }
     }
 
-    /// Binds message delivery to a scope. All callbacks run on this UI thread.
     pub fn inbox<M: Send + 'static>(
         &mut self,
         scope: ScopeId,
@@ -283,8 +266,6 @@ impl Runtime {
         }
     }
 
-    /// Runs a local future on a later flush. Drop of this scope cancels the
-    /// future. A task that must outlive a view belongs to a longer-lived owner.
     pub fn task(&mut self, scope: ScopeId, future: impl Future<Output = ()> + 'static) {
         self.check_scope(scope);
         let dispatch = Arc::downgrade(&self.mailbox.dispatch);
@@ -305,7 +286,6 @@ impl Runtime {
         while let Some(work) = self.mailbox.draining.pop_front() {
             match work {
                 Work::Delivery(key, value) => {
-                    // A detached entry keeps its slot reserved during the call.
                     let Some(mut inbox) = self.mailbox.inboxes.detach(key) else {
                         continue;
                     };
@@ -343,13 +323,10 @@ impl Runtime {
 }
 
 impl Cx<'_> {
-    /// Start a local future owned by this callback's scope. It is dropped when the scope ends.
     pub fn task(&mut self, future: impl Future<Output = ()> + 'static) {
         self.tx.runtime.task(self.scope, future);
     }
 
-    /// Receive ordered messages on the UI thread while the current scope lives. The returned
-    /// address can travel to a worker thread.
     pub fn inbox<M: Send + 'static>(
         &mut self,
         receive: impl FnMut(&mut Cx<'_>, M) + 'static,

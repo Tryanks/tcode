@@ -22,7 +22,6 @@ pub fn decode_image(bytes: &[u8]) -> Result<Image, String> {
     Image::rgba(image.width(), image.height(), image.into_rgba8().into_raw())
 }
 
-/// Decode one straight-alpha RGBA frame using the Android 11 NDK image decoder.
 #[cfg(target_os = "android")]
 pub fn decode_image(bytes: &[u8]) -> Result<Image, String> {
     use ndk_sys::*;
@@ -40,7 +39,6 @@ pub fn decode_image(bytes: &[u8]) -> Result<Image, String> {
         }
     }
     let mut ptr = std::ptr::null_mut();
-    // The decoder borrows bytes until deletion. Its header is valid for this lifetime.
     unsafe {
         check(AImageDecoder_createFromBuffer(
             bytes.as_ptr().cast(),
@@ -71,7 +69,6 @@ pub fn decode_image(bytes: &[u8]) -> Result<Image, String> {
 }
 
 impl Image {
-    /// Decode encoded image bytes using the active platform's image backend.
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
         decode_image(bytes)
     }
