@@ -166,6 +166,72 @@ pub fn same_target(left: &AttachmentTarget, right: &AttachmentTarget) -> bool {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AttachmentTarget {
+    Local,
+    Remote(Box<PairedHost>),
+}
+
+impl AttachmentTarget {
+    pub fn key(&self) -> HostKey {
+        match self {
+            Self::Local => HostKey::Local,
+            Self::Remote(host) => HostKey::Remote(host.host_id.clone()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostRequest {
+    Open(AttachmentTarget),
+    Paired(Box<PairedHost>),
+    Scope(WorkspaceScope),
+    Machine(Option<HostKey>),
+    Hide { host_id: String, hidden: bool },
+}
+
+pub type RequestHost = Rc<dyn Fn(HostRequest, &mut Surface, &mut ClientUi)>;
+
+pub struct ClientAttachment {
+    host: Rc<dyn ClientHost>,
+    local: bool,
+    request: RequestHost,
+}
+
+impl ClientAttachment {
+    pub fn new(
+        host: Rc<dyn ClientHost>,
+        local: bool,
+        request: impl Fn(HostRequest, &mut Surface, &mut ClientUi) + 'static,
+    ) -> Self {
+        Self {
+            host,
+            local,
+            request: Rc::new(request),
+        }
+    }
+
+    pub fn can_attach_local(&self) -> bool {
+        self.local
+    }
+
+    pub fn host(&self) -> Rc<dyn ClientHost> {
+        self.host.clone()
+    }
+
+    pub fn requester(&self) -> RequestHost {
+        self.request.clone()
+    }
+
+    pub fn save_host(&self, host: PairedHost) -> Result<(), FileFailure> {
+        self.host.remember_host(host)
+    }
+
+    pub fn remove_host(&self, host_id: &str) -> Result<(), FileFailure> {
+        self.host.remove_host(host_id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -245,71 +311,5 @@ mod tests {
                 ClientPayload::Command(Command::ShutdownAllAndFlush)
             )
         }));
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AttachmentTarget {
-    Local,
-    Remote(Box<PairedHost>),
-}
-
-impl AttachmentTarget {
-    pub fn key(&self) -> HostKey {
-        match self {
-            Self::Local => HostKey::Local,
-            Self::Remote(host) => HostKey::Remote(host.host_id.clone()),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HostRequest {
-    Open(AttachmentTarget),
-    Paired(Box<PairedHost>),
-    Scope(WorkspaceScope),
-    Machine(Option<HostKey>),
-    Hide { host_id: String, hidden: bool },
-}
-
-pub type RequestHost = Rc<dyn Fn(HostRequest, &mut Surface, &mut ClientUi)>;
-
-pub struct ClientAttachment {
-    host: Rc<dyn ClientHost>,
-    local: bool,
-    request: RequestHost,
-}
-
-impl ClientAttachment {
-    pub fn new(
-        host: Rc<dyn ClientHost>,
-        local: bool,
-        request: impl Fn(HostRequest, &mut Surface, &mut ClientUi) + 'static,
-    ) -> Self {
-        Self {
-            host,
-            local,
-            request: Rc::new(request),
-        }
-    }
-
-    pub fn can_attach_local(&self) -> bool {
-        self.local
-    }
-
-    pub fn host(&self) -> Rc<dyn ClientHost> {
-        self.host.clone()
-    }
-
-    pub fn requester(&self) -> RequestHost {
-        self.request.clone()
-    }
-
-    pub fn save_host(&self, host: PairedHost) -> Result<(), FileFailure> {
-        self.host.remember_host(host)
-    }
-
-    pub fn remove_host(&self, host_id: &str) -> Result<(), FileFailure> {
-        self.host.remove_host(host_id)
     }
 }

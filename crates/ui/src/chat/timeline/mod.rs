@@ -1422,7 +1422,7 @@ impl TimelineView {
         }
         let height = list.viewport().height;
         let held = list.limit() + height - self.leading_space();
-        (held > 0.).then(|| held / turns as f32)
+        (held > 0.).then_some(held / turns as f32)
     }
 
     fn history_reservation_height(&mut self, window: &Surface, cx: &ClientUi) -> f32 {
