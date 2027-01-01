@@ -24,18 +24,30 @@ impl Node {
         let password = editor
             .as_ref()
             .is_some_and(|e| e.options.purpose == InputPurpose::Password);
-        self.text_layout = std::rc::Rc::new(if password {
-            TextLayout::masked(fonts, &content, &self.inherited_font, width, options)
-        } else {
-            TextLayout::styled(
+        if password {
+            self.text_revision = None;
+            self.text_layout = Rc::new(TextLayout::masked(
                 fonts,
                 &content,
                 &self.inherited_font,
                 width,
                 options,
+            ));
+        } else {
+            let text = self
+                .text
+                .as_ref()
+                .filter(|s| s.as_ref() == content.as_ref())
+                .cloned()
+                .unwrap_or_else(|| content.as_ref().into());
+            TextRevision::new(text, width, options).typeset(
+                &mut self.text_revision,
+                &mut self.text_layout,
+                fonts,
+                &self.inherited_font,
                 &self.spans,
-            )
-        });
+            );
+        }
         self.text_width = width;
         self.redraw = true;
     }
@@ -53,6 +65,30 @@ impl Node {
         }
         self.typeset(fonts, limits.max.width);
         self.text_layout.size
+    }
+    pub(super) fn prepare_text_paint(&mut self) {
+        let Some(revision) = self.text_revision.as_mut() else {
+            return;
+        };
+        let count = self.text_layout.lines.len();
+        if count <= 32 {
+            return;
+        }
+        let Some(inverse) = self.world.inverse() else {
+            return;
+        };
+        let clip = inverse.bounds(self.draw_clip);
+        let y = clip.y - self.padding.y + self.editor.as_ref().map_or(0., |e| e.read().offset.y);
+        let lines = self
+            .text_layout
+            .line_range(y - revision.margin..y + clip.height + revision.margin);
+        // Record small groups of lines. Fractional movement within the group
+        // replays its drawing with the current transform and clip.
+        let band = lines.start / 16 * 16..lines.end.next_multiple_of(16).min(count);
+        if revision.painted != band {
+            self.redraw = true;
+            revision.painted = band;
+        }
     }
     pub(super) fn rebuild(&mut self, fonts: &dyn TextSystem, focused: bool, native: bool) {
         self.redraw = false;
@@ -125,7 +161,11 @@ impl Node {
                     .editor
                     .as_ref()
                     .map_or(Point::ZERO, |e| e.read().offset);
-            self.text_layout.paint_background(&mut c, p);
+            let lines = self
+                .text_revision
+                .as_ref()
+                .map_or(0..self.text_layout.lines.len(), |r| r.painted.clone());
+            self.text_layout.paint_background(&mut c, p, lines.clone());
             if let Some(e) = &self.editor {
                 let e = e.read();
                 if e.text().is_empty() && !e.is_composing() && !self.placeholder.is_empty() {
@@ -145,7 +185,7 @@ impl Node {
                     );
                 }
                 if let Some(marked) = e.marked_range() {
-                    for r in self.text_layout.selection(marked) {
+                    for r in self.text_layout.selection_in(marked, lines.clone()) {
                         c.fill(
                             Rect::new(r.x, r.bottom() - 1., r.width, 1.).offset(p),
                             color,
@@ -153,7 +193,7 @@ impl Node {
                         );
                     }
                 } else {
-                    for r in self.text_layout.selection(e.selection()) {
+                    for r in self.text_layout.selection_in(e.selection(), lines.clone()) {
                         c.fill(
                             r.offset(p),
                             if focused {
@@ -176,7 +216,7 @@ impl Node {
                     );
                 }
             }
-            self.text_layout.paint_text(&mut c, p, color);
+            self.text_layout.paint_text(&mut c, p, color, lines);
         }
         if let Some(el) = &self.custom {
             el.paint(&mut c)
@@ -237,6 +277,7 @@ impl Tree {
         }
         if n.inherited_font != font {
             n.inherited_font = font.clone();
+            n.text_revision = None;
             n.text_width = f32::NAN;
             n.dirty = true;
             n.redraw = true

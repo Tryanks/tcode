@@ -36,31 +36,8 @@ pub(crate) fn dimensions(size: Size, scale: f32, readback: bool) -> Result<(u32,
     Ok((width, height))
 }
 
-/// Every renderer must reshape the same run when any shaping input changes.
-#[derive(PartialEq, Eq, Hash)]
-pub(crate) struct RunKey {
-    text: std::sync::Arc<str>,
-    family: std::sync::Arc<str>,
-    size: u32,
-    weight: u16,
-    italic: bool,
-    fallbacks: std::sync::Arc<[std::sync::Arc<str>]>,
-    features: std::sync::Arc<[crate::FontFeature]>,
-}
-
-impl RunKey {
-    pub fn new(text: &std::sync::Arc<str>, font: &crate::Font) -> Self {
-        Self {
-            text: text.clone(),
-            family: font.family.clone(),
-            size: font.size.to_bits(),
-            weight: font.weight,
-            italic: font.italic,
-            fallbacks: font.fallbacks.clone(),
-            features: font.features.clone(),
-        }
-    }
-}
+#[cfg(test)]
+use crate::text::RunKey;
 
 type Vec4 = [f32; 4];
 const IDENTITY: Vec4 = [1.0, 0.0, 0.0, 1.0];

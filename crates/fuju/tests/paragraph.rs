@@ -171,3 +171,109 @@ fn custom_measurements_see_the_mounted_font_system_and_follow_replacements() {
     assert!((app.bounds(id).unwrap().width - 30.).abs() < 0.001);
     assert_eq!(app.bounds(id).unwrap().width, measured.width);
 }
+
+#[test]
+fn changing_one_paragraph_preserves_surrounding_runs_and_old_geometry() {
+    use std::{cell::RefCell, rc::Rc};
+    struct Count(Rc<RefCell<Vec<String>>>);
+    impl TextSystem for Count {
+        fn measure(&self, text: &str, font: &Font) -> TextMetrics {
+            self.0.borrow_mut().push(text.to_owned());
+            TestFonts.measure(text, font)
+        }
+    }
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let mut value = None;
+    let before = "first\nold\r\nlast";
+    let mut app = App::with_text_system(Count(calls.clone()), |ui| {
+        let text = ui.state(before.to_owned());
+        value = Some(text);
+        ui.text(text).width(64.).wrap().test_id("text");
+    });
+    app.flush();
+    let id = app.find("text").unwrap();
+    let old = app.text_geometry(id).unwrap().layout;
+    calls.borrow_mut().clear();
+    let after = "first\nnew text with wrapping א🪷\r\nlast";
+    app.update(|cx| value.unwrap().set(cx, after.to_owned()));
+    let layout = app.text_geometry(id).unwrap().layout;
+    assert!(calls.borrow().iter().all(|s| s != "first" && s != "last"));
+    assert_eq!(old.lines[1].text.as_ref(), "old");
+    let compare = TextLayout::new(&TestFonts, after, &Font::default(), 64.);
+    assert_eq!(layout.size, compare.size);
+    assert_eq!(layout.lines.len(), compare.lines.len());
+    for (line, fresh) in layout.lines.iter().zip(compare.lines.iter()) {
+        assert_eq!((line.top, line.baseline), (fresh.top, fresh.baseline));
+        assert_eq!(line.range, fresh.range);
+        assert_eq!(line.text, fresh.text);
+        assert_eq!(line.runs[0].range, fresh.runs[0].range);
+    }
+}
+
+#[test]
+fn appending_to_a_long_wrapped_run_measures_only_short_changed_fragments() {
+    use std::{cell::Cell, rc::Rc};
+    struct Probe(Rc<Cell<usize>>);
+    impl TextSystem for Probe {
+        fn measure(&self, text: &str, font: &Font) -> TextMetrics {
+            assert!(text.len() < 1024);
+            self.0.set(self.0.get() + text.len());
+            TestFonts.measure(text, font)
+        }
+    }
+    let bytes = Rc::new(Cell::new(0));
+    let mut source = None;
+    let mut app = App::with_text_system(Probe(bytes.clone()), |ui| {
+        let body = (0..512).map(|i| format!("id{i} 木🪷 ")).collect::<String>();
+        let text = ui.state(body);
+        source = Some(text);
+        ui.text(text).wrap().width(170.).test_id("body");
+    });
+    app.flush();
+    bytes.set(0);
+    app.update(|cx| source.unwrap().update(cx, |s| s.push_str("done")));
+    assert!(bytes.get() < 1024);
+    let layout = app.text_geometry(app.find("body").unwrap()).unwrap().layout;
+    assert!(layout.lines.last().unwrap().text.ends_with("done"));
+}
+
+#[test]
+fn scrolling_a_document_replaces_the_painted_lines_but_keeps_all_caret_positions() {
+    let mut app = App::new(|ui| {
+        ui.scroll(|ui| {
+            let text = (0..1000).map(|i| format!("L{i}\n")).collect::<String>();
+            ui.text(text)
+                .line_height(20.)
+                .width(120.)
+                .test_id("document");
+        })
+        .test_id("view")
+        .size(120., 100.);
+    });
+    let id = app.find("document").unwrap();
+    let viewport = app.find("view").unwrap();
+    let runs = |app: &mut App| {
+        app.scene()
+            .items
+            .into_iter()
+            .filter_map(|d| match d.paint {
+                Paint::Text { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = runs(&mut app);
+    assert!(first.len() < 64);
+    assert_eq!(&*first[0], "L0");
+    let old = app.text_geometry(id).unwrap();
+    assert_eq!(old.layout.lines.len(), 1001);
+    app.scroll_to(viewport, Point::new(0., 15_000.5));
+    let middle = runs(&mut app);
+    assert!(middle.len() < 64 && middle.iter().any(|s| &**s == "L750"));
+    let current = app.text_geometry(id).unwrap();
+    assert!(std::rc::Rc::ptr_eq(&current.layout, &old.layout));
+    assert_eq!(
+        current.hit(Point::new(0., 0.)).unwrap().offset,
+        old.layout.lines[750].range.start
+    );
+}

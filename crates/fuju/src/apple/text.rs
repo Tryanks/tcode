@@ -116,7 +116,7 @@ impl TextSystem for Fonts {
     }
 }
 
-use crate::instances::RunKey;
+use crate::text::RunKey;
 
 pub(super) struct Placed {
     pub x: f32,

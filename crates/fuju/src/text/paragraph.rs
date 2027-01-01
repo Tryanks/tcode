@@ -1,7 +1,10 @@
 //! Paragraph geometry belongs to the core. Each platform measures and draws
 //! the same single-line runs, using its own shaping and fallback fonts.
+mod reflow;
+mod wrap;
 use super::{TextMetrics, TextSystem};
 use crate::{Canvas, Color, Font, Paint, Point, Rect, Size};
+pub(crate) use reflow::Revision as TextRevision;
 use std::{ops::Range, sync::Arc};
 use unicode_bidi::{Level, ParagraphBidiInfo};
 use unicode_segmentation::UnicodeSegmentation;
@@ -391,8 +394,16 @@ impl TextLayout {
         })
     }
     pub fn selection(&self, range: Range<usize>) -> impl Iterator<Item = Rect> + '_ {
-        let first = self.lines.partition_point(|l| l.range.end <= range.start);
-        self.lines[first..]
+        self.selection_in(range, 0..self.lines.len())
+    }
+    pub(crate) fn selection_in(
+        &self,
+        range: Range<usize>,
+        lines: Range<usize>,
+    ) -> impl Iterator<Item = Rect> + '_ {
+        let lines = &self.lines[lines];
+        let first = lines.partition_point(|l| l.range.end <= range.start);
+        lines[first..]
             .iter()
             .take_while(move |l| l.range.start < range.end)
             .flat_map(move |l| l.selected(&range))
@@ -400,8 +411,28 @@ impl TextLayout {
 
     /// Paint the measured runs, with their decorations and backgrounds.
     pub fn paint(&self, canvas: &mut Canvas<'_>, origin: Point, color: Color) {
-        self.paint_background(canvas, origin);
-        self.paint_text(canvas, origin, color);
+        self.paint_lines(canvas, origin, color, 0..self.lines.len());
+    }
+    /// Indices of line boxes intersecting this vertical interval in paragraph
+    /// coordinates. Add a margin for ink that extends beyond the line box.
+    pub fn line_range(&self, y: Range<f32>) -> Range<usize> {
+        let first = self.lines.partition_point(|l| l.top + l.height <= y.start);
+        if y.is_empty() {
+            return first..first;
+        }
+        let end = self.lines.partition_point(|l| l.top < y.end);
+        first..end.max(first)
+    }
+    /// Paint a range of lines without moving the paragraph origin.
+    pub fn paint_lines(
+        &self,
+        canvas: &mut Canvas<'_>,
+        origin: Point,
+        color: Color,
+        lines: Range<usize>,
+    ) {
+        self.paint_background(canvas, origin, lines.clone());
+        self.paint_text(canvas, origin, color, lines);
     }
     pub(crate) fn paint_faded(
         &self,
@@ -447,8 +478,13 @@ impl TextLayout {
         }
     }
 
-    pub(crate) fn paint_background(&self, canvas: &mut Canvas<'_>, origin: Point) {
-        for line in &self.lines {
+    pub(crate) fn paint_background(
+        &self,
+        canvas: &mut Canvas<'_>,
+        origin: Point,
+        lines: Range<usize>,
+    ) {
+        for line in &self.lines[lines] {
             for run in &line.runs {
                 if let Some(bg) = run.style.background {
                     canvas.fill(
@@ -461,8 +497,14 @@ impl TextLayout {
             }
         }
     }
-    pub(crate) fn paint_text(&self, canvas: &mut Canvas<'_>, origin: Point, color: Color) {
-        for line in &self.lines {
+    pub(crate) fn paint_text(
+        &self,
+        canvas: &mut Canvas<'_>,
+        origin: Point,
+        color: Color,
+        lines: Range<usize>,
+    ) {
+        for line in &self.lines[lines] {
             for run in &line.runs {
                 if run.text.is_empty() || run.style.object_width.is_some() {
                     continue;
@@ -711,64 +753,6 @@ impl<'a> Paragraph<'a> {
                 .collect();
         }
         runs
-    }
-
-    fn layout(&self, out: &mut TextLayout, width: f32, more: bool) {
-        let full = self.shape(0..self.text.len());
-        let measured: f32 = full.iter().map(|r| r.metrics.width).sum();
-        if self.text.is_empty() || measured <= width || !self.options.wrap {
-            let clip = measured > width || (more && out.lines.len() + 1 == self.options.max_lines);
-            self.push(out, 0..self.text.len(), full, width, clip);
-            return;
-        }
-
-        // Wrap in logical order using the advances of complete clusters.
-        // Never use the visual gap across a bidi boundary as a word width.
-        let mut advances = Vec::new();
-        for run in &full {
-            for (i, g) in run.text.grapheme_indices(true) {
-                let next = i + g.len();
-                advances.push((
-                    run.range.start - self.start + next,
-                    (run.metrics.x(next) - run.metrics.x(i)).abs(),
-                ));
-            }
-        }
-        advances.sort_unstable_by_key(|v| v.0);
-        let mut breaks = unicode_linebreak::linebreaks(self.text)
-            .map(|(i, _)| i)
-            .peekable();
-        let mut start = 0;
-        let mut index = 0;
-        while index < advances.len() {
-            let mut at = index;
-            let mut legal = index;
-            let mut length = 0.;
-            while let Some(&(end, advance)) = advances.get(at) {
-                if at > index && length + advance > width + 0.000_976_562_5 + width * 0.000_001 {
-                    break;
-                }
-                length += advance;
-                at += 1;
-                while let Some(pos) = breaks.next_if(|&pos| pos <= end) {
-                    if pos == end {
-                        legal = at;
-                    }
-                }
-            }
-            if at < advances.len() && legal > index {
-                at = legal;
-            }
-            let end = advances[at - 1].0;
-            let last = out.lines.len() + 1 == self.options.max_lines;
-            let clip = last && (more || end < self.text.len());
-            self.push(out, start..end, self.shape(start..end), width, clip);
-            if last {
-                break;
-            }
-            start = end;
-            index = at;
-        }
     }
 
     fn push(

@@ -185,6 +185,7 @@ impl Presentation {
             };
         n.key = self.test_id;
         n.actions.clear();
+        n.snapshot = None;
         n.adjust = None;
         n.captured_keys.clear();
         n.shortcuts.clear();

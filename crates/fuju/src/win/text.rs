@@ -377,7 +377,7 @@ impl IDWriteTextRenderer_Impl for Collector_Impl {
     }
 }
 
-use crate::instances::RunKey;
+use crate::text::RunKey;
 
 pub(super) struct Shaper {
     fonts: Fonts,

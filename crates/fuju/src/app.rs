@@ -115,6 +115,7 @@ impl App {
         for n in t.nodes.values_mut() {
             n.dirty = true;
             n.redraw = true;
+            n.text_revision = None;
             n.text_width = f32::NAN
         }
         t.layout_dirty = true;
@@ -226,6 +227,9 @@ impl App {
                 let input = n.layout.visible.then(|| n.input_state()).flatten();
                 changed |= self.rt.run(n.scope, |cx| state.set(cx, input));
             }
+            if let Some(snapshot) = &n.snapshot {
+                snapshot.replace((n.geometry(), n.text_geometry()));
+            }
             if let Some(state) = n.text_geometry {
                 changed |= self.rt.run(n.scope, |cx| state.set(cx, n.text_geometry()));
             }
@@ -289,6 +293,9 @@ impl App {
             });
             let n = &mut tree.nodes[id];
             let native = fields && n.editor.is_some() && active;
+            if !native && !after {
+                n.prepare_text_paint();
+            }
             if n.redraw || n.painted_as_field != native {
                 n.rebuild(
                     self.fonts.as_ref(),

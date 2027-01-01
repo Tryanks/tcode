@@ -31,6 +31,27 @@ impl TextGeometry {
                 .hit_caret(self.transform.inverse()?.point(position)),
         )
     }
+    pub fn character_at(&self, position: Point) -> Option<usize> {
+        if !self.visible_at(position) {
+            return None;
+        }
+        let point = self.transform.inverse()?.point(position);
+        let lines = &self.layout.lines;
+        let line = lines.get(lines.partition_point(|l| l.top + l.height <= point.y))?;
+        if point.y < line.top {
+            return None;
+        }
+        let run = line
+            .runs
+            .get(line.runs.partition_point(|r| r.right() <= point.x))?;
+        let x = point.x - run.left;
+        let pair = run.metrics.carets.windows(2).find(|pair| {
+            let (a, b) = (pair[0].1, pair[1].1);
+            a.min(b) <= x && x < a.max(b)
+        })?;
+        Some(run.range.start + pair[0].0)
+    }
+
     pub fn caret(&self, hit: TextHit) -> Rect {
         self.transform.bounds(self.layout.caret_rect(hit))
     }

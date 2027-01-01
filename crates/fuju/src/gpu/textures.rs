@@ -13,7 +13,7 @@ use wgpu::{
 enum Key {
     Image(usize, u32, u32),
     Run {
-        run: crate::instances::RunKey,
+        run: crate::text::RunKey,
         color: Color,
         scale: u32,
     },
@@ -89,7 +89,7 @@ impl Textures {
                 Paint::Text {
                     text, font, color, ..
                 } => Key::Run {
-                    run: crate::instances::RunKey::new(text, font),
+                    run: crate::text::RunKey::new(text, font),
                     color: *color,
                     scale: scale.to_bits(),
                 },

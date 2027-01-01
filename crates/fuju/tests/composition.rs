@@ -393,3 +393,78 @@ fn tab_stays_inside_a_local_scope_until_it_is_removed() {
     assert!(app.event(tab(false)));
     assert_eq!(app.focused(), Some(outside));
 }
+
+#[test]
+fn selection_tracks_the_current_text_and_drops_a_recycled_paragraph() {
+    use std::{cell::RefCell, rc::Rc};
+    let mut show = None;
+    let current = Rc::new(RefCell::new(fuju::LayoutRef::default()));
+    let probe = current.clone();
+    let mut app = App::new(|ui| {
+        let revision = ui.state(0usize);
+        show = Some(revision);
+        ui.compose(
+            move |rx| revision.get(rx),
+            move |branch, rev| {
+                if rev >= 2 {
+                    return;
+                }
+                let mut label = Presentation {
+                    text: Some("a界e\u{301}".into()),
+                    ..Default::default()
+                };
+                label.layout.size.width = length(180.);
+                branch.node(
+                    1,
+                    label,
+                    |mut v, _| {
+                        probe.replace(v.layout_ref());
+                    },
+                    |_| {},
+                );
+            },
+        )
+    });
+    app.flush();
+    let before = current.borrow().clone();
+    let geometry = before.text().unwrap();
+    let letter = geometry.selection(1..4).next().unwrap();
+    assert_eq!(geometry.character_at(letter.center()), Some(1));
+    let mut beyond = letter.center();
+    beyond.x += 70.;
+    assert_eq!(geometry.character_at(beyond), None);
+    assert_eq!(geometry.hit(beyond).unwrap().offset, "a界e\u{301}".len());
+    app.update(|cx| show.unwrap().set(cx, 1));
+    assert!(!before.attached());
+    assert!(current.borrow().geometry().is_some());
+    app.update(|cx| show.unwrap().set(cx, 2));
+    assert!(!current.borrow().attached());
+}
+
+#[test]
+fn selection_scroll_is_limited_to_the_gesture_area() {
+    let mut area = None;
+    let mut app = App::new(|ui| {
+        let parent = ui
+            .scroll(|ui| {
+                ui.text("many rows").height(480.);
+            })
+            .size(180., 90.)
+            .test_id("parent");
+        area = Some(parent.target());
+        ui.scroll(|ui| {
+            ui.text("many more").height(480.);
+        })
+        .size(180., 90.)
+        .test_id("sibling");
+    });
+    app.flush();
+    let parent = app.find("parent").unwrap();
+    let sibling = app.find("sibling").unwrap();
+    for node in [parent, sibling] {
+        let point = app.bounds(node).unwrap().center();
+        app.update(|cx| area.unwrap().scroll_at(cx, point, Point::new(0., 45.)));
+    }
+    assert_eq!(app.scroll_offset(parent), Some(Point::new(0., 45.)));
+    assert_eq!(app.scroll_offset(sibling), Some(Point::ZERO));
+}

@@ -38,6 +38,32 @@ mod typeface;
 #[cfg(any(feature = "native", feature = "remote-web"))]
 pub use typeface::Typeface;
 
+/// Layout and every renderer must reshape the same run when any shaping input changes.
+#[derive(PartialEq, Eq, Hash)]
+pub(crate) struct RunKey {
+    text: std::sync::Arc<str>,
+    family: std::sync::Arc<str>,
+    size: u32,
+    weight: u16,
+    italic: bool,
+    fallbacks: std::sync::Arc<[std::sync::Arc<str>]>,
+    features: std::sync::Arc<[crate::FontFeature]>,
+}
+
+impl RunKey {
+    pub fn new(text: &std::sync::Arc<str>, font: &crate::Font) -> Self {
+        Self {
+            text: text.clone(),
+            family: font.family.clone(),
+            size: font.size.to_bits(),
+            weight: font.weight,
+            italic: font.italic,
+            fallbacks: font.fallbacks.clone(),
+            features: font.features.clone(),
+        }
+    }
+}
+
 mod paragraph;
 pub use paragraph::*;
 #[cfg(any(

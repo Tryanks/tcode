@@ -1110,6 +1110,19 @@ impl App {
                     self.reveal(id)
                 }
                 ui::Request::Scroll(id, p) if self.available(id) => self.scroll_to(id, p),
+                ui::Request::ScrollAt(area, point, delta) if self.available(area) => {
+                    let path = self.path(self.hit_test(point));
+                    if path.contains(&area)
+                        && let Some(id) = self.scroll_target(&path, delta, true)
+                    {
+                        let mut tree = self.tree.borrow_mut();
+                        let node = &mut tree.nodes[id];
+                        if node.scroll_by(delta) != Point::ZERO {
+                            node.scroll_source = ScrollSource::Program;
+                            tree.changed = true;
+                        }
+                    }
+                }
                 ui::Request::ScrollBy(id, p) if self.available(id) => {
                     let mut tree = self.tree.borrow_mut();
                     let node = &mut tree.nodes[id];

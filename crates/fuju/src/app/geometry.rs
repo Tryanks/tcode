@@ -73,7 +73,39 @@ impl Arrangement {
     }
 }
 
+pub(crate) type LayoutSnapshot = Rc<std::cell::RefCell<(Geometry, Option<TextGeometry>)>>;
+
+#[derive(Clone, Default)]
+pub struct LayoutRef(std::rc::Weak<std::cell::RefCell<(Geometry, Option<TextGeometry>)>>);
+
+impl LayoutRef {
+    pub fn attached(&self) -> bool {
+        self.0.strong_count() > 0
+    }
+    pub fn geometry(&self) -> Option<Geometry> {
+        let layout = self.0.upgrade()?;
+        let geometry = layout.borrow().0;
+        geometry.arranged.then_some(geometry)
+    }
+    pub fn text(&self) -> Option<TextGeometry> {
+        self.0.upgrade()?.borrow().1.clone()
+    }
+}
+
 impl View<'_> {
+    pub fn layout_ref(&mut self) -> LayoutRef {
+        let mut tree = self.tree.borrow_mut();
+        let node = &mut tree.nodes[self.id];
+        let snapshot = if let Some(current) = node.snapshot.as_ref() {
+            current
+        } else {
+            let value = (node.geometry(), node.text_geometry());
+            node.snapshot
+                .insert(Rc::new(std::cell::RefCell::new(value)))
+        };
+        LayoutRef(Rc::downgrade(snapshot))
+    }
+
     /// Observe one view after placement. Avoid feeding its geometry back
     /// into its own measurement.
     pub fn geometry(&mut self) -> Read<Geometry> {

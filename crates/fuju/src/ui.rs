@@ -260,8 +260,10 @@ pub(crate) struct Node {
     pub text_options: TextOptions,
     pub spans: Vec<TextSpan>,
     pub text_layout: Rc<TextLayout>,
+    pub snapshot: Option<crate::app::LayoutSnapshot>,
     pub text_geometry: Option<State<Option<TextGeometry>>>,
     pub text_width: f32,
+    pub text_revision: Option<Box<TextRevision>>,
     pub editor: Option<EditBuffer>,
     pub edit_listener: Option<EditListener>,
     pub field_version: Option<FieldVersion>,
@@ -410,8 +412,10 @@ impl Tree {
             text_options: TextOptions::default(),
             spans: Vec::new(),
             text_layout: self.empty_text.clone(),
+            snapshot: None,
             text_geometry: None,
             text_width: f32::NAN,
+            text_revision: None,
             editor: None,
             edit_listener: None,
             field_version: None,
@@ -900,7 +904,12 @@ impl View<'_> {
     }
     /// Apply styles to ranges of the text in UTF-8 bytes.
     pub fn spans(self, spans: impl Input<Vec<TextSpan>>) -> Self {
-        self.property(Property::Spans, spans, |n, spans| n.spans = spans)
+        self.property(Property::Spans, spans, |n, spans| {
+            if n.spans != spans {
+                n.spans = spans;
+                n.text_revision = None;
+            }
+        })
     }
     pub fn text_options(self, options: impl Input<TextOptions>) -> Self {
         self.property(Property::TextOptions, options, |n, mut options| {
@@ -1180,6 +1189,7 @@ pub(crate) enum Request {
     Reveal(NodeId),
     Scroll(NodeId, Point),
     ScrollBy(NodeId, Point),
+    ScrollAt(NodeId, Point, Point),
     List(NodeId, ListRequest),
     Action(NodeId, Box<dyn std::any::Any>),
     FocusAction(Box<dyn std::any::Any>),
@@ -1215,6 +1225,10 @@ impl Target {
     pub fn reveal(self, cx: &mut Cx) {
         self.requests
             .update(cx, |queue| queue.push(Request::Reveal(self.id)))
+    }
+    pub fn scroll_at(self, cx: &mut Cx, point: Point, delta: Point) {
+        self.requests
+            .update(cx, |q| q.push(Request::ScrollAt(self.id, point, delta)))
     }
     pub fn scroll_by(self, cx: &mut Cx, delta: Point) {
         self.requests
