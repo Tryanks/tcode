@@ -79,6 +79,7 @@ fn upload_paths_draw_and_rebind_arrays_that_grow() {
         crate::Vector::fill(contour, brush, crate::FillRule::NonZero).into(),
     ));
     gradient.clips = vec![crate::ClipShape {
+        fade: 1.5,
         bounds: r,
         corners: crate::Corners::all(4.),
         transform: Affine::rotate(0.175),

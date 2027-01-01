@@ -197,11 +197,15 @@ impl WindowHandle {
         self.requests
             .update(cx, |q| q.push(ui::Request::FocusAction(action)));
     }
-    pub fn after_requests(self, cx: &mut Cx, then: impl FnOnce(&mut Cx) + 'static) {
+    /// Run once when the window's current UI requests, including follow-up
+    /// focus changes, commands and layout, have settled. Callbacks run in
+    /// registration order in the window's root scope, even if the command
+    /// removed the sender. Use weak access for captured view state. This
+    /// does not wait for host replies or for a frame to be presented.
+    pub fn after_requests(self, cx: &mut Cx, f: impl FnOnce(&mut Cx) + 'static) {
         self.requests
-            .update(cx, |q| q.push(ui::Request::After(Box::new(then))));
+            .update(cx, |q| q.push(ui::Request::After(Box::new(f))));
     }
-
     pub fn request(self, cx: &mut Cx, request: WindowRequest) {
         self.requests
             .update(cx, |q| q.push(ui::Request::Window(request)));

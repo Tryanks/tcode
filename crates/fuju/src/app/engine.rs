@@ -12,8 +12,11 @@ pub(crate) struct LayoutNode {
     pub(super) style: Style,
     pub(super) result: Layout,
     pub(super) cache: taffy::Cache,
+    measured_parent_height: Option<f32>,
     pub(crate) visible: bool,
-    placed_by_parent: bool,
+    // An index is valid only if the parent's current list still points back.
+    // Changing layout methods can discard that list between passes.
+    placement_index: usize,
     pub(crate) placed: Option<Vec<(NodeId, Option<Rect>)>>,
     grid: Option<taffy::DetailedLayoutInfo>,
 }
@@ -125,8 +128,17 @@ impl LayoutChildren<'_> {
         limits: Limits,
         baseline: bool,
     ) -> (Size, Option<f32>) {
-        let key = self.id(index).to_u64().into();
+        let child = self.id(index);
+        let key = child.to_u64().into();
         let mut input = self.input(limits, RunMode::ComputeSize);
+        // Custom containers can keep the same child limits as their own
+        // height changes. Taffy's size-only cache compares parent width
+        // alone, but percentages also need the current parent height.
+        let child_layout = &mut self.engine.nodes[child].layout;
+        if child_layout.measured_parent_height != input.parent_size.height {
+            child_layout.measured_parent_height = input.parent_size.height;
+            child_layout.cache.clear();
+        }
         // A width clamped by the parent can change wrapping and thus height.
         // Taffy's size-only cache stores no baseline.
         for _ in 0..3 {
@@ -191,9 +203,17 @@ impl LayoutChildren<'_> {
             "invalid child origin"
         );
         let child = self.id(index);
-        let flag = &mut self.engine.nodes[child].layout.placed_by_parent;
-        assert!(!*flag, "a custom container placed a child twice");
-        *flag = true;
+        let placed = self.engine.nodes[self.parent]
+            .layout
+            .placed
+            .as_ref()
+            .unwrap();
+        let previous = self.engine.nodes[child].layout.placement_index;
+        assert!(
+            !placed.get(previous).is_some_and(|&(id, _)| id == child),
+            "a custom container placed a child twice"
+        );
+        self.engine.nodes[child].layout.placement_index = placed.len();
         let input = self.input(Limits::tight(rect.size()), RunMode::PerformLayout);
         let output = self
             .engine
@@ -249,10 +269,6 @@ impl Engine<'_> {
     ) -> LayoutChildren<'_> {
         if final_pass {
             self.nodes[parent].layout.placed.as_mut().unwrap().clear();
-            for i in 0..self.nodes[parent].layout.children.len() {
-                let child = node(self.nodes[parent].layout.children[i]);
-                self.nodes[child].layout.placed_by_parent = false;
-            }
         }
         LayoutChildren {
             engine: Engine {
@@ -274,15 +290,12 @@ impl Engine<'_> {
         let mut boxes = Vec::new();
         for i in (0..children.len()).rev() {
             let child = &children.engine.nodes[children.id(i)];
-            let Some((offset, align)) =
-                child.inline.as_ref().and_then(|c| c.anchor).or_else(|| {
-                    children.engine.nodes[id]
-                        .inline
-                        .as_ref()?
-                        .offsets
-                        .get(i)
-                        .map(|&offset| (offset, InlineAlign::Center))
-                })
+            let declared = children.engine.nodes[id]
+                .inline
+                .as_ref()
+                .and_then(|data| data.offsets.get(i).copied())
+                .map(|offset| (offset, InlineAlign::Center));
+            let Some((offset, align)) = child.inline.as_ref().and_then(|c| c.anchor).or(declared)
             else {
                 continue;
             };

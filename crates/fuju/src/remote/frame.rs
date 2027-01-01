@@ -242,6 +242,11 @@ fn push_clip(ops: &mut Bytes, r: Rect) {
 }
 
 impl Dom {
+    pub fn new(features: i32) -> Self {
+        let mut dom = Self::default();
+        dom.encoder.fade_clips = features & (1 << 25) != 0;
+        dom
+    }
     fn record(&mut self, node: NodeId, content: Content, place: Placement, bitmap: i32) {
         let occurrence = matches!(content, Content::Item(_)).then(|| {
             let count = self.counts.entry(node).or_default();
@@ -362,6 +367,7 @@ fn upload(id: i32, image: &Image) -> Bytes {
 
 #[derive(Default)]
 struct Encoder {
+    fade_clips: bool,
     ops: Bytes,
     strings: Vec<u16>,
 }
@@ -378,10 +384,14 @@ impl Encoder {
             let inv = t.inverse().unwrap_or_default();
             self.ops.byte(14);
             self.ops.floats([t.a, t.b, t.c, t.d, t.tx, t.ty]);
-            self.ops.byte(10);
+            let fade = self.fade_clips && constraint.fade.is_finite() && constraint.fade != 0.;
+            self.ops.byte(if fade { 27 } else { 10 });
             self.ops.rect(constraint.bounds);
             self.ops
                 .floats(constraint.corners.fit(constraint.bounds).values());
+            if fade {
+                self.ops.float(constraint.fade);
+            }
             self.ops.byte(14);
             self.ops
                 .floats([inv.a, inv.b, inv.c, inv.d, inv.tx, inv.ty]);

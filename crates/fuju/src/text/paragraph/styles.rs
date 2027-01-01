@@ -17,7 +17,8 @@ pub struct TextStyle {
     pub strikethrough: Option<bool>,
     /// Positive values move the baseline up.
     pub rise: Option<f32>,
-    /// Applies only to a single U+FFFC. See [TextSpan::object].
+    /// Replace this nonempty, single-paragraph range with one measured
+    /// object. Keep ranges disjoint. See [TextSpan::replacement].
     pub object: Option<InlineObject>,
 }
 

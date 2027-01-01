@@ -248,7 +248,22 @@ impl Instances {
                 // Only the last entry supplies the primitive transform.
                 let link = Clip {
                     frame: [inv.a / s, inv.b / s, inv.c / s, inv.d / s],
-                    frame_offset: [inv.tx, inv.ty, 0., 0.],
+                    // The spare channels hold a signed reciprocal length
+                    // and the transparent edge, both in local coordinates.
+                    frame_offset: [
+                        inv.tx,
+                        inv.ty,
+                        if constraint.fade.abs() > f32::EPSILON {
+                            constraint.fade.recip()
+                        } else {
+                            0.
+                        },
+                        if constraint.fade > 0. {
+                            constraint.bounds.right()
+                        } else {
+                            constraint.bounds.x
+                        },
+                    ],
                     shape: bounds(constraint.bounds),
                     corner_radii: constraint.corners.fit(constraint.bounds).values(),
                     ..clip

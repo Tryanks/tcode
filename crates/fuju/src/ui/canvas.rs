@@ -75,8 +75,34 @@ impl Canvas<'_> {
         corners: Corners,
         draw: impl FnOnce(&mut Canvas) -> R,
     ) -> R {
+        self.with_clip_shape(rect, corners, 0., draw)
+    }
+    /// Clip and attenuate the right edge of the enclosed content. Use a
+    /// negative width for the left edge. Units are local logical pixels.
+    pub fn with_fade<R>(
+        &mut self,
+        rect: Rect,
+        width: f32,
+        draw: impl FnOnce(&mut Canvas) -> R,
+    ) -> R {
+        let length = rect.width.max(0.);
+        let fade = if width.is_finite() {
+            width.clamp(-length, length)
+        } else {
+            0.
+        };
+        self.with_clip_shape(rect, Corners::ZERO, fade, draw)
+    }
+    fn with_clip_shape<R>(
+        &mut self,
+        rect: Rect,
+        corners: Corners,
+        fade: f32,
+        draw: impl FnOnce(&mut Canvas) -> R,
+    ) -> R {
         let mut clips = self.clips.to_vec();
         clips.push(ClipShape {
+            fade,
             bounds: rect,
             corners: corners.fit(rect),
             transform: self.transform,
@@ -152,64 +178,6 @@ impl Canvas<'_> {
             self.draw(Paint::Vector(vector));
         }
     }
-    pub(crate) fn dashed_border(
-        &mut self,
-        rect: Rect,
-        corners: Corners,
-        edge: Edges,
-        color: Color,
-    ) {
-        let stroke = |width: f32| Stroke {
-            width,
-            dash: vec![width * 3., width * 2.],
-            ..Stroke::default()
-        };
-        if edge.uniform() {
-            let w = edge.left;
-            let bounds = Rect::new(
-                rect.x + w / 2.,
-                rect.y + w / 2.,
-                rect.width - w,
-                rect.height - w,
-            );
-            let [a, b, c, d] = corners.values().map(|r| (r - w / 2.).max(0.));
-            let mut path = Path::new();
-            path.rounded_rect(bounds, Corners::new(a, b, c, d));
-            self.stroke_path(path, color, stroke(w));
-        } else {
-            let p = Point::new;
-            for (width, from, to) in [
-                (
-                    edge.top,
-                    p(rect.x, rect.y + edge.top / 2.),
-                    p(rect.right(), rect.y + edge.top / 2.),
-                ),
-                (
-                    edge.bottom,
-                    p(rect.x, rect.bottom() - edge.bottom / 2.),
-                    p(rect.right(), rect.bottom() - edge.bottom / 2.),
-                ),
-                (
-                    edge.left,
-                    p(rect.x + edge.left / 2., rect.y),
-                    p(rect.x + edge.left / 2., rect.bottom()),
-                ),
-                (
-                    edge.right,
-                    p(rect.right() - edge.right / 2., rect.y),
-                    p(rect.right() - edge.right / 2., rect.bottom()),
-                ),
-            ] {
-                if width <= 0. {
-                    continue;
-                }
-                let mut path = Path::new();
-                path.move_to(from).line_to(to);
-                self.stroke_path(path, color, stroke(width));
-            }
-        }
-    }
-
     pub fn fill_brush(&mut self, rect: Rect, corners: Corners, brush: impl Into<Brush>) {
         match brush.into() {
             Brush::Solid(c) => self.panel(rect, c, corners, Edges::ZERO, Color::TRANSPARENT),
@@ -225,5 +193,58 @@ impl Canvas<'_> {
     }
     pub fn stroke_path(&mut self, path: Path, brush: impl Into<Brush>, stroke: Stroke) {
         self.vector(Vector::stroke(path, brush, stroke));
+    }
+}
+
+impl Canvas<'_> {
+    pub(crate) fn dashed_border(
+        &mut self,
+        rect: Rect,
+        corners: Corners,
+        widths: Edges,
+        color: Color,
+    ) {
+        let stroke = |width| Stroke {
+            dash: vec![3. * width, 2. * width],
+            ..Stroke::new(width)
+        };
+        if rect.is_empty() || color.a == 0 {
+            return;
+        }
+        if widths.uniform() {
+            let w = widths.left.min(rect.width).min(rect.height);
+            if w <= 0. {
+                return;
+            }
+            let h = w * 0.5;
+            let [tl, tr, br, bl] = corners.values().map(|r| (r - h).max(0.));
+            let mut path = Path::new();
+            let inner = Rect::new(rect.x + h, rect.y + h, rect.width - w, rect.height - w);
+            if !inner.is_empty() {
+                path.rounded_rect(inner, Corners::new(tl, tr, br, bl));
+                self.stroke_path(path, color, stroke(w));
+                return;
+            }
+        }
+        // A rule can be a single edge. Start its dash pattern at that
+        // edge, independent of the lengths of the other sides.
+        self.with_rounded_clip(rect, corners, |canvas| {
+            let p = Point::new;
+            let [l, t, r, b] = widths.values();
+            let right = rect.right();
+            let bottom = rect.bottom();
+            for (width, start, end) in [
+                (l, p(rect.x + l * 0.5, rect.y), p(rect.x + l * 0.5, bottom)),
+                (t, p(rect.x, rect.y + t * 0.5), p(right, rect.y + t * 0.5)),
+                (r, p(right - r * 0.5, rect.y), p(right - r * 0.5, bottom)),
+                (b, p(rect.x, bottom - b * 0.5), p(right, bottom - b * 0.5)),
+            ] {
+                if width > 0. {
+                    let mut path = Path::new();
+                    path.move_to(start).line_to(end);
+                    canvas.stroke_path(path, color, stroke(width));
+                }
+            }
+        });
     }
 }

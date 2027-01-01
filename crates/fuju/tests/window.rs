@@ -830,3 +830,207 @@ fn a_parent_anchored_popup_tracks_the_enclosing_box_across_a_fragment() {
         }
     }
 }
+
+#[test]
+fn menu_cleanup_sees_focus_and_layout_from_the_command_it_dispatched() {
+    struct Edit;
+    let mut result = None;
+    let mut app = App::new(|ui| {
+        let window = ui.window();
+        let open = ui.state(true);
+        let done = ui.state(false);
+        result = Some(done);
+        let value = ui.state(String::new());
+        let mut field = ui.text_field(value).height(24.);
+        let target = field.target();
+        let geometry = field.geometry();
+        ui.show(open, move |ui| {
+            let item = ui.state(());
+            ui.text("Edit").test_id("edit").on_activate(move |cx| {
+                window.after_requests(cx, move |cx| {
+                    assert!(item.try_with(cx, |_| ()).is_err());
+                    done.set(cx, true);
+                });
+                open.set(cx, false);
+            });
+        });
+        ui.root().on_action(move |cx, _: &Edit| {
+            target.focus(cx);
+            true
+        });
+        ui.text("Go").test_id("go").on_activate(move |cx| {
+            assert!(done.get(cx));
+            done.set(cx, false);
+            window.action(cx, Edit);
+            window.after_requests(cx, move |cx| {
+                assert_eq!(window.input().get(cx).focused, Some(target.id()));
+                assert!(geometry.get(cx).arranged);
+                target.blur(cx);
+                window.after_requests(cx, move |cx| {
+                    assert_eq!(window.input().get(cx).focused, None);
+                    done.set(cx, true);
+                });
+            });
+        });
+    });
+    app.flush();
+    app.activate(app.find("edit").unwrap());
+    app.activate(app.find("go").unwrap());
+    assert!(app.peek(|rx| result.unwrap().get(rx)));
+    assert!(app.focused().is_none());
+}
+
+#[test]
+fn a_landing_slot_can_discount_ancestor_adjustments_without_losing_scroll_or_padding() {
+    let seen = Rc::new(Cell::new((Point::ZERO, Point::ZERO)));
+    let mut app = App::new(|ui| {
+        let seen = seen.clone();
+        ui.scroll(|ui| {
+            ui.column(|ui| {
+                ui.text("first").height(45.);
+                ui.text("slot").test_id("slot").height(25.).place(move |p| {
+                    seen.set((p.placement_offset, p.bounds().origin() - p.placement_offset));
+                });
+                ui.text("last").height(120.);
+            })
+            .padding(5.)
+            .place(|p| p.translate(Point::new(-2.5, 3.5)));
+        })
+        .height(100.)
+        .test_id("list")
+        .transform(Affine::translate(4., 7.))
+        .place(|p| p.translate(Point::new(8., -6.)));
+    });
+    app.flush();
+    app.scroll_to(app.find("list").unwrap(), Point::new(0., 20.5));
+    app.flush();
+    let (adjustment, slot) = seen.get();
+    assert_eq!(adjustment, Point::new(5.5, -2.5));
+    assert_eq!(slot, Point::new(9., 36.5));
+    assert_eq!(
+        app.bounds(app.find("slot").unwrap()).unwrap().origin(),
+        slot + adjustment
+    );
+}
+
+#[test]
+fn consuming_an_outside_press_also_consumes_its_release_and_long_press() {
+    let mut handles = None;
+    let mut app = App::new(|ui| {
+        let open = ui.state(true);
+        let taps = ui.state(0);
+        handles = Some((open, taps));
+        ui.text("behind")
+            .size(140., 38.)
+            .on_event(move |cx, event| {
+                if matches!(
+                    event,
+                    Event::PointerUp { .. }
+                        | Event::LongPress { .. }
+                        | Event::Touch {
+                            phase: Touch::Start,
+                            ..
+                        }
+                ) {
+                    taps.update(cx, |n| *n += 1);
+                }
+                false
+            });
+        ui.show(open, move |ui| {
+            ui.text("dismiss").on_pointer_down_outside(move |cx, _, _| {
+                open.set(cx, false);
+                true
+            });
+        });
+    });
+    let (open, taps) = handles.unwrap();
+    let p = Point::new(12., 16.);
+    click(&mut app, p);
+    assert_eq!(app.peek(|rx| taps.get(rx)), 0);
+    app.update(|cx| open.set(cx, true));
+    app.touch(1, Touch::Start, p);
+    app.advance(Duration::from_secs(1));
+    app.touch(1, Touch::End, p);
+    assert!(!app.peek(|rx| open.get(rx)));
+    assert_eq!(app.peek(|rx| taps.get(rx)), 0);
+    click(&mut app, p);
+    assert_eq!(app.peek(|rx| taps.get(rx)), 1);
+}
+
+#[test]
+fn repeated_test_ids_follow_visible_document_order_across_remounts() {
+    let mut handles = None;
+    let mut app = App::new(|ui| {
+        let open = ui.state(true);
+        let mut first = None;
+        let mut second = None;
+        let list = ui
+            .scroll(|ui| {
+                first = Some(ui.text("a").height(50.).test_id("title").id());
+                ui.show(open, |ui| {
+                    ui.text("b").height(50.).test_id("title");
+                });
+                second = Some(ui.text("c").height(50.).test_id("title").id());
+            })
+            .height(50.)
+            .id();
+        handles = Some((list, first.unwrap(), second.unwrap(), open));
+    });
+    let (list, first, last, open) = handles.unwrap();
+    app.flush();
+    assert_eq!(app.find("title"), Some(first));
+    app.scroll_to(list, Point::new(0., 50.));
+    app.flush();
+    let middle = app.find("title").unwrap();
+    assert_ne!(middle, first);
+    assert_ne!(middle, last);
+    app.update(|cx| open.set(cx, false));
+    assert_eq!(app.find("title"), Some(last));
+    app.update(|cx| open.set(cx, true));
+    let fresh = app.find("title").unwrap();
+    assert!(![first, middle, last].contains(&fresh));
+}
+
+#[test]
+fn measuring_a_filling_child_tracks_its_parent_as_the_panel_opens_and_closes() {
+    struct Panel;
+    impl Element for Panel {
+        fn layout(&mut self, limits: Limits, children: &mut LayoutChildren) -> Size {
+            if children.is_final() {
+                let child = children.measure(
+                    0,
+                    Limits {
+                        min: Size::new(limits.min.width, 0.),
+                        max: Size::new(limits.min.width, f32::INFINITY),
+                    },
+                );
+                if child.height > 0. {
+                    children.place(0, child.into());
+                }
+            }
+            limits.min
+        }
+    }
+
+    let mut height = None;
+    let mut app = App::new(|ui| {
+        let expanded = ui.state(0.);
+        height = Some(expanded);
+        ui.element_with_children(Panel, |ui| {
+            ui.scroll(|ui| {
+                ui.text("Details");
+            })
+            .fill()
+            .test_id("body");
+        })
+        .width(220.)
+        .height(expanded);
+    });
+    app.flush();
+    let body = app.find("body").unwrap();
+    assert_eq!(app.bounds(body), None);
+    for h in [640., 190.25, 0., 83.5] {
+        app.update(|cx| height.unwrap().set(cx, h));
+        assert_eq!(app.bounds(body).map(|r| r.height), (h > 0.).then_some(h));
+    }
+}

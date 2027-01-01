@@ -44,6 +44,8 @@ pub struct App {
     clipboard: Option<String>,
     transfer: Option<(NodeId, edit::Transfer)>,
     focus_stack: Vec<(NodeId, Option<NodeId>)>,
+    after_requests: Vec<ui::AfterRequests>,
+    placements: Vec<NodeId>,
     // Layout can settle long before the host is ready to present it.
     redraw_pending: bool,
     clear: Color,
@@ -65,14 +67,7 @@ impl App {
             requests,
             WindowHandle::new(&mut rt, requests, fonts.clone()),
         );
-        let parent = tree.borrow().root;
-        build(&mut Ui {
-            rt: &mut rt,
-            scope,
-            tree: tree.clone(),
-            parent,
-        });
-        Self {
+        let mut app = Self {
             rt,
             tree,
             fonts,
@@ -91,22 +86,34 @@ impl App {
             clipboard: None,
             transfer: None,
             focus_stack: vec![],
+            after_requests: Vec::new(),
+            placements: Vec::new(),
             redraw_pending: false,
             clear: Color::WHITE,
             window_focused: true,
-        }
+        };
+        app.mount(build);
+        app
     }
-    pub fn mount<R>(&mut self, build: impl FnOnce(&mut Ui) -> R) -> R {
-        let scope = self.rt.root();
+
+    /// Append content or register services on the existing window root.
+    /// The builder runs once and can return handles. Call [App::flush]
+    /// after the last mount to obtain geometry. For removable regions,
+    /// mount a structural binding and change its input.
+    pub fn mount<T>(&mut self, build: impl FnOnce(&mut Ui) -> T) -> T {
         let parent = self.tree.borrow().root;
-        let result = build(&mut Ui {
-            rt: &mut self.rt,
-            scope,
-            parent,
-            tree: self.tree.clone(),
-        });
-        self.flush();
-        result
+        let tree = self.tree.clone();
+        self.rt.enter(|rt| {
+            let scope = rt.root();
+            let result = build(&mut Ui {
+                rt,
+                scope,
+                tree: tree.clone(),
+                parent,
+            });
+            tree.borrow_mut().change(parent, true);
+            result
+        })
     }
 
     pub fn set_text_system(&mut self, fonts: impl TextSystem + 'static) {
@@ -202,17 +209,25 @@ impl App {
     }
 
     fn settle(&mut self, receive: bool) {
-        let mut settling = false;
+        enum Phase {
+            Idle,
+            LaidOut,
+            Published,
+        }
+        let mut phase = Phase::Idle;
         for pass in 0..32 {
             self.publish_input();
             self.rt.settle(receive && pass == 0);
             if self.tree.borrow().changed {
                 self.layout();
-                settling = true;
+                phase = Phase::LaidOut;
                 if ui::refresh_lists(&mut self.rt, &self.tree) {
                     continue;
                 }
-            } else if !settling && !self.has_requests() {
+            } else if matches!(phase, Phase::Idle)
+                && self.after_requests.is_empty()
+                && !self.has_requests()
+            {
                 return;
             }
             // Focus, scroll and host callbacks can queue writes without
@@ -221,14 +236,32 @@ impl App {
                 || self.release_inactive_targets()
                 || self.reveal_caret()
                 || self.deliver_requests()
-                || self.report_scroll()
             {
                 continue;
             }
-            if !self.publish_geometry() {
+            // A placement can invalidate a view which reads list metrics.
+            // Publish the whole viewport and let its bindings run first.
+            if !matches!(phase, Phase::Published) && self.publish_geometry() {
+                phase = Phase::Published;
+                continue;
+            }
+            if self.report_scroll() {
+                phase = Phase::Published;
+                continue;
+            }
+            if self.notify_placements() {
+                phase = Phase::Idle;
+                continue;
+            }
+            if self.after_requests.is_empty() {
                 return;
             }
-            settling = false;
+            // A command can queue focus and edits of its own. Let those
+            // settle and publish their geometry before running callbacks.
+            for f in std::mem::take(&mut self.after_requests) {
+                self.rt.run(self.rt.root(), f);
+            }
+            phase = Phase::LaidOut;
         }
         // Last-pass virtualization may have removed nodes from the old paint order.
         // Defer further row changes, but always publish a valid layout to the host.
@@ -238,6 +271,7 @@ impl App {
         self.tree.borrow_mut().changed = true;
     }
     fn publish_geometry(&mut self) -> bool {
+        self.placements.clear();
         let mut changed = self.publish_shortcuts();
         let t = self.tree.borrow();
         for (id, n) in &t.nodes {
@@ -259,6 +293,21 @@ impl App {
             }
             if let Some(signal) = n.child_geometry {
                 changed |= t.publish_children(&mut self.rt, id, signal);
+            }
+            if n.observations.is_some() {
+                self.placements.push(id);
+            }
+        }
+        changed
+    }
+    fn notify_placements(&mut self) -> bool {
+        let mut changed = false;
+        let t = self.tree.borrow();
+        for id in self.placements.drain(..) {
+            if let Some(n) = t.nodes.get(id)
+                && let Some(watch) = &n.observations
+            {
+                changed |= self.rt.run(n.scope, |cx| watch.publish(&t, id, cx));
             }
         }
         changed
@@ -382,21 +431,28 @@ impl App {
         self.paint(&mut scene);
         scene
     }
+    /// Look up a test ID, preferring the frontmost match in the viewport
+    /// in the same order as hit testing. A hidden or not yet placed view can still be found
+    /// when no visible instance matches.
     pub fn find(&self, key: &str) -> Option<NodeId> {
         let tree = self.tree.borrow();
-        tree.order
-            .iter()
-            .rev()
-            .copied()
-            .find(|&id| {
-                let node = &tree.nodes[id];
-                node.key == key && !node.viewport.is_empty()
-            })
-            .or_else(|| {
-                tree.nodes
-                    .iter()
-                    .find_map(|(id, n)| (n.key == key).then_some(id))
-            })
+        let mut placed = None;
+        for &id in tree.order.iter().rev() {
+            let Some(n) = tree.nodes.get(id) else {
+                continue;
+            };
+            if n.key == key {
+                if !n.viewport.is_empty() {
+                    return Some(id);
+                }
+                placed.get_or_insert(id);
+            }
+        }
+        placed.or_else(|| {
+            tree.nodes
+                .iter()
+                .find_map(|(id, n)| (n.key == key).then_some(id))
+        })
     }
     pub fn bounds(&self, id: NodeId) -> Option<Rect> {
         self.tree
@@ -441,14 +497,19 @@ impl App {
         let Some(editor) = n.editor.as_mut() else {
             return false;
         };
-        if !n.effective_enabled
-            || !editor
-                .borrow_mut()
-                .submit(text, TextSelection::new(selection.start, selection.end))
-        {
+        if !n.effective_enabled {
             return false;
         }
-        self.rt.run(n.scope, |cx| n.publish_edit(cx));
+        let selection = TextSelection::new(selection.start, selection.end);
+        let mut editor = editor.borrow_mut();
+        let changed = editor.is_composing()
+            || editor.text() != text
+            || editor.presented_selection() != selection;
+        if !editor.submit(text, selection) {
+            return false;
+        }
+        drop(editor);
+        self.rt.run(n.scope, |cx| n.publish_edit(cx, changed));
         t.change(id, true);
         drop(t);
         self.flush();

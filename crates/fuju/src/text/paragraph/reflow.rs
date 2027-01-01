@@ -80,7 +80,11 @@ impl Revision {
             {
                 let out = Rc::make_mut(layout);
                 for line in &mut out.lines {
-                    line.position(self.width, self.options.align);
+                    line.position(
+                        self.width,
+                        self.options,
+                        !wrap::fits(line.metrics.width, self.width),
+                    );
                 }
                 out.truncated = !wrap::fits(out.size.width, self.width);
                 p.width = self.width;
@@ -144,7 +148,11 @@ impl Revision {
         font: &Font,
         spans: &[TextSpan],
     ) -> bool {
-        if previous.width != self.width || previous.options != self.options {
+        if previous.width != self.width
+            || previous.options != self.options
+            || objects::Replacements::needed(&self.text, spans)
+            || objects::Replacements::needed(&previous.text, spans)
+        {
             return false;
         }
         if layout.truncated || layout.lines.len() < 2 || self.options.max_lines != usize::MAX {

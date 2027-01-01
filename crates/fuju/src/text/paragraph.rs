@@ -42,6 +42,8 @@ pub struct TextOptions {
     pub max_lines: usize,
     /// Fit an ellipsis on the last visible line or on an overflowing unwrapped line.
     pub ellipsis: bool,
+    /// Fade the trailing edge of a truncated line over this many logical
+    /// pixels. Ellipsis takes precedence. Zero disables fading.
     pub fade: f32,
 }
 impl Default for TextOptions {
@@ -144,9 +146,13 @@ pub struct TextLine {
     pub runs: Vec<TextRun>,
     pub rtl: bool,
     pub elided: bool,
+    /// Horizontal interval of the fade in paragraph coordinates. It ends
+    /// at the transparent edge for LTR text and starts there for RTL.
+    pub fade: Option<Range<f32>>,
 }
 impl TextLine {
-    fn position(&mut self, width: f32, align: TextAlign) {
+    fn position(&mut self, width: f32, options: TextOptions, clipped: bool) {
+        let align = options.align;
         let spare = if width.is_finite() {
             (width - self.metrics.width).max(0.)
         } else {
@@ -159,10 +165,46 @@ impl TextLine {
             TextAlign::Start if self.rtl => spare,
             _ => 0.,
         };
+        self.fade = None;
+        if clipped && !self.elided && options.fade.is_finite() && options.fade > 0. {
+            let visible = width.min(self.metrics.width).max(0.);
+            let ramp = options.fade.min(visible);
+            if ramp > 0. {
+                if self.rtl {
+                    self.left += visible - self.metrics.width;
+                    let edge = self.left.max(0.);
+                    self.fade = Some(edge..edge + ramp);
+                } else {
+                    let edge = self.left + visible;
+                    self.fade = Some(edge - ramp..edge);
+                }
+            }
+        }
         let mut x = self.left;
         for run in &mut self.runs {
             run.left = x;
             x += run.metrics.width;
+        }
+    }
+    fn paint(&self, canvas: &mut Canvas, origin: Point, draw: impl FnOnce(&mut Canvas)) {
+        if let Some(range) = &self.fade {
+            let x = self.left.max(0.);
+            let top = self.top - self.height;
+            let area = Rect::new(
+                x,
+                top,
+                if self.rtl {
+                    self.left + self.metrics.width - x
+                } else {
+                    range.end - x
+                },
+                self.height * 3.,
+            )
+            .offset(origin);
+            let width = range.end - range.start;
+            canvas.with_fade(area, if self.rtl { -width } else { width }, draw);
+        } else {
+            draw(canvas);
         }
     }
     pub fn x(&self, offset: usize) -> f32 {
@@ -207,7 +249,11 @@ impl TextLine {
             if b <= a {
                 continue;
             }
-            let (x, y) = (run.x(a), run.x(b));
+            let (x, y) = if run.style.object.is_some() {
+                (run.left, run.right())
+            } else {
+                (run.x(a), run.x(b))
+            };
             let r = Rect::new(x.min(y), self.top, (x - y).abs(), self.height);
             if let Some(last) = rects.last_mut()
                 && (last.right() - r.x).abs() < 0.0001
@@ -250,87 +296,17 @@ impl TextLayout {
         options: TextOptions,
         spans: &[TextSpan],
     ) -> Self {
-        if spans
-            .iter()
-            .any(|s| s.style.object.is_some() && text.get(s.range.clone()) != Some("\u{fffc}"))
-        {
-            return Self::embedded(system, text, font, width, options, spans);
-        }
-        Self::shape(system, text, font, width, options, spans)
-    }
-    fn embedded(
-        system: &dyn TextSystem,
-        text: &str,
-        font: &Font,
-        width: f32,
-        options: TextOptions,
-        spans: &[TextSpan],
-    ) -> Self {
-        let mut objects = spans
-            .iter()
-            .filter(|s| s.style.object.is_some())
-            .collect::<Vec<_>>();
-        objects.sort_by_key(|s| s.range.start);
-        let mut compact = String::new();
-        let mut projected = Vec::with_capacity(spans.len());
-        let mut edges = Vec::with_capacity(objects.len() + 1);
-        edges.push((0, 0));
-        let mut source = 0;
-        for object in objects {
-            if object.range.is_empty()
-                || object.range.start < source
-                || text.get(object.range.clone()).is_none()
-            {
-                continue;
-            }
-            compact.push_str(&text[source..object.range.start]);
-            let start = compact.len();
-            compact.push('\u{fffc}');
-            let mut style = object.style.clone();
-            if let Some(o) = &mut style.object {
-                o.size.width = o.size.width.clamp(0., width.max(0.));
-            }
-            projected.push(TextSpan {
-                range: start..compact.len(),
-                style,
-            });
-            source = object.range.end;
-            edges.push((source, compact.len()));
-        }
-        compact.push_str(&text[source..]);
-        let project = |p: usize| {
-            let at = edges.partition_point(|&(original, _)| original <= p);
-            let (a, b) = edges[at - 1];
-            let offset = b.saturating_add(p - a);
-            edges
-                .get(at)
-                .map_or(offset, |&(_, end)| offset.min(end - '\u{fffc}'.len_utf8()))
-        };
-        for span in spans.iter().filter(|s| s.style.object.is_none()) {
-            let mut span = span.clone();
-            span.range = project(span.range.start)..project(span.range.end);
-            projected.push(span);
-        }
-        let mut layout = Self::shape(system, &compact, font, width, options, &projected);
-        layout.map_offsets(|i| {
-            let (a, b) = edges[edges.partition_point(|&(_, display)| display <= i) - 1];
-            a + i - b
-        });
-        layout
-    }
-    fn shape(
-        system: &dyn TextSystem,
-        text: &str,
-        font: &Font,
-        width: f32,
-        options: TextOptions,
-        spans: &[TextSpan],
-    ) -> Self {
         let width = if width.is_finite() {
             width.max(0.)
         } else {
             f32::INFINITY
         };
+        let source = text;
+        let replacements = objects::Replacements::needed(source, spans)
+            .then(|| objects::Replacements::new(source, spans));
+        let (text, spans) = replacements
+            .as_ref()
+            .map_or((text, spans), |r| (r.text.as_str(), r.spans.as_slice()));
         let mut result = Self::default();
         let mut styles = SpanSweep::new(spans, text, 0..text.len());
         let mut start = 0;
@@ -342,6 +318,9 @@ impl TextLayout {
             let p = Paragraph::new(system, &text[start..end], start, font, options, &mut styles);
             p.layout(&mut result, width, skip > 0);
             start = end + skip;
+        }
+        if let Some(r) = replacements {
+            r.restore(&mut result, source);
         }
         result
     }
@@ -451,50 +430,6 @@ impl TextLayout {
         self.paint_background(canvas, origin, lines.clone());
         self.paint_text(canvas, origin, color, lines);
     }
-    pub(crate) fn paint_faded(
-        &self,
-        canvas: &mut Canvas,
-        origin: Point,
-        color: Color,
-        width: f32,
-        fade: f32,
-    ) {
-        let Some(line) = self.lines.first() else {
-            return;
-        };
-        if line.metrics.width <= width || fade <= 0. {
-            self.paint(canvas, origin, color);
-            return;
-        }
-        let fade = fade.min(width);
-        let start = width - fade;
-        let slice = |canvas: &mut Canvas, left: f32, w: f32, alpha: f32| {
-            let rect = Rect::new(
-                if line.rtl { width - left - w } else { left },
-                0.,
-                w,
-                line.height,
-            )
-            .offset(origin);
-            canvas.with_clip(rect, |canvas| {
-                canvas.with_opacity(alpha, |canvas| self.paint(canvas, origin, color))
-            });
-        };
-        if start > 0. {
-            slice(canvas, 0., start, 1.);
-        }
-        let steps = (fade / 2.).ceil().clamp(1., 16.);
-        let width = fade / steps;
-        for index in 0..steps as usize {
-            slice(
-                canvas,
-                start + index as f32 * width,
-                width,
-                1. - (index as f32 + 0.5) / steps,
-            );
-        }
-    }
-
     pub(crate) fn paint_background(
         &self,
         canvas: &mut Canvas<'_>,
@@ -502,16 +437,18 @@ impl TextLayout {
         lines: Range<usize>,
     ) {
         for line in &self.lines[lines] {
-            for run in &line.runs {
-                if let Some(bg) = run.style.background {
-                    canvas.fill(
-                        Rect::new(run.left, line.top, run.metrics.width, line.height)
-                            .offset(origin),
-                        bg,
-                        0.,
-                    );
+            line.paint(canvas, origin, |canvas| {
+                for run in &line.runs {
+                    if let Some(bg) = run.style.background {
+                        canvas.fill(
+                            Rect::new(run.left, line.top, run.metrics.width, line.height)
+                                .offset(origin),
+                            bg,
+                            0.,
+                        );
+                    }
                 }
-            }
+            });
         }
     }
     pub(crate) fn paint_text(
@@ -522,42 +459,44 @@ impl TextLayout {
         lines: Range<usize>,
     ) {
         for line in &self.lines[lines] {
-            for run in &line.runs {
-                if run.text.is_empty() || run.style.object.is_some() {
-                    continue;
-                }
-                let color = run.style.color.unwrap_or(color);
-                let baseline = line.baseline - run.style.rise.unwrap_or(0.);
-                canvas.draw(Paint::Text {
-                    origin: origin + Point::new(run.left, baseline),
-                    text: run.text.clone(),
-                    font: run.font.clone(),
-                    color,
-                    width: run.metrics.width,
-                });
-                let weight = (run.font.size / 15.).max(0.75);
-                if run.style.underline == Some(true) {
-                    canvas.fill(
-                        Rect::new(run.left, baseline + weight, run.metrics.width, weight)
+            line.paint(canvas, origin, |canvas| {
+                for run in &line.runs {
+                    if run.text.is_empty() || run.style.object.is_some() {
+                        continue;
+                    }
+                    let color = run.style.color.unwrap_or(color);
+                    let baseline = line.baseline - run.style.rise.unwrap_or(0.);
+                    canvas.draw(Paint::Text {
+                        origin: origin + Point::new(run.left, baseline),
+                        text: run.text.clone(),
+                        font: run.font.clone(),
+                        color,
+                        width: run.metrics.width,
+                    });
+                    let weight = (run.font.size / 15.).max(0.75);
+                    if run.style.underline == Some(true) {
+                        canvas.fill(
+                            Rect::new(run.left, baseline + weight, run.metrics.width, weight)
+                                .offset(origin),
+                            color,
+                            0.,
+                        );
+                    }
+                    if run.style.strikethrough == Some(true) {
+                        canvas.fill(
+                            Rect::new(
+                                run.left,
+                                baseline - run.font.size * 0.29,
+                                run.metrics.width,
+                                weight,
+                            )
                             .offset(origin),
-                        color,
-                        0.,
-                    );
+                            color,
+                            0.,
+                        );
+                    }
                 }
-                if run.style.strikethrough == Some(true) {
-                    canvas.fill(
-                        Rect::new(
-                            run.left,
-                            baseline - run.font.size * 0.29,
-                            run.metrics.width,
-                            weight,
-                        )
-                        .offset(origin),
-                        color,
-                        0.,
-                    );
-                }
-            }
+            });
         }
     }
 }
@@ -847,8 +786,9 @@ impl<'a> Paragraph<'a> {
             runs,
             rtl: self.base.is_rtl(),
             elided,
+            fade: None,
         };
-        line.position(width, self.options.align);
+        line.position(width, self.options, clip);
         out.lines.push(line);
     }
 }
@@ -878,22 +818,19 @@ impl TextLayout {
             options,
             &[],
         );
-        layout.map_offsets(|offset| offsets[offset / MASK.len()]);
-        layout
-    }
-    fn map_offsets(&mut self, source: impl Fn(usize) -> usize) {
         let remap = |range: &mut Range<usize>, metrics: &mut TextMetrics| {
-            let start = source(range.start);
+            let start = offsets[range.start / MASK.len()];
             for (i, _) in &mut metrics.carets {
-                *i = source(range.start + *i) - start;
+                *i = offsets[(range.start + *i) / MASK.len()] - start;
             }
-            *range = start..source(range.end);
+            *range = start..offsets[range.end / MASK.len()];
         };
-        for line in &mut self.lines {
+        for line in &mut layout.lines {
             remap(&mut line.range, &mut line.metrics);
             for run in &mut line.runs {
                 remap(&mut run.range, &mut run.metrics);
             }
         }
+        layout
     }
 }

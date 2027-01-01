@@ -13,6 +13,10 @@ impl View<'_> {
     /// or field. Each direct child should supply [View::inline_at]. Use
     /// structural builders inside this closure for a changing set of objects.
     pub fn inline_children(self, build: impl FnOnce(&mut Ui)) -> Self {
+        assert!(
+            !self.refreshed,
+            "emit keyed children using Presentation::inline_offsets"
+        );
         {
             let mut tree = self.tree.borrow_mut();
             let node = &mut tree.nodes[self.id];

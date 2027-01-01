@@ -93,6 +93,7 @@ addToLibrary({
     OP_KEEP_NODE: 24,
     OP_PUSH_CLIP_PATH: 25,
     OP_DRAW_GRADIENT_GLYPH_IMAGE: 26,
+    OP_PUSH_FADE_CLIP: 27,
 
     call(slot, ...args) {
       return FujuDomWeb.port.call(slot, ...args);
@@ -2440,6 +2441,7 @@ addToLibrary({
           }
           break;
         }
+        case FujuDomWeb.OP_PUSH_FADE_CLIP:
         case FujuDomWeb.OP_PUSH_CLIP: {
           const x = dv.getFloat32(p, true); p += 4;
           const y = dv.getFloat32(p, true); p += 4;
@@ -2449,11 +2451,20 @@ addToLibrary({
           const rTR = dv.getFloat32(p, true); p += 4;
           const rBR = dv.getFloat32(p, true); p += 4;
           const rBL = dv.getFloat32(p, true); p += 4;
+          const fade = op === FujuDomWeb.OP_PUSH_FADE_CLIP ? dv.getFloat32(p, true) : 0;
+          if (op === FujuDomWeb.OP_PUSH_FADE_CLIP) p += 4;
           const el = FujuDomWeb.reconcileElement(top, 'clip', 'div', false);
           if (!el.__fujuStyled) {
             el.className = 'fuju-clip';
             el.style.cssText = 'position:absolute;pointer-events:none;overflow:' + clip + ';';
             el.__fujuStyled = true;
+          }
+          if (fade || el.__fujuFade) {
+            const mask = fade ? 'linear-gradient(to ' + (fade > 0 ? 'right' : 'left') +
+              ', black calc(100% - ' + Math.abs(fade) + 'px), transparent 100%)' : '';
+            FujuDomWeb.setStyle(el, 'maskImage', mask);
+            FujuDomWeb.setStyle(el, 'webkitMaskImage', mask);
+            el.__fujuFade = fade;
           }
           FujuDomWeb.setStyle(el, 'left', (x - top.ox) + 'px');
           FujuDomWeb.setStyle(el, 'top', (y - top.oy) + 'px');

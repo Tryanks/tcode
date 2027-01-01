@@ -7,29 +7,44 @@ use std::rc::Weak;
 /// never subscribes a computation or borrows the window tree. Keep one per
 /// selectable fragment when tracking a selection across many views.
 #[derive(Clone, Debug, Default)]
-pub struct LayoutRef(Weak<RefCell<LayoutSample>>);
+pub struct LayoutRef {
+    sample: Weak<RefCell<LayoutSample>>,
+    // The editor follows the field across passes. Collected fragments
+    // belong to the presentation that registered them.
+    pass: Option<u64>,
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct LayoutSample {
+    pass: u64,
     geometry: Geometry,
     text: Option<TextGeometry>,
 }
 
 impl LayoutRef {
-    /// A hidden view remains attached. An unmounted instance never revives.
+    fn read<T>(&self, f: impl FnOnce(&LayoutSample) -> T) -> Option<T> {
+        let sample = self.sample.upgrade()?;
+        let sample = sample.borrow();
+        self.pass
+            .is_none_or(|p| p == sample.pass)
+            .then(|| f(&sample))
+    }
+
+    /// A hidden view remains attached. Removal or a new [Branch::node]
+    /// presentation retires this reference, even when the key survives.
     pub fn attached(&self) -> bool {
-        self.0.strong_count() > 0
+        self.read(|_| ()).is_some()
     }
 
     /// None when hidden, not placed yet or removed.
     pub fn geometry(&self) -> Option<Geometry> {
-        let geometry = self.0.upgrade()?.borrow().geometry;
+        let geometry = self.read(|s| s.geometry)?;
         geometry.arranged.then_some(geometry)
     }
 
     /// The placed paragraph with the same transform and clip used for drawing.
     pub fn text(&self) -> Option<TextGeometry> {
-        self.0.upgrade()?.borrow().text.clone()
+        self.read(|s| s.text.clone())?
     }
 }
 
@@ -41,19 +56,51 @@ impl View<'_> {
         let sample = tree.nodes[self.id]
             .layout_sample
             .get_or_insert_with(Default::default);
-        let result = LayoutRef(Rc::downgrade(sample));
-        tree.nodes[self.id].sample_layout();
-        result
+        LayoutRef {
+            sample: Rc::downgrade(sample),
+            pass: Some(sample.borrow().pass),
+        }
     }
 }
 
 impl Node {
+    pub(crate) fn retire_layout_refs(&self) {
+        if let Some(s) = &self.layout_sample {
+            let mut s = s.borrow_mut();
+            s.pass = s.pass.wrapping_add(1);
+        }
+    }
+    pub(crate) fn attach_editor(&mut self, editor: Option<edit::SharedEditor>) {
+        if let Some(old) = &self.editor {
+            if editor.as_ref().is_some_and(|next| Rc::ptr_eq(old, next)) {
+                return;
+            }
+            if let Some(sample) = &self.layout_sample {
+                let mut old = old.borrow_mut();
+                if old
+                    .placement
+                    .as_ref()
+                    .is_some_and(|p| p.sample.ptr_eq(&Rc::downgrade(sample)))
+                {
+                    old.placement = None;
+                }
+            }
+        }
+        if let Some(e) = &editor {
+            let sample = self.layout_sample.get_or_insert_with(Default::default);
+            sample.borrow_mut().text = None;
+            e.borrow_mut().placement = Some(LayoutRef {
+                sample: Rc::downgrade(sample),
+                pass: None,
+            });
+        }
+        self.editor = editor;
+    }
     pub(super) fn sample_layout(&self) {
         if let Some(sample) = &self.layout_sample {
-            sample.replace(LayoutSample {
-                geometry: self.geometry(),
-                text: self.text_geometry(),
-            });
+            let mut sample = sample.borrow_mut();
+            sample.geometry = self.geometry();
+            sample.text = self.text_geometry();
         }
     }
 }
@@ -105,11 +152,15 @@ pub struct ChildGeometry {
 /// A final adjustment after measurement. Transforms affect the whole
 /// subtree, including drawing, input, text geometry and native surfaces.
 pub struct Arrangement {
-    pub placement_offset: Point,
     pub(super) size: Size,
     /// Origin inherited from the parent in window coordinates, including
     /// ancestor placement and scrolling, before this box's layout offset.
     pub inherited: Point,
+    /// Cumulative translations from ancestor [View::place] adjustments,
+    /// in window coordinates. Subtract this from the current origin to
+    /// locate a landing slot while its ancestors animate. Layout offsets,
+    /// scrolling and ordinary transforms are not adjustments.
+    pub placement_offset: Point,
     /// Maps the local border box into the window.
     pub transform: Affine,
     /// Rectangular clip in window coordinates. An adjustment can narrow
@@ -253,5 +304,77 @@ impl App {
         let tree = self.tree.borrow();
         tree.nodes.get(id)?;
         Some(tree.child_geometry(id).collect())
+    }
+}
+
+// The samples outlive a refreshed handler on a keyed view. Merely
+// replacing the callback must not create a layout -> publish -> layout loop.
+type Placed = Box<dyn FnMut(&mut Cx, Geometry)>;
+type ChildrenPlaced = Box<dyn FnMut(&mut Cx, &[Rect])>;
+
+#[derive(Default)]
+pub(crate) struct Observations {
+    placed: RefCell<Option<Placed>>,
+    children: RefCell<Option<ChildrenPlaced>>,
+    last: std::cell::Cell<Option<Geometry>>,
+    boxes: RefCell<Option<Vec<Rect>>>,
+}
+
+impl Observations {
+    pub(crate) fn reset(&mut self) {
+        *self.placed.get_mut() = None;
+        *self.children.get_mut() = None;
+    }
+
+    pub(super) fn publish(&self, tree: &Tree, id: NodeId, cx: &mut Cx) -> bool {
+        let mut changed = false;
+        if let Some(f) = self.children.borrow_mut().as_mut() {
+            let current = || tree.child_geometry(id).map(|child| child.geometry.bounds);
+            let mut previous = self.boxes.borrow_mut();
+            if previous
+                .as_ref()
+                .is_none_or(|old| !old.iter().copied().eq(current()))
+            {
+                let boxes = previous.get_or_insert_default();
+                boxes.clear();
+                boxes.extend(current());
+                f(cx, boxes);
+                changed = true;
+            }
+        } else {
+            self.boxes.borrow_mut().take();
+        }
+        if let Some(f) = self.placed.borrow_mut().as_mut() {
+            let geometry = tree.nodes[id].geometry();
+            if self.last.replace(Some(geometry)) != Some(geometry) {
+                f(cx, geometry);
+                changed = true;
+            }
+        } else {
+            self.last.set(None);
+        }
+        changed
+    }
+}
+
+impl View<'_> {
+    fn observe(&mut self, set: impl FnOnce(&mut Observations)) {
+        let mut tree = self.tree.borrow_mut();
+        set(tree.nodes[self.id].observations.get_or_insert_default());
+        tree.changed = true;
+    }
+
+    /// Receive completed placements and changes, including scrolling.
+    /// Geometry and list bindings have run for this placement.
+    /// Replaces the previous handler. A refresh with unchanged geometry
+    /// does not trigger another call.
+    pub fn observe_geometry(&mut self, f: impl FnMut(&mut Cx, Geometry) + 'static) {
+        self.observe(|o| *o.placed.get_mut() = Some(Box::new(f)));
+    }
+
+    /// Receive window-space border boxes for placed children in declaration
+    /// order, after scrolling and transforms. The slice is valid for the call.
+    pub fn observe_children(&mut self, f: impl FnMut(&mut Cx, &[Rect]) + 'static) {
+        self.observe(|o| *o.children.get_mut() = Some(Box::new(f)));
     }
 }

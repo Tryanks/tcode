@@ -178,32 +178,42 @@ impl TextBoundaries<'_> {
             .next()
             .map_or(at, |s| at + s.len())
     }
-    // U+FFFC normally forms one grapheme with a following combining
-    // mark. A placed object is an independent editing unit on both sides.
+    // The editor may already contain a newer value than the laid-out text.
+    pub(super) fn object(&self, layout: &TextLayout, byte: usize) -> Option<Range<usize>> {
+        let run = layout
+            .line_at(byte)?
+            .runs
+            .iter()
+            .find(|run| run.style.object.is_some() && run.range.contains(&byte))?;
+        (self.0.get(run.range.clone()) == Some(&*run.text)).then(|| run.range.clone())
+    }
+    // An object is an independent editing unit, even when followed by a
+    // combining mark or spelled as several words in the source.
     fn step(&self, layout: &TextLayout, at: usize, backward: bool) -> usize {
         let other = if backward {
             self.previous(at)
         } else {
             self.next(at)
         };
-        let start = other.min(at);
-        let end = other.max(at);
-        if end - start > OBJECT_REPLACEMENT.len_utf8()
-            && let Some(offset) = self.0[start..end].find(OBJECT_REPLACEMENT)
-        {
-            let pos = start + offset;
-            if layout.object_rect(pos).is_some() {
-                let after = pos + OBJECT_REPLACEMENT.len_utf8();
-                return if backward {
-                    if end > after { after } else { pos }
-                } else if start < pos {
-                    pos
-                } else {
-                    after
-                };
+        self.adjust(layout, at, other)
+    }
+    fn adjust(&self, layout: &TextLayout, at: usize, to: usize) -> usize {
+        if to < at {
+            if let Some(span) = self.object(layout, at - 1) {
+                return span.start;
+            }
+            if let Some(span) = self.object(layout, to) {
+                return span.end;
+            }
+        } else if to > at {
+            if let Some(span) = self.object(layout, at) {
+                return span.end;
+            }
+            if let Some(span) = self.object(layout, to - 1) {
+                return span.start;
             }
         }
-        other
+        to
     }
     pub fn previous_word(&self, at: usize) -> usize {
         self.0[..floor(self.0, at)]
@@ -294,9 +304,9 @@ impl Editor {
         let offset = match by {
             Left | Right => return layout.move_visually(hit, by == Left),
             Backward | Forward => boundaries.step(layout, p, by == Backward),
-            WordStart => boundaries.previous_word(p),
-            WordEnd => boundaries.word_end(p),
-            NextWord => boundaries.next_word(p),
+            WordStart => boundaries.adjust(layout, p, boundaries.previous_word(p)),
+            WordEnd => boundaries.adjust(layout, p, boundaries.word_end(p)),
+            NextWord => boundaries.adjust(layout, p, boundaries.next_word(p)),
             DocumentStart => 0,
             DocumentEnd => self.text().len(),
             LineStart => line.map_or(0, |l| l.range.start),
@@ -338,20 +348,6 @@ impl Editor {
                 }
             }
         };
-        let offset = layout
-            .line_at(offset)
-            .and_then(|line| {
-                line.runs.iter().find(|run| {
-                    run.style.object.is_some() && run.range.start < offset && offset < run.range.end
-                })
-            })
-            .map_or(offset, |r| {
-                if p > offset {
-                    r.range.start
-                } else {
-                    r.range.end
-                }
-            });
         TextHit { offset, affinity }
     }
     pub(super) fn execute(
@@ -414,7 +410,8 @@ impl Editor {
                 self.apply(&TextEdit::SelectAll);
             }
             SelectWord => {
-                self.apply(&TextEdit::SelectWord(self.cursor()));
+                let word = self.displayed_word(layout, self.cursor(), None);
+                self.select(word.start, word.end);
             }
             SelectParagraph => {
                 self.apply(&TextEdit::SelectLine(self.cursor()));

@@ -19,7 +19,7 @@ pub fn bind<T, F: Fn(&Rx) -> T + 'static>(f: F) -> Formula<T, F> {
 /// The three kinds of input for a property are a value, a handle and a formula.
 pub trait Input<T>: Sized {
     #[doc(hidden)]
-    fn mount(
+    fn mount_input(
         self,
         runtime: &mut Runtime,
         scope: ScopeId,
@@ -29,7 +29,7 @@ pub trait Input<T>: Sized {
 }
 
 impl<T> Input<T> for T {
-    fn mount(
+    fn mount_input(
         self,
         runtime: &mut Runtime,
         scope: ScopeId,
@@ -42,7 +42,7 @@ impl<T> Input<T> for T {
 }
 
 impl<T: 'static, F: Fn(&Rx) -> T + 'static> Input<T> for Formula<T, F> {
-    fn mount(
+    fn mount_input(
         self,
         runtime: &mut Runtime,
         scope: ScopeId,
@@ -59,7 +59,7 @@ impl<T: 'static, F: Fn(&Rx) -> T + 'static> Input<T> for Formula<T, F> {
 }
 
 impl<T: Clone + 'static> Input<T> for Read<T> {
-    fn mount(
+    fn mount_input(
         self,
         runtime: &mut Runtime,
         scope: ScopeId,
@@ -67,31 +67,31 @@ impl<T: Clone + 'static> Input<T> for Read<T> {
         apply: impl FnMut(&mut Runtime, T) + 'static,
     ) {
         let input = bind(move |rx| self.cloned(rx));
-        Input::mount(input, runtime, scope, structural, apply);
+        Input::mount_input(input, runtime, scope, structural, apply);
     }
 }
 
 impl<T: Clone + 'static> Input<T> for State<T> {
-    fn mount(
+    fn mount_input(
         self,
         runtime: &mut Runtime,
         scope: ScopeId,
         structural: bool,
         apply: impl FnMut(&mut Runtime, T) + 'static,
     ) {
-        Input::mount(self.read(), runtime, scope, structural, apply);
+        Input::mount_input(self.read(), runtime, scope, structural, apply);
     }
 }
 
 impl Input<String> for &str {
-    fn mount(
+    fn mount_input(
         self,
         runtime: &mut Runtime,
         scope: ScopeId,
         structural: bool,
         apply: impl FnMut(&mut Runtime, String) + 'static,
     ) {
-        Input::mount(self.to_owned(), runtime, scope, structural, apply);
+        Input::mount_input(self.to_owned(), runtime, scope, structural, apply);
     }
 }
 
@@ -180,7 +180,7 @@ impl Runtime {
         input: impl Input<T>,
         mut apply: impl FnMut(T) + 'static,
     ) {
-        self.enter(|rt| input.mount(rt, scope, false, move |_, value| apply(value)));
+        self.enter(|rt| input.mount_input(rt, scope, false, move |_, value| apply(value)));
     }
 
     /// Installs a text property.
@@ -200,6 +200,6 @@ impl Runtime {
         input: impl Input<T>,
         apply: impl FnMut(&mut Runtime, T) + 'static,
     ) {
-        self.enter(|rt| input.mount(rt, scope, true, apply));
+        self.enter(|rt| input.mount_input(rt, scope, true, apply));
     }
 }

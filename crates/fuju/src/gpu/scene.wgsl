@@ -30,7 +30,7 @@ struct ClipRect {
     transform_offset: vec4<f32>, // offset x, offset y, reserved
     shape: vec4<f32>,            // x, y, width, height, in the frame's coordinates
     frame: vec4<f32>,            // m11, m12, m21, m22 of the map from the target to the shape's frame
-    frame_offset: vec4<f32>,     // offset x, offset y, reserved
+    frame_offset: vec4<f32>,     // offset x, offset y, signed inverse fade width, transparent edge
     outer: u32,                  // another entry whose shape applies too, or 0
     reserved0: u32,
     reserved1: u32,
@@ -250,7 +250,7 @@ fn edge_coverage(local: vec2<f32>, bounds: vec4<f32>, radii: vec4<f32>, inverse:
 }
 
 fn is_identity_frame(clip: ClipRect) -> bool {
-    return all(clip.frame == vec4<f32>(1.0, 0.0, 0.0, 1.0)) && all(clip.frame_offset.xy == vec2<f32>(0.0));
+    return clip.frame_offset.z == 0.0 && all(clip.frame == vec4<f32>(1.0, 0.0, 0.0, 1.0)) && all(clip.frame_offset.xy == vec2<f32>(0.0));
 }
 
 // Whether an entry's shapes must be evaluated per pixel: a rounded shape, one with an edge inside a pixel (its bounds are
@@ -267,7 +267,11 @@ fn shape_coverage(point: vec2<f32>, clip: ClipRect) -> f32 {
     }
     let q = vec2<f32>(clip.frame.x * point.x + clip.frame.z * point.y, clip.frame.y * point.x + clip.frame.w * point.y) +
         clip.frame_offset.xy;
-    return edge_coverage(q, clip.shape, clip.corner_radii, clip.frame);
+    let coverage = edge_coverage(q, clip.shape, clip.corner_radii, clip.frame);
+    if (clip.frame_offset.z != 0.0) {
+        return coverage * saturate((clip.frame_offset.w - q.x) * clip.frame_offset.z);
+    }
+    return coverage;
 }
 
 // Coverage of a pixel by an entry's shape and those of the entries it chains to, to the end of the chain: an entry's

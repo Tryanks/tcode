@@ -62,7 +62,7 @@ struct ClipRect
     float4 transform_offset; // offset x, offset y, reserved
     float4 shape;            // x, y, width, height, in the frame's coordinates
     float4 frame;            // m11, m12, m21, m22 of the map from the target to the shape's frame
-    float4 frame_offset;     // offset x, offset y, reserved
+    float4 frame_offset;     // offset x, offset y, signed inverse fade width, transparent edge
     uint outer;              // another entry whose shape applies too, or 0
     uint reserved0;
     uint reserved1;
@@ -317,7 +317,7 @@ float edge_coverage(float2 local, float4 bounds, float4 radii, float4 inverse)
 
 bool is_identity_frame(ClipRect clip)
 {
-    return all(clip.frame == float4(1.0, 0.0, 0.0, 1.0)) && all(clip.frame_offset.xy == (float2)0.0);
+    return clip.frame_offset.z == 0.0 && all(clip.frame == float4(1.0, 0.0, 0.0, 1.0)) && all(clip.frame_offset.xy == (float2)0.0);
 }
 
 // Whether an entry's shapes must be evaluated per pixel: a rounded shape, one with an edge inside a pixel (its bounds are
@@ -341,6 +341,8 @@ float shape_coverage(float2 p, ClipRect clip)
         float2 q = float2(clip.frame.x * p.x + clip.frame.z * p.y, clip.frame.y * p.x + clip.frame.w * p.y) +
             clip.frame_offset.xy;
         coverage = edge_coverage(q, clip.shape, clip.corner_radii, clip.frame);
+        if (clip.frame_offset.z != 0.0)
+            coverage *= saturate((clip.frame_offset.w - q.x) * clip.frame_offset.z);
     }
 
     return coverage;

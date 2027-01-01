@@ -19,6 +19,7 @@ impl Node {
         if let Some(e) = &editor {
             options.wrap = e.multiline;
             options.ellipsis = false;
+            options.fade = 0.;
             options.max_lines = usize::MAX;
         }
         let password = editor
@@ -169,15 +170,7 @@ impl Node {
                 shadow,
             });
         }
-        if self.text.is_some() && self.editor.is_none() && self.text_options.fade > 0. {
-            self.text_layout.paint_faded(
-                &mut c,
-                self.padding,
-                self.inherited_color,
-                self.content_size.width,
-                self.text_options.fade,
-            );
-        } else if self.text.is_some() && !native {
+        if self.text.is_some() && !native {
             let font = &self.inherited_font;
             let color = self.inherited_color;
             let p = self.padding
@@ -190,9 +183,11 @@ impl Node {
                 .as_ref()
                 .map_or(0..self.text_layout.lines.len(), |r| r.painted.clone());
             self.text_layout.paint_background(&mut c, p, lines.clone());
-            for (range, color) in &self.text_marks {
-                for r in self.text_layout.selection_in(range.clone(), lines.clone()) {
-                    c.fill(r.offset(p), *color, 0.);
+            if let Some(annotations) = &self.annotations {
+                for (range, fill) in &annotations.marks {
+                    for r in self.text_layout.selection_in(range.clone(), lines.clone()) {
+                        c.fill(r.offset(p), *fill, 0.);
+                    }
                 }
             }
             if let Some(e) = &self.editor {
@@ -260,6 +255,7 @@ impl Node {
 struct ChildPlacement {
     bounds: Rect,
     shape: Option<ClipShape>,
+    offset: Point,
     list_y: Option<f32>,
 }
 
@@ -268,6 +264,7 @@ impl From<Rect> for ChildPlacement {
         Self {
             bounds,
             shape: None,
+            offset: Point::ZERO,
             list_y: None,
         }
     }
@@ -445,6 +442,7 @@ impl Tree {
         ChildPlacement {
             bounds: mut clip,
             shape: placed_clip,
+            mut offset,
             list_y,
         }: ChildPlacement,
         mut opacity: f32,
@@ -458,11 +456,7 @@ impl Tree {
         } else {
             Default::default()
         };
-        let travel = parent
-            .filter(|_| self.nodes[id].overlay.is_none())
-            .map_or(Point::ZERO, |p| p.placement_offset);
         let n = &mut self.nodes[id];
-        n.placement_offset = travel;
         let inherited = if let Some(extra) = placed_clip {
             let mut shapes = inherited.to_vec();
             shapes.push(extra);
@@ -490,17 +484,16 @@ impl Tree {
             if let Some(adjust) = &n.adjust {
                 let mut arranged = Arrangement {
                     inherited: parent.point(Point::ZERO),
-                    placement_offset: travel,
+                    placement_offset: offset,
                     size,
                     transform: world,
                     clip,
                 };
                 adjust(&mut arranged);
-                n.placement_offset = travel
-                    + Point::new(
-                        arranged.transform.tx - world.tx,
-                        arranged.transform.ty - world.ty,
-                    );
+                offset += Point::new(
+                    arranged.transform.tx - world.tx,
+                    arranged.transform.ty - world.ty,
+                );
                 world = arranged.transform;
                 clip = clip.intersection(arranged.clip);
             }
@@ -510,6 +503,7 @@ impl Tree {
             if n.clip {
                 clip = n.viewport;
                 let shape = ClipShape {
+                    fade: 0.,
                     bounds: size.into(),
                     corners: n.corners.fit(size.into()),
                     transform: world,
@@ -589,16 +583,13 @@ impl Tree {
         } else {
             n.clips = inherited;
         }
-        if let Some(e) = &n.editor {
-            let geometry = n.text_geometry();
-            e.borrow_mut().geometry = geometry;
-        }
         n.sample_layout();
         let after = n.custom.is_some();
         if let Some(placed) = &n.layout.placed {
             for i in 0..placed.len() {
                 let (child, child_clip) = self.nodes[id].layout.placed.as_ref().unwrap()[i];
                 let constraint = child_clip.map(|bounds| ClipShape {
+                    fade: 0.,
                     bounds,
                     corners: Corners::ZERO,
                     transform: world,
@@ -612,6 +603,7 @@ impl Tree {
                     ChildPlacement {
                         bounds: enclosure,
                         shape: precise,
+                        offset,
                         list_y: None,
                     },
                     opacity,
@@ -626,6 +618,7 @@ impl Tree {
             for i in 1..n.children.len() - 1 {
                 let child = self.nodes[id].children[i];
                 let placement = ChildPlacement {
+                    offset,
                     list_y: Some(y as f32),
                     ..clip.into()
                 };
@@ -636,7 +629,17 @@ impl Tree {
             for i in 0..n.children.len() {
                 let child = self.nodes[id].children[i];
                 if self.nodes[child].overlay.is_none() {
-                    self.place(child, fonts, world, clip.into(), opacity, enabled)
+                    self.place(
+                        child,
+                        fonts,
+                        world,
+                        ChildPlacement {
+                            offset,
+                            ..clip.into()
+                        },
+                        opacity,
+                        enabled,
+                    )
                 }
             }
         }

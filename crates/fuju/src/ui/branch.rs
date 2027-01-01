@@ -85,44 +85,6 @@ impl<K: Eq + Hash> Branch<'_, K> {
         self.children.next.insert(key, member);
     }
 
-    pub fn node(
-        &mut self,
-        key: K,
-        properties: Presentation,
-        configure: impl FnOnce(View<'_>, bool),
-        contents: impl FnOnce(&mut Branch<K>),
-    ) {
-        struct Item;
-        let previous = self.take::<Item>(&key, true);
-        let fresh = previous.is_none();
-        let mut member = previous.unwrap_or_else(|| {
-            let (id, ()) = mount_child(self.rt, self.tree, self.children.parent, false, |_| {});
-            Member {
-                id,
-                input: Box::new(Item),
-                nested: Some(Box::new(Children::new(id))),
-            }
-        });
-        let id = member.id;
-        let scope = self.tree.borrow().nodes[id].scope;
-        properties.update(&mut self.tree.borrow_mut(), id);
-        configure(
-            View {
-                tree: self.tree.clone(),
-                rt: self.rt,
-                scope,
-                id,
-            },
-            fresh,
-        );
-        member
-            .nested
-            .as_mut()
-            .unwrap()
-            .write(self.rt, self.tree, contents);
-        self.push(key, member);
-    }
-
     /// Mount a piece of UI once for as long as the key is present. Captures
     /// in the builder are the original ones, including after a reorder.
     pub fn once(&mut self, key: K, build: impl FnOnce(&mut Ui)) {
@@ -236,5 +198,68 @@ impl<K: Eq + Hash> Branch<'_, K> {
             input: Box::new(state),
             nested,
         }
+    }
+}
+
+// Distinguish a presented container from a group with the same sibling key.
+struct Presented;
+
+impl<K: Eq + Hash> Branch<'_, K> {
+    /// Refresh the properties, handlers and children of one keyed box.
+    /// A matching box keeps its identity, focus and scroll position. The
+    /// second argument to configure is true only when mounting. Use it for
+    /// one-time setup such as inboxes and disposal callbacks.
+    ///
+    /// Property bindings, effects, custom elements and event handlers belong
+    /// to this pass. Declare them again on every refresh. Emit all children
+    /// in the last closure, including any objects in an inline paragraph.
+    pub fn node(
+        &mut self,
+        key: K,
+        presentation: Presentation,
+        configure: impl FnOnce(View<'_>, bool),
+        children: impl FnOnce(&mut Branch<K>),
+    ) {
+        let previous = self.take::<Presented>(&key, true);
+        let fresh = previous.is_none();
+        let mut member = previous.unwrap_or_else(|| {
+            let (id, ()) = mount_child(self.rt, self.tree, self.children.parent, false, |_| {});
+            Member {
+                id,
+                input: Box::new(Presented),
+                nested: Some(Box::new(Children::new(id))),
+            }
+        });
+        let id = member.id;
+        let (scope, custom_layout) = {
+            let tree = self.tree.borrow();
+            let node = &tree.nodes[id];
+            (node.scope, node.layout.placed.is_some())
+        };
+        if !fresh {
+            self.rt.clear_view_bindings(scope);
+        }
+        presentation.apply(&mut self.tree.borrow_mut(), id);
+        configure(
+            View {
+                rt: self.rt,
+                tree: self.tree.clone(),
+                id,
+                scope,
+                refreshed: true,
+            },
+            fresh,
+        );
+        // A custom layout sees only visible children. When it gives
+        // control back to flex or grid, rebuild the unfiltered child list.
+        if custom_layout && self.tree.borrow().nodes[id].layout.placed.is_none() {
+            self.tree.borrow_mut().structure = true;
+        }
+        member
+            .nested
+            .as_mut()
+            .unwrap()
+            .write(self.rt, self.tree, children);
+        self.push(key, member);
     }
 }

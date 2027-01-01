@@ -158,6 +158,8 @@ pub struct Accessibility {
     pub required: bool,
     pub read_only: bool,
     pub multiselect: bool,
+    /// Identify the active item of the nearest composite widget. This can
+    /// differ from selection, for example while navigating a multi-select list.
     pub active_option: bool,
     pub invalid: bool,
     /// Excludes this subtree from the accessibility tree.
@@ -166,7 +168,6 @@ pub struct Accessibility {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SemanticNode {
-    pub active_descendant: Option<NodeId>,
     pub id: NodeId,
     pub parent: Option<NodeId>,
     pub role: Role,
@@ -174,6 +175,8 @@ pub struct SemanticNode {
     pub bounds: Rect,
     pub disabled: bool,
     pub focused: bool,
+    /// The first mounted active item of this composite, in paint order.
+    pub active_descendant: Option<NodeId>,
     pub selected: bool,
     pub focusable: bool,
     pub clickable: bool,
@@ -208,6 +211,7 @@ impl App {
         let mut result = Vec::with_capacity(t.order.len());
         let mut omitted = HashSet::new();
         let mut rows = HashMap::new();
+        let mut active = HashMap::new();
         for &id in &t.order {
             let n = &t.nodes[id];
             let mut parent = n.parent;
@@ -263,24 +267,35 @@ impl App {
             if modal {
                 parent = Some(t.root);
             }
-            if info.active_option && n.role == Role::Option {
+            if info.active_option {
                 let mut ancestor = parent;
-                while let Some(key) = ancestor {
-                    if t.nodes[key].role == Role::ListBox {
-                        if let Some(list) = result
-                            .iter_mut()
-                            .rev()
-                            .find(|list: &&mut SemanticNode| list.id == key)
-                        {
-                            list.active_descendant = Some(id);
-                        }
+                while let Some(owner) = ancestor {
+                    let group = &t.nodes[owner];
+                    if matches!(
+                        group.role,
+                        Role::ListBox
+                            | Role::ComboBox
+                            | Role::Tree
+                            | Role::Grid
+                            | Role::Menu
+                            | Role::MenuBar
+                            | Role::TabList
+                            | Role::RadioGroup
+                            | Role::Toolbar
+                    ) {
+                        active.entry(owner).or_insert(id);
                         break;
                     }
-                    ancestor = t.nodes[key].parent;
+                    if group
+                        .overlay
+                        .is_some_and(|o| o.options.mode == PopupMode::Modal)
+                    {
+                        break;
+                    }
+                    ancestor = group.parent;
                 }
             }
             result.push(SemanticNode {
-                active_descendant: None,
                 id,
                 parent,
                 role: n.role,
@@ -289,12 +304,18 @@ impl App {
                 info,
                 disabled: !n.effective_enabled || id != t.root && !self.in_scope(id),
                 focused: self.focus == Some(id),
+                active_descendant: None,
                 selected: n.selected,
                 focusable: n.focusable,
                 clickable: n.clickable,
                 scroll: (n.scrollable && n.user_scroll).then_some((n.scroll, n.scroll_max)),
                 modal,
             });
+        }
+        if !active.is_empty() {
+            for node in &mut result {
+                node.active_descendant = active.get(&node.id).copied();
+            }
         }
         result
     }

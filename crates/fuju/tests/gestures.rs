@@ -616,3 +616,40 @@ fn a_layout_that_only_hits_children_leaves_the_contact_with_the_pressed_child() 
     app.event(Event::PointerMove(outside));
     assert_eq!(*moves.borrow(), [outside]);
 }
+
+#[test]
+fn tracking_a_passive_ancestor_does_not_take_the_drag_from_selectable_text() {
+    let mut seen = None;
+    let mut app = App::new(|ui| {
+        let events = ui.state(Vec::<Point>::new());
+        seen = Some(events);
+        let mut panel = ui
+            .column(|ui| {
+                ui.text("selectable")
+                    .size(110., 26.)
+                    .on_event(move |cx, e| {
+                        if let Event::PointerMove(p) | Event::PointerUp { position: p, .. } = *e {
+                            events.update(cx, |v| v.push(p));
+                        }
+                        true
+                    });
+            })
+            .pointer_events(PointerEvents::Children);
+        let _ = panel.interaction();
+    });
+    let button = Button::Primary;
+    let modifiers = Modifiers::default();
+    app.event(Event::PointerDown {
+        position: Point::new(8., 12.),
+        button,
+        modifiers,
+    });
+    let end = Point::new(172., 14.);
+    app.event(Event::PointerMove(end));
+    app.event(Event::PointerUp {
+        position: end,
+        button,
+        modifiers,
+    });
+    assert_eq!(app.peek(|rx| seen.unwrap().cloned(rx)), [end, end]);
+}

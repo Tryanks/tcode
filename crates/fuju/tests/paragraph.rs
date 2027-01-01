@@ -503,3 +503,74 @@ fn resizing_a_long_unwrapped_label_repositions_existing_runs() {
     assert_eq!(first.lines[0].runs[0].left, 0.);
     assert_eq!(calls.get(), 0);
 }
+
+#[test]
+fn replacement_ranges_survive_wrapping_bidi_and_elision_in_source_offsets() {
+    let mention = format!("[名字](id-{})", "123456789".repeat(70));
+    let text = format!("x{mention}a\nשלום {mention}!");
+    let object = InlineObject::new(Size::new(40., 16.));
+    let ranges: Vec<_> = text
+        .match_indices(&mention)
+        .map(|(at, s)| at..at + s.len())
+        .collect();
+    let mut spans: Vec<_> = ranges
+        .iter()
+        .map(|r| TextSpan::replacement(r.clone(), object))
+        .collect();
+    let tail = text.len() - 1;
+    spans.push(TextSpan {
+        range: tail..text.len(),
+        style: TextStyle {
+            color: Some(Color::RED),
+            ..Default::default()
+        },
+    });
+    let font = Font::default();
+    let layout = TextLayout::styled(
+        &TestFonts,
+        &text,
+        &font,
+        40.,
+        TextOptions {
+            wrap: true,
+            ..Default::default()
+        },
+        &spans,
+    );
+    for range in &ranges {
+        let r = layout.object_rect(range.start).unwrap();
+        assert_eq!(r.width, 40.);
+        assert_eq!(layout.character_at(r.center()), Some(range.start));
+        let l = layout.line_at(range.start).unwrap();
+        assert_eq!(&*l.text, mention);
+        assert_eq!(l.range, *range);
+        assert_eq!(l.metrics.carets.len(), 2);
+        assert_eq!(l.metrics.carets[1].0, range.len());
+        let partial = range.start + 1..range.start + 4;
+        assert_eq!(layout.selection(partial).next().unwrap().width, r.width);
+        assert_eq!(
+            layout.selection(range.clone()).next().unwrap().width,
+            r.width
+        );
+    }
+    let rtl = layout.line_at(ranges[1].start).unwrap();
+    assert!(rtl.rtl);
+    assert!(rtl.x(rtl.range.start) > rtl.x(rtl.range.end));
+    let last = layout.line_at(tail).unwrap();
+    assert_eq!(last.runs.last().unwrap().style.color, Some(Color::RED));
+    let elided = TextLayout::styled(
+        &TestFonts,
+        &text,
+        &font,
+        36.,
+        TextOptions {
+            ellipsis: true,
+            max_lines: 1,
+            ..Default::default()
+        },
+        &spans,
+    );
+    assert!(elided.truncated);
+    assert_eq!(elided.lines[0].range, 0..1);
+    assert!(elided.object_rect(1).is_none());
+}

@@ -187,7 +187,7 @@ impl Session {
             info.size = size;
             info.scale = scale;
         });
-        let mut dom = Dom::default();
+        let mut dom = Dom::new(features);
         dom.size = size;
         let mut hello = Bytes(vec![1]);
         hello.short(VERSION);

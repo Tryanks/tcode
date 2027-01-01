@@ -19,6 +19,9 @@ pub enum Button {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
+    /// A presented popup closed due to its dismissal policy. Update the
+    /// source model to remove it from the next presentation.
+    Dismiss,
     PointerDown {
         position: Point,
         button: Button,
@@ -100,7 +103,6 @@ pub enum Event {
     Focus(bool),
     Hover(bool),
     Activate,
-    DismissPopup,
     Access(crate::AccessAction),
 }
 

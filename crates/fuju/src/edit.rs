@@ -26,7 +26,6 @@ pub struct Editor {
     pub multiline: bool,
     pub convention: EditingConvention,
     pub viewport: Size,
-    pub(crate) geometry: Option<TextGeometry>,
     composition: Option<input::Composition>,
     pub options: FieldOptions,
     filter: Option<Filter>,
@@ -36,6 +35,7 @@ pub struct Editor {
     pub(crate) revision: u64,
     drag: Option<(u8, Range<usize>)>,
     pub(crate) offset: Point,
+    pub(crate) placement: Option<LayoutRef>,
 }
 
 #[derive(Copy, Clone)]
@@ -56,11 +56,11 @@ impl Editor {
             ..Default::default()
         }
     }
-    pub fn geometry(&self) -> Option<&TextGeometry> {
-        self.geometry.as_ref()
-    }
-    pub fn scroll(&self) -> Point {
-        self.offset
+    /// Last completed placement of the displayed text, including IME marked
+    /// text, field scrolling and parent transforms. Hidden or detached fields
+    /// have no geometry. This lookup does not subscribe to changes.
+    pub fn geometry(&self) -> Option<TextGeometry> {
+        self.placement.as_ref()?.text()
     }
     pub fn text(&self) -> &str {
         &self.current.text
@@ -144,7 +144,35 @@ impl Editor {
             affinity: self.affinity,
         }
     }
+    fn displayed_word(
+        &self,
+        layout: &TextLayout,
+        offset: usize,
+        point: Option<Point>,
+    ) -> Range<usize> {
+        let at = point
+            .and_then(|p| layout.character_at(p + self.offset))
+            .unwrap_or(offset);
+        TextBoundaries(self.text())
+            .object(layout, at)
+            .unwrap_or_else(|| self.word(offset))
+    }
     fn go_hit(&mut self, hit: TextHit, extend: bool) {
+        if let Some(c) = &self.composition {
+            // Hit offsets address the displayed buffer, including marked text.
+            let anchor = if extend {
+                c.selection.anchor
+            } else {
+                hit.offset
+            };
+            if self.apply(&TextEdit::Select(TextSelection::new(anchor, hit.offset))) {
+                self.goal = None;
+                self.affinity = hit.affinity;
+                return;
+            }
+            // A filter rejected the commit when crossing the mark's edge.
+            self.cancel_mark();
+        }
         self.go(hit.offset, extend);
         self.affinity = hit.affinity;
     }
@@ -243,25 +271,18 @@ impl Editor {
                 modifiers,
             } => {
                 let hit = layout.hit_caret(*position + self.offset);
-                if clicks == 1
-                    && !modifiers.shift
-                    && self
-                        .marked_range()
-                        .is_some_and(|r| (r.start..=r.end).contains(&hit.offset))
-                {
-                    return self.apply(&TextEdit::Select(TextSelection::caret(hit.offset)));
-                }
-                if !self.apply(&TextEdit::Unmark) {
+                if clicks >= 2 && !self.apply(&TextEdit::Unmark) {
                     self.cancel_mark();
                 }
                 if clicks >= 3 {
                     self.apply(&TextEdit::SelectLine(hit.offset));
                 } else if clicks == 2 {
-                    self.apply(&TextEdit::SelectWord(hit.offset));
+                    let word = self.displayed_word(layout, hit.offset, Some(*position));
+                    self.select(word.start, word.end);
                 } else {
                     self.go_hit(hit, modifiers.shift);
                 }
-                self.drag = Some((clicks, self.selection()));
+                self.drag = Some((clicks, self.presented_selection().range()));
             }
             Event::PointerMove(p) => {
                 let Some((clicks, base)) = self.drag.clone() else {
@@ -274,7 +295,7 @@ impl Editor {
                     let r = if clicks >= 3 {
                         self.line(hit.offset)
                     } else {
-                        self.word(hit.offset)
+                        self.displayed_word(layout, hit.offset, Some(*p))
                     };
                     if r.start < base.start {
                         self.select(base.end, r.start);

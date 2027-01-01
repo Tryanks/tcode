@@ -54,13 +54,13 @@ pub(super) struct Pointers {
     pub prevent: bool,
     pub prevented: bool,
     pub suppress_tap: bool,
-    pub dismissed_button: Option<Button>,
     pub capture: Option<NodeId>,
     pub scroll_target: Option<NodeId>,
     position: Point,
     modifiers: Modifiers,
     clicks: u8,
     click: Option<Click>,
+    suppressed: Vec<(PointerKind, Button)>,
     source: ScrollSource,
     settings: GestureSettings,
     primary: Option<Contact>,
@@ -74,6 +74,27 @@ pub(super) struct Pointers {
     serial: u64,
 }
 impl Pointers {
+    pub(super) fn suppress_release(&mut self, button: Button) {
+        self.click = None;
+        self.suppressed.push((self.kind, button));
+    }
+    pub(super) fn filters_release(&mut self, event: &Event) -> bool {
+        match *event {
+            Event::PointerDown { button, .. } | Event::PointerUp { button, .. } => {
+                if let Some(i) = self
+                    .suppressed
+                    .iter()
+                    .position(|&p| p == (self.kind, button))
+                {
+                    self.suppressed.swap_remove(i);
+                    return matches!(event, Event::PointerUp { .. });
+                }
+            }
+            Event::PointerCancel | Event::WindowFocus(false) => self.suppressed.clear(),
+            _ => {}
+        }
+        false
+    }
     pub(super) fn locate(&mut self, position: Point, kind: PointerKind) {
         self.position = position;
         self.kind = kind;
@@ -129,19 +150,23 @@ impl App {
                     .get(id)
                     .filter(|n| n.effective_enabled)
                     .and_then(|n| {
-                        if !n.links.is_empty()
-                            && let Some(byte) =
-                                n.text_geometry()?.character_at(self.pointer.position)
-                            && n.links.iter().any(|r| r.contains(&byte))
-                        {
-                            return Some(Cursor::Pointer);
-                        }
                         n.custom
                             .as_ref()
                             .and_then(|el| {
                                 n.world
                                     .inverse()
                                     .and_then(|inv| el.cursor(inv.point(self.pointer.position)))
+                            })
+                            .or_else(|| {
+                                let links = &n.annotations.as_ref()?.links;
+                                if links.is_empty() {
+                                    return None;
+                                }
+                                let hit = n.text_geometry()?.character_at(self.pointer.position)?;
+                                links
+                                    .iter()
+                                    .any(|r| r.contains(&hit))
+                                    .then_some(Cursor::Pointer)
                             })
                             .or(n.cursor)
                     })
@@ -305,7 +330,7 @@ impl App {
                 && self.in_scope(pan.target)
                 && self.available(pan.target)
             {
-                pan.travel = pan.travel - delta;
+                pan.travel -= delta;
                 pan.claimed |= self.route(
                     &self.path(Some(pan.target)),
                     &Event::Pan {
@@ -419,13 +444,26 @@ impl App {
         self.pointer.present = !matches!(phase, Touch::Cancel | Touch::End);
         self.pointer.modifiers = Modifiers::default();
         self.pointer.source = ScrollSource::Touch;
-        let mut hit = self
+        let hit = self
             .hit_test(position)
             .filter(|&n| self.in_scope(n) && self.available(n));
         if phase == Touch::Start && self.pointer.primary.is_none() {
-            self.cancel_scroll();
             self.set_hover(None);
-            let mut claimed = self.route(
+            let button = Button::Primary;
+            let modifiers = Modifiers::default();
+            let down = Event::PointerDown {
+                position,
+                button,
+                modifiers,
+            };
+            self.pointer.incoming = Some((kind, 0));
+            self.input_started(&down);
+            if self.outside_press(hit, position, button, modifiers) {
+                self.pointer.click = None;
+                self.flush();
+                return true;
+            }
+            let claimed = self.route(
                 &self.path(hit),
                 &Event::Touch {
                     id,
@@ -435,28 +473,10 @@ impl App {
             );
             let mut hold = None;
             if !claimed {
-                self.pointer_event(
-                    kind,
-                    0,
-                    Event::PointerDown {
-                        position,
-                        button: Button::Primary,
-                        modifiers: Modifiers::default(),
-                    },
-                );
-                if self.pointer.dismissed_button == Some(Button::Primary) {
-                    self.pointer.dismissed_button = None;
-                    claimed = true;
-                    let cancelled = self.path(hit.take());
-                    self.route(
-                        &cancelled,
-                        &Event::Touch {
-                            id,
-                            phase: Touch::Cancel,
-                            position,
-                        },
-                    );
-                } else if let Some(scope) =
+                self.flush();
+                self.route_input(down);
+                self.flush();
+                if let Some(scope) =
                     hit.and_then(|n| self.tree.borrow().nodes.get(n).map(|n| n.scope))
                 {
                     let queue = self.tree.borrow().requests;
@@ -611,14 +631,7 @@ impl App {
                         && !self.pointer.suppress_tap
                         && self.path(hit).contains(&id)
                     {
-                        let focus = self.press_focus(&path);
-                        if let Some(id) = focus
-                            && self.focus == Some(id)
-                            && self.input_purpose().is_some()
-                        {
-                            self.queue_window_request(WindowRequest::ShowKeyboard(id));
-                        }
-                        self.focus_inner(focus);
+                        self.focus_from_pointer(&path, true);
                     }
                     self.pointer_event(
                         kind,

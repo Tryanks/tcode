@@ -7,7 +7,9 @@ pub enum PopupMode {
     #[default]
     Modal,
     /// Stay in the enclosing focus scope. An outside press can still
-    /// activate its target when it dismisses this popup.
+    /// activate its target when it dismisses this popup. Pressing inside
+    /// preserves the current focus unless the popup offers a focus target
+    /// on the path from the hit to its root.
     NonModal,
     /// Paint only. This subtree cannot take input or dismiss other popups.
     Passive,

@@ -545,3 +545,86 @@ fn an_entry_owns_its_draft_across_virtualization_and_retires_it_on_removal() {
     assert_eq!(app.field(fresh).unwrap().text, "item 0");
     assert_eq!(app.text_input(fresh).unwrap().marked, None);
 }
+
+#[test]
+fn placing_and_dragging_the_caret_inside_marked_text_leaves_the_commit_to_the_ime() {
+    let mut field = None;
+    let mut app = App::new(|ui| {
+        let value = ui.state(String::from("和猫"));
+        field = Some((value, ui.text_field(value).size(210., 32.).id()));
+    });
+    let (value, id) = field.unwrap();
+    app.focus(Some(id));
+    app.apply_edit(id, TextEdit::Select(TextSelection::new(6, 3)));
+    app.event(Event::Preedit {
+        text: "neko".into(),
+        selection: Some(4..4),
+    });
+    let a = app.text_rects(id, 5..5)[0].center();
+    let b = app.text_rects(id, 7..7)[0].center();
+    app.event(Event::PointerDown {
+        position: a,
+        button: Button::Primary,
+        modifiers: Modifiers::default(),
+    });
+    let edit = app.text_input(id).unwrap();
+    assert_eq!(edit.marked, Some(3..7));
+    assert_eq!(edit.selection, TextSelection::caret(5));
+    app.event(Event::PointerMove(b));
+    app.event(Event::PointerUp {
+        position: b,
+        button: Button::Primary,
+        modifiers: Modifiers::default(),
+    });
+    assert_eq!(
+        app.text_input(id).unwrap().selection,
+        TextSelection::new(5, 7)
+    );
+    assert_eq!(app.peek(|rx| value.cloned(rx)), "和猫");
+    app.event(Event::Text("ねこ".into()));
+    assert_eq!(app.peek(|rx| value.cloned(rx)), "和ねこ");
+    assert!(app.apply_edit(id, TextEdit::Undo));
+    assert_eq!(
+        app.text_input(id).unwrap().selection,
+        TextSelection::new(6, 3)
+    );
+}
+
+#[test]
+fn a_replaced_range_keeps_its_text_but_moves_and_deletes_as_one_unit() {
+    let source = String::from("a[@项目](project:42)b");
+    let end = source.len() - 1;
+    let token = TextSpan {
+        range: 1..end,
+        style: TextStyle {
+            object: Some(InlineObject::new(Size::new(28., 14.))),
+            ..Default::default()
+        },
+    };
+    let mut app = App::new(|ui| {
+        let value = ui.state(source.clone());
+        ui.text_field(value).spans(vec![token]).test_id("field");
+    });
+    let id = app.find("field").unwrap();
+    app.focus(Some(id));
+    app.apply_edit(id, TextEdit::Select(TextSelection::caret(end)));
+    let step = |app: &mut App, by| {
+        app.event(Event::TextCommand(TextCommand::Move { by, extend: false }));
+        app.text_input(id).unwrap().selection.cursor
+    };
+    assert_eq!(step(&mut app, Movement::Left), 1);
+    assert_eq!(step(&mut app, Movement::Forward), end);
+    assert_eq!(step(&mut app, Movement::WordStart), 1);
+    assert_eq!(step(&mut app, Movement::WordEnd), end);
+    app.apply_edit(id, TextEdit::Select(TextSelection::caret(3)));
+    app.event(Event::TextCommand(TextCommand::SelectWord));
+    assert_eq!(app.text_input(id).unwrap().selection.range(), 1..end);
+    app.apply_edit(id, TextEdit::Select(TextSelection::caret(end)));
+    app.event(Event::TextCommand(TextCommand::Delete(Movement::Backward)));
+    assert_eq!(app.field(id).unwrap().text, "ab");
+    app.apply_edit(id, TextEdit::Undo);
+    assert_eq!(app.field(id).unwrap().text, source);
+    app.apply_edit(id, TextEdit::Select(TextSelection::caret(1)));
+    app.event(Event::TextCommand(TextCommand::Delete(Movement::Forward)));
+    assert_eq!(app.field(id).unwrap().text, "ab");
+}

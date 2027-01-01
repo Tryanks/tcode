@@ -98,6 +98,9 @@ pub struct BoxShadow {
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ClipShape {
     pub bounds: Rect,
+    /// Horizontal fade in local pixels. Positive fades to the right edge,
+    /// negative to the left. Zero keeps full opacity throughout the shape.
+    pub fade: f32,
     pub corners: Corners,
     pub transform: Affine,
 }
@@ -111,7 +114,10 @@ impl ClipShape {
         self.transform.bounds(self.bounds)
     }
     pub(crate) fn simple(self) -> bool {
-        self.corners == Corners::ZERO && self.transform.b == 0. && self.transform.c == 0.
+        self.fade == 0.
+            && self.corners == Corners::ZERO
+            && self.transform.b == 0.
+            && self.transform.c == 0.
     }
 }
 

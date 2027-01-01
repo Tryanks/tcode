@@ -30,6 +30,22 @@ impl std::ops::Mul<f32> for Point {
         Self::new(self.x * scale, self.y * scale)
     }
 }
+impl std::ops::Div<f32> for Point {
+    type Output = Self;
+    fn div(self, scale: f32) -> Self {
+        Self::new(self.x / scale, self.y / scale)
+    }
+}
+impl std::ops::AddAssign for Point {
+    fn add_assign(&mut self, delta: Self) {
+        *self = *self + delta;
+    }
+}
+impl std::ops::SubAssign for Point {
+    fn sub_assign(&mut self, delta: Self) {
+        *self = *self - delta;
+    }
+}
 impl std::ops::Neg for Point {
     type Output = Self;
     fn neg(self) -> Self {
@@ -97,6 +113,12 @@ impl Rect {
     }
     pub const fn size(self) -> Size {
         Size::new(self.width, self.height)
+    }
+    pub const fn left(self) -> f32 {
+        self.x
+    }
+    pub const fn top(self) -> f32 {
+        self.y
     }
     pub const fn right(self) -> f32 {
         self.x + self.width
@@ -461,7 +483,7 @@ impl Scene {
             }
             item.clip = clip.offset(offset);
             if offset != Point::ZERO {
-                item.origin = item.origin + offset;
+                item.origin += offset;
                 item.transform = shift * item.transform;
                 for shape in Arc::make_mut(&mut item.clips) {
                     shape.transform = shift * shape.transform;

@@ -121,22 +121,6 @@ impl App {
         self.focus_inner(next.filter(|id| self.available(*id)));
         true
     }
-    pub(super) fn press_focus(&self, path: &[NodeId]) -> Option<NodeId> {
-        let tree = self.tree.borrow();
-        for &id in path {
-            let node = &tree.nodes[id];
-            if node.focusable {
-                return Some(id);
-            }
-            if node
-                .overlay
-                .is_some_and(|overlay| overlay.options.mode == PopupMode::NonModal)
-            {
-                return self.focus;
-            }
-        }
-        self.focus_stack.last().map(|a| a.0)
-    }
     pub(super) fn in_scope(&self, id: NodeId) -> bool {
         let t = self.tree.borrow();
         if t.overlays.is_empty() {
@@ -211,7 +195,10 @@ impl App {
                 self.rt.run(n.scope, |cx| open.set(cx, false));
             } else {
                 drop(t);
-                self.send(id, &Event::DismissPopup, false);
+                self.send(id, &Event::Dismiss, false);
+                let mut tree = self.tree.borrow_mut();
+                tree.nodes[id].hidden = true;
+                tree.change(id, true);
             }
         }
         match reason {
@@ -446,9 +433,6 @@ impl App {
         let mut info = self
             .pointer
             .info(self.pressed, self.hover, id, capture, n.bounds);
-        if let Event::Drag { position, .. } = event {
-            info.position = *position;
-        }
         if let Some(g) = n.text_geometry() {
             info.text_hit = g.hit(info.position);
         }
@@ -508,6 +492,7 @@ impl App {
                     let event = event.local(Affine::translate(n.padding.x, n.padding.y));
                     let mut editor = editor.borrow_mut();
                     let before = editor.revision;
+                    let selection = (editor.presented_selection(), editor.caret_hit());
                     let mut transfer = None;
                     let consumed =
                         editor.handle_deferred(&event, &n.text_layout, &mut transfer, info.clicks);
@@ -517,8 +502,9 @@ impl App {
                     }
                     if consumed || before != editor.revision {
                         let changed = before != editor.revision;
+                        let moved = selection != (editor.presented_selection(), editor.caret_hit());
                         drop(editor);
-                        n.publish_edit(cx);
+                        n.publish_edit(cx, changed || moved);
                         if changed { inv.layout() } else { inv.paint() }
                     }
                     if consumed {
@@ -604,6 +590,33 @@ impl App {
                 self.send(id, &Event::Hover(value), false);
             }
         }
+    }
+    pub(super) fn focus_from_pointer(&mut self, path: &[NodeId], touch: bool) {
+        let tree = self.tree.borrow();
+        let mut focus = None;
+        for &id in path {
+            let Some(n) = tree.nodes.get(id) else { return };
+            if n.focusable {
+                focus = Some(id);
+                break;
+            }
+            // Auxiliary actions such as a selection menu operate on the
+            // current focus. Do not blur it or focus the popup's anchor.
+            if n.overlay
+                .is_some_and(|p| p.options.mode == PopupMode::NonModal)
+            {
+                return;
+            }
+        }
+        drop(tree);
+        if touch
+            && let Some(id) = focus
+            && self.focus == Some(id)
+            && self.input_purpose().is_some()
+        {
+            self.queue_window_request(WindowRequest::ShowKeyboard(id));
+        }
+        self.focus_inner(focus.or_else(|| self.focus_stack.last().map(|a| a.0)));
     }
     pub(super) fn focus_inner(&mut self, next: Option<NodeId>) {
         if self.focus == next {
@@ -737,7 +750,7 @@ impl App {
             .filter(|&id| {
                 t.nodes[id].focusable
                     && t.nodes[id].tab_index >= 0
-                    && scope.is_none_or(|scope| self.path(Some(id)).contains(&scope))
+                    && scope.is_none_or(|root| self.path(Some(id)).contains(&root))
                     && t.nodes[id].effective_enabled
                     && self.in_scope(id)
             })
@@ -856,26 +869,71 @@ impl App {
                 let n = &mut t.nodes[id];
                 let editor = n.editor.as_mut().unwrap();
                 editor.borrow_mut().replace("");
-                self.rt.run(n.scope, |cx| n.publish_edit(cx));
+                self.rt.run(n.scope, |cx| n.publish_edit(cx, true));
                 t.change(id, true);
             }
         }
         self.flush();
         handled
     }
+    // Run before a contact reaches its target, including its raw Touch::Start.
+    // The dismissing view can disappear before the corresponding release.
+    pub(super) fn outside_press(
+        &mut self,
+        hit: Option<NodeId>,
+        position: Point,
+        button: Button,
+        modifiers: Modifiers,
+    ) -> bool {
+        if self.dismiss(Dismiss::Outside(hit)) {
+            return true;
+        }
+        let path = self.path(hit);
+        let listeners: Vec<_> = {
+            let tree = self.tree.borrow();
+            tree.order
+                .iter()
+                .rev()
+                .copied()
+                .filter(|&id| {
+                    tree.nodes[id].watches_outside && !path.contains(&id) && self.in_scope(id)
+                })
+                .collect()
+        };
+        self.pointer.target = hit;
+        self.pointer.prevent = false;
+        let outside = Event::PointerDownOutside {
+            position,
+            button,
+            modifiers,
+        };
+        let handled = listeners
+            .into_iter()
+            .any(|id| self.send(id, &outside, false));
+        self.pointer.target = None;
+        let prevented = std::mem::take(&mut self.pointer.prevent);
+        handled || prevented
+    }
     fn dispatch(&mut self, event: Event) -> bool {
         self.input_started(&event);
-        match &event {
-            Event::PointerDown { .. } | Event::PointerCancel => {
-                self.pointer.dismissed_button = None
-            }
-            Event::PointerUp { button, .. } if self.pointer.dismissed_button == Some(*button) => {
-                self.pointer.dismissed_button = None;
-                self.cancel_press();
+        if self.pointer.filters_release(&event) {
+            return true;
+        }
+        if let Event::PointerDown {
+            position,
+            button,
+            modifiers,
+        } = event
+        {
+            let hit = self.hit_test(position).filter(|&id| self.in_scope(id));
+            if self.outside_press(hit, position, button, modifiers) {
+                self.pointer.suppress_release(button);
                 return true;
             }
-            _ => {}
         }
+        self.route_input(event)
+    }
+    pub(super) fn route_input(&mut self, event: Event) -> bool {
         // Until the input method commits, even a capture listener must not
         // submit the form or dismiss a popup on a composition key.
         if let Event::Key {
@@ -926,46 +984,6 @@ impl App {
             | Event::PointerMove(position)
             | Event::Scroll { position, .. } => {
                 let hit = self.hit_test(*position).filter(|&id| self.in_scope(id));
-                if let Event::PointerDown {
-                    position,
-                    button,
-                    modifiers,
-                } = event
-                {
-                    if self.dismiss(Dismiss::Outside(hit)) {
-                        self.pointer.dismissed_button = Some(button);
-                        return true;
-                    }
-                    let path = self.path(hit);
-                    let listeners: Vec<_> = {
-                        let tree = self.tree.borrow();
-                        tree.order
-                            .iter()
-                            .rev()
-                            .copied()
-                            .filter(|&id| {
-                                tree.nodes[id].watches_outside
-                                    && !path.contains(&id)
-                                    && self.in_scope(id)
-                            })
-                            .collect()
-                    };
-                    self.pointer.target = hit;
-                    self.pointer.prevent = false;
-                    let outside = Event::PointerDownOutside {
-                        position,
-                        button,
-                        modifiers,
-                    };
-                    let handled = listeners
-                        .into_iter()
-                        .any(|id| self.send(id, &outside, false));
-                    self.pointer.target = None;
-                    if handled || std::mem::take(&mut self.pointer.prevent) {
-                        self.pointer.dismissed_button = Some(button);
-                        return true;
-                    }
-                }
                 let target = hit.filter(|&id| self.available(id));
                 if self.pointer.kind != PointerKind::Touch {
                     self.set_hover(target);
@@ -1037,7 +1055,6 @@ impl App {
                 self.finish_drag(None);
                 self.cancel_press();
                 self.prepare_drag(&path, self.pointer_position());
-                let focus = self.press_focus(&path);
                 self.pressed = path
                     .iter()
                     .copied()
@@ -1058,7 +1075,7 @@ impl App {
                 let handled = self.route(&path, &event);
                 self.pointer.suppress_tap = self.pointer.prevented;
                 if !self.pointer.prevented && self.pointer.kind != PointerKind::Touch {
-                    self.focus_inner(focus);
+                    self.focus_from_pointer(&path, false);
                 }
                 handled
             }
@@ -1137,6 +1154,14 @@ impl App {
 }
 
 impl App {
+    fn scroll_by(&mut self, id: NodeId, delta: Point) {
+        let mut tree = self.tree.borrow_mut();
+        let node = &mut tree.nodes[id];
+        if node.scrollable && node.scroll_by(delta) != Point::ZERO {
+            node.scroll_source = ScrollSource::Program;
+            tree.changed = true;
+        }
+    }
     pub(super) fn has_requests(&self) -> bool {
         let requests = self.tree.borrow().requests;
         self.rt.peek(|rx| requests.with(rx, |q| !q.is_empty()))
@@ -1152,6 +1177,7 @@ impl App {
         for req in requests {
             match req {
                 ui::Request::Window(request) => self.queue_window_request(request),
+                ui::Request::After(entry) => self.after_requests.push(entry),
                 ui::Request::Focus(id)
                     if self.available(id)
                         && self.in_scope(id)
@@ -1164,25 +1190,15 @@ impl App {
                     self.reveal(id)
                 }
                 ui::Request::Scroll(id, p) if self.available(id) => self.scroll_to(id, p),
-                ui::Request::ScrollAt(area, point, delta) if self.available(area) => {
+                ui::Request::ScrollBy(id, p) if self.available(id) => self.scroll_by(id, p),
+                ui::Request::ScrollAt(id, point, delta)
+                    if self.available(id) && self.in_scope(id) =>
+                {
                     let path = self.path(self.hit_test(point));
-                    if path.contains(&area)
-                        && let Some(id) = self.scroll_target(&path, delta, true)
+                    if path.contains(&id)
+                        && let Some(scroller) = self.scroll_target(&path, delta, true)
                     {
-                        let mut tree = self.tree.borrow_mut();
-                        let node = &mut tree.nodes[id];
-                        if node.scroll_by(delta) != Point::ZERO {
-                            node.scroll_source = ScrollSource::Program;
-                            tree.changed = true;
-                        }
-                    }
-                }
-                ui::Request::ScrollBy(id, p) if self.available(id) => {
-                    let mut tree = self.tree.borrow_mut();
-                    let node = &mut tree.nodes[id];
-                    if node.scrollable && node.scroll_by(p) != Point::ZERO {
-                        node.scroll_source = ScrollSource::Program;
-                        tree.changed = true;
+                        self.scroll_by(scroller, delta);
                     }
                 }
                 ui::Request::Edit(id, edit) => {
@@ -1192,7 +1208,6 @@ impl App {
                 ui::Request::ScrollMotion(id, serial, delta) => {
                     self.apply_motion(id, serial, delta)
                 }
-                ui::Request::After(f) => self.rt.run(self.rt.root(), f),
                 ui::Request::FocusAction(action) => {
                     self.action_inner(self.action_target(), action.as_ref());
                 }

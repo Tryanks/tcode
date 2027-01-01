@@ -445,7 +445,7 @@ impl Runtime {
     }
 
     #[track_caller]
-    fn enter<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+    pub(crate) fn enter<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         assert!(!self.is_failed(), "runtime has failed");
         let result = catch_unwind(AssertUnwindSafe(|| f(self)));
         self.finish(result)
@@ -735,6 +735,16 @@ impl Runtime {
             .copied()
             .filter(|&id| self.rx.graph.is_property(id))
             .map(PropertyObserver)
+    }
+
+    // A directly presented box owns its configuration bindings. Its
+    // children have their own scopes. Leave the box's state and delivery
+    // addresses alone when replacing the bindings.
+    pub(crate) fn clear_view_bindings(&mut self, scope: ScopeId) {
+        self.check_scope(scope);
+        for id in self.scopes[scope.key].observers.drain(..) {
+            self.rx.graph.remove(id);
+        }
     }
 
     pub(crate) fn unbind(&mut self, observer: PropertyObserver) {

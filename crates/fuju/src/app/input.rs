@@ -3,7 +3,7 @@ use super::*;
 impl Node {
     /// Subscribers can read the committed value and the displayed input
     /// together. Make both writes before the first flush after this edit.
-    pub(super) fn publish_edit(&self, cx: &mut Cx) {
+    pub(super) fn publish_edit(&mut self, cx: &mut Cx, changed: bool) {
         let Some(editor) = &self.editor else { return };
         let editor = editor.borrow();
         if let Some(buffer) = self.edit_buffer {
@@ -18,8 +18,10 @@ impl Node {
             state.set(cx, self.layout.visible.then(|| editor.input_state()));
         }
         drop(editor);
-        if let Some(listener) = &self.edit_listener {
-            listener(cx);
+        if changed {
+            for f in &mut self.edits {
+                f(cx);
+            }
         }
     }
     pub(super) fn input_state(&self) -> Option<TextInputState> {
@@ -143,6 +145,16 @@ impl Target {
     }
 }
 impl View<'_> {
+    /// Called after an input operation changes text, composition or selection.
+    /// The editor is released before the handler runs. Direct writes by the
+    /// application do not feed back through this callback.
+    pub fn on_edit(self, f: impl FnMut(&mut Cx) + 'static) -> Self {
+        self.tree.borrow_mut().nodes[self.id]
+            .edits
+            .push(Box::new(f));
+        self
+    }
+
     /// Observe displayed text, selection and marked range. For a plain
     /// committed value read the field's `State<String>` instead.
     pub fn editing(&mut self) -> Read<Option<TextInputState>> {

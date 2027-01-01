@@ -561,3 +561,59 @@ fn nested_sibling_keys_move_a_live_composition_and_revoke_removed_children() {
     assert_eq!(labels(&app), ["done"]);
     assert!(app.bounds(field).is_none());
 }
+
+#[test]
+fn placement_and_scroll_callbacks_see_the_new_viewport_and_row_measurements_together() {
+    let limit = Rc::new(Cell::new(0.0));
+    let reported = Rc::new(Cell::new(0.0));
+    let mut inputs = None;
+    let mut app = App::new(|ui| {
+        let rows = ui.keyed::<usize, f32>();
+        let height = ui.state(60.);
+        inputs = Some((rows, height));
+        let mut list = ui
+            .list(rows, |ui, _, h| {
+                ui.column(|_| {}).height(h);
+            })
+            .estimated_row_height(20.)
+            .height(height)
+            .test_id("rows");
+        let info = list.list_info();
+        let metrics = list.list_metrics();
+        let last = limit.clone();
+        list.effect(
+            move |rx| info.with(rx, |s| s.max_offset),
+            move |_, max| last.set(max),
+        );
+        let last = limit.clone();
+        list.observe_geometry(move |_, g| {
+            if g.arranged {
+                let end = (metrics.extent().unwrap_or(0.) - f64::from(g.bounds.height)).max(0.);
+                assert_eq!(last.get(), end);
+            }
+        });
+        let reported = reported.clone();
+        list.on_event(move |cx, event| {
+            if let Event::Scrolled { offset, .. } = event {
+                let published = info.with(cx, |s| s.offset);
+                assert_eq!(published as f32, offset.y);
+                reported.set(published);
+            }
+            false
+        });
+    });
+    let (rows, height) = inputs.unwrap();
+    app.update(|cx| {
+        for i in 0..10 {
+            rows.insert(cx, i, 20.);
+        }
+        height.set(cx, 75.);
+    });
+    assert_eq!(limit.get(), 125.);
+    app.scroll_to(app.find("rows").unwrap(), Point::new(0., 100.));
+    app.flush();
+    assert_eq!(reported.get(), 100.);
+    app.update(|cx| height.set(cx, 140.));
+    assert_eq!(limit.get(), 60.);
+    assert_eq!(reported.get(), 60.);
+}

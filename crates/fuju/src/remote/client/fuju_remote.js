@@ -36,7 +36,7 @@
   // The port is scoped to this connection. Its payloads are opaque bytes.
   const APPLICATION = 128;
   const FIELD_SHORTCUTS = 129;
-  const A11Y_PATCH = 130, ACCEPT_A11Y_PATCH = 1 << 24;
+  const A11Y_PATCH = 130, ACCEPT_A11Y_PATCH = 1 << 24, ACCEPT_FADE_CLIP = 1 << 25;
   const fieldShortcuts = new Map();
   function postApplication(bytes) {
     if (!(bytes instanceof Uint8Array) || bytes.length >= 128 * 1024 ||
@@ -1180,7 +1180,7 @@
   }
 
   function hello(flags) {
-    flags = appearance(flags) | ACCEPT_A11Y_PATCH;
+    flags = appearance(flags) | ACCEPT_A11Y_PATCH | ACCEPT_FADE_CLIP;
     const rect = host.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
     const dv = withLocale(HELLO, 1 + 2 + 4 + 5 * 8);
