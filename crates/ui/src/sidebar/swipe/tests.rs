@@ -46,7 +46,7 @@ fn phone<'a>(cx: &'a mut Driver, name: &str, threads: usize) -> (Phone, &'a mut 
     let store = live.store.clone();
     let sidebar = cx.model(|cx| SessionsSidebar::new(vec![store], navigation, cx));
     let (_, cx) = cx.mount(|window, cx| crate::overlay::Root::new(sidebar, window, cx));
-    cx.update(|_, cx| cx.set_reduce_motion(false));
+    cx.set_reduce_motion(false);
     resize(cx, 393., 852.);
     draw_settled(cx);
     (

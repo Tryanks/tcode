@@ -1211,7 +1211,7 @@ impl Component for AppShell {
         };
         let body = reflow.render(body);
         let body = if crate::window_seam::is_mobile(cx) && !cfg!(target_os = "ios") {
-            self.swipe_back_stack(body, cx).widget()
+            Self::swipe_back_stack(block().fill().child(body)).widget()
         } else {
             body
         };

@@ -582,7 +582,7 @@ impl Component for NotificationList {
                 .widget();
         }
         let clear = self.clear_button(window, cx);
-        let mut stack = vstack()
+        let stack = vstack()
             .id("notification-list")
             .focus_target(&self.focus_handle)
             .on_hover(cx.handler(|this, expanded: &bool, _, cx| {
@@ -596,38 +596,36 @@ impl Component for NotificationList {
             .max_height(window.viewport_size().height)
             .gap(8.)
             .children(clear);
-        let notes = self
+        let mut notes = self
             .items
             .iter()
             .rev()
             .take(5)
             .map(|i| i.note.clone())
+            .enumerate()
             .collect::<Vec<_>>();
-        if self.expanded {
-            return stack.children(notes).overflow_y_scroll_area().widget();
-        } else {
-            let mut deck = block()
-                .fill_width()
-                .pad_bottom(6. * notes.len().saturating_sub(1) as f32);
-            for (index, note) in notes.into_iter().enumerate().rev() {
-                let inset = index as f32 * 5.;
-                deck = deck.child(
-                    block()
-                        .id(note.id())
-                        .when(index > 0, |card| {
-                            card.absolute()
-                                .left(inset)
-                                .right(inset)
-                                .bottom(0.)
-                                .margin_bottom(inset)
-                                .opacity((1. - 0.16 * index as f32).max(0.))
-                                .pointer_events(fuju::PointerEvents::None)
-                        })
-                        .child(note),
-                );
-            }
-            stack = stack.child(deck);
+        let mut deck = vstack().id("notification-deck").fill_width().gap(8.);
+        if !self.expanded {
+            deck = deck.pad_bottom(6. * notes.len().saturating_sub(1) as f32);
+            notes.reverse();
         }
-        stack.widget()
+        for (index, note) in notes {
+            let inset = index as f32 * 5.;
+            deck = deck.child(
+                block()
+                    .id(note.id())
+                    .when(!self.expanded && index > 0, |card| {
+                        card.absolute()
+                            .left(inset)
+                            .right(inset)
+                            .bottom(0.)
+                            .margin_bottom(inset)
+                            .opacity((1. - 0.16 * index as f32).max(0.))
+                            .pointer_events(fuju::PointerEvents::None)
+                    })
+                    .child(note),
+            );
+        }
+        stack.child(deck).overflow_y_scroll_area().widget()
     }
 }

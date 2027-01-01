@@ -564,7 +564,7 @@ mod tests {
         let polishing = of_run(9, ItemStatus::InProgress, in_phase(2));
         let mut thread = ScriptedThread::new(cx, launched(dusted.chain([polishing])), 0, true);
         let (_chat, cx) = thread.open(cx);
-        cx.update(|_, cx| cx.set_reduce_motion(true));
+        cx.set_reduce_motion(true);
         thread.deliver(cx);
         draw_settled(cx);
         assert!(!drawn(cx, "run:1") && drawn(cx, "run:9"));

@@ -525,7 +525,7 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect() {
     let cx = &mut crate::test_frames::Driver::new();
     use tcode_protocol::{ClientPayload, Scope, ServerEvent, Subscription};
     cx.with_client(crate::test_client::init);
-    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let mut host = ScriptedSpace::new(cx);
     let workspace = host.store(cx);
     cx.flush();

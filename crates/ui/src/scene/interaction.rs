@@ -379,6 +379,25 @@ pub trait Interactive: Decorate {
         self
     }
 
+    fn on_cancel(self, close: impl Fn(&mut Surface, &mut ClientUi) + Clone + 'static) -> Self {
+        let escape = close.clone();
+        let cancel = close.clone();
+        self.on_key(move |key, w, cx| {
+            if key.key == "Escape" {
+                escape(w, cx);
+                cx.stop_propagation();
+            }
+        })
+        .on_action(move |_: &crate::shortcut::Cancel, w, cx| cancel(w, cx))
+        .on_back(true, move |w, cx| {
+            if crate::window_seam::keyboard_covers_window(w) {
+                w.blur(cx);
+            } else {
+                close(w, cx);
+            }
+        })
+    }
+
     fn on_paste(mut self, f: impl Fn(&mut Surface, &mut ClientUi) + 'static) -> Self {
         self.input().handlers.push(Box::new(move |page, view| {
             let page = page.clone();

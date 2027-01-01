@@ -204,7 +204,7 @@ fn conversation() -> PullRequestConversation {
 fn an_expiry_reread_keeps_the_pages_read_after_page_one_and_the_scroll() {
     let cx = &mut crate::test_frames::Driver::new();
     let m = mount(cx);
-    m.cx.update(|_, cx| cx.set_reduce_motion(true));
+    m.cx.set_reduce_motion(true);
     let later = 3600;
     for (id, read) in m.reads() {
         match read {

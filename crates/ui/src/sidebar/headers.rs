@@ -581,10 +581,7 @@ impl SessionsSidebar {
                 .opacity(reveal.max(1. - open)),
             ..mark,
             block().grow(),
-            block()
-                .fixed()
-                .stop_press()
-                .child(menu)
+            block().fixed().stop_press().child(menu)
         );
         block()
             .fill_width()

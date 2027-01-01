@@ -25,7 +25,7 @@ impl ToolThread {
         use tcode_services::store::Mutation;
 
         cx.with_client(crate::markdown::init);
-        cx.with_client(|cx| cx.set_reduce_motion(true));
+        cx.set_reduce_motion(true);
         let scripts = tcode_runtime::app::Scripts::default();
         let services = tcode_runtime::pipe::HostServices {
             provider_launcher: scripts.launcher(),

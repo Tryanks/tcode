@@ -919,7 +919,7 @@ mod tests {
             ChatView::new(store, window_state, Some(THREAD.to_owned()), window, cx)
         });
         cx.resize(fuju::Size::new(width, 900.));
-        cx.update(|_, cx| cx.set_reduce_motion(true));
+        cx.set_reduce_motion(true);
         thread.deliver(cx);
         draw_settled(cx);
         thread.clear_outgoing();
@@ -1191,7 +1191,7 @@ mod tests {
         thread.status.background_control = agent::ProviderKind::ClaudeCode.caps().background;
         thread.set_running(true);
         let (_view, cx) = thread.open(cx);
-        cx.update(|_, cx| cx.set_reduce_motion(true));
+        cx.set_reduce_motion(true);
         thread.deliver(cx);
         draw_settled(cx);
         thread.clear_outgoing();

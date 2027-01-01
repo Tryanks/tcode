@@ -289,11 +289,8 @@ impl Control for Popover {
             let panel = surface(self.appearance, presence.map_or(1., |v| v.progress), cx)
                 .refine_style(&self.style)
                 .focus_target(&focus)
-                .on_key(move |key, w, cx| {
-                    if key.key == "Escape" {
-                        model.update(cx, |state, cx| state.dismiss(w, cx));
-                        cx.stop_propagation();
-                    }
+                .on_cancel(move |w, cx| {
+                    model.update(cx, |state, cx| state.dismiss(w, cx));
                 })
                 .children(content)
                 .children(self.children);

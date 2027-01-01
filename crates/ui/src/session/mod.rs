@@ -364,11 +364,6 @@ impl ClientUi {
     pub fn color_scheme(&self) -> fuju::ColorScheme {
         self.scheme
     }
-    #[cfg(test)]
-    pub fn set_reduce_motion(&mut self, enabled: bool) {
-        self.reduce_motion = enabled;
-    }
-
     pub fn reduce_motion(&self) -> bool {
         self.reduce_motion
     }

@@ -283,18 +283,26 @@ fn render_inline_diff(key: &str, diff: &InlineDiff, cx: &ClientUi) -> Widget {
             + 18.
             + if numbered { gutter_width * 2. } else { 0. };
         let height = (rows.len() as f32 * line_height).min(240.);
-        let lines = crate::scene::list(scroll, move |index, _, cx| {
+        let lines = crate::scene::list(scroll.clone(), move |index, _, cx| {
             render_inline_diff_row(index, &rows[index], numbered, gutter_width, cx).widget()
         })
         .min_width(width)
         .height(height);
+        use crate::widgets::scrollbar::Scrollbar;
         block()
-            .id(id)
-            .overflow_x_scroll()
-            .track_scroll(&horizontal)
-            .fill_width()
+            .id(id.clone())
+            .dbg("file-edit-diff")
+            .full_min()
             .height(height)
-            .child(lines)
+            .child(
+                block()
+                    .fill()
+                    .overflow_x_scroll()
+                    .track_scroll(&horizontal)
+                    .child(lines),
+            )
+            .child(Scrollbar::vertical(&scroll).id((id.clone(), "vertical")))
+            .child(Scrollbar::horizontal(&horizontal).id((id, "horizontal")))
             .widget()
     })
 }

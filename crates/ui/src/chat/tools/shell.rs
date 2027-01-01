@@ -121,7 +121,7 @@ pub(in crate::chat) fn shell_body(run: ShellRun<'_>, ctx: &mut ToolCtx<'_, '_>) 
             shorten,
             output,
             screen,
-            Some(Box::new(on_cols_change)),
+            Box::new(on_cols_change),
             handlers,
             ctx.cx,
         )
@@ -354,14 +354,13 @@ impl CommandPanelCache {
         shorten: bool,
         output: &str,
         screen: OutputScreen<'_>,
-        on_cols_change: Option<ColsChangeHandler>,
+        on_cols_change: ColsChangeHandler,
         handlers: OutputHandlers,
         cx: &ClientUi,
     ) -> Widget {
         let id = entry.id.as_str();
         let panel = self.entries.entry(entry.id.clone()).or_default();
         panel.turn = entry.turn;
-        panel.rendered = true;
         if panel.command != command || panel.shorten != shorten {
             panel.command = command.to_string();
             panel.shorten = shorten;
@@ -380,7 +379,7 @@ impl CommandPanelCache {
         let panel = self.entries.get_mut(id)?;
         let point = panel.cell_at(position)?;
         let built = panel.output_model.as_mut()?;
-        let side = side_of(position, panel.output_bounds.get()?, point);
+        let side = side_of(position, panel.geometry.output_bounds.get()?, point);
         if extend && built.model.has_selection() {
             built.model.update_selection(point, side);
         } else {
@@ -396,7 +395,7 @@ impl CommandPanelCache {
         let Some(panel) = self.entries.get_mut(id).filter(|panel| panel.selecting) else {
             return false;
         };
-        let Some(bounds) = panel.output_bounds.get() else {
+        let Some(bounds) = panel.geometry.output_bounds.get() else {
             return false;
         };
         let point = panel.cell_clamped(position, bounds);
@@ -422,7 +421,7 @@ impl CommandPanelCache {
     pub(crate) fn settle(&mut self) -> PanelChanges {
         let mut changes = PanelChanges::default();
         self.entries.retain(|id, panel| {
-            if !std::mem::take(&mut panel.rendered) {
+            if Rc::strong_count(&panel.geometry) == 1 {
                 changes.unmounted.push(id.clone());
                 return false;
             }
@@ -461,7 +460,6 @@ struct OutputModel {
 #[derive(Default)]
 struct Panel {
     turn: usize,
-    rendered: bool,
     glide: crate::motion::GlideState,
     command: String,
     shorten: bool,
@@ -470,14 +468,20 @@ struct Panel {
     output_model: Option<OutputModel>,
     shown_rows: Option<usize>,
     resized: bool,
-    output_bounds: Rc<std::cell::Cell<Option<Rect>>>,
+    geometry: Rc<PanelGeometry>,
     focus: Option<Focus>,
     selecting: bool,
 }
 
+#[derive(Default)]
+struct PanelGeometry {
+    output_bounds: std::cell::Cell<Option<Rect>>,
+    columns: std::cell::Cell<Option<u16>>,
+}
+
 impl Panel {
     fn cell_at(&self, position: Point) -> Option<(usize, usize)> {
-        let bounds = self.output_bounds.get()?;
+        let bounds = self.geometry.output_bounds.get()?;
         bounds
             .contains(position)
             .then(|| self.cell_clamped(position, bounds))
@@ -503,7 +507,7 @@ impl Panel {
         id: &str,
         output: &str,
         screen: OutputScreen<'_>,
-        on_cols_change: Option<ColsChangeHandler>,
+        on_cols_change: ColsChangeHandler,
         handlers: OutputHandlers,
         cx: &ClientUi,
     ) -> Widget {
@@ -584,7 +588,8 @@ impl Panel {
 
         let watched = screen.watched;
         let output_id = id.to_string();
-        let output_bounds = self.output_bounds.clone();
+        let output_geometry = self.geometry.clone();
+        let geometry = self.geometry.clone();
         let focus = self.focus.clone();
         let landed = screen.frame.is_some() as u64;
         let panel = block()
@@ -606,7 +611,9 @@ impl Panel {
                         .clip()
                         .cursor_text()
                         .when_some(focus, |output, focus| output.focus_target(&focus))
-                        .on_layout(move |bounds, _, _| output_bounds.set(Some(bounds)))
+                        .on_layout(move |bounds, _, _| {
+                            output_geometry.output_bounds.set(Some(bounds))
+                        })
                         .on_press(PointerButton::Primary, press)
                         .on_move_pointer(drag)
                         .on_release_pointer(PointerButton::Primary, release)
@@ -614,17 +621,17 @@ impl Panel {
                         .child(output),
                 )
             })
-            .when_some(on_cols_change, |panel, on_cols_change| {
-                panel.on_layout(move |bounds, window, cx| {
-                    let measured = clamp_cols(
-                        (bounds.width / TERMINAL_CELL_WIDTH)
-                            .floor()
-                            .clamp(0., f32::from(u16::MAX)) as u16,
-                    );
-                    if watched != Some(measured) {
-                        on_cols_change(&measured, window, cx);
-                    }
-                })
+            .on_layout(move |bounds, window, cx| {
+                let measured = clamp_cols(
+                    (bounds.width / TERMINAL_CELL_WIDTH)
+                        .floor()
+                        .clamp(0., f32::from(u16::MAX)) as u16,
+                );
+                if geometry.columns.replace(Some(measured)) != Some(measured)
+                    || watched != Some(measured)
+                {
+                    on_cols_change(&measured, window, cx);
+                }
             })
             .widget();
         crate::motion::SizeGlide::new(&self.glide, panel)

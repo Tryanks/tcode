@@ -203,7 +203,7 @@ fn about_shows_the_hosts_disk_usage_and_keeps_it_while_measuring_again() {
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     let host = ScriptedHost::remote("studio", "Studio", cx);
     let (page, cx) = mount_page(host.store.clone(), cx);
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let send = |request_id: Option<u64>, state| {
         let ev = ServerEvent::DiskUsageReplaced(state);
         match request_id {

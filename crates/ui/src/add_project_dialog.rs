@@ -1470,10 +1470,10 @@ mod tests {
     impl Host {
         fn open(cx: &mut Driver) -> (Self, &mut Driver) {
             let scripted = ScriptedHost::manual(WorkspaceAttachment::Local, cx);
+            cx.set_reduce_motion(true);
             cx.with_client(|cx| {
                 crate::shortcut::init(cx);
                 init(cx);
-                cx.set_reduce_motion(true);
             });
             let store = scripted.store.clone();
             let (_, cx) = crate::test_client::open_empty_root(cx);
@@ -1879,11 +1879,11 @@ mod tests {
     #[test]
     fn a_remote_project_root_is_judged_by_the_host() {
         let cx = &mut crate::test_frames::Driver::new();
+        cx.set_reduce_motion(true);
         cx.with_client(|cx| {
             crate::test_client::init(cx);
             crate::shortcut::init(cx);
             init(cx);
-            cx.set_reduce_motion(true);
         });
         let scratch = ScratchDir::new("add-project-remote");
         let root = scratch.as_path().to_path_buf();

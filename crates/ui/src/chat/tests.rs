@@ -381,7 +381,7 @@ pub(in crate::chat) fn open_shown<'a>(
     cx: &'a mut Driver,
 ) -> (Model<ChatView>, &'a mut Driver) {
     let store = store.clone();
-    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let window_state = cx.model(|_| WindowState::default());
     let (chat, cx) = add_chat_window(cx, |window, cx| {
         ChatView::new(store, window_state, Some(thread.to_owned()), window, cx)

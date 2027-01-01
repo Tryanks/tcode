@@ -355,7 +355,7 @@ mod tests {
 
     fn open_pair(cx: &mut Driver) -> (TwoThreads, Model<ChatView>, &mut Driver) {
         let threads = seed_two_threads(cx, Timeline::default(), Timeline::default());
-        cx.with_client(|cx| cx.set_reduce_motion(true));
+        cx.set_reduce_motion(true);
         let window_state = cx.model(|_| WindowState::default());
         let (store, first) = (threads.store.clone(), threads.first.clone());
         let (view, cx) = add_chat_window(cx, |window, cx| {

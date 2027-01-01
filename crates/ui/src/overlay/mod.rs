@@ -110,12 +110,8 @@ pub(crate) fn modal(
             fuju::Placement::At(fuju::Point::ZERO),
         ))
         .focus_target(&focus)
-        .on_key(move |key, w, cx| {
-            if key.key == "Escape" {
-                close(w, cx);
-                cx.stop_propagation();
-            }
-        })
+        .on_cancel(move |w, cx| close(w, cx))
+        .map_view(crate::shell::AppShell::swipe_back_stack)
         .child(backdrop)
         .child(panel.widget().decorate(move |panel, _, _| {
             panel.on_press_outside(move |event, w, cx| {
@@ -153,16 +149,15 @@ impl Overlays {
         }
     }
 
-    fn update<R>(
+    fn update<R: Default>(
         window: &mut Surface,
         cx: &mut ClientUi,
         f: impl FnOnce(&mut Self, &mut Surface, &mut ModelCx<Self>) -> R,
     ) -> R {
-        let overlays = cx
-            .global::<WeakModel<Overlays>>()
-            .upgrade()
-            .expect("mounted overlay host");
-        overlays.update(cx, |overlays, cx| f(overlays, window, cx))
+        let overlays = cx.global::<WeakModel<Overlays>>().clone();
+        overlays
+            .update(cx, |overlays, cx| f(overlays, window, cx))
+            .unwrap_or_default()
     }
 
     fn close_dialog(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {

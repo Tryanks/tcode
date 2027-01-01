@@ -14,7 +14,7 @@ fn open<'a>(hosts: &[&ScriptedHost], cx: &'a mut Driver) -> (Model<UsagePage>, &
         page.set_hosts(stores, &current, cx);
         page
     });
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     draw_settled(cx);
     (page, cx)
 }

@@ -65,7 +65,7 @@ fn host_notices_are_cards_and_lines_and_a_merged_entry_discloses_its_text_once()
         ]);
 
     let (workspace_store, window_state, session_id) = seed_chat(cx, timeline);
-    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let (_view, cx) = crate::chat::tests::add_chat_window(cx, |window, cx| {
         ChatView::new(workspace_store, window_state, Some(session_id), window, cx)
     });
@@ -510,7 +510,7 @@ fn a_running_command_subscribes_to_the_screen_at_its_width_until_closed() {
     use tcode_protocol::Topic;
 
     let mut threads = seed_two_threads(cx, Timeline::default(), Timeline::default());
-    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let turn = scripted_turn(
         &threads.scripts,
         &mut threads.live.driver,
@@ -698,7 +698,7 @@ fn open_chat(
     } else {
         crate::chat::tests::add_chat_window(cx, build)
     };
-    window.update(|_, cx| cx.set_reduce_motion(true));
+    window.set_reduce_motion(true);
     window.resize(fuju::Size::new(1_024., 700.));
     draw_settled(window);
     (view, window)
@@ -873,7 +873,7 @@ fn a_plan_is_decided_on_its_block_and_answered_in_words_from_the_composer() {
     use crate::test_frames::Driver;
     use fuju::Modifiers;
 
-    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let (store, window_state, session_id, mut live, scripted) = seed_chat_scripted(
         cx,
         log_of(&Timeline::default()),
@@ -998,7 +998,7 @@ fn a_childs_requests_are_answered_on_its_leads_cards() {
     use fuju::Modifiers;
 
     cx.with_client(crate::markdown::init);
-    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let lead = thread_meta(None);
     let mut child = thread_meta(None);
     child.parent_session_id = Some(lead.id.clone());
@@ -1204,7 +1204,7 @@ fn a_finished_turn_offers_its_fork_beside_the_answer() {
     use agent::{ProviderKind, TurnStatus};
     use fuju::Modifiers;
 
-    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     for (provider, running, offered) in [
         (ProviderKind::ClaudeCode, false, true),
         (ProviderKind::Cursor, false, false),
@@ -1465,7 +1465,7 @@ fn an_earlier_running_command_stays_visible_after_interim_prose_and_opens_on_cli
     ]);
 
     let mut thread = ScriptedThread::new(cx, log_of(&timeline), 0, true);
-    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let (_view, cx) = thread.open(cx);
     let cx: &mut Driver = cx;
     cx.resize(fuju::Size::new(720., 700.));
@@ -1598,7 +1598,7 @@ fn open_terminal_thread(
     thread.status.background_tasks = owed;
     thread.host.seed_status(thread.status.clone());
     let (view, cx) = thread.open(cx);
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     draw_settled(cx);
     thread.clear_outgoing();
     (thread, view, cx)

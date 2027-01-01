@@ -920,12 +920,11 @@ impl Composer {
         self.input_observation = cx.observe(&self.input, Self::on_input_notified);
         self.input_focus = self.input.read(cx).focus_handle(cx);
         self.draft_has_text = draft_has_text(&self.input, cx);
-        self.input.update(cx, |state, cx| {
-            state.set_auto_grow(min_rows, max_rows, cx);
-            if focused {
-                state.focus(window, cx);
-            }
-        });
+        self.input
+            .update(cx, |state, cx| state.set_auto_grow(min_rows, max_rows, cx));
+        if focused {
+            self.focus(window, cx);
+        }
         self.recompute_trigger(cx);
     }
 

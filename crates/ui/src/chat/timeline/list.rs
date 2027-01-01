@@ -544,7 +544,7 @@ mod tests {
 
     fn open_on(timeline: Timeline, cx: &mut Driver) -> (TwoThreads, Model<Panes>, &mut Driver) {
         let threads = seed_two_threads(cx, timeline, single_assistant_timeline("other", "Other"));
-        cx.with_client(|cx| cx.set_reduce_motion(true));
+        cx.set_reduce_motion(true);
         let store = threads.store.clone();
         let window_state = cx.model(|_| WindowState::default());
         let (panes, cx) = cx.mount(|window, cx| Panes {

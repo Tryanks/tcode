@@ -295,7 +295,7 @@ pub(crate) async fn receive(
     let saved = file_name(&destination.to_string_lossy(), name);
     started(length, cx);
     let mut transfer = link.read_original(target).agreed();
-    crate::session::background(async move {
+    let writing = async move {
         let (mut unfinished, mut file) =
             Unfinished::create(destination).map_err(|error| error.to_string())?;
         while let Some(block) = transfer.read().await.map_err(|error| error.message)? {
@@ -303,8 +303,8 @@ pub(crate) async fn receive(
         }
         unfinished.0 = None;
         Ok::<_, String>(())
-    })
-    .await?;
+    };
+    cx.update(|cx| cx.worker(writing)).await?;
     let kept = match (scratch, saver) {
         (Some(scratch), Some(saver)) => scratch.hand_over(&*saver).await?,
         (Some(mut scratch), None) => {

@@ -24,14 +24,14 @@ impl PageHost {
             },
             cx,
         );
-        cx.with_client(|cx| cx.set_reduce_motion(true));
+        cx.set_reduce_motion(true);
         Self(scripted)
     }
 
     pub(super) fn own_page(cx: &mut Driver) -> Self {
         let page = ScriptedHost::own_page(cx);
+        cx.set_reduce_motion(true);
         cx.with_client(|cx| {
-            cx.set_reduce_motion(true);
             crate::test_client::attach(Rc::new(TestHost::named("Safari", "browser")), true, cx)
         });
         Self(page)
@@ -154,8 +154,8 @@ fn mount_hosts(
     cx.with_client(crate::test_client::init);
     let requests = Requests::default();
     let seen = requests.clone();
+    cx.set_reduce_motion(true);
     cx.with_client(|cx| {
-        cx.set_reduce_motion(true);
         cx.set_global(ClientAttachment::new(host, local, move |request, _, _| {
             seen.borrow_mut().push(request)
         }))

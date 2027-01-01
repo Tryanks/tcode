@@ -60,11 +60,23 @@ impl Length {
     }
 }
 
-#[derive(Default, Clone)]
+#[derive(Clone)]
 pub struct Skin {
     pub props: Presentation,
     pub(crate) glyph: bool,
     pub text: Text,
+}
+
+impl Default for Skin {
+    fn default() -> Self {
+        let mut props = Presentation::default();
+        props.layout.flex_shrink = 1.;
+        Self {
+            props,
+            glyph: false,
+            text: Text::default(),
+        }
+    }
 }
 
 #[derive(Default, Clone)]

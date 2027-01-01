@@ -394,10 +394,8 @@ fn a_drag_in_the_transcript_selects_under_the_pointer_while_a_reply_streams() {
     let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount(cx);
-    cx.update(|_w, cx| {
-        cx.activate();
-        cx.set_reduce_motion(true);
-    });
+    cx.set_reduce_motion(true);
+    cx.with_client(ClientUi::activate);
     let session = "thread-1";
     let cwd = std::path::Path::new("/tmp/tcode-selection");
     let streamed = |id: &str, text: String| agent::AgentEvent::Delta {

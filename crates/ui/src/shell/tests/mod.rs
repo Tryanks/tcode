@@ -537,7 +537,7 @@ fn click_point(position: fuju::Point, cx: &mut Driver) {
 }
 
 fn reduce_motion(cx: &mut Driver) {
-    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
 }
 
 fn ws_upd<R>(
@@ -760,8 +760,8 @@ fn mount_panes_with(
     client_host: Option<Rc<dyn ClientHost>>,
 ) -> (Model<AppShell>, MountedShell, &mut Driver) {
     let (shell, host, cx) = mount_with(cx, client_host);
+    cx.set_reduce_motion(true);
     cx.update(|_window, cx| {
-        cx.set_reduce_motion(true);
         cx.activate();
     });
     resize(cx, 2000.);
@@ -1483,7 +1483,7 @@ fn draw_until(
 }
 
 fn mount_crowded_thread(cx: &mut Driver) -> (Model<AppShell>, MountedShell, &mut Driver) {
-    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     mount_thread_with(cx, ten_agents(agent::ItemStatus::InProgress))
 }
 

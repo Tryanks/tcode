@@ -174,7 +174,7 @@ impl Driver {
         self.update(|_, cx| f(cx))
     }
     pub(crate) fn model<T>(&mut self, build: impl FnOnce(&mut ModelCx<T>) -> T) -> Model<T> {
-        self.update(|_, cx| cx.model(build))
+        self.page.update(|_, cx| cx.model(build))
     }
 
     pub(crate) fn mount<T: Component>(
@@ -373,6 +373,11 @@ impl Driver {
         self.app.cancel_drag();
         self.flush();
     }
+    pub(crate) fn set_reduce_motion(&mut self, enabled: bool) {
+        self.app
+            .update_window(|info| info.preferences.reduce_motion = enabled);
+        self.flush();
+    }
     pub(crate) fn set_active(&mut self, active: bool) {
         self.app.update_window(|w| w.focused = active);
         self.flush();
@@ -472,6 +477,7 @@ impl Driver {
 }
 
 pub(crate) fn draw(cx: &mut Driver) {
+    cx.page.update(|window, _| window.refresh());
     cx.advance(Duration::ZERO);
     cx.app.scene();
     cx.flush();
@@ -480,11 +486,6 @@ pub(crate) fn draw(cx: &mut Driver) {
 pub(crate) fn draw_settled(cx: &mut Driver) {
     draw(cx);
     for frame in 0.. {
-        if RUNNING.with(|jobs| Arc::strong_count(jobs) > 1) {
-            std::thread::park();
-            draw(cx);
-            continue;
-        }
         if !cx.page.inspect(|window, _| window.animating()) {
             break;
         }

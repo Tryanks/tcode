@@ -54,7 +54,7 @@ fn open_settings<'a>(
     let (page, cx) = add_root_view(cx, move |window, cx| {
         cx.model(|cx| SettingsPage::new(store, window_state, window, cx))
     });
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     resize(cx, 1200., 1200.);
     page.update(cx, |page, cx| page.open_section("collaboration", cx));
     draw_settled(cx);

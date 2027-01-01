@@ -175,7 +175,7 @@ mod tests {
                 .model(|cx| TextareaState::new(window, cx).default_value("quick select value")),
             multiline,
         });
-        cx.update(|_, cx| cx.set_reduce_motion(true));
+        cx.set_reduce_motion(true);
         cx.flush();
         draw(cx);
         (probe, cx)

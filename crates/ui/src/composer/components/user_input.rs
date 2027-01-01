@@ -799,7 +799,7 @@ mod tests {
         let (composer, cx) =
             cx.mount(|window, cx| Composer::new(store.clone(), Some(session_id), window, cx));
         cx.resize(fuju::Size::new(800., 600.));
-        cx.update(|_, cx| cx.set_reduce_motion(true));
+        cx.set_reduce_motion(true);
         move |selector: &'static str| {
             crate::test_frames::draw(cx);
             if !selector.is_empty() {

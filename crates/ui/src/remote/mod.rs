@@ -461,11 +461,7 @@ fn open_group_page(
 }
 
 fn controls() -> crate::scene::Block {
-    hstack()
-        .fixed()
-        .gap(4.0)
-        .items_center()
-        .stop_press()
+    hstack().fixed().gap(4.0).items_center().stop_press()
 }
 
 fn section(caption: impl Into<SmolStr>, rows: Widget, cx: &ClientUi) -> crate::scene::Block {

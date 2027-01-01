@@ -107,9 +107,9 @@ fn holder_window(cx: &mut Driver) -> (Model<WorkspaceStore>, Holder, &mut Driver
         cx,
     );
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
+    cx.set_reduce_motion(true);
     cx.with_client(|cx| {
         crate::shortcut::init(cx);
-        cx.set_reduce_motion(true);
     });
     let store = host.store.clone();
     let holder = Holder {

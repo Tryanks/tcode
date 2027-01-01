@@ -818,6 +818,9 @@ impl Component for PopupMenu {
                 .focus_target(&self.focus),
             cx => Self::cancel, Self::confirm, Self::up, Self::down, Self::left, Self::right
         )
+        .on_back(true, |window, cx| {
+            window.dispatch_action(Box::new(Cancel), cx)
+        })
         .on_action(|action: &CopyText, _, cx| cx.copy_text(action.0.clone()))
         .on_action(|action: &CopyImage, window, cx| {
             crate::image_save::copy(action.0.clone(), window, cx)

@@ -917,7 +917,7 @@ mod tests {
     #[test]
     fn the_whole_source_is_drawn_when_the_fence_closes_or_the_reply_ends() {
         let cx = &mut crate::test_frames::Driver::new();
-        cx.with_client(|cx| cx.set_reduce_motion(true));
+        cx.set_reduce_motion(true);
         let statements = "flowchart TD\n    A --> B\n    B --> C\n";
         let partial = "    C --> D[Archive";
 

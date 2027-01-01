@@ -137,16 +137,11 @@ fn nav_icon_button(
     aria_label: impl Into<SmolStr>,
     icon: IconName,
 ) -> crate::widgets::button::Button {
-    crate::material::toolbar_icon_button(id, icon, aria_label, true)
-        .stop_press()
+    crate::material::toolbar_icon_button(id, icon, aria_label, true).stop_press()
 }
 
 fn nav_action(control: impl IntoWidget) -> Widget {
-    block()
-        .fixed()
-        .stop_press()
-        .child(control)
-        .widget()
+    block().fixed().stop_press().child(control).widget()
 }
 
 fn nav_subtitle(text: impl Into<SmolStr>, cx: &ClientUi) -> Widget {
@@ -1389,77 +1384,74 @@ impl AppShell {
         cx.changed();
     }
 
-    pub(super) fn swipe_back_stack(
-        &self,
-        stack: impl IntoWidget,
-        cx: &mut ModelCx<Self>,
-    ) -> impl IntoWidget {
-        let shell = cx.weak();
-        block()
-            .fill()
-            .child(stack)
-            .on_input(true, move |event, info, window, cx| {
-                let fuju::Event::Pan {
-                    phase,
-                    origin,
-                    travel,
-                } = *event
+    pub(crate) fn swipe_back_stack(stack: Block) -> Block {
+        stack.on_input(true, move |event, info, window, cx| {
+            let fuju::Event::Pan {
+                phase,
+                origin,
+                travel,
+            } = *event
+            else {
+                return;
+            };
+            if cfg!(target_os = "ios") || !crate::window_seam::is_mobile(cx) {
+                return;
+            }
+            let Some(shell) = current_shell(cx) else {
+                return;
+            };
+            shell.update(cx, |shell, cx| {
+                if phase == Touch::Start {
+                    if shell.back_swipe.as_ref().is_some_and(|s| !s.finished) {
+                        shell.move_edge_back(Touch::Cancel, window, cx);
+                    }
+                    shell.back_swipe = None;
+                    let from_edge = origin.x - info.bounds.x <= crate::edge_back::EDGE_WIDTH;
+                    let can_back = crate::overlay::active_sheet(window, cx).is_some()
+                        || (!cx.has_open_popup()
+                            && !shell.window_state.read(cx).palette_mounted()
+                            && shell.compact(cx)
+                            && shell.pages.len() > 1);
+                    if !from_edge || !can_back {
+                        return;
+                    }
+                    shell.begin_edge_back(origin, info.bounds.width, window, cx);
+                }
+                let Some(swipe) = shell
+                    .back_swipe
+                    .as_mut()
+                    .filter(|s| s.origin == origin && !s.finished)
                 else {
                     return;
                 };
-                let _ = shell.update(cx, |shell, cx| {
-                    if phase == Touch::Start {
-                        if shell.back_swipe.as_ref().is_some_and(|s| !s.finished) {
-                            shell.move_edge_back(Touch::Cancel, window, cx);
-                        }
-                        shell.back_swipe = None;
-                        let from_edge = origin.x - info.bounds.x <= crate::edge_back::EDGE_WIDTH;
-                        let can_back = crate::overlay::active_sheet(window, cx).is_some()
-                            || (!cx.has_open_popup()
-                                && !shell.window_state.read(cx).palette_mounted()
-                                && shell.compact(cx)
-                                && shell.pages.len() > 1);
-                        if !from_edge || !can_back {
-                            return;
-                        }
-                        shell.begin_edge_back(origin, info.bounds.width, window, cx);
-                    }
-                    let Some(swipe) = shell
-                        .back_swipe
-                        .as_mut()
-                        .filter(|s| s.origin == origin && !s.finished)
-                    else {
+                let ended = matches!(phase, Touch::End | Touch::Cancel);
+                if swipe.progress.travel == 0. {
+                    if !ended
+                        && travel.x.hypot(travel.y) <= fuju::GestureSettings::default().touch_slop
+                    {
                         return;
-                    };
-                    let ended = matches!(phase, Touch::End | Touch::Cancel);
-                    if swipe.progress.travel == 0. {
-                        if !ended
-                            && travel.x.hypot(travel.y)
-                                <= fuju::GestureSettings::default().touch_slop
-                        {
-                            return;
-                        }
-                        if ended || travel.x <= travel.y.abs() {
-                            shell.move_edge_back(Touch::Cancel, window, cx);
-                            return;
-                        }
                     }
-                    let now = cx.clock().now();
-                    let elapsed = now.saturating_duration_since(swipe.last_moved_at);
-                    if ended {
-                        if elapsed > Duration::from_millis(100) {
-                            swipe.progress.velocity = 0.;
-                        }
-                    } else {
-                        swipe.progress.velocity =
-                            (travel.x - swipe.progress.travel) / elapsed.as_secs_f32().max(0.001);
-                        swipe.last_moved_at = now;
+                    if ended || travel.x <= travel.y.abs() {
+                        shell.move_edge_back(Touch::Cancel, window, cx);
+                        return;
                     }
-                    swipe.progress.travel = travel.x;
-                    shell.move_edge_back(phase, window, cx);
-                    cx.stop_propagation();
-                });
-            })
+                }
+                let now = cx.clock().now();
+                let elapsed = now.saturating_duration_since(swipe.last_moved_at);
+                if ended {
+                    if elapsed > Duration::from_millis(100) {
+                        swipe.progress.velocity = 0.;
+                    }
+                } else {
+                    swipe.progress.velocity =
+                        (travel.x - swipe.progress.travel) / elapsed.as_secs_f32().max(0.001);
+                    swipe.last_moved_at = now;
+                }
+                swipe.progress.travel = travel.x;
+                shell.move_edge_back(phase, window, cx);
+                cx.stop_propagation();
+            });
+        })
     }
 
     pub(super) fn render_compact(

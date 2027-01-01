@@ -2,11 +2,11 @@ use super::*;
 
 fn new_thread_from_projects(cx: &mut Driver, mobile: bool, compact: bool, project_count: usize) {
     let (shell, host, cx) = mount(cx);
+    cx.set_reduce_motion(true);
     cx.update(|_, cx| {
         if mobile {
             crate::window_seam::force_mobile_layout(cx);
         }
-        cx.set_reduce_motion(true);
     });
     cx.resize(fuju::Size::new(if compact { 393. } else { 1024. }, 852.));
     settle(cx);

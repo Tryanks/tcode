@@ -51,7 +51,7 @@ fn composer_view<'a>(
     let (composer, cx) = crate::test_client::add_root_view(cx, move |window, cx| {
         cx.model(|cx| Composer::new(store, session_id, window, cx))
     });
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     resize_desktop(cx);
     focus_composer(&composer, cx);
     draw_settled(cx);
@@ -1107,7 +1107,7 @@ fn draft_host(
     ),
 ) -> DraftHost {
     use agent::ProviderKind;
-    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     cx.with_client(crate::markdown::init);
     let scripted = tcode_runtime::app::scripted_provider(ProviderKind::ClaudeCode);
     let launches = scripted.launches.clone();
@@ -1742,7 +1742,7 @@ fn queue_edit_waits_for_host_removal_and_in_flight_actions_are_disabled() {
     let (composer, cx) =
         cx.mount(|window, cx| Composer::new(host.store.clone(), Some(session_id), window, cx));
     cx.resize(fuju::Size::new(1024., 768.));
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     draw(cx);
     let send = |cx: &mut Driver| {
         click_draw(cx, "send-message");

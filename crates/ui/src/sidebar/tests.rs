@@ -22,7 +22,7 @@ use tcode_runtime::pipe::HostServices;
 fn english_locale(cx: &mut Driver) -> crate::settings::TestLocaleGuard {
     let guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     guard
 }
 
@@ -1895,7 +1895,7 @@ fn a_host_going_down_leaves_the_other_hosts_rows_and_scroll() {
     use tcode_client::{ConnectionFailure, ConnectionState};
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let a: Vec<(String, u64)> = (0..30)
         .map(|index| (format!("a-{index:02}"), 1_000 - 2 * index))
         .collect();

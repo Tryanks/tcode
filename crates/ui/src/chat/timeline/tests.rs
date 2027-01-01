@@ -48,7 +48,7 @@ fn a_paused_reader_on_the_live_window_stays_put_as_it_folds() {
     }
 
     let mut thread = ScriptedThread::new(cx, log_of(&timeline), 0, true);
-    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let (view, cx) = thread.open(cx);
     let cx: &mut Driver = cx;
     thread.deliver(cx);
@@ -178,7 +178,7 @@ fn an_anchor_link_opens_its_thread_at_the_anchored_turn() {
     };
     let rows = events.len() as u64;
     let (mut live, session_id) = seeded_store(cx, events, false, None, Default::default());
-    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let store = live.store.clone();
     let link = live.driver.link.clone();
     let page = live.driver.await_with_events(
@@ -314,7 +314,7 @@ fn a_streaming_reply_is_followed_until_the_reader_scrolls_up() {
         }),
     ]);
     let mut thread = ScriptedThread::new(cx, events, 0, true);
-    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let (view, cx) = thread.open(cx);
     let cx: &mut Driver = cx;
     thread.deliver(cx);
@@ -413,7 +413,7 @@ fn scroll_pill_over_inline_image_does_not_open_lightbox() {
     ));
     let (store, window_state, session_id, mut live, _) =
         seed_chat_scripted(cx, log_of(&timeline), false, None, false);
-    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     struct LoadedImageChat {
         chat: Model<ChatView>,
         sources: Vec<crate::scene::PictureSource>,
@@ -529,7 +529,7 @@ fn a_message_sent_from_behind_the_end_brings_the_conversation_there() {
             Some(agent::ProviderKind::ClaudeCode),
             tcode_runtime::app::scripted_provider(agent::ProviderKind::ClaudeCode).launcher,
         );
-        cx.with_client(|cx| cx.set_reduce_motion(true));
+        cx.set_reduce_motion(true);
         let sender: tcode_client::outgoing::Outgoing = if case == Outcome::Refused {
             let (to_proxy, proxy) = async_channel::unbounded::<String>();
             let to_host = host.to_host.clone();
@@ -653,7 +653,7 @@ fn jump_to_latest_shows_behind_the_end_and_the_reader_keeps_their_place() {
     const RECORDS: usize = 5;
     let log = |turns: usize| log_of(&synthetic_markdown_timeline(turns));
     let mut thread = ScriptedThread::new(cx, log(50), 25 * RECORDS, false);
-    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let store = thread.store.clone();
     let window_state = cx.model(|_| WindowState::default());
     let (root, cx) = cx.mount(|window, cx| {
@@ -735,7 +735,7 @@ fn a_scrolling_capture_starts_where_the_reader_is_stops_at_the_ends_and_restores
     let cx = &mut crate::test_frames::Driver::new();
     use crate::scene::ListPosition;
     let (store, window_state, session_id) = seed_chat(cx, synthetic_markdown_timeline(20));
-    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let (view, cx) = crate::chat::tests::add_chat_window(cx, |window, cx| {
         ChatView::new(store, window_state, Some(session_id), window, cx)
     });
@@ -823,7 +823,7 @@ fn completing_the_only_partial_turn_keeps_the_reading_anchor() {
     full.entries
         .push(at_turn(entry("assistant-1", assistant(&long_answer)), 1));
     let mut thread = ScriptedThread::new(cx, log_of(&full), 8, false);
-    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let (view, cx) = thread.open(cx);
     thread.deliver(cx);
     for _ in 0..2 {
@@ -941,7 +941,7 @@ fn a_page_that_moves_an_item_or_reuses_ids_keeps_the_reader_in_place() {
             )
             .unwrap();
         let mut thread = ScriptedThread::new(cx, events, held_from, false);
-        cx.with_client(|cx| cx.set_reduce_motion(true));
+        cx.set_reduce_motion(true);
         let (view, cx) = thread.open(cx);
         draw_settled(cx);
         let list = view.read_with(cx, |chat, _| chat.list_state.clone());
@@ -1065,7 +1065,7 @@ fn a_page_of_history_leaves_what_the_reader_opened_with_its_turn() {
     };
     let events: Vec<_> = (0..4).flat_map(turn).collect();
     let mut thread = ScriptedThread::new(cx, events, 7, false);
-    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let (view, cx) = thread.open(cx);
     thread.deliver(cx);
     draw_settled(cx);
@@ -1134,7 +1134,7 @@ fn a_reader_at_the_top_stays_there_as_the_pages_fill_the_thread_in() {
 
     const TURNS: usize = 40;
     let mut thread = ScriptedThread::new(cx, qa_turns(TURNS, 8), 4 * (TURNS - 8), false);
-    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let (view, cx) = thread.open(cx);
     draw_settled(cx);
     let list = view.read_with(cx, |chat, _| chat.list_state.clone());
@@ -1181,7 +1181,7 @@ fn table_drag_in_a_long_reply_at_fractional_scale() {
         "| P1 | Review | Test the migration for compatibility with earlier releases and new clients |\n".repeat(25),
     ));
     let thread = ScriptedThread::new(cx, log_of(&timeline), 0, false);
-    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let (view, cx) = thread.open_at(fuju::Size::new(945.6, 800.), cx);
     cx.set_scale(1.);
     thread.deliver(cx);

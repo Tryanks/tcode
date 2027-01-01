@@ -274,7 +274,7 @@ fn a_running_agents_activity_gives_way_to_its_result() {
         let panel = cx.model(|cx| super::AgentsPanel::new(store.clone(), Some("lead".into()), cx));
         crate::overlay::Root::new(panel, window, cx)
     });
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     resize_phone(cx);
     assert!(cx.bounds("agent-activity-worker").is_some());
     assert!(cx.bounds("agent-activity-spawn").is_some());

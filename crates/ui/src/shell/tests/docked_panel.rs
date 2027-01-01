@@ -49,7 +49,7 @@ fn press_control(selector: &'static str, cx: &mut Driver) {
 fn a_panel_docks_beside_the_conversation_and_leaves_the_keyboard() {
     let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    cx.with_client(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
     one_pane(ROOMY, cx);
@@ -113,7 +113,7 @@ fn an_agent_opened_from_a_covering_panel_closes_it() {
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (shell, host, cx) = mount_lead_with_agent(cx);
     // Its agent runs, and what shows that rests only with motion reduced.
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let store = store_of(&shell, cx);
     for (width, expanded) in [(800., false), (2000., true)] {
         resize(cx, width);

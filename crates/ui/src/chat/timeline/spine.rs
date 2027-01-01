@@ -1,18 +1,3 @@
-//! The thread's spine: a column of short marks at the left edge of the
-//! conversation, one for each turn the user opened, by which the reader
-//! finds a turn and goes to it.
-//!
-//! A mark's length says how long its turn worked, and the marks from the
-//! turn the reader is at down to the last stand out. Under the pointer the messages unfold beside
-//! the column, each with what its turn came to, the one the pointer's mark
-//! stands for level with that mark and after a stroke like it; they slide
-//! against the pointer as it goes from mark to mark, and a press goes to the
-//! message it is on.
-//!
-//! Gap: gpui-base has no list that keeps the item a pointer stands for level
-//! with it, so the spine places its messages itself; how far they are out
-//! still glides on the view's [`Owned`], and the running turn's mark
-//! breathes on gpui-base's keyframes.
 use crate::ui_prelude::*;
 
 use std::cell::Cell;
@@ -329,22 +314,6 @@ impl Component for SpineView {
             .transition_with("at", mark as f32 + 0.5, SLIDE, window, cx);
         let away = |index: usize| index as f32 + 0.5 - at;
         let on = |index: usize| presence * smooth(1. - away(index).abs());
-        let breath = rows.iter().any(|row| row.running).then(|| {
-            let start = window
-                .remember::<std::rc::Rc<std::cell::OnceCell<crate::motion::Instant>>>(
-                    "spine-breath",
-                );
-            let now = cx.clock().now();
-            let elapsed = now.saturating_duration_since(*start.get_or_init(|| now));
-            let phase = (elapsed.as_secs_f32() / 1.8).fract();
-            if cx.reduce_motion() {
-                1.
-            } else {
-                window.request_animation_frame();
-                1. - 0.65 * fuju::Easing::EaseInOut.sample(1. - (phase * 2. - 1.).abs())
-            }
-        });
-
         let theme = cx.theme();
         let (border, muted, foreground, danger, warning, popover, list_hover) = (
             theme.border,
@@ -360,23 +329,36 @@ impl Component for SpineView {
 
         let stroke = |row: &Row, on: f32| {
             let viewed = reading.is_some_and(|turn| row.last_turn >= turn);
-            block()
-                .fixed()
-                .width(row.length + on * (POINTED_LENGTH - row.length))
-                .height(if viewed { 2. } else { 1. + on })
-                .pill()
-                .background(match row.status {
-                    Some(TurnStatus::Failed) => danger,
-                    Some(TurnStatus::Interrupted) => warning,
-                    _ => crate::motion::blend(
-                        if viewed { foreground } else { quiet },
-                        foreground,
-                        on,
-                    ),
-                })
-                .when_some(breath.filter(|_| row.running), |stroke, breath| {
-                    stroke.opacity(breath)
-                })
+            let size = (
+                row.length + on * (POINTED_LENGTH - row.length),
+                if viewed { 2. } else { 1. + on },
+            );
+            let color = match row.status {
+                Some(TurnStatus::Failed) => danger,
+                Some(TurnStatus::Interrupted) => warning,
+                _ => crate::motion::blend(if viewed { foreground } else { quiet }, foreground, on),
+            };
+            let mark = |((width, height), color)| {
+                block()
+                    .fixed()
+                    .width(width)
+                    .height(height)
+                    .pill()
+                    .background(color)
+            };
+            if row.running {
+                Widget::cycle(
+                    Duration::from_millis(1800),
+                    0.,
+                    (size, color),
+                    move |values, phase, _| {
+                        let pulse = fuju::Easing::EaseInOut.sample(1. - (phase * 2. - 1.).abs());
+                        mark(values).opacity(1. - 0.65 * pulse)
+                    },
+                )
+            } else {
+                mark((size, color)).widget()
+            }
         };
 
         let mut marks: Vec<Widget> = Vec::with_capacity(count);
