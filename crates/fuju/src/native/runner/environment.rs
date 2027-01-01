@@ -6,8 +6,6 @@ use std::time::Duration;
 mod apple;
 #[cfg(target_vendor = "apple")]
 pub(super) use apple::Observer;
-#[cfg(target_os = "ios")]
-pub(super) use apple::attach_scene;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]

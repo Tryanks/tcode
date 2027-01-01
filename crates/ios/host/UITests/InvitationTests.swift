@@ -17,5 +17,8 @@ final class InvitationTests: XCTestCase {
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         app.buttons["Threads"].tap()
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(field.exists)
+        app.buttons["Threads"].tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
     }
 }

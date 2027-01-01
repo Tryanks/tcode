@@ -368,7 +368,7 @@ To check iOS keyboard dismissal, build the simulator app with
 `crates/ios/host/build.sh --simulator`. Open the generated Xcode project
 and test the Tcode scheme on an iPhone simulator with no paired machines
 and the software keyboard enabled. The UI test opens the invitation field
-and checks that Back dismisses the keyboard.
+and checks that Back dismisses the keyboard before leaving the page.
 
 ### Problems that may be a dependency's
 

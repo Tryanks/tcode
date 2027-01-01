@@ -170,13 +170,13 @@ impl Surface {
             .with_visible(false);
         let window = Arc::new(events.create_window(attrs).map_err(|e| e.to_string())?);
         let adapter = Adapter::with_event_loop_proxy(events, &window, proxy.clone());
-        #[cfg(target_os = "ios")]
-        environment::attach_scene(&window, spec.attributes.visible)?;
         let id = window.id();
         #[cfg(target_os = "windows")]
         environment::observe(&window, proxy.clone());
         #[cfg(target_vendor = "apple")]
         let observer = environment::Observer::new(id, proxy.clone());
+        #[cfg(target_os = "ios")]
+        observer.attach_scene(&window, spec.attributes.visible)?;
         #[cfg(target_vendor = "apple")]
         let keyboard = Some(apple_input::Keyboard::new(&window, proxy.clone())?);
         spec.app.set_waker(move || {
@@ -581,6 +581,8 @@ impl ApplicationHandler<HostEvent> for Host {
             host.active = false;
             host.application_event(events, ApplicationEvent::Suspended);
             for i in 0..host.windows.len() {
+                #[cfg(target_os = "ios")]
+                host.windows[i]._settings.schedule_display(false);
                 let app = &mut host.windows[i].spec.app;
                 app.update_window(|info| info.suspended = true);
                 app.flush();
@@ -776,9 +778,18 @@ impl ApplicationHandler<HostEvent> for Host {
             for surface in &mut host.windows {
                 let size = surface.spec.app.size();
                 if size.width <= 0. || size.height <= 0. {
+                    #[cfg(target_os = "ios")]
+                    surface._settings.schedule_display(false);
                     continue;
                 }
                 let next = surface.frame_delay();
+                #[cfg(target_os = "ios")]
+                if surface
+                    ._settings
+                    .schedule_display(next == Some(Duration::ZERO))
+                {
+                    continue;
+                }
                 #[cfg(all(target_os = "linux", feature = "webview"))]
                 let next = if surface.webviews.pump() {
                     let interval = std::time::Duration::from_millis(16);

@@ -70,17 +70,32 @@ pub(super) fn refresh(app: &mut App, window: &Window) {
 }
 
 #[cfg(target_os = "ios")]
-pub(in crate::native) fn attach_scene(window: &Window, visible: bool) -> Result<(), String> {
-    unsafe extern "C" {
-        fn fj_attach_scene(view: *mut c_void, visible: bool) -> bool;
+impl Observer {
+    pub(in crate::native) fn attach_scene(
+        &self,
+        window: &Window,
+        visible: bool,
+    ) -> Result<(), String> {
+        unsafe extern "C" {
+            fn fj_attach_scene(owner: *mut c_void, view: *mut c_void, visible: bool) -> bool;
+        }
+        let handle = window.window_handle().map_err(|e| e.to_string())?;
+        let RawWindowHandle::UiKit(h) = handle.as_raw() else {
+            return Err("Expected a UIKit view".into());
+        };
+        // SAFETY: The window and its observer are live on the UIKit thread. The view is held weakly.
+        if unsafe { fj_attach_scene(self.0, h.ui_view.as_ptr(), visible) } {
+            Ok(())
+        } else {
+            Err("No foreground application scene for the iOS window".into())
+        }
     }
-    let handle = window.window_handle().map_err(|e| e.to_string())?;
-    let RawWindowHandle::UiKit(h) = handle.as_raw() else {
-        return Err("Expected a UIKit view".into());
-    };
-    if unsafe { fj_attach_scene(h.ui_view.as_ptr(), visible) } {
-        Ok(())
-    } else {
-        Err("No foreground application scene for the iOS window".into())
+
+    pub(in crate::native) fn schedule_display(&self, requested: bool) -> bool {
+        unsafe extern "C" {
+            fn fj_schedule_display(owner: *mut c_void, requested: bool) -> bool;
+        }
+        // SAFETY: The observer owns the display link until Drop invalidates it on this thread.
+        unsafe { fj_schedule_display(self.0, requested) }
     }
 }

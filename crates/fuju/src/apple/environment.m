@@ -53,6 +53,10 @@ typedef void (*FjObserverCallback)(void *);
 @public
     void *context;
     FjObserverCallback changed, dispose;
+#if TARGET_OS_IOS
+    __weak UIView *frameView;
+    CADisplayLink *frames;
+#endif
 }
 @end
 
@@ -60,6 +64,12 @@ typedef void (*FjObserverCallback)(void *);
 - (void)notify:(NSNotification *)notification {
     changed(context);
 }
+
+#if TARGET_OS_IOS
+- (void)display:(CADisplayLink *)link {
+    [frameView setNeedsDisplay];
+}
+#endif
 
 - (void)dealloc {
     [NSNotificationCenter.defaultCenter removeObserver:self];
@@ -95,11 +105,21 @@ void *fj_watch_environment(void *owner, FjObserverCallback changed, FjObserverCa
 }
 
 void fj_unwatch_environment(void *observer) {
+#if TARGET_OS_IOS
+    [((__bridge FjEnvironmentObserver *)observer)->frames invalidate];
+#endif
     (void)CFBridgingRelease(observer);
 }
 
 #if TARGET_OS_IOS
-bool fj_attach_scene(void *raw, bool visible) {
+bool fj_schedule_display(void *owner, bool requested) {
+    CADisplayLink *link = ((__bridge FjEnvironmentObserver *)owner)->frames;
+    if (!link) return false;
+    if (link.paused == requested) link.paused = !requested;
+    return requested;
+}
+
+bool fj_attach_scene(void *owner, void *raw, bool visible) {
     UIView *view = (__bridge UIView *)raw;
     UIWindow *window = view.window;
     if (!window) return false;
@@ -133,6 +153,18 @@ bool fj_attach_scene(void *raw, bool visible) {
             window.frame = scene.coordinateSpace.bounds;
 #pragma clang diagnostic pop
         }
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270000
+        if (@available(iOS 27, *)) {
+            FjEnvironmentObserver *observer = (__bridge FjEnvironmentObserver *)owner;
+            observer->frameView = view;
+            CADisplayLink *link = [scene displayLinkWithTarget:observer selector:@selector(display:)];
+            float maximum = scene.screen.maximumFramesPerSecond;
+            link.preferredFrameRateRange = CAFrameRateRangeMake(1, maximum, maximum);
+            link.paused = YES;
+            [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+            observer->frames = link;
+        }
+#endif
         if (visible) [window makeKeyAndVisible];
         else window.hidden = YES;
         [window layoutIfNeeded];
