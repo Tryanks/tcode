@@ -1089,3 +1089,40 @@ fn a_toolbar_button_can_leave_pointer_focus_alone_and_still_accept_tab() {
     app.event(key("Enter"));
     assert_eq!(clicks.get(), 2);
 }
+
+#[test]
+fn a_press_handler_can_protect_focus_until_touch_release() {
+    let keep = Rc::new(Cell::new(true));
+    let taps = Rc::new(Cell::new(0));
+    let mut app = App::new(|ui| {
+        ui.text("Editor").focusable().test_id("editor");
+        let guard = keep.clone();
+        let taps = taps.clone();
+        ui.column(|ui| {
+            ui.text("Find")
+                .on_activate(move |_| taps.set(taps.get() + 1))
+                .test_id("find");
+        })
+        .on_capture(move |cx, event| {
+            if matches!(event, Event::PointerDown { .. }) && guard.get() {
+                cx.keep_focus_on_press();
+                return true;
+            }
+            false
+        });
+    });
+    app.flush();
+    let editor = app.find("editor").unwrap();
+    let button = app.find("find").unwrap();
+    let p = app.bounds(button).unwrap().center();
+    app.focus(Some(editor));
+    app.touch(7, Touch::Start, p);
+    app.touch(7, Touch::End, p);
+    assert_eq!(app.focused(), Some(editor));
+    click(&mut app, p);
+    assert_eq!(app.focused(), Some(editor));
+    assert_eq!(taps.get(), 2);
+    keep.set(false);
+    click(&mut app, p);
+    assert_eq!(app.focused(), Some(button));
+}

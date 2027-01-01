@@ -444,7 +444,11 @@ pub trait Interactive: Decorate {
                 let Some(info) = cx.event_info() else {
                     return false;
                 };
-                page.route(cx, false, |window, client| f(e, info, window, client))
+                let handled = page.route(cx, false, |window, client| f(e, info, window, client));
+                if handled && matches!(e, Event::PointerDown { .. }) {
+                    cx.keep_focus_on_press();
+                }
+                handled
             };
             if capture {
                 v.on_capture(handler)
@@ -455,8 +459,7 @@ pub trait Interactive: Decorate {
         self
     }
 
-    fn stop_press(mut self) -> Self {
-        self.style().props.focus_on_press = false;
+    fn stop_press(self) -> Self {
         self.on_press(PointerButton::Primary, |_, _, cx| cx.stop_propagation())
     }
 

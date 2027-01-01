@@ -526,6 +526,17 @@ impl App {
             };
             let handled = dispatch(cx);
             *prevented |= cx.default_prevented();
+            if cx.keep_focus
+                && matches!(
+                    event,
+                    Event::PointerDown {
+                        button: Button::Primary,
+                        ..
+                    }
+                )
+            {
+                self.pointer.keep_focus = true;
+            }
             captured = cx.capture;
             handled
         });
@@ -592,6 +603,9 @@ impl App {
         }
     }
     pub(super) fn focus_from_pointer(&mut self, path: &[NodeId], touch: bool) {
+        if self.pointer.keep_focus {
+            return;
+        }
         let tree = self.tree.borrow();
         let mut focus = None;
         let mut action = false;
@@ -1082,6 +1096,7 @@ impl App {
                 if let Some(id) = self.pressed {
                     self.interaction(id)
                 }
+                self.pointer.keep_focus = false;
                 let handled = self.route(&path, &event);
                 self.pointer.suppress_tap = self.pointer.prevented;
                 if !self.pointer.prevented && self.pointer.kind != PointerKind::Touch {
