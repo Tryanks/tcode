@@ -405,6 +405,7 @@ impl RowList {
         );
         let app = page.clone();
         let list = self.clone();
+        let mut width = 0.;
         view.effect(
             move |rx| (geometry.get(rx), info.cloned(rx)),
             move |cx, (geom, snapshot)| {
@@ -412,6 +413,13 @@ impl RowList {
                     return;
                 }
                 let moved = list.0.viewport.replace(geom.bounds) != geom.bounds;
+                if width != geom.content.width {
+                    width = geom.content.width;
+                    let leading = list.0.leading.get();
+                    if leading > 0. {
+                        target.remeasure_with_estimate(cx, 0..1, leading + list.0.estimate.get());
+                    }
+                }
                 let changed = !list.0.info.borrow().same_layout(&snapshot);
                 list.0.info.replace(snapshot);
                 if moved || changed {

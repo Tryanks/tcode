@@ -355,15 +355,19 @@ pub(crate) fn refresh_lists(rt: &mut Runtime, tree: &TreeRef, focus_path: &[Node
     }
 }
 
-#[derive(Clone, Copy, Default)]
-struct RowHeight {
-    measured: Option<f32>,
-    estimate: Option<f32>,
+#[derive(Clone, Copy)]
+enum Height {
+    Unknown,
+    Estimate(f32),
+    Measured(f32),
 }
 
-impl RowHeight {
-    fn value(self, fallback: f32) -> f32 {
-        self.measured.or(self.estimate).unwrap_or(fallback)
+impl Height {
+    fn pixels(self, fallback: f32) -> f32 {
+        match self {
+            Self::Unknown => fallback,
+            Self::Estimate(px) | Self::Measured(px) => px,
+        }
     }
 }
 
@@ -372,7 +376,7 @@ impl RowHeight {
 /// while appending at the tail extends the tree in place.
 #[derive(Default)]
 struct Heights {
-    rows: Vec<RowHeight>,
+    rows: Vec<Height>,
     sums: Vec<f64>,
     estimate: f32,
     gap: f32,
@@ -381,7 +385,7 @@ struct Heights {
 
 impl Heights {
     fn insert(&mut self, index: usize) {
-        self.rows.insert(index, RowHeight::default());
+        self.rows.insert(index, Height::Unknown);
         if index == self.sums.len() && self.rows.len() == index + 1 {
             let low = index & (index + 1);
             let sum = self.prefix(index) - self.prefix(low) + f64::from(self.estimate);
@@ -391,15 +395,16 @@ impl Heights {
         }
     }
 
-    fn prepare(&mut self, estimate: f32, width: f32, gap: f32) {
-        self.gap = gap;
+    fn resize(&mut self, width: f32) {
         if width != self.width {
-            for row in &mut self.rows {
-                row.measured = None;
-            }
+            self.rows.fill(Height::Unknown);
             self.width = width;
             self.sums.clear();
         }
+    }
+
+    fn prepare(&mut self, estimate: f32, gap: f32) {
+        self.gap = gap;
         if estimate == self.estimate && self.sums.len() == self.rows.len() {
             return;
         }
@@ -407,7 +412,7 @@ impl Heights {
         self.sums.clear();
         self.sums.resize(self.rows.len(), 0.);
         for (i, height) in self.rows.iter().enumerate() {
-            self.sums[i] += f64::from(height.value(estimate));
+            self.sums[i] += f64::from(height.pixels(estimate));
             let parent = i | (i + 1);
             if parent < self.sums.len() {
                 self.sums[parent] += self.sums[i]
@@ -415,9 +420,10 @@ impl Heights {
         }
     }
 
-    fn measured(&mut self, mut i: usize, height: f32) {
-        let previous = self.rows[i].value(self.estimate);
-        self.rows[i].measured = Some(height);
+    fn set(&mut self, mut i: usize, value: Height) {
+        let previous = self.rows[i].pixels(self.estimate);
+        self.rows[i] = value;
+        let height = value.pixels(self.estimate);
         if height == previous {
             return;
         }
@@ -425,6 +431,20 @@ impl Heights {
         while i < self.sums.len() {
             self.sums[i] += delta;
             i |= i + 1;
+        }
+    }
+
+    fn reset(&mut self, rows: std::ops::Range<usize>, estimate: Option<f32>) {
+        let value = estimate.map_or(Height::Unknown, Height::Estimate);
+        // Update short ranges in place. When a rebuild costs less than
+        // the individual walks up the tree, defer it to prepare().
+        if rows.len() > self.sums.len() / (self.rows.len().ilog2() as usize + 1) {
+            self.rows[rows].fill(value);
+            self.sums.clear();
+        } else {
+            for index in rows {
+                self.set(index, value);
+            }
         }
     }
 
@@ -534,7 +554,7 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
                 }
                 self.rows = next;
                 self.anchor = anchor;
-                self.heights.rows = vec![RowHeight::default(); keys.len()];
+                self.heights.rows = vec![Height::Unknown; keys.len()];
                 self.heights.sums.clear();
             }
             KeyDelta::Insert { index, .. } => {
@@ -577,18 +597,10 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
         }
     }
 
-    fn refresh(
-        &mut self,
-        rt: &mut Runtime,
-        tree: &TreeRef,
-        parent: NodeId,
-        opts: &mut Options,
-        control: &mut ListControl,
-        focused: Option<NodeId>,
-    ) -> bool {
+    /// Return whether to jump to the end even if the reader scrolled up.
+    fn apply_requests(&mut self, opts: &mut Options, control: &mut ListControl) -> bool {
         let count = self.heights.rows.len();
         let mut force_end = false;
-        let mut remeasure = false;
         for req in control.requests.drain(..) {
             match req {
                 ListRequest::Row(index, align) if index < count => {
@@ -614,29 +626,45 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
                         self.jump = None
                     }
                 }
-                ListRequest::Remeasure(range, estimate)
+                ListRequest::ResetHeights(range, estimate)
                     if range.start < count && !range.is_empty() =>
                 {
-                    self.heights.rows[range.start..range.end.min(count)].fill(RowHeight {
-                        estimate,
-                        measured: None,
-                    });
-                    self.heights.sums.clear();
-                    for row in self.rows.values().filter(|row| range.contains(&row.index)) {
-                        invalidate(&mut tree.borrow_mut(), row.id);
-                        remeasure = true;
-                    }
+                    self.heights
+                        .reset(range.start..range.end.min(count), estimate);
                 }
                 _ => {}
             }
         }
-        if remeasure {
-            if force_end {
-                control.requests.push(ListRequest::Follow(true))
+        self.jump = self.jump.filter(|j| j.position.index < count);
+        force_end
+    }
+
+    fn refresh(
+        &mut self,
+        rt: &mut Runtime,
+        tree: &TreeRef,
+        parent: NodeId,
+        opts: &mut Options,
+        control: &mut ListControl,
+        focused: Option<NodeId>,
+    ) -> bool {
+        let count = self.heights.rows.len();
+        // Invalidate mounted rows first. Keep the old prefix sums until
+        // the next layout so that a simultaneous scroll uses the old sizes
+        // to identify the reader's anchor. Apply estimates in request order.
+        let mut remeasure = false;
+        for req in &mut control.requests {
+            if let ListRequest::Remeasure(range, estimate) = req {
+                for row in self.rows.values().filter(|row| range.contains(&row.index)) {
+                    invalidate(&mut tree.borrow_mut(), row.id);
+                    remeasure = true;
+                }
+                *req = ListRequest::ResetHeights(range.clone(), *estimate);
             }
+        }
+        if remeasure {
             return true;
         }
-        self.jump = self.jump.filter(|j| j.position.index < count);
         let t = tree.borrow();
         let node = &t.nodes[parent];
         let clipped = node.world.inverse().map_or(Rect::default(), |inverse| {
@@ -646,6 +674,7 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
         });
         let view = f64::from(clipped.height);
         let overscan = f64::from(opts.overscan);
+        let width = node.content_size.width;
         let pad = f64::from(node.padding.y - clipped.y);
         let viewport = f64::from(node.content_size.height);
         let gap = node
@@ -658,6 +687,16 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
         // A scroll reported by the host takes precedence over the anchor.
         // A clamp caused by the last row shrinking is not a user scroll.
         let moved = self.previous.as_ref().is_some_and(|p| current != p.scroll);
+        if moved && !self.changed && count > 0 {
+            let index = self.heights.index(current - pad);
+            self.anchor = Some(Anchor {
+                index,
+                offset: current - self.heights.top(index),
+            });
+        }
+
+        self.heights.resize(width);
+        let force_end = self.apply_requests(opts, control);
         let keep_end = self.jump.is_none()
             && opts.follow
             && (force_end
@@ -666,19 +705,12 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
                 } else {
                     self.previous.as_ref().is_none_or(|p| p.at_end)
                 });
-        if moved && !self.changed && self.heights.sums.len() == count && count > 0 {
-            let index = self.heights.index(current - pad);
-            self.anchor = Some(Anchor {
-                index,
-                offset: current - self.heights.top(index),
-            });
-        }
-
-        self.heights
-            .prepare(opts.estimate, node.content_size.width, gap);
+        self.heights.prepare(opts.estimate, gap);
         for row in self.rows.values() {
-            self.heights
-                .measured(row.index, t.nodes[row.id].local_size.height);
+            self.heights.set(
+                row.index,
+                Height::Measured(t.nodes[row.id].local_size.height),
+            );
         }
         let max = (self.heights.span(0, count) - viewport).max(0.);
         let desired = if let Some(jump) = self.jump {

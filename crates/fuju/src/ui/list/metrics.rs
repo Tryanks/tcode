@@ -5,8 +5,10 @@ use std::{ops::Range, rc::Weak};
 /// list. Coordinates start at the top of the first row, excluding padding.
 /// Queries are untracked. Use [View::list_info] to follow the viewport.
 ///
-/// An unmounted or unsettled list has no metrics. Calls during an edit or
-/// row construction may also return None. No query materializes a row.
+/// Queries read the most recent layout. After resizing a window, call
+/// [App::flush] before reading the new positions. An unmounted list has
+/// no metrics. Queries during an edit or row construction may return
+/// `None`. No query materializes a row.
 #[derive(Clone)]
 pub struct ListMetrics(Weak<dyn Rows>);
 
@@ -25,7 +27,7 @@ impl ListMetrics {
     /// Content coordinates of a row, excluding its following gap.
     pub fn row(&self, index: usize) -> Option<Range<f64>> {
         self.query(|h| {
-            let height = h.rows.get(index)?.value(h.estimate);
+            let height = h.rows.get(index)?.pixels(h.estimate);
             let top = h.top(index);
             Some(top..top + f64::from(height))
         })
@@ -33,7 +35,7 @@ impl ListMetrics {
 
     /// Has layout measured this row at the current width?
     pub fn measured(&self, index: usize) -> Option<bool> {
-        self.query(|h| Some(h.rows.get(index)?.measured.is_some()))
+        self.query(|h| Some(matches!(h.rows.get(index)?, Height::Measured(_))))
     }
 
     /// Convert a logical position into a content offset. A signed offset

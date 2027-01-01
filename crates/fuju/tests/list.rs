@@ -476,7 +476,7 @@ fn virtual_row_offsets_reuse_measured_heights_across_a_prepend_and_jump() {
     assert_eq!(metrics.measured(0), Some(false));
     assert_eq!(metrics.extent(), Some(201020.));
     app.resize(Size::new(360., 100.), 1.25);
-    app.flush();
+    app.update(|cx| target.remeasure_with_estimate(cx, 0..1, 1020.));
     assert_eq!(metrics.measured(0), Some(false));
     assert_eq!(metrics.extent(), Some(201020.));
     assert_eq!(app.list_info(list).unwrap().top, Some(position));
@@ -745,4 +745,68 @@ fn a_focused_row_keeps_its_composition_without_mounting_the_interval_to_it() {
     app.focus(None);
     assert!(app.find("field").is_none());
     assert!(app.peek(|rx| info.with(rx, |i| i.row(650).is_none())));
+}
+
+#[test]
+fn an_offscreen_reservation_keeps_the_anchor_until_real_content_takes_its_place() {
+    let mut out = None;
+    let mut app = App::new(|ui| {
+        let rows = ui.keyed::<usize, f32>();
+        let list = ui
+            .list(rows, |ui, key, height| {
+                ui.column(|_| {}).height(height).test_id(key.to_string());
+            })
+            .estimated_row_height(20.)
+            .gap(0.5)
+            .follow_tail(true)
+            .overscan(0.)
+            .height(100.);
+        out = Some((rows, list.target(), list.list_metrics()));
+    });
+    let (rows, target, metrics) = out.unwrap();
+    app.resize(Size::new(800., 240.), 1.);
+    app.update(|cx| {
+        rows.reconcile(
+            cx,
+            (0..1000).map(|i| (i, if i == 0 { 15122.5 } else { 20. })),
+        );
+        target.remeasure_with_estimate(cx, 0..1, 15000.25);
+    });
+    assert!(app.find("0").is_none());
+    assert_eq!(metrics.row(0), Some(0.0..15000.25));
+    assert_eq!(metrics.measured(0), Some(false));
+    assert_eq!(metrics.row(1).unwrap().start, 15000.75);
+
+    // The placeholder can contain wrapped text. An estimate belongs to
+    // the width it was supplied for, just like a measured height.
+    app.resize(Size::new(1024., 240.), 1.);
+    app.flush();
+    assert_eq!(app.bounds(target.id()).unwrap().width, 1024.);
+    assert_eq!(metrics.row(0), Some(0.0..20.0));
+    app.update(|cx| target.remeasure_with_estimate(cx, 0..1, 14800.25));
+    assert_eq!(metrics.row(0), Some(0.0..14800.25));
+    assert!(app.find("0").is_none());
+    let before = app.list_info(target.id()).unwrap();
+    assert_eq!(before.offset, before.max_offset);
+    app.update(|cx| {
+        target.follow_tail(cx, false);
+        target.remeasure(cx, 0..1000);
+        target.remeasure_with_estimate(cx, 0..1, 15100.75);
+    });
+    let after = app.list_info(target.id()).unwrap();
+    assert_eq!(after.top, before.top);
+    assert_eq!(after.offset, before.offset + 300.5);
+    app.update(|cx| rows.move_to(cx, &0, 32));
+    assert_eq!(metrics.row(32).unwrap().start, 32. * 20.5);
+    assert_eq!(metrics.row(33).unwrap().start, 32. * 20.5 + 15101.25);
+    app.update(|cx| target.scroll_to_row(cx, 32, ListAlign::Start));
+    assert_eq!(metrics.measured(32), Some(true));
+    assert_eq!(metrics.row(33).unwrap().start, 32. * 20.5 + 15123.);
+    assert_eq!(app.bounds(app.find("0").unwrap()).unwrap().y, 0.);
+    app.update(|cx| target.remeasure_with_estimate(cx, 32..usize::MAX, 50.));
+    assert_eq!(metrics.measured(32), Some(true));
+    let next = metrics.row(33).unwrap();
+    assert_eq!(next.start, 32. * 20.5 + 15123.);
+    assert_eq!(next.end - next.start, 50.);
+    assert_eq!(metrics.measured(33), Some(false));
 }
