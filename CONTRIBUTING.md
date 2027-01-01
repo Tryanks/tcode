@@ -197,8 +197,8 @@ way.
 
 ### Building
 
-You need a recent Rust toolchain (edition 2024). The first build compiles GPUI
-from source and takes 10–20 minutes; later builds are fast.
+Use a recent Rust toolchain with Rust 2024 support. The first build
+compiles Fuju.rs and the application from source.
 
 ```sh
 git clone https://github.com/Tryanks/tcode
@@ -218,7 +218,7 @@ Platform prerequisites:
 
 - **macOS** — Xcode command-line tools.
 - **Windows** — MSVC toolchain.
-- **Linux** — a Vulkan driver plus the usual GPUI build deps and WebKitGTK 4.1
+- **Linux** — Vulkan or OpenGL ES drivers and WebKitGTK 4.1
   with GTK 3 for the embedded preview. The Debian list is the one CI installs:
 
   ```sh
@@ -262,10 +262,11 @@ formatting, runs Clippy and runs every test in the workspace. On Windows and
 macOS it runs Clippy on the whole workspace and the tests of the crates that
 meet the operating system: files, processes, git, terminals, desktop
 automation and the network (`cargo platform-tests`, an alias in
-[`.cargo/config.toml`](.cargo/config.toml)). The crates above them run on
-GPUI's test platform, which is the same on each system, so their tests run on
-Linux alone; a test there that is compiled only for Windows or macOS is not
-run by CI. The Linux job's commands:
+[`.cargo/config.toml`](.cargo/config.toml)). The Linux job also runs the shared interface
+tests against Fuju's headless window. Platform-specific UI tests for macOS
+and Windows need a local run on that operating system.
+
+The Linux job uses the following commands.
 
 ```sh
 cargo fmt --all --check
@@ -289,10 +290,10 @@ child processes go through the `process` helpers in `services` and `agent`,
 and blocking work goes through `Host::unblock`. A new approved site carries an
 `allow(clippy::disallowed_methods)` with its reason.
 
-CI also runs `cargo machete` to catch unused dependencies, and checks iOS, Android
-and Web with `RUSTFLAGS='-D warnings'`. On Linux it also builds the browser
-bundle, runs Clippy on `tcode-headless --features web` (the container image's
-binary) and checks the shell scripts and Compose files. On Windows it also
+CI checks for unused dependencies with `cargo machete`. It checks the iOS
+and Android builds, runs the browser integration test, and verifies the
+browser scripts. Linux also runs Clippy on `tcode-headless --features web`
+(the container binary) and checks the shell scripts and Compose files. On Windows it also
 runs Clippy on the speech engine built in for Windows on Arm. Use the commands in
 [the workflow](.github/workflows/ci.yml) and the tool versions in
 [`tool.sh`](.github/scripts/tool.sh) to reproduce those checks. Fix warnings
@@ -447,18 +448,18 @@ crates/traverse          tcode-traverse owns remote access: the iroh endpoint,
                          Traverse manifest, and the browser listener
 crates/traverse-server   tcode-traverse, the self-hostable Traverse instance
                          (relay, pkarr store, manifest)
-crates/ui                the one GPUI shell every client opens via `run_shell`;
-                         owns localization (crates/ui/src/i18n.rs) and presentation
+crates/fuju              shared UI core and rendering, native and browser backends
+crates/ui                the client shell, widgets, presentation and localization
 crates/app/src/main.rs   desktop binary and composition root (default `cargo run`)
 crates/headless          headless host binary
 crates/speech            on-device speech recognition: the speech model and engine
                          a device downloads, the recognizer process and microphone
                          capture
-crates/ios, crates/android, crates/web
-                         platform bootstrap only: a ClientHost and a call into
-                         `tcode_ui::run_shell`
-crates/platform/*        GPUI platform backends for iOS and Android
-crates/agent             provider clients (no GPUI) — claude.rs, codex.rs, pi.rs,
+crates/ios, crates/android
+                         native applications and their platform integration
+crates/web               browser session, device services and embedded client
+crates/platform/*        platform integration for embedded previews
+crates/agent             provider clients including claude.rs, codex.rs, pi.rs,
                          opencode.rs, cursor.rs, grok.rs, antigravity.rs, acp.rs;
                          the ACP session they share is acp_session.rs
 crates/term              terminal implementation (PTY, host-side emulator)

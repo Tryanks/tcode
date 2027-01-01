@@ -1649,7 +1649,7 @@ addToLibrary({
       f.suppressFocus = true;
       f.cancelling = true;
       try {
-        if (owner && !owner.closed && document.hasFocus()) {
+        if (owner && !owner.closed && !document.hidden) {
           FujuDomWeb.focusInput(owner, f);
           // Fuju's focus is another native field's (or is taken as it, until this frame's mirror says otherwise):
           // the window's element holds the focus, which the core then moves.
@@ -3933,7 +3933,7 @@ addToLibrary({
 
     // Registers a face with the page as a FontFace of `family`; `source` is its bytes or its URL. The promise gives 0
     // once the page has the face, -1 when it cannot.
-    registerFont(family, source, isVariable, minWeight, maxWeight, weight, italic) {
+    registerFont(family, source, isVariable, minWeight, maxWeight, weight, italic, deferred = false) {
       const descriptors = {
         weight: isVariable ? (Math.round(minWeight) + ' ' + Math.round(maxWeight)) : String(weight),
         style: italic ? 'italic' : 'normal',
@@ -3941,6 +3941,11 @@ addToLibrary({
       if (typeof FontFace !== 'function' || !document.fonts) return Promise.resolve(-1);
       try {
         const face = new FontFace(family, typeof source === 'string' ? 'url(' + JSON.stringify(source) + ')' : source, descriptors);
+        if (deferred) {
+          document.fonts.add(face);
+          face.loaded.then(() => FujuDomWeb.fontsChanged(), () => console.warn('Fuju: could not load ' + family));
+          return Promise.resolve(0);
+        }
         return face.load().then(
           (loaded) => {
             document.fonts.add(loaded);

@@ -166,7 +166,7 @@ pub fn same_target(left: &AttachmentTarget, right: &AttachmentTarget) -> bool {
     }
 }
 
-#[cfg(all(test, not(target_family = "wasm")))]
+#[cfg(test)]
 mod tests {
 
     use tcode_protocol::{

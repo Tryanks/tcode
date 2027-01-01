@@ -8,7 +8,7 @@ export async function authenticate(api, password, configured, device) {
 // The same key the shell reads, so logging in again rotates this browser's
 // record on the host instead of adding one. The shell's hello then reports the
 // browser family and operating system.
-export function deviceIdentity(storage, mintId) {
+export function deviceIdentity(storage, mintId = randomId) {
   let id = storage.getItem('tcode.device_id');
   if (!id) {
     id = mintId();
@@ -21,6 +21,14 @@ export function deviceIdentity(storage, mintId) {
 function randomId() {
   if (crypto.randomUUID) return crypto.randomUUID();
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export function forgetDevice(storage, saved) {
+  const hosts = JSON.parse(storage.getItem('tcode.hosts') ?? '[]');
+  if (storage.getItem('tcode.last_host') === saved.host_id &&
+      hosts.some(host => host.host_id === saved.host_id && host.origin === saved.origin && host.token === saved.token)) {
+    storage.removeItem('tcode.last_host');
+  }
 }
 
 export async function authorizeBrowser() {
@@ -40,7 +48,7 @@ export async function authorizeBrowser() {
   let hosts = JSON.parse(localStorage.getItem('tcode.hosts') ?? '[]');
   const last = localStorage.getItem('tcode.last_host');
   const saved = hosts.find(host => host.host_id === last && host.origin === location.origin);
-  if (saved) return; // The normal hello verifies it; rejection returns to login.
+  if (saved) return saved;
 
   const browserLanguage = navigator.language.toLowerCase();
   const translations = __AUTH_LOCALES__;
@@ -78,7 +86,7 @@ export async function authorizeBrowser() {
     password.placeholder = state.configured ? '' : text.minimum;
   };
   form.append(error, button); document.body.append(form); render(); password.focus();
-  await new Promise(resolve => {
+  return new Promise(resolve => {
     form.addEventListener('submit', async event => {
       event.preventDefault(); error.textContent = '';
       if (!state.configured && [...password.value].length < 8) { error.textContent = text.minimum; return; }
@@ -94,7 +102,7 @@ export async function authorizeBrowser() {
         hosts = hosts.filter(saved => saved.host_id !== host.host_id); hosts.push(host);
         localStorage.setItem('tcode.hosts', JSON.stringify(hosts));
         localStorage.setItem('tcode.last_host', host.host_id);
-        form.remove(); loading.hidden = false; resolve();
+        form.remove(); loading.hidden = false; resolve(host);
       } catch (failure) {
         if (failure.message === '409') { state.configured = true; error.textContent = text.conflict; }
         else error.textContent = failure.message === '403' ? text.failed : text.network;

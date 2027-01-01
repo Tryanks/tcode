@@ -83,16 +83,21 @@ function stop() {
 async function browser(base) {
   const page = await fetch(base);
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /auth\.mjs/);
+  assert.match(await page.text(), /page\.mjs/);
   const auth = await fetch(`${base}/auth.mjs`);
   assert.equal(auth.status, 200);
   const authFile = path.join(device, 'auth.mjs');
   await writeFile(authFile, await auth.text());
   command(process.execPath, ['--check', authFile]);
   assert.doesNotMatch(await readFile(authFile, 'utf8'), /__AUTH_LOCALES__/, 'The login page embeds its translations');
-  const wasm = await fetch(`${base}/tcode_web_bg.wasm`);
-  assert.equal(wasm.status, 200);
-  assert.deepEqual([...new Uint8Array(await wasm.arrayBuffer()).slice(0, 4)], [0, 97, 115, 109]);
+  for (const script of ['page.mjs', 'bridge.mjs', 'fuju_domweb.core.js', 'fuju_remote.js', 'microphone.js']) {
+    const resource = await fetch(base + '/' + script);
+    assert.equal(resource.status, 200, script);
+    assert.match(resource.headers.get('content-type'), /javascript/);
+    const file = path.join(device, script);
+    await writeFile(file, await resource.text());
+    command(process.execPath, ['--check', file]);
+  }
   const font = await fetch(`${base}/NotoSansJP-Regular.otf`, { method: 'HEAD' });
   assert.equal(font.status, 200);
   assert.equal(font.headers.get('content-type'), 'font/otf');

@@ -11,6 +11,7 @@ pub const LANGUAGE_SIMPLIFIED_CHINESE: &str = "zh-CN";
 pub const LANGUAGE_JAPANESE: &str = "ja";
 
 thread_local! {
+    pub(crate) static BROWSER_FONTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static LANGUAGE: std::cell::Cell<&'static str> = const { std::cell::Cell::new(LANGUAGE_ENGLISH) };
     static PLATFORM_SYSTEM_LOCALE: RefCell<Option<String>> = const { RefCell::new(None) };
 }
@@ -49,11 +50,16 @@ fn system_locale() -> Option<String> {
 
 pub(crate) fn cjk_fallback_families() -> &'static [&'static str] {
     let locale = locale();
+    if BROWSER_FONTS.get() {
+        return if locale == LANGUAGE_JAPANESE {
+            &["Noto Sans", "Noto Sans JP", "Noto Sans SC"]
+        } else {
+            &["Noto Sans", "Noto Sans SC", "Noto Sans JP"]
+        };
+    }
     if locale == LANGUAGE_JAPANESE {
         cjk_families::JAPANESE
-    } else if locale == LANGUAGE_SIMPLIFIED_CHINESE
-        || cfg!(any(target_os = "android", target_family = "wasm"))
-    {
+    } else if locale == LANGUAGE_SIMPLIFIED_CHINESE || cfg!(target_os = "android") {
         cjk_families::CHINESE
     } else {
         &[]
@@ -72,24 +78,7 @@ mod cjk_families {
     pub(super) const CHINESE: &[&str] = &["Microsoft YaHei UI"];
 }
 
-#[cfg(target_family = "wasm")]
-mod cjk_families {
-    pub(super) const JAPANESE: &[&str] = &[
-        "Hiragino Sans",
-        "Yu Gothic UI",
-        "Meiryo UI",
-        "Noto Sans CJK JP",
-        "Noto Sans JP",
-    ];
-    pub(super) const CHINESE: &[&str] = &["Noto Sans SC"];
-}
-
-#[cfg(not(any(
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "windows",
-    target_family = "wasm"
-)))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows")))]
 mod cjk_families {
     pub(super) const JAPANESE: &[&str] =
         &["Noto Sans CJK JP", "Noto Sans JP", "Source Han Sans JP"];

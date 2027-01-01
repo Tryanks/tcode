@@ -488,8 +488,8 @@ impl AppShell {
             IconName::Search,
         )
         .dbg("compact-open-palette")
-        .on_activate(cx.handler(|this, _, window, cx| {
-            this.on_toggle_palette(&TogglePalette, window, cx);
+        .on_activate(cx.handler(|this, _, _, cx| {
+            this.toggle_palette(cx);
         }))
         .widget()
     }

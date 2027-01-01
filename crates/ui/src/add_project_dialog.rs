@@ -1047,11 +1047,7 @@ impl Component for AddProjectDialog {
             .widget();
         }
         let path_hint = host.as_ref().map(|host| ts!("host_path_hint", host = host));
-        let modifier = if cfg!(target_os = "macos") {
-            "⌘"
-        } else {
-            "Ctrl"
-        };
+        let modifier = if cx.apple_keys() { "⌘" } else { "Ctrl" };
         kids!(vstack()
         .id("add-project")
         .gap(8.0)

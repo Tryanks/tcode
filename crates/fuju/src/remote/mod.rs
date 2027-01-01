@@ -171,22 +171,13 @@ pub struct Session {
 
 impl Session {
     fn new(
-        mut app: App,
+        app: App,
         title: &str,
-        client: (Size, f32, i32, String),
+        client: (Size, i32),
         services: Arc<browser::Services>,
         fonts: &[(crate::Typeface, String)],
     ) -> Self {
-        let (size, scale, features, language) = client;
-        if features & 2 != 0 {
-            app.set_editing_convention(crate::EditingConvention::Apple);
-        }
-        app.set_language(language);
-        app.update_window(|info| {
-            info.preferences = preferences(features);
-            info.size = size;
-            info.scale = scale;
-        });
+        let (size, features) = client;
         let mut dom = Dom::new(features);
         dom.size = size;
         let mut hello = Bytes(vec![1]);

@@ -128,13 +128,15 @@ impl Driver {
     pub(crate) fn choose_destination(&mut self, path: std::path::PathBuf) {
         use crate::session::files::{Picker, Prompts};
         self.with_client(|cx| {
-            let (Picker::Save { directory, name }, answer) = cx
+            let (picker, answer) = cx
                 .default_global::<Prompts>()
                 .0
                 .take()
-                .expect("opened file prompt")
-            else {
-                panic!("expected save panel")
+                .expect("opened file prompt");
+            let (directory, name) = match picker {
+                Picker::Save { directory, name } => (directory, name),
+                #[cfg(feature = "native-dialogs")]
+                Picker::Folder(_) | Picker::Attachments => panic!("expected save panel"),
             };
             assert!(!name.is_empty());
             answer.try_send(vec![directory.join(path)]).unwrap();

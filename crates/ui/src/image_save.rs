@@ -15,7 +15,9 @@ use crate::store::{
 const SVG: &str = "image/svg+xml";
 
 pub(crate) fn copies(cx: &ClientUi) -> bool {
-    cfg!(any(target_os = "macos", target_os = "windows")) && !crate::window_seam::is_mobile(cx)
+    !cx.is_browser()
+        && cfg!(any(target_os = "macos", target_os = "windows"))
+        && !crate::window_seam::is_mobile(cx)
 }
 
 #[derive(Clone, PartialEq)]

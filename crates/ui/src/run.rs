@@ -6,7 +6,7 @@ use tcode_client::host::ClientHost;
 use tcode_core::settings::ThemeMode;
 
 use crate::remote::ClientAttachment;
-use crate::shell::{AppShell, ShellSetup, TogglePalette};
+use crate::shell::{AppShell, ShellSetup};
 use crate::theme;
 use crate::window_state::WindowState;
 
@@ -53,6 +53,7 @@ impl ShellOptions {
 }
 
 pub fn init_client(cx: &mut ClientUi, host: &dyn ClientHost, options: &ShellOptions) {
+    crate::i18n::BROWSER_FONTS.set(cx.is_browser());
     crate::i18n::set_platform_system_locale(options.system_locale.as_deref());
     let preferences = host.load_preferences().unwrap_or_default();
     crate::i18n::apply_locale(crate::device::language(&preferences));
@@ -61,8 +62,6 @@ pub fn init_client(cx: &mut ClientUi, host: &dyn ClientHost, options: &ShellOpti
     crate::image_viewer::init(cx);
     crate::add_project_dialog::init(cx);
     crate::shortcut::init(cx);
-    let palette = crate::shortcut::secondary("secondary-k", TogglePalette, None, cx);
-    cx.bind_keys([palette]);
     if cx.apple_keys() && !cx.is_browser() {
         cx.bind_keys([crate::scene::Shortcut::new(
             "cmd-q",

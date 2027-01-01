@@ -36,12 +36,17 @@ crate::tr_scope!("terminal.");
 pub(crate) const TERMINAL_FONT_SIZE: f32 = 13.;
 pub(crate) const TERMINAL_CELL_WIDTH: f32 = 7.83;
 pub(crate) const TERMINAL_CELL_HEIGHT: f32 = 17.;
-#[cfg(target_os = "macos")]
-pub(crate) const TERMINAL_FONT_FAMILY: &str = "Menlo";
-#[cfg(target_os = "windows")]
-pub(crate) const TERMINAL_FONT_FAMILY: &str = "Consolas";
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub(crate) const TERMINAL_FONT_FAMILY: &str = "Lilex";
+fn terminal_family() -> &'static str {
+    if crate::i18n::BROWSER_FONTS.get() {
+        "Lilex"
+    } else if cfg!(target_os = "macos") {
+        "Menlo"
+    } else if cfg!(target_os = "windows") {
+        "Consolas"
+    } else {
+        "Lilex"
+    }
+}
 const PANE_PADDING: f32 = 8.;
 const SELECTION_DRAG_THRESHOLD: f32 = 2.;
 
@@ -1148,7 +1153,7 @@ impl TerminalDrawer {
                         TerminalCopy(terminal_id),
                         has_selection,
                     )
-                    .when(!cfg!(target_family = "wasm"), |menu| {
+                    .when(!cx.is_browser(), |menu| {
                         menu.menu(ts!("paste"), TerminalPaste(terminal_id))
                     })
                     .menu(ts!("select_all"), TerminalSelectAll(terminal_id))
@@ -1253,7 +1258,7 @@ impl Component for TerminalDrawer {
                 vstack()
                     .id(self.scene.id("terminal-scene"))
                     .full_min_h()
-                    .font_family(TERMINAL_FONT_FAMILY)
+                    .font_family(terminal_family())
                     .text_size(TERMINAL_FONT_SIZE),
                 cx =>
                 Self::on_terminal_copy,
@@ -1360,7 +1365,7 @@ fn selection_drag_started(dx: f32, dy: f32) -> bool {
 
 pub(crate) fn terminal_font() -> fuju::Font {
     fuju::Font {
-        family: TERMINAL_FONT_FAMILY.into(),
+        family: terminal_family().into(),
         size: TERMINAL_FONT_SIZE,
         ..Default::default()
     }

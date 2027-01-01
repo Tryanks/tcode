@@ -848,12 +848,8 @@ pub(crate) fn turn_time_clauses(
         });
     }
     if let Some(served) = served_model {
-        #[cfg(target_arch = "wasm32")]
-        let warning_mark = "!";
-        #[cfg(not(target_arch = "wasm32"))]
-        let warning_mark = "⚠";
         clauses.push(TurnTimeClause {
-            text: format!("{warning_mark} {served}"),
+            text: format!("⚠ {served}"),
             selector: "turn-time-model",
             warning: true,
             tooltip: None,

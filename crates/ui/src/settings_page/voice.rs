@@ -23,8 +23,9 @@ impl SettingsPage {
         let Some(speech) = self.speech.clone() else {
             return kids!(vstack(), ..hearing);
         };
-        let uses_model = cfg!(not(target_os = "macos")) || DevicePreferences::model_dictation(cx);
-        let engine = cfg!(target_os = "macos").then(|| {
+        let system = cfg!(target_os = "macos") && !cx.is_browser();
+        let uses_model = !system || DevicePreferences::model_dictation(cx);
+        let engine = system.then(|| {
             crate::settings_rows::settings_group(
                 t!("engine_section"),
                 vec![self.voice_engine_row(cx)],
@@ -215,7 +216,7 @@ impl SettingsPage {
             ..progress,
             ..error
         );
-        let place = if cfg!(target_family = "wasm") {
+        let place = if cx.is_browser() {
             let machine = crate::machines::host_title(&self.store, cx);
             t!("on_machine", machine = machine)
         } else {

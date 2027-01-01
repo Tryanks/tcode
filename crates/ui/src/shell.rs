@@ -63,11 +63,7 @@ impl Component for WindowDragState {
     }
 }
 
-const WINDOW_DRAGGABLE: bool = cfg!(not(any(
-    target_os = "ios",
-    target_os = "android",
-    target_family = "wasm"
-)));
+const WINDOW_DRAGGABLE: bool = cfg!(not(any(target_os = "ios", target_os = "android")));
 
 pub(crate) fn open_thread(
     store: &Model<WorkspaceStore>,
@@ -690,8 +686,7 @@ const SIDEBAR_HOVER_EDGE: f32 = 12.;
 impl AppShell {
     pub(super) fn bind_shell_actions<E: Interactive>(el: E, cx: &ModelCx<Self>) -> E {
         on_actions!(
-            el.on_action(cx.handler(Self::on_toggle_palette))
-                .on_action(cx.handler(Self::on_open_source_control))
+            el.on_action(cx.handler(Self::on_open_source_control))
                 .shortcuts("TcodeShell"),
             cx =>
                 Self::on_thread_undo,
@@ -1038,7 +1033,7 @@ pub(crate) fn navigate_thread(action: &crate::shortcut::NavigateThread, cx: &mut
     });
 }
 
-pub(crate) fn init_pane_actions(cx: &mut ClientUi) {
+pub(crate) fn init_actions(cx: &mut ClientUi) {
     fn act(
         cx: &mut ClientUi,
         command: impl FnOnce(&mut AppShell, &mut Surface, &mut ModelCx<AppShell>) + 'static,
@@ -1057,6 +1052,13 @@ pub(crate) fn init_pane_actions(cx: &mut ClientUi) {
             }
         });
     }
+    cx.on_action(|_: &TogglePalette, cx| {
+        act(cx, |shell, window, cx| {
+            if !cx.has_open_popup() && !crate::overlay::dialog_open(window, cx) {
+                shell.toggle_palette(cx);
+            }
+        });
+    });
     cx.on_action(|_: &SplitRight, cx| {
         act_on_pane(cx, PaneCommand::Split(crate::overlay::Placement::Right))
     });

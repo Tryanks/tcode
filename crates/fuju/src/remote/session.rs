@@ -50,16 +50,20 @@ impl Session {
         catch_unwind(AssertUnwindSafe(|| {
             let wake = Arc::new(wake);
             let services = browser::Services::new(wake.clone());
-            let system = crate::PortableFonts::with_faces(fonts.iter().map(|(face, _)| face));
-            let mut app = App::with_text_system(system, |ui| build(ui, services.address()));
+            let system = crate::PortableFonts::for_page(&language, fonts);
+            let mut app = App::with_text_system(system, |_| {});
+            if features & 2 != 0 {
+                app.set_editing_convention(crate::EditingConvention::Apple);
+            }
+            app.set_language(language);
+            app.update_window(|info| {
+                info.preferences = preferences(features);
+                info.size = size;
+                info.scale = scale;
+            });
+            app.mount(|ui| build(ui, services.address()));
             app.set_waker(move || wake());
-            Self::new(
-                app,
-                title,
-                (size, scale, features, language),
-                services,
-                fonts,
-            )
+            Self::new(app, title, (size, features), services, fonts)
         }))
         .map_err(|_| io::Error::other("page construction panicked"))
     }

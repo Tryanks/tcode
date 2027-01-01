@@ -2,22 +2,10 @@ use std::{future::Future, pin::Pin, sync::Arc};
 
 use tcode_protocol::{OriginalMetadata, OriginalTarget, Principal, ProtocolError, QueryResponse};
 
-#[cfg(not(target_family = "wasm"))]
 pub type OriginalFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, ProtocolError>> + Send + 'a>>;
-#[cfg(target_family = "wasm")]
-pub type OriginalFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ProtocolError>> + 'a>>;
 
-#[cfg(not(target_family = "wasm"))]
-pub trait OriginalThread: Send {}
-#[cfg(not(target_family = "wasm"))]
-impl<T: Send> OriginalThread for T {}
-#[cfg(target_family = "wasm")]
-pub trait OriginalThread {}
-#[cfg(target_family = "wasm")]
-impl<T> OriginalThread for T {}
-
-pub trait OriginalReader: OriginalThread {
+pub trait OriginalReader: Send {
     fn read(&mut self) -> OriginalFuture<'_, Option<Vec<u8>>>;
     fn cancel(&mut self);
 }

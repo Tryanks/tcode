@@ -125,11 +125,7 @@ impl SettingsPage {
             self.device_name_row(device_name_overridden, cx),
             self.remote_attachment_limit_row(attachment_limit_overridden, cx),
         ];
-        if cfg!(not(any(
-            target_family = "wasm",
-            target_os = "ios",
-            target_os = "android"
-        ))) {
+        if !cx.is_browser() && cfg!(not(any(target_os = "ios", target_os = "android"))) {
             device.push(self.system_notifications_row(cx));
             device.push(self.tray_row(cx));
         }

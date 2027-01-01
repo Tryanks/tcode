@@ -463,7 +463,7 @@
     const isVariable = dv.getUint8(at) !== 0;
     const minWeight = dv.getFloat32(at + 1, true), maxWeight = dv.getFloat32(at + 5, true);
     const weight = dv.getUint16(at + 9, true), italic = dv.getUint8(at + 11) !== 0;
-    const status = core.registerFont(family, new URL(url, location.href).href, isVariable, minWeight, maxWeight, weight, italic)
+    const status = core.registerFont(family, new URL(url, location.href).href, isVariable, minWeight, maxWeight, weight, italic, host.fujuDeferredFonts?.has(family))
       .then((s) => { if (s !== 0) console.warn('Fuju: the face ' + family + ' could not be registered.'); });
     return [status, at + 12];
   }
@@ -1197,7 +1197,7 @@
   // The first frame is reported once it has been applied, not when the page asks for it.
   core.firstFrameReported = true;
   const flags = core.start();
-  socket = new WebSocket(new URL('socket?t=' + encodeURIComponent(token), location.href).href.replace(/^http/, 'ws'));
+  socket = host.fujuSocket ?? new WebSocket(new URL('socket?t=' + encodeURIComponent(token), location.href).href.replace(/^http/, 'ws'));
   socket.binaryType = 'arraybuffer';
   let opened = false;
   socket.onopen = () => {
@@ -1210,6 +1210,7 @@
       bubbles: true, detail: { send: postApplication },
     }));
   };
+  if (socket.readyState === WebSocket.OPEN) socket.onopen();
   socket.onmessage = (e) => {
     if (!(e.data instanceof ArrayBuffer) || ended) return;
     queue.push(e.data);

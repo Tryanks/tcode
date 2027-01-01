@@ -27,9 +27,10 @@ crate::actions!(tcode =>
 
 pub(crate) fn init(cx: &mut ClientUi) {
     cx.on_action(crate::shell::navigate_thread);
-    crate::shell::init_pane_actions(cx);
+    crate::shell::init_actions(cx);
     cx.on_action(crate::shell::undo_thread_action);
     let bindings = [
+        secondary("secondary-k", crate::shell::TogglePalette, None, cx),
         secondary("secondary-z", crate::sidebar::ThreadUndo, None, cx),
         Shortcut::new("secondary-c", crate::widgets::input::Copy, None),
         Shortcut::new("secondary-x", crate::widgets::input::Cut, Some("Input")),
@@ -88,10 +89,7 @@ pub(crate) fn init(cx: &mut ClientUi) {
         ),
         Shortcut::new("tab", BlockKey, terminal),
         Shortcut::new("shift-tab", BlockKey, terminal),
-        #[cfg(target_os = "macos")]
-        Shortcut::new("cmd-c", BlockKey, terminal),
-        #[cfg(not(target_os = "macos"))]
-        Shortcut::new("ctrl-c", BlockKey, terminal),
+        Shortcut::new("secondary-c", BlockKey, terminal),
     ]);
 }
 

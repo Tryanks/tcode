@@ -128,11 +128,7 @@ impl From<&Curve> for Curve {
 
 pub(crate) const STEP: std::time::Duration = std::time::Duration::from_millis(200);
 
-#[cfg(not(target_family = "wasm"))]
 pub(crate) use std::time::Instant;
-
-#[cfg(target_family = "wasm")]
-pub(crate) use web_time::Instant;
 
 pub(crate) const LIFT: f32 = 6.;
 

@@ -177,6 +177,73 @@ impl NativeClientHost {
 const PREFS_FILE: &str = "mobile.json";
 const HOSTS_FILE: &str = "hosts.json";
 
+pub(super) fn pair_with_device(
+    device: Result<DeviceIdentity, impl std::fmt::Display + 'static>,
+    invite: PairInvite,
+    address: Option<std::net::IpAddr>,
+) -> HostFuture<'static, Result<PairedHost, crate::PairError>> {
+    Box::pin(async move {
+        let device = device.map_err(|error| crate::PairError::Device(error.to_string()))?;
+        let (done, result) = async_channel::bounded(1);
+        crate::runtime().spawn(async move {
+            let _ = done
+                .send(crate::pair(&invite, address, &device).await)
+                .await;
+        });
+        result
+            .recv()
+            .await
+            .unwrap_or_else(|error| Err(crate::PairError::Lost(error.to_string())))
+    })
+}
+
+pub(super) fn request_update_with_device(
+    device: Result<DeviceIdentity, impl std::fmt::Display + 'static>,
+    host: &PairedHost,
+    request: tcode_protocol::UpdateRequest,
+) -> HostFuture<'static, Result<tcode_protocol::UpdateReply, tcode_client::ConnectionFailure>> {
+    let host = host.clone();
+    Box::pin(async move {
+        let lost = |error: String| tcode_client::ConnectionFailure::Unreachable(Some(error));
+        let device = device.map_err(|error| lost(error.to_string()))?;
+        let (done, result) = async_channel::bounded(1);
+        crate::runtime().spawn(async move {
+            let _ = done
+                .send(crate::client::request_update(&host, &device, request).await)
+                .await;
+        });
+        result
+            .recv()
+            .await
+            .unwrap_or_else(|error| Err(lost(error.to_string())))
+    })
+}
+
+pub(super) fn connect_with_device(
+    device: Result<DeviceIdentity, impl std::fmt::Display + 'static>,
+    host: &PairedHost,
+) -> Transport {
+    match device {
+        Ok(device) => crate::connect(host, &device),
+        Err(error) => {
+            log::error!("{error}");
+            let (to_host, _) = async_channel::unbounded();
+            let (_, from_host) = async_channel::unbounded();
+            let (state_tx, state) = async_channel::unbounded();
+            let _ = state_tx.try_send(tcode_client::ConnectionState::Offline {
+                reason: tcode_client::ConnectionFailure::Unreachable(Some(error.to_string())),
+            });
+            Transport {
+                originals: None,
+                to_host: to_host.into(),
+                from_host,
+                state,
+                current_host: None,
+            }
+        }
+    }
+}
+
 impl ClientHost for NativeClientHost {
     fn speech_recognizer(&self) -> Option<std::rc::Rc<dyn tcode_client::speech::SpeechRecognizer>> {
         self.speech.clone()
@@ -309,20 +376,7 @@ impl ClientHost for NativeClientHost {
         invite: PairInvite,
         address: Option<std::net::IpAddr>,
     ) -> HostFuture<'_, Result<PairedHost, crate::PairError>> {
-        let device = self.device();
-        Box::pin(async move {
-            let device = device.map_err(|error| crate::PairError::Device(error.to_string()))?;
-            let (done, result) = async_channel::bounded(1);
-            crate::runtime().spawn(async move {
-                let _ = done
-                    .send(crate::pair(&invite, address, &device).await)
-                    .await;
-            });
-            result
-                .recv()
-                .await
-                .unwrap_or_else(|error| Err(crate::PairError::Lost(error.to_string())))
-        })
+        pair_with_device(self.device(), invite, address)
     }
 
     fn request_update(
@@ -331,22 +385,7 @@ impl ClientHost for NativeClientHost {
         request: tcode_protocol::UpdateRequest,
     ) -> HostFuture<'static, Result<tcode_protocol::UpdateReply, tcode_client::ConnectionFailure>>
     {
-        let device = self.device();
-        let host = host.clone();
-        Box::pin(async move {
-            let lost = |error: String| tcode_client::ConnectionFailure::Unreachable(Some(error));
-            let device = device.map_err(|error| lost(error.to_string()))?;
-            let (done, result) = async_channel::bounded(1);
-            crate::runtime().spawn(async move {
-                let _ = done
-                    .send(crate::client::request_update(&host, &device, request).await)
-                    .await;
-            });
-            result
-                .recv()
-                .await
-                .unwrap_or_else(|error| Err(lost(error.to_string())))
-        })
+        request_update_with_device(self.device(), host, request)
     }
 
     fn open_in_editor(&self, path: &Path) -> Option<Result<(), String>> {
@@ -358,25 +397,7 @@ impl ClientHost for NativeClientHost {
     }
 
     fn connect(&self, host: &PairedHost) -> Transport {
-        match self.device() {
-            Ok(device) => crate::connect(host, &device),
-            Err(error) => {
-                log::error!("{error}");
-                let (to_host, _) = async_channel::unbounded();
-                let (_, from_host) = async_channel::unbounded();
-                let (state_tx, state) = async_channel::unbounded();
-                let _ = state_tx.try_send(tcode_client::ConnectionState::Offline {
-                    reason: tcode_client::ConnectionFailure::Unreachable(Some(error.to_string())),
-                });
-                Transport {
-                    originals: None,
-                    to_host: to_host.into(),
-                    from_host,
-                    state,
-                    current_host: None,
-                }
-            }
-        }
+        connect_with_device(self.device(), host)
     }
 
     fn app_update(&self) -> Option<std::rc::Rc<dyn tcode_client::host::AppUpdate>> {

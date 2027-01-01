@@ -183,9 +183,9 @@ const RETRY_UNREACHED: Duration = Duration::from_secs(5);
 
 pub(crate) const MAX_PREVIEW_PIXELS: u32 = 1024;
 
-#[cfg(not(any(target_os = "ios", target_os = "android", target_family = "wasm")))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub(crate) const BUDGET: usize = 256 << 20;
-#[cfg(any(target_os = "ios", target_os = "android", target_family = "wasm"))]
+#[cfg(any(target_os = "ios", target_os = "android"))]
 pub(crate) const BUDGET: usize = 96 << 20;
 
 struct AfterFrame {

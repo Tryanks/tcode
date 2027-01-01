@@ -362,12 +362,7 @@ impl AppShell {
             .update(cx, |sidebar, cx| sidebar.undo_lifecycle(window, cx));
     }
 
-    pub(super) fn on_toggle_palette(
-        &mut self,
-        _: &TogglePalette,
-        _window: &mut Surface,
-        cx: &mut ModelCx<Self>,
-    ) {
+    pub(super) fn toggle_palette(&mut self, cx: &mut ModelCx<Self>) {
         self.window_state
             .update(cx, |state, cx| state.toggle_palette(cx));
     }

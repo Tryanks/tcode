@@ -28,7 +28,7 @@ use crate::{
 };
 
 pub(super) fn is_mermaid(lang: Option<&str>) -> bool {
-    !cfg!(target_family = "wasm") && lang.is_some_and(|lang| lang.eq_ignore_ascii_case("mermaid"))
+    lang.is_some_and(|lang| lang.eq_ignore_ascii_case("mermaid"))
 }
 
 const REST: Duration = Duration::from_millis(150);

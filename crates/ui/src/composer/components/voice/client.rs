@@ -292,7 +292,7 @@ fn engine(setup: Setup, link: &HostLink, cx: &ClientUi) -> Engine {
         return (Some(recognizer), None);
     }
     #[cfg(target_os = "macos")]
-    if !setup.model_dictation {
+    if !cx.is_browser() && !setup.model_dictation {
         let recognizer = tcode_client::speech::SystemRecognizer::new(setup.locale);
         return (Some(Rc::new(recognizer)), None);
     }

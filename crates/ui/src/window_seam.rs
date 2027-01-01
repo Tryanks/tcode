@@ -101,7 +101,13 @@ pub(crate) fn compact_for(content_width: f32) -> bool {
 }
 
 pub(crate) fn window_is_compact(window: &Surface, cx: &ClientUi) -> bool {
-    is_mobile(cx) && compact_for(window.visual_viewport().width)
+    let width = window.visual_viewport().width;
+    if is_mobile(cx) {
+        compact_for(width)
+    } else {
+        cx.is_browser()
+            && width < crate::shell::SIDEBAR_MIN_WIDTH + crate::chat::HEADER_COMPACT_MIN_WIDTH
+    }
 }
 
 pub(crate) fn keyboard_covers_window(window: &Surface) -> bool {

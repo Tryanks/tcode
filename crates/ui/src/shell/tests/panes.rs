@@ -1346,6 +1346,27 @@ fn an_unasked_thread_takes_only_a_keyboard_nothing_holds() {
 }
 
 #[test]
+fn search_opens_before_the_first_click_and_leaves_an_open_dialog_in_charge() {
+    let cx = &mut crate::test_frames::Driver::new();
+    let _g = locale();
+    let (shell, _host, cx) = mount(cx);
+    let state = shell.read_with(cx, |s, _| s.window_state());
+    settle(cx);
+    cx.keys("secondary-k");
+    settle(cx);
+    assert!(state.read_with(cx, |state, _| state.palette_open));
+    cx.keys("escape");
+    settle(cx);
+    assert!(!state.read_with(cx, |state, _| state.palette_open));
+    cx.update(|window, cx| window.open_dialog(cx, |dialog, _, _| dialog));
+    settle(cx);
+    cx.keys("secondary-k");
+    settle(cx);
+    assert!(!state.read_with(cx, |state, _| state.palette_open));
+    assert!(cx.update(|window, cx| crate::overlay::dialog_open(window, cx)));
+}
+
+#[test]
 fn closing_the_palette_or_a_dialog_returns_the_keyboard() {
     let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();

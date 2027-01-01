@@ -453,8 +453,10 @@ pub(crate) fn apply_theme(
 }
 
 fn interface_font(family: String) -> String {
-    #[cfg(not(any(target_vendor = "apple", target_os = "windows")))]
-    if family == ".SystemUIFont" {
+    if family == ".SystemUIFont"
+        && (crate::i18n::BROWSER_FONTS.get()
+            || cfg!(not(any(target_vendor = "apple", target_os = "windows"))))
+    {
         return "DM Sans".into();
     }
     family

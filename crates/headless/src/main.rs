@@ -11,7 +11,7 @@ use tcode_core::settings::{Settings, provider_key};
 use tcode_protocol::{TraverseLookupState, TraverseManifestState, TraverseSourceStatus};
 use tcode_runtime::pipe::{HostServices, spawn_host};
 use tcode_services::store::{Migration, MigrationPhase, MigrationProgress, SessionStore};
-use tcode_traverse::browser::{BrowserConfig, StaticBundle, check_bind, serve, set_password};
+use tcode_traverse::browser::{BrowserApp, BrowserConfig, check_bind, serve, set_password};
 use tcode_traverse::identity::write_private;
 use tcode_traverse::lan::DEFAULT_PORT;
 use tcode_traverse::manifest::ManifestSource;
@@ -19,28 +19,9 @@ use tcode_traverse::native_host::default_device_name;
 use tcode_traverse::{HostConfig, HostMux, Invitation, TraverseHost};
 
 #[cfg(feature = "web")]
-const STATIC_BUNDLE: Option<StaticBundle> = Some(&[
-    ("/index.html", include_bytes!("../../web/dist/index.html")),
-    ("/auth.mjs", include_bytes!("../../web/dist/auth.mjs")),
-    (
-        "/microphone.js",
-        include_bytes!("../../web/dist/microphone.js"),
-    ),
-    (
-        "/tcode_web.js",
-        include_bytes!("../../web/dist/tcode_web.js"),
-    ),
-    (
-        "/tcode_web_bg.wasm",
-        include_bytes!("../../web/dist/tcode_web_bg.wasm"),
-    ),
-    (
-        "/NotoSansJP-Regular.otf",
-        include_bytes!("../../web/dist/NotoSansJP-Regular.otf"),
-    ),
-]);
+const BROWSER: Option<BrowserApp> = Some(tcode_web::APP);
 #[cfg(not(feature = "web"))]
-const STATIC_BUNDLE: Option<StaticBundle> = None;
+const BROWSER: Option<BrowserApp> = None;
 const DEFAULT_BROWSER_LISTEN: &str = "127.0.0.1:47420";
 const INVITATION_FILE: &str = "invitation.json";
 const MIGRATION_REPORT_INTERVAL: Duration = Duration::from_secs(1);
@@ -238,7 +219,7 @@ fn serve_command(args: &[String]) -> Result<(), String> {
             listen: browser_listen,
             host_name: name,
             data_dir: remote_data_dir.clone(),
-            static_bundle: STATIC_BUNDLE,
+            app: BROWSER,
             hosting: Some(Arc::new(move |action| hosting.hosting(action))),
             hosting_events: Some(Arc::new(move || hosting_events.hosting_events())),
         },
@@ -247,7 +228,7 @@ fn serve_command(args: &[String]) -> Result<(), String> {
     server.set_update_way(update_way);
     traverse_host.set_own_interfaces(tcode_protocol::OwnInterfaces {
         window: false,
-        browser: STATIC_BUNDLE.is_some(),
+        browser: BROWSER.is_some(),
     });
     println!("Machine id: {}", traverse_host.endpoint_id());
     println!("UDP port: {port}");

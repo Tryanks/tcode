@@ -109,16 +109,16 @@ struct SettingsCapabilities {
 }
 
 impl SettingsCapabilities {
-    #[cfg_attr(not(feature = "remote-hosting"), allow(unused_variables))]
     fn current(store: &WorkspaceStore, voice: bool, cx: &ClientUi) -> Self {
         #[cfg(feature = "remote-hosting")]
-        let hosting = cx.has_global::<crate::remote::RemoteController>();
+        let hosting = cx.is_browser() || cx.has_global::<crate::remote::RemoteController>();
         #[cfg(not(feature = "remote-hosting"))]
-        let hosting = cfg!(target_family = "wasm");
+        let hosting = cx.is_browser();
         Self {
-            preview_backend: crate::preview_backend(),
+            preview_backend: !cx.is_browser() && crate::preview_backend(),
             hosting,
-            local_permissions: cfg!(all(feature = "local-permissions", target_os = "macos")),
+            local_permissions: !cx.is_browser()
+                && cfg!(all(feature = "local-permissions", target_os = "macos")),
             remote_attachment: !store.is_own(),
             voice,
         }

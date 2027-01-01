@@ -32,13 +32,7 @@ pub(super) const CONTEXT: &str = "MarkdownView";
 
 pub fn init(cx: &mut ClientUi) {
     cx.bind_keys(vec![
-        #[cfg(target_os = "macos")]
-        Shortcut::new("cmd-a", SelectAll, Some(CONTEXT)),
-        #[cfg(not(target_os = "macos"))]
-        Shortcut::new("ctrl-a", SelectAll, Some(CONTEXT)),
-        #[cfg(target_os = "macos")]
-        Shortcut::new("cmd-a", SelectAll, Some(crate::html::CONTEXT)),
-        #[cfg(not(target_os = "macos"))]
-        Shortcut::new("ctrl-a", SelectAll, Some(crate::html::CONTEXT)),
+        Shortcut::new("secondary-a", SelectAll, Some(CONTEXT)),
+        Shortcut::new("secondary-a", SelectAll, Some(crate::html::CONTEXT)),
     ]);
 }

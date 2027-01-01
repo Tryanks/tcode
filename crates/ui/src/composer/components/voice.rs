@@ -334,7 +334,7 @@ impl Composer {
         cx: &mut ModelCx<Self>,
     ) {
         let size = crate::thread_export::format_size(size);
-        let description = if cfg!(target_family = "wasm") {
+        let description = if cx.is_browser() {
             let machine = crate::machines::host_title(&self.workspace_store, cx);
             tr!(
                 "composer.voice_model_offer_remote",

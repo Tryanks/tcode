@@ -79,6 +79,19 @@ impl PortableFonts {
     }
 }
 impl PortableFonts {
+    #[cfg(feature = "remote-web")]
+    pub(crate) fn for_page(locale: &str, faces: &[(Typeface, String)]) -> Self {
+        let Some((primary, _)) = faces.first() else {
+            return Self::default();
+        };
+        let mut fonts = cosmic_text::fontdb::Database::new();
+        for (face, _) in faces {
+            fonts.load_font_source(face.source());
+        }
+        fonts.set_sans_serif_family(primary.family());
+        Self::from_system(FontSystem::new_with_locale_and_db(locale.to_owned(), fonts))
+    }
+
     pub fn from_system(fonts: FontSystem) -> Self {
         Self {
             system: Rc::new(RefCell::new(fonts)),

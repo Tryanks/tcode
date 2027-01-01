@@ -51,7 +51,7 @@ impl Machines {
         opened.get(&(login, host_id.to_owned()))?.last().cloned()
     }
 
-    fn change_hosts(&self, change: HostsChange) -> io::Result<()> {
+    pub(super) fn change_hosts(&self, change: HostsChange) -> io::Result<()> {
         let stamps = matches!(change, HostsChange::Connected { .. });
         crate::hosts::update_hosts(&self.data_dir, |hosts| change.apply(hosts))?;
         if !stamps && let Some(device) = &*self.device.lock().unwrap() {
@@ -62,7 +62,7 @@ impl Machines {
 }
 
 impl Shared {
-    fn device(&self) -> Result<DeviceIdentity, String> {
+    pub(super) fn device(&self) -> Result<DeviceIdentity, String> {
         let mut open = self.machines.device.lock().unwrap();
         let device = match &*open {
             Some(device) => device.clone(),

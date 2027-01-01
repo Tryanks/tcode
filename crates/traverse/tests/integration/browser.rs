@@ -40,7 +40,7 @@ fn config(data_dir: PathBuf) -> BrowserConfig {
         listen: "127.0.0.1:0".parse().unwrap(),
         host_name: "Test Host".into(),
         data_dir,
-        static_bundle: None,
+        app: None,
         hosting: None,
         hosting_events: None,
     }
@@ -115,15 +115,24 @@ fn hello(token: &str, name: &str) -> Value {
 fn static_bundle_get_and_head_share_headers() {
     let dir = dir("static");
     let mut cfg = config(dir.0.clone());
-    cfg.static_bundle = Some(&[
-        ("/index.html", b"<html>tcode</html>"),
-        ("/tcode_web_bg.wasm", b"\0asm"),
-    ]);
+    cfg.app = Some(tcode_traverse::browser::BrowserApp {
+        assets: &[
+            ("/index.html", b"<html>tcode</html>"),
+            ("/fuju_remote.js", b"void 0"),
+        ],
+        max_input: 0,
+        run: |_| Ok(()),
+    });
     let silent = silent_host();
     let server = serve(silent.mux.clone(), cfg).unwrap();
     for (path, status, content_type, length) in [
         ("/", "200 OK", "text/html; charset=utf-8", 18),
-        ("/tcode_web_bg.wasm", "200 OK", "application/wasm", 4),
+        (
+            "/fuju_remote.js",
+            "200 OK",
+            "text/javascript; charset=utf-8",
+            6,
+        ),
         ("/missing", "404 Not Found", "text/plain; charset=utf-8", 9),
     ] {
         let req = |method| {
@@ -364,6 +373,104 @@ fn a_page_shows_its_machine_s_groups_and_reaches_their_members_as_its_window() {
                 }
             }
         }
+    });
+    server.shutdown();
+}
+
+#[test]
+fn a_page_needs_a_local_origin_and_loses_its_connection_when_the_device_logs_in_again() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
+    let dir = dir("page");
+    configure_password(&dir.0, "test password");
+    let mut cfg = config(dir.0.clone());
+    cfg.app = Some(tcode_traverse::browser::BrowserApp {
+        assets: &[],
+        max_input: 1024,
+        run: |page| {
+            let refused = page.storage.write("tcode.outbox.local", Some("[]".into()));
+            if refused.err().as_deref() != Some("storage full") {
+                return Err(std::io::Error::other("lost storage failure"));
+            }
+            let transport = page.host.local();
+            while let Ok(data) = page.incoming.recv_blocking() {
+                let line = String::from_utf8(data).map_err(std::io::Error::other)?;
+                if transport.to_host.try_send(line).is_err() {
+                    break;
+                }
+                let Ok(reply) = transport.from_host.recv_blocking() else {
+                    break;
+                };
+                if page.outgoing.send_blocking(reply.into_bytes()).is_err() {
+                    break;
+                }
+            }
+            transport.to_host.close();
+            Ok(())
+        },
+    });
+    let silent = silent_host();
+    let server = serve(silent.mux.clone(), cfg).unwrap();
+    let addr = server.local_addr();
+    let (_, login_data) = login(addr, "test password", "Tablet");
+    let token = &login_data["token"];
+    let greeting = |token: &Value| json!({"type":"page","token":token,"device":{"name":"Tablet"}});
+    let connect = |origin: String| async move {
+        let mut request = format!("ws://{addr}/ws").into_client_request().unwrap();
+        request
+            .headers_mut()
+            .insert("origin", origin.parse().unwrap());
+        let stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        Browser(
+            tokio_tungstenite::client_async(request, stream)
+                .await
+                .unwrap()
+                .0,
+        )
+    };
+    tcode_traverse::block_on(async {
+        let local = format!("http://{addr}");
+        let mut foreign = connect("http://other.test".into()).await;
+        foreign.send(greeting(token)).await;
+        assert_eq!(foreign.recv().await["type"], "hello_rejected");
+        let mut invalid = connect(local.clone()).await;
+        invalid.send(greeting(&json!("expired"))).await;
+        assert_eq!(invalid.recv().await["type"], "hello_rejected");
+        let mut page = connect(local).await;
+        page.send(greeting(token)).await;
+        let accepted = page.recv().await;
+        assert_eq!(accepted["type"], "hello_ok");
+        assert_eq!(accepted["host_id"], login_data["host_id"]);
+        page.send(json!({})).await;
+        let request = page.recv().await;
+        assert_eq!(
+            request["storage"],
+            json!({"type":"write","key":"tcode.outbox.local","value":"[]"})
+        );
+        page.send(json!({"id":request["id"],"result":{"Err":"storage full"}}))
+            .await;
+        let subscribe =
+            json!({"id":8,"payload":{"type":"subscribe","content":{"topic":{"type":"hosting"}}}});
+        page.0
+            .send(Message::Binary(subscribe.to_string().into_bytes().into()))
+            .await
+            .unwrap();
+        let Some(Ok(Message::Binary(bytes))) = page.0.next().await else {
+            panic!("expected a page update")
+        };
+        let reply: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(reply["content"]["request_id"], 8);
+        assert_eq!(reply["content"]["event"]["type"], "hosting_replaced");
+        let (status, _) = login(addr, "test password", "Tablet");
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        let rejection = tokio::time::timeout(std::time::Duration::from_secs(3), page.recv())
+            .await
+            .unwrap();
+        assert_eq!(rejection["type"], "hello_rejected");
+        assert_eq!(rejection["reason"], "token");
+        assert!(matches!(
+            page.0.next().await,
+            Some(Ok(Message::Close(_))) | None
+        ));
     });
     server.shutdown();
 }
