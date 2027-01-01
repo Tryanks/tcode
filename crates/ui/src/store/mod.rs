@@ -2239,6 +2239,9 @@ impl WorkspaceStore {
 
     query_intents! {
         #[guard(Self::can_manage_host)]
+        pub(crate) fn terminal_shells() -> Task<Result<tcode_protocol::TerminalShells, String>>
+            => Query::TerminalShells => QueryResponse::TerminalShells(shells) => shells, "terminal shells";
+        #[guard(Self::can_manage_host)]
         pub(crate) fn test_update_connection() -> Task<Result<(), String>>
             => Query::TestUpdateConnection => QueryResponse::UpdateConnectionVerified => (), "update connection";
         pub fn native_mcp_servers(profile_id: String) -> Task<Result<Vec<agent::NativeMcpServer>, String>>

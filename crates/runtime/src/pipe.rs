@@ -5,7 +5,7 @@ use tcode_client::attachment::{AttachmentMessage, AttachmentPolicy, AttachmentSe
 use tcode_core::control::Reach;
 use tcode_protocol::{
     ClientMessage, ClientPayload, Command, CommandResponse, HostMessage, Principal, ProtocolError,
-    Query, QueryResponse, decode_client_line,
+    Query, QueryResponse, SettingsPatch, decode_client_line,
 };
 #[cfg(test)]
 use tcode_protocol::{EventEnvelope, ServerEvent, Subscription, Topic};
@@ -702,7 +702,13 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
         pend StartScratchDraft => { let task = app.start_scratch_draft(cx); cx.spawn_background(async move { task.await.map(|id| CommandResponse::SessionId(Some(id))) }) };
         resp StartExternalImport { project_id threads } => match app.start_external_import(&project_id, threads, cx) { Ok(started) => CommandResponse::ExternalImportStarted(started), Err(error) => return CommandOutcome::Immediate(Err(error)) };
         unit ToggleProjectCollapsed { project_id } => app.toggle_project_collapsed(&project_id, cx);
-        unit PatchSettings { patch } => { app.patch_settings(patch, cx); app.space_policy_changed(cx); };
+        unit PatchSettings { patch } => {
+            if let SettingsPatch::TerminalShell(Some(line)) = patch {
+                return save_terminal_shell(line, cx);
+            }
+            app.patch_settings(patch, cx);
+            app.space_policy_changed(cx);
+        };
         resp SettleChildren { session_id } => CommandResponse::ChildrenSettled(app.settle_children(&session_id, cx));
         unit SettleSession { session_id } => app.settle_session(&session_id, cx);
         unit SetFollowUp { session_id on note } => app.set_follow_up(&session_id, on, note, cx);
@@ -783,6 +789,27 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
     CommandOutcome::Immediate(Ok(response))
 }
 
+fn save_terminal_shell(line: String, cx: &HostCx) -> CommandOutcome {
+    let check = cx.unblock(move || {
+        tcode_services::shell::terminal(Some(&line), None)?;
+        Ok::<_, std::io::Error>(line)
+    });
+    let host = cx.clone();
+    CommandOutcome::Pending(cx.spawn_background(async move {
+        let line = check
+            .await
+            .map_err(|err| ProtocolError::new("invalid_shell", err.to_string()))?;
+        host.enqueue_or_closed(
+            move |app, cx| {
+                app.patch_settings(SettingsPatch::TerminalShell(Some(line)), cx);
+                CommandResponse::Unit
+            },
+            "The host stopped before the shell was saved.",
+        )
+        .await
+    }))
+}
+
 fn immediate_unit(result: Result<(), ProtocolError>) -> CommandOutcome {
     CommandOutcome::Immediate(result.map(|()| CommandResponse::Unit))
 }
@@ -836,6 +863,7 @@ fn dispatch_query(
         SessionHistoryPage { session_id before limit } => app.session_history_page(&session_id, before, limit, policy.line_limit(), cx);
         ComputerUsePermissions => query_value(cx, Ok(QueryResponse::ComputerUsePermissions(computer_use_mcp::permissions::host_status())));
         Ping => query_value(cx, Ok(QueryResponse::Pong));
+        TerminalShells => unblock_io(cx, || Ok(tcode_services::shell::terminal_shells()), QueryResponse::TerminalShells);
         TestUpdateConnection => {
             let task = cx.unblock(tcode_services::version_check::release::test_connection);
             cx.spawn_background(async move {

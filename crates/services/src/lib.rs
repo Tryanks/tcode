@@ -29,6 +29,7 @@ pub mod proxy;
 pub mod relaunch;
 pub mod session_search;
 pub mod settings;
+pub mod shell;
 pub mod shell_env;
 pub mod store;
 pub mod thread_index;

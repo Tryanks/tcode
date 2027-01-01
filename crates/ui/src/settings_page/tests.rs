@@ -570,6 +570,92 @@ fn network_settings_are_shown_only_to_hosts_that_understand_them() {
 }
 
 #[test]
+fn terminal_settings_use_the_selected_hosts_shells_and_save_only_on_apply() {
+    let cx = &mut Driver::new();
+    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
+    let old = ScriptedHost::remote_at(49, cx);
+    old.seed_settings(Default::default());
+    let (old_page, old_cx) = mount_page(old.store.clone(), cx);
+    old_page.update(old_cx, |page, cx| page.open_section("terminal", cx));
+    draw_settled(old_cx);
+    assert!(old_cx.bounds("settings-terminal-shell-row").is_none());
+    assert!(
+        !old.queries()
+            .iter()
+            .any(|(_, q)| *q == Query::TerminalShells)
+    );
+
+    let host = ScriptedHost::remote_at(50, cx);
+    host.seed_settings(Default::default());
+    let (page, cx) = mount_page(host.store.clone(), cx);
+    page.update(cx, |page, cx| page.open_section("terminal", cx));
+    draw_settled(cx);
+    let id = host
+        .queries()
+        .into_iter()
+        .find(|(_, q)| *q == Query::TerminalShells)
+        .unwrap()
+        .0;
+    let path = r#""C:\Program Files\PowerShell\7\pwsh.exe""#;
+    host.reply_query(
+        id,
+        Ok(QueryResponse::TerminalShells(
+            tcode_protocol::TerminalShells {
+                automatic: path.into(),
+                choices: vec![path.into(), "cmd.exe".into()],
+            },
+        )),
+    );
+    draw_settled(cx);
+    let picker = cx.bounds("terminal-shell-picker").unwrap();
+    cx.click_at(picker.center(), Default::default());
+    draw_settled(cx);
+    let option = cx.bounds("terminal-shell-0").unwrap();
+    cx.click_at(option.center(), Default::default());
+    draw_settled(cx);
+    let field = page.read_with(cx, |page, _| page.terminal.input.state.clone());
+    assert_eq!(field.read_with(cx, |input, _| input.value()), path);
+    let line = format!("{path} -NoLogo");
+    cx.update(|window, cx| field.update(cx, |input, cx| input.replace_all(&line, window, cx)));
+    draw_settled(cx);
+    assert!(host.commands().is_empty());
+    let apply = cx.bounds("apply-terminal-shell").unwrap();
+    cx.click_at(apply.center(), Default::default());
+    cx.flush();
+    let commands = host.commands();
+    let [
+        (
+            id,
+            Command::PatchSettings {
+                patch: SettingsPatch::TerminalShell(Some(saved)),
+            },
+        ),
+    ] = commands.as_slice()
+    else {
+        panic!("unexpected settings change: {commands:?}");
+    };
+    assert_eq!(saved, &line);
+    host.seed_settings(tcode_core::settings::Settings {
+        terminal_shell: Some(line),
+        ..Default::default()
+    });
+    host.ack(*id, Ok(CommandResponse::Unit));
+    draw_settled(cx);
+    let reset = cx.bounds("reset-terminal-shell").unwrap();
+    cx.click_at(reset.center(), Default::default());
+    cx.flush();
+    assert!(matches!(
+        host.commands().as_slice(),
+        [(
+            _,
+            Command::PatchSettings {
+                patch: SettingsPatch::TerminalShell(None)
+            }
+        )]
+    ));
+}
+
+#[test]
 fn network_proxy_input_starts_empty_and_sends_its_edit_and_clear() {
     let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();

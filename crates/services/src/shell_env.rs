@@ -27,9 +27,11 @@ pub fn import_login_shell_environment() -> Result<(), String> {
 
 #[cfg(unix)]
 fn capture_login_shell_env() -> Result<String, String> {
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| default_shell().to_string());
+    let command = format!("echo {MARKER}; command env -0");
+    let (shell, args) =
+        crate::shell::terminal(None, Some(&command)).map_err(|err| err.to_string())?;
     let child = crate::process::command(&shell)
-        .args(["-l", "-i", "-c", &format!("echo {MARKER}; command env -0")])
+        .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
@@ -49,15 +51,6 @@ fn capture_login_shell_env() -> Result<String, String> {
         return Err(format!("`{shell}` exited with {}", output.status));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-#[cfg(unix)]
-fn default_shell() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "/bin/zsh"
-    } else {
-        "/bin/sh"
-    }
 }
 
 #[cfg(unix)]

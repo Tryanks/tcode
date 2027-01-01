@@ -79,21 +79,6 @@ pub(crate) struct PtyHandle {
 }
 
 impl PtyHandle {
-    pub fn spawn(cwd: impl AsRef<Path>) -> io::Result<Self> {
-        let (shell, args) = default_shell();
-        let shell_name = shell_label(&shell);
-        Self::spawn_command(cwd, shell, args, shell_name)
-    }
-
-    pub(crate) fn spawn_command(
-        cwd: impl AsRef<Path>,
-        program: String,
-        args: Vec<String>,
-        shell_name: String,
-    ) -> io::Result<Self> {
-        Self::spawn_with_guard(cwd, program, args, shell_name, Vec::new(), None)
-    }
-
     pub(crate) fn spawn_with_guard(
         cwd: impl AsRef<Path>,
         program: String,
@@ -535,45 +520,6 @@ impl ProcessRefresh {
     }
 }
 
-pub(crate) fn default_shell() -> (String, Vec<String>) {
-    #[cfg(windows)]
-    {
-        let shell = std::env::var("COMSPEC").unwrap_or_else(|_| "powershell.exe".to_string());
-        (shell, Vec::new())
-    }
-    #[cfg(not(windows))]
-    {
-        let shell = unix_shell(std::env::var("SHELL").ok().as_deref());
-        (shell, vec!["-l".to_string()])
-    }
-}
-
-pub(crate) fn shell_command(command: &str) -> (String, Vec<String>) {
-    let (shell, mut args) = default_shell();
-    #[cfg(windows)]
-    let flags = [if std::env::var("COMSPEC").is_ok() {
-        "/c"
-    } else {
-        "-Command"
-    }];
-    #[cfg(not(windows))]
-    let flags = ["-i", "-c"];
-    args.extend(flags.into_iter().chain([command]).map(str::to_owned));
-    (shell, args)
-}
-
-#[cfg(not(windows))]
-pub(crate) fn unix_shell(configured_shell: Option<&str>) -> String {
-    configured_shell
-        .filter(|shell| !shell.trim().is_empty())
-        .unwrap_or(if cfg!(target_os = "macos") {
-            "/bin/zsh"
-        } else {
-            "/bin/sh"
-        })
-        .to_string()
-}
-
 pub(crate) fn shell_label(shell: &str) -> String {
     let name = shell
         .rsplit(['/', '\\'])
@@ -599,18 +545,4 @@ pub(crate) fn with_pty_creation<T>(create: impl FnOnce() -> T) -> T {
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) fn with_pty_creation<T>(create: impl FnOnce() -> T) -> T {
     create()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_command_line_goes_to_the_shell_as_an_interactive_login_shell() {
-        let (_, args) = shell_command("echo hi");
-        #[cfg(windows)]
-        assert_eq!(args, ["/c", "echo hi"]);
-        #[cfg(not(windows))]
-        assert_eq!(args, ["-l", "-i", "-c", "echo hi"]);
-    }
 }

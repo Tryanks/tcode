@@ -431,6 +431,7 @@ crate::serde_types! {
         ProviderUpdateChecksDisabled(bool),
         TcodeUpdateChecksDisabled(bool),
         NetworkProxy(Option<String>),
+        TerminalShell(Option<String>),
         UsagePrice { model: String, usd_per_million: Option<UsagePrice> },
         InactiveFrameThrottleDisabled(bool),
         ScrollToLatestOnSend(bool),
@@ -675,6 +676,7 @@ crate::serde_types! {
         = provider_update_checks_disabled: bool,
         ? tcode_update_checks_disabled: Option<bool>,
         ? network_proxy: Option<String>,
+        ? terminal_shell: Option<String>,
         ? usage_prices_per_million_usd: BTreeMap<String, UsagePrice>,
         = inactive_frame_throttle_disabled: bool,
         + scroll_to_latest_on_send: bool,
@@ -770,7 +772,7 @@ impl Default for Settings {
             source_control github language providers profiles codex_binary claude_binary
             theme_mode sidebar_collapsed word_wrap_diffs skip_delete_confirmation
             live_command_panel_disabled provider_update_checks_disabled
-            network_proxy usage_prices_per_million_usd inactive_frame_throttle_disabled continue_on_restart
+            network_proxy terminal_shell usage_prices_per_million_usd inactive_frame_throttle_disabled continue_on_restart
             background_commands_on_steer auto_settle_on_merge
             project_settlement_overrides project_merge_methods remove_agent_credits_on_merge
             subagents computer_use browser control visualize tcode_plugins collaborations model_guides
@@ -883,6 +885,9 @@ impl Settings {
             }
             SettingsPatch::NetworkProxy(value) => {
                 self.network_proxy = proxy_endpoint(value.as_deref())?;
+            }
+            SettingsPatch::TerminalShell(value) => {
+                self.terminal_shell = value.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
             }
             SettingsPatch::UsagePrice { model, usd_per_million } => {
                 let model = model.trim();
@@ -1002,7 +1007,7 @@ impl SettingsPatch {
             ];
             restricted_tuple: [
                 SkipDeleteConfirmation, ProviderUpdateChecksDisabled, TcodeUpdateChecksDisabled,
-                NetworkProxy, ResumeOnLimitReset, ContinueOnRestart,
+                NetworkProxy, TerminalShell, ResumeOnLimitReset, ContinueOnRestart,
                 BackgroundCommandsOnSteer, PromptSuggestions, AutoSettleAfterDays, AutoSettleOnMerge,
                 RemoveAgentCreditsOnMerge, OrchestrateChildApproval, OrchestrateChildWorktrees,
                 ComputerUseEnabled, ComputerUseImageMode, ComputerUseAllowInput,

@@ -65,14 +65,14 @@ impl TerminalTools {
     }
 
     #[tool(
-        description = "Open a shell as a new tab of this thread's terminal panel and return its id: the user's shell ($SHELL as a login shell; on Windows %COMSPEC%, or PowerShell if unset) in the thread's working directory, on the host, outside your harness's sandbox. Drive it with terminal_type and terminal_read; close it with terminal_close when done."
+        description = "Open a shell as a new tab of this thread's terminal panel and return its id: the shell selected in the host's Terminal settings in the thread's working directory, on the host, outside your harness's sandbox. Drive it with terminal_type and terminal_read; close it with terminal_close when done."
     )]
     async fn terminal_open(&self, ct: CancellationToken) -> CallToolResult {
         self.call(&ct, TerminalOp::Open).await
     }
 
     #[tool(
-        description = "Run one command in a terminal of its own and return at once with its id. It runs in the user's interactive login shell ($SHELL -l -i -c; on Windows %COMSPEC% /c, or PowerShell if unset) in the thread's working directory, on the host, outside your harness's sandbox. When it ends, Tcode sends this thread a message that says how: its exit code, or that the user closed, stopped or restarted it. No message comes if you close it yourself, the user removes the message before delivery, or Tcode is closed, which ends the command; terminal_list shows the state at any time. The message carries no output: read it with terminal_read, then terminal_close. Output is gone once the terminal is closed, and a restart by the user replaces it. To wait for something outside Tcode, run a command that exits when it has happened, with a label and a deadline."
+        description = "Run one command in a terminal of its own and return at once with its id. It runs in the shell selected in the host's Terminal settings in the thread's working directory, on the host, outside your harness's sandbox. When it ends, Tcode sends this thread a message that says how: its exit code, or that the user closed, stopped or restarted it. No message comes if you close it yourself, the user removes the message before delivery, or Tcode is closed, which ends the command; terminal_list shows the state at any time. The message carries no output: read it with terminal_read, then terminal_close. Output is gone once the terminal is closed, and a restart by the user replaces it. To wait for something outside Tcode, run a command that exits when it has happened, with a label and a deadline."
     )]
     async fn terminal_run(
         &self,

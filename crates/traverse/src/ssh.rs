@@ -331,8 +331,17 @@ impl Reply<'_> {
     }
 }
 
+#[cfg(unix)]
+use tcode_services::shell::login_shell as ssh_shell;
+
+#[cfg(windows)]
+fn ssh_shell() -> (String, Vec<String>) {
+    let shell = std::env::var("COMSPEC").unwrap_or_else(|_| "powershell.exe".into());
+    (shell, Vec::new())
+}
+
 fn shell_command(command: &str) -> std::process::Command {
-    let (shell, _) = term::user_shell();
+    let (shell, _) = ssh_shell();
     let mut process = tcode_services::process::command(&shell);
     #[cfg(windows)]
     {
@@ -355,7 +364,7 @@ fn is_cmd(shell: &str) -> bool {
 fn pty_program(start: &Start) -> (String, Vec<String>) {
     match start {
         Start::Command(command) => {
-            let (shell, _) = term::user_shell();
+            let (shell, _) = ssh_shell();
             #[cfg(windows)]
             let flags: &[&str] = if is_cmd(&shell) {
                 &["/s", "/c"]
@@ -368,7 +377,7 @@ fn pty_program(start: &Start) -> (String, Vec<String>) {
             args.push(command.clone());
             (shell, args)
         }
-        Start::Shell | Start::Sftp => term::user_shell(),
+        Start::Shell | Start::Sftp => ssh_shell(),
     }
 }
 
@@ -383,7 +392,7 @@ async fn run_pipes(
     let mut command = match &start {
         Start::Command(command) => shell_command(command),
         Start::Shell | Start::Sftp => {
-            let (shell, args) = term::user_shell();
+            let (shell, args) = ssh_shell();
             let mut process = tcode_services::process::command(shell);
             process.args(args);
             process

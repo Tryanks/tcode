@@ -66,7 +66,11 @@ Queued messages show above the composer and offer a steer action where supported
 
 **A terminal, a browser, and a plan.** Per-thread terminal drawer (select output,
 send it as context), an embedded preview browser the agent can drive over MCP,
-and a live plan/task panel.
+and a live plan/task panel. In **Settings → Terminal**, choose a shell on the
+machine running the thread or enter a path with startup arguments, such as
+`pwsh.exe -NoLogo` or `/bin/zsh -l`. The choice applies to new and restarted
+terminals, including commands agents run in them. Leave the field blank for
+automatic selection.
 
 **Voice input.** The composer's microphone types what you say. On Windows, Linux
 and Android, Tcode recognizes speech on the device itself with SenseVoice Small
