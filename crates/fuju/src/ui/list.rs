@@ -16,7 +16,7 @@ pub(super) fn reorder(tree: &TreeRef, parent: NodeId, children: Vec<NodeId>) -> 
 }
 
 /// Each row owns its local state, independently of the collection entry.
-pub(super) fn mount(
+fn mount(
     rt: &mut Runtime,
     tree: &TreeRef,
     parent: NodeId,
@@ -191,14 +191,13 @@ impl Ui<'_> {
         let (tree, parent) = (v.tree.clone(), v.id);
         let leading = tree.borrow_mut().insert(Some(parent), v.scope);
         let trailing = tree.borrow_mut().insert(Some(parent), v.scope);
-        let metrics = ListMetrics::default();
         let window = Rc::new(RefCell::new(Window {
             items,
             build,
             leading,
             trailing,
             rows: HashMap::new(),
-            metrics: metrics.clone(),
+            heights: Heights::default(),
             jump: None,
             anchor: None,
             previous: None,
@@ -217,10 +216,7 @@ impl Ui<'_> {
                     follow: false,
                 },
                 control: Default::default(),
-                metrics,
-                refresh: Box::new(move |rt, tree, id, opts, control| {
-                    window.borrow_mut().refresh(rt, tree, id, opts, control)
-                }),
+                rows: window,
             }))
         })
     }
@@ -233,14 +229,49 @@ struct Options {
     follow: bool,
 }
 
-type Refresh =
-    Box<dyn FnMut(&mut Runtime, &TreeRef, NodeId, &mut Options, &mut ListControl) -> bool>;
+mod metrics;
+pub use metrics::ListMetrics;
+
+// Both the layout pass and the public coordinate queries use the same
+// height index. Only the list and its key observer keep the rows alive.
+trait Rows {
+    fn refresh(
+        &self,
+        rt: &mut Runtime,
+        tree: &TreeRef,
+        id: NodeId,
+        opts: &mut Options,
+        control: &mut ListControl,
+    ) -> bool;
+    fn heights(&self) -> Option<std::cell::Ref<'_, Heights>>;
+}
+
+impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)> Rows
+    for RefCell<Window<K, T, F>>
+{
+    fn refresh(
+        &self,
+        rt: &mut Runtime,
+        tree: &TreeRef,
+        id: NodeId,
+        opts: &mut Options,
+        control: &mut ListControl,
+    ) -> bool {
+        self.borrow_mut().refresh(rt, tree, id, opts, control)
+    }
+    fn heights(&self) -> Option<std::cell::Ref<'_, Heights>> {
+        let window = self.try_borrow().ok()?;
+        if window.changed || window.heights.rows.len() != window.heights.sums.len() {
+            return None;
+        }
+        Some(std::cell::Ref::map(window, |w| &w.heights))
+    }
+}
 
 pub(crate) struct ListState {
     options: Options,
-    metrics: ListMetrics,
     pub(super) control: ListControl,
-    refresh: Refresh,
+    rows: Rc<dyn Rows>,
 }
 
 impl ListState {
@@ -254,14 +285,6 @@ impl ListState {
 }
 
 impl View<'_> {
-    pub fn list_metrics(&self) -> ListMetrics {
-        self.tree.borrow().nodes[self.id]
-            .list
-            .as_ref()
-            .expect("expected a virtual list")
-            .metrics
-            .clone()
-    }
     fn list_option(self, f: impl FnOnce(&mut Options)) -> Self {
         self.modify(|n| f(&mut n.list.as_mut().expect("expected a virtual list").options))
     }
@@ -304,7 +327,9 @@ pub(crate) fn refresh_lists(rt: &mut Runtime, tree: &TreeRef) -> bool {
             }
         };
         // No tree borrow can span user code, including row disposal.
-        changed |= (state.refresh)(rt, tree, id, &mut state.options, &mut state.control);
+        changed |= state
+            .rows
+            .refresh(rt, tree, id, &mut state.options, &mut state.control);
         if let Some(n) = tree.borrow_mut().nodes.get_mut(id) {
             n.list = Some(state)
         }
@@ -321,38 +346,6 @@ struct Heights {
     estimate: f32,
     gap: f32,
     width: f32,
-}
-
-#[derive(Clone, Default)]
-pub struct ListMetrics(Rc<RefCell<Heights>>);
-
-impl ListMetrics {
-    fn read(&self) -> Option<std::cell::Ref<'_, Heights>> {
-        let h = self.0.try_borrow().ok()?;
-        (h.rows.len() == h.sums.len() && !h.rows.is_empty()).then_some(h)
-    }
-    pub fn offset(&self, position: ListPosition) -> Option<f64> {
-        let h = self.read()?;
-        (position.index < h.rows.len()).then(|| h.top(position.index) + f64::from(position.offset))
-    }
-    pub fn position(&self, offset: f64) -> Option<ListPosition> {
-        let h = self.read()?;
-        let index = h.index(offset);
-        Some(ListPosition {
-            index,
-            offset: (offset - h.top(index)) as f32,
-        })
-    }
-    pub fn row(&self, index: usize) -> Option<std::ops::Range<f64>> {
-        let h = self.read()?;
-        let height = h.rows.get(index)?.unwrap_or(h.estimate);
-        let top = h.top(index);
-        Some(top..top + f64::from(height))
-    }
-    pub fn extent(&self) -> Option<f64> {
-        let h = self.read()?;
-        Some(h.span(0, h.rows.len()))
-    }
 }
 
 impl Heights {
@@ -463,7 +456,7 @@ struct Window<K, T, F> {
     leading: NodeId,
     trailing: NodeId,
     rows: HashMap<K, Row<T>>,
-    metrics: ListMetrics,
+    heights: Heights,
     jump: Option<Jump>,
     anchor: Option<Anchor>,
     previous: Option<Position>,
@@ -482,8 +475,6 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
 
     fn edit(&mut self, rt: &mut Runtime, tree: &TreeRef, change: KeyDelta<K>) {
         self.changed = true;
-        let metrics = self.metrics.clone();
-        let mut heights = metrics.0.borrow_mut();
         match change {
             KeyDelta::Reset(keys) => {
                 // Reset also covers a missed remove plus re-insert. A matching
@@ -509,19 +500,19 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
                 }
                 self.rows = next;
                 self.anchor = anchor;
-                heights.rows = vec![None; keys.len()];
-                heights.sums.clear();
+                self.heights.rows = vec![None; keys.len()];
+                self.heights.sums.clear();
             }
             KeyDelta::Insert { index, .. } => {
-                heights.insert(index);
+                self.heights.insert(index);
                 self.shift(|i| if i >= index { i + 1 } else { i });
             }
             KeyDelta::Remove { index, key } => {
-                heights.rows.remove(index);
-                if index == heights.rows.len() {
-                    heights.sums.pop();
+                self.heights.rows.remove(index);
+                if index == self.heights.rows.len() {
+                    self.heights.sums.pop();
                 } else {
-                    heights.sums.clear()
+                    self.heights.sums.clear()
                 }
                 if let Some(row) = self.rows.remove(&key) {
                     unmount(rt, tree, row.id, false)
@@ -534,9 +525,9 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
                 self.shift(|i| if i > index { i - 1 } else { i });
             }
             KeyDelta::Move { from, to } => {
-                let height = heights.rows.remove(from);
-                heights.rows.insert(to, height);
-                heights.sums.clear();
+                let height = self.heights.rows.remove(from);
+                self.heights.rows.insert(to, height);
+                self.heights.sums.clear();
                 self.shift(|i| {
                     if i == from {
                         to
@@ -560,8 +551,7 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
         opts: &mut Options,
         control: &mut ListControl,
     ) -> bool {
-        let mut heights = self.metrics.0.borrow_mut();
-        let count = heights.rows.len();
+        let count = self.heights.rows.len();
         let mut force_end = false;
         let mut remeasure = false;
         for req in control.requests.drain(..) {
@@ -590,8 +580,8 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
                     }
                 }
                 ListRequest::Remeasure(range) if range.start < count && !range.is_empty() => {
-                    heights.rows[range.start..range.end.min(count)].fill(None);
-                    heights.sums.clear();
+                    self.heights.rows[range.start..range.end.min(count)].fill(None);
+                    self.heights.sums.clear();
                     for row in self.rows.values().filter(|row| range.contains(&row.index)) {
                         invalidate(&mut tree.borrow_mut(), row.id);
                         remeasure = true;
@@ -637,23 +627,24 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
                 } else {
                     self.previous.as_ref().is_none_or(|p| p.at_end)
                 });
-        if moved && !self.changed && heights.sums.len() == count && count > 0 {
-            let index = heights.index(current - pad);
+        if moved && !self.changed && self.heights.sums.len() == count && count > 0 {
+            let index = self.heights.index(current - pad);
             self.anchor = Some(Anchor {
                 index,
-                offset: current - heights.top(index),
+                offset: current - self.heights.top(index),
             });
         }
 
-        heights.prepare(opts.estimate, width, gap);
+        self.heights.prepare(opts.estimate, width, gap);
         for row in self.rows.values() {
-            heights.measured(row.index, t.nodes[row.id].local_size.height);
+            self.heights
+                .measured(row.index, t.nodes[row.id].local_size.height);
         }
-        let max = (heights.span(0, count) - viewport).max(0.);
+        let max = (self.heights.span(0, count) - viewport).max(0.);
         let desired = if let Some(jump) = self.jump {
             let i = jump.position.index;
-            let start = heights.top(i);
-            let end = start + heights.span(i, i + 1) - viewport;
+            let start = self.heights.top(i);
+            let end = start + self.heights.span(i, i + 1) - viewport;
             match jump.align {
                 ListAlign::Start => start + f64::from(jump.position.offset),
                 ListAlign::Center => (start + end) * 0.5,
@@ -666,22 +657,22 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
             && a.index < count
             && (!moved || !self.changed)
         {
-            heights.top(a.index) + a.offset
+            self.heights.top(a.index) + a.offset
         } else {
             current
         };
         let scroll = desired.clamp(0., max);
         drop(t);
 
-        let mut start = heights.index(scroll - pad - overscan);
-        let mut end = (heights.index(scroll - pad + view + overscan) + 1).min(count);
+        let mut start = self.heights.index(scroll - pad - overscan);
+        let mut end = (self.heights.index(scroll - pad + view + overscan) + 1).min(count);
         // A large estimate can predict only one new row per layout pass.
         // Grow a short measured range geometrically while it still fails to
         // fill the viewport. Once covered, trim to the requested overscan.
         if !moved && !self.changed && !self.rows.is_empty() {
             let first = self.rows.values().map(|row| row.index).min().unwrap();
             let last = first + self.rows.len();
-            if heights.span(first, last) < view + overscan * 2. {
+            if self.heights.span(first, last) < view + overscan * 2. {
                 if start < first && end >= first {
                     start = start.min(first.saturating_sub(self.rows.len()));
                 }
@@ -691,7 +682,6 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
             }
         }
 
-        drop(heights);
         let mut changed = false;
         if self.changed
             || self.rows.len() != end - start
@@ -724,27 +714,26 @@ impl<K: Eq + Hash + Clone + 'static, T: 'static, F: FnMut(&mut Ui, &K, Read<T>)>
             order.push(self.trailing);
             changed |= reorder(tree, parent, order);
         }
-        let heights = self.metrics.0.borrow();
         let mut t = tree.borrow_mut();
         changed |= spacer(
             &mut t,
             self.leading,
-            heights.span(0, start) as f32,
+            self.heights.span(0, start) as f32,
             start == 0,
         );
         changed |= spacer(
             &mut t,
             self.trailing,
-            heights.span(end, count) as f32,
+            self.heights.span(end, count) as f32,
             end == count,
         );
         // Spacers reserve space in the parent flex layout. Never recover
         // row positions from the rounded sum of a spacer and a row height.
-        let first_top = heights.top(start);
-        let first = heights.index(scroll - pad);
+        let first_top = self.heights.top(start);
+        let first = self.heights.index(scroll - pad);
         self.anchor = (count > 0).then(|| Anchor {
             index: first,
-            offset: scroll - heights.top(first),
+            offset: scroll - self.heights.top(first),
         });
         self.previous = Some(Position {
             scroll,

@@ -179,14 +179,20 @@ impl App {
         }
         cancel || leave || blur
     }
-    fn dismiss(&mut self, reason: Dismiss) -> bool {
+    fn top_popup(&self) -> Option<NodeId> {
         let t = self.tree.borrow();
-        let Some(&id) = t.overlays.iter().rev().find(|&&id| {
-            let n = &t.nodes[id];
-            n.layout.visible && self.in_scope(id)
-        }) else {
+        t.overlays
+            .iter()
+            .rev()
+            .copied()
+            .find(|&id| t.nodes[id].layout.visible && self.in_scope(id))
+    }
+
+    fn dismiss(&mut self, reason: Dismiss) -> bool {
+        let Some(id) = self.top_popup() else {
             return false;
         };
+        let t = self.tree.borrow();
         let n = &t.nodes[id];
         let popup = n.overlay.unwrap();
         let options = popup.options;
@@ -214,6 +220,43 @@ impl App {
             Dismiss::Blur => false,
         }
     }
+    /// Whether the current, flushed UI has a system Back destination.
+    /// A host can use this to register a platform callback only when needed.
+    pub fn can_go_back(&self) -> bool {
+        self.top_popup().is_some()
+            || self.window_info().fullscreen
+            || self.has_handler::<ui::NavigateBack>()
+    }
+
+    /// Offer system Back to the top popup, full screen, then the focus path.
+    /// False leaves navigation to the host.
+    pub fn go_back(&mut self) -> bool {
+        self.flush();
+        let taken = self.back_inner();
+        self.flush();
+        taken
+    }
+
+    fn back_inner(&mut self) -> bool {
+        if let Some(popup) = self.top_popup() {
+            // A protected popup must never navigate the window underneath it.
+            if !self.dismiss(Dismiss::Escape) {
+                let path = self.path(Some(self.action_target()));
+                if let Some(index) = path.iter().position(|id| *id == popup) {
+                    self.action_path(&path[..=index], &ui::NavigateBack);
+                }
+            }
+            return true;
+        }
+        if self.window_info().fullscreen {
+            let window = self.window();
+            self.rt
+                .run(self.rt.root(), |cx| window.fullscreen(cx, false));
+            return true;
+        }
+        self.action_inner(self.action_target(), &ui::NavigateBack)
+    }
+
     /// Menu and command invocations follow the same logical focus chain as keys.
     pub fn action<A: 'static>(&mut self, action: A) -> bool {
         self.flush();
@@ -237,6 +280,9 @@ impl App {
     /// A handler may still decline a particular value.
     pub fn has_action<A: 'static>(&mut self) -> bool {
         self.flush();
+        self.has_handler::<A>()
+    }
+    fn has_handler<A: 'static>(&self) -> bool {
         self.path(Some(self.action_target())).iter().any(|&id| {
             let t = self.tree.borrow();
             let node = &t.nodes[id];
@@ -244,12 +290,14 @@ impl App {
                 && node
                     .actions
                     .iter()
-                    .any(|h| h.ty == std::any::TypeId::of::<A>())
+                    .any(|h| h.enabled && h.ty == std::any::TypeId::of::<A>())
         })
     }
 
     fn action_inner(&mut self, id: NodeId, action: &dyn std::any::Any) -> bool {
-        let path = self.path(Some(id));
+        self.action_path(&self.path(Some(id)), action)
+    }
+    fn action_path(&mut self, path: &[NodeId], action: &dyn std::any::Any) -> bool {
         let mut visit = |&id: &NodeId, capture: bool| {
             let mut t = self.tree.borrow_mut();
             let n = &mut t.nodes[id];
@@ -259,7 +307,10 @@ impl App {
             self.rt.run(n.scope, |cx| {
                 cx.key = self.key.clone();
                 n.actions.iter_mut().any(|h| {
-                    h.capture == capture && h.ty == action.type_id() && (h.handle)(cx, action)
+                    h.enabled
+                        && h.capture == capture
+                        && h.ty == action.type_id()
+                        && (h.handle)(cx, action)
                 })
             })
         };
@@ -974,6 +1025,13 @@ impl App {
                 }
                 if key == "Escape" && self.dismiss(Dismiss::Escape) {
                     return true;
+                }
+                if key == "BrowserBack" && *modifiers == Modifiers::default() {
+                    return if *repeat {
+                        self.can_go_back()
+                    } else {
+                        self.back_inner()
+                    };
                 }
                 if key == "Tab" && !modifiers.ctrl && !modifiers.meta {
                     return self.tab(modifiers.shift);

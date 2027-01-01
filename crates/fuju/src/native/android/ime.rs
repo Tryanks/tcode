@@ -25,6 +25,8 @@ pub(crate) struct Keyboard {
     peer: GlobalRef,
     pub(in crate::native) mirror: InputMirror,
     caret: Option<Rect>,
+    handles_back: bool,
+    fullscreen: bool,
 }
 
 impl Keyboard {
@@ -52,10 +54,22 @@ impl Keyboard {
             peer,
             mirror: InputMirror::default(),
             caret: None,
+            handles_back: false,
+            fullscreen: false,
         })
     }
 
     pub fn sync(&mut self, app: &App) -> Result<(), String> {
+        let fullscreen = app.window_info().fullscreen;
+        if self.fullscreen != fullscreen {
+            self.toggle("fullscreen", fullscreen)?;
+            self.fullscreen = fullscreen;
+        }
+        let handles_back = app.can_go_back();
+        if self.handles_back != handles_back {
+            self.toggle("back", handles_back)?;
+            self.handles_back = handles_back;
+        }
         let last = self.mirror.current.as_ref().map(|(id, _)| *id);
         if self.mirror.refresh(app) {
             self.caret = None;
@@ -134,6 +148,13 @@ impl Keyboard {
     pub fn show(&self) -> Result<(), String> {
         self.command("show")
     }
+    fn toggle(&self, method: &str, enabled: bool) -> Result<(), String> {
+        with_context(|env, _| {
+            env.call_method(&self.peer, method, "(Z)V", &[JValue::Bool(enabled.into())])?;
+            Ok(())
+        })
+        .ok_or_else(|| format!("Failed to update Android {method}"))
+    }
     fn command(&self, method: &str) -> Result<(), String> {
         with_context(|env, _| {
             env.call_method(&self.peer, method, "()V", &[])?;
@@ -188,6 +209,10 @@ extern "system" fn deliver(
                     env.get_string(&value).ok().map(Into::into)
                 },
             ),
+            4 => {
+                let _ = events.send_event(HostEvent(Message::AndroidBack(id)));
+                return;
+            }
             _ => return,
         };
         let _ = events.send_event(HostEvent(Message::TextInput(id, update)));

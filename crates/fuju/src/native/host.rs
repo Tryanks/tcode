@@ -1,7 +1,7 @@
 //! UI-thread access to a live window. Native handles never enter the UI tree.
 use super::*;
 use std::{collections::VecDeque, sync::Weak};
-use winit::window::{Fullscreen, Theme};
+use winit::window::Theme;
 
 pub(super) type Hook = Box<dyn FnMut(&mut WindowContext<'_>, NativeEvent<'_>) -> bool>;
 type Work = Box<dyn FnOnce(&mut WindowContext<'_>)>;
@@ -78,6 +78,10 @@ impl WindowContext<'_> {
     /// Enqueue another top-level window. This accepts UI-local captures.
     pub fn open(&mut self, window: WindowSpec) {
         self.pending.push_back(window);
+    }
+    /// An address independent of this window's lifetime.
+    pub fn application(&self) -> ApplicationProxy {
+        ApplicationProxy(self.proxy.events.clone())
     }
     pub fn proxy(&self) -> WindowProxy {
         self.proxy.clone()
@@ -171,7 +175,10 @@ impl Surface {
         self.spec.app.update_window(|info| {
             info.size = Size::new(logical.width, logical.height);
             info.scale = scale as f32;
-            info.fullscreen = window.fullscreen().is_some();
+            #[cfg(not(target_os = "android"))]
+            {
+                info.fullscreen = window.fullscreen().is_some();
+            }
             info.maximized = window.is_maximized();
             if let Some(theme) = window.theme() {
                 info.preferences.colors = colors(theme);
@@ -232,10 +239,9 @@ impl Host {
         self.notify(events, index, NativeEvent::Closing);
         #[cfg(feature = "webview")]
         self.windows[index].webviews.clear();
+        let id = self.windows[index].window.id();
         self.windows.remove(index);
-        if self.windows.is_empty() && self.pending.is_empty() {
-            events.exit();
-        }
+        self.application_event(events, ApplicationEvent::WindowClosed(id));
     }
     pub(super) fn quit(&mut self, events: &ActiveEventLoop) {
         if self.windows.iter_mut().all(|w| w.spec.app.allow_close()) {
@@ -262,6 +268,8 @@ impl Host {
                 #[cfg(target_os = "linux")]
                 self.portal.current.apply(&mut self.windows[index]);
                 self.notify(events, index, NativeEvent::Opened);
+                let id = self.windows[index].window.id();
+                self.application_event(events, ApplicationEvent::WindowOpened(id));
                 self.windows[index].spec.app.flush();
             }
             let mut did_work = false;
@@ -280,9 +288,18 @@ impl Host {
                             s.update_access();
                         }
                         WindowRequest::Fullscreen(want) => {
-                            s.window
-                                .set_fullscreen(want.then_some(Fullscreen::Borderless(None)));
-                            s.update_window();
+                            #[cfg(target_os = "android")]
+                            if s.keyboard.is_some() {
+                                s.spec.app.update_window(|info| info.fullscreen = want);
+                                s.window.request_redraw();
+                            }
+                            #[cfg(not(target_os = "android"))]
+                            {
+                                s.window.set_fullscreen(
+                                    want.then_some(winit::window::Fullscreen::Borderless(None)),
+                                );
+                                s.update_window();
+                            }
                         }
                         WindowRequest::ReadClipboard { format, reply } => {
                             if reply.is_live(&s.spec.app) {
@@ -336,6 +353,10 @@ impl Host {
             if self.pending.is_empty() && !did_work {
                 break;
             }
+        }
+        if self.windows.is_empty() && self.pending.is_empty() && !self.application.keep_alive {
+            events.exit();
+            return Ok(());
         }
         for surface in &mut self.windows {
             if surface.spec.app.needs_frame() {

@@ -642,3 +642,21 @@ fn measuring_for_input_and_taking_a_snapshot_do_not_repeat_settled_placement() {
     assert!(!app.needs_frame());
     assert_eq!(placements.get(), 1);
 }
+
+#[test]
+fn refreshing_the_same_destination_does_not_extend_an_animation() {
+    let mut handles = None;
+    let mut app = App::new(|ui| {
+        let width = ui.state(0.);
+        let shown = ui.animate(width.read(), Duration::from_secs(1), Easing::Linear);
+        handles = Some((width, shown));
+    });
+    let (width, shown) = handles.unwrap();
+    app.update(|cx| width.set(cx, 80.));
+    app.advance(Duration::from_millis(250));
+    app.update(|cx| width.update(cx, |w| *w = 80.));
+    app.advance(Duration::from_millis(750));
+    assert_eq!(app.peek(|rx| shown.get(rx)), 80.);
+    app.scene();
+    assert_eq!(app.next_wake(), None);
+}

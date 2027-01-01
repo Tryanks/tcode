@@ -15,10 +15,6 @@ impl Color {
         }
     }
 
-    pub fn opacity(self, factor: f32) -> Self {
-        self.alpha(self.a as f32 / 255. * factor.clamp(0., 1.))
-    }
-
     pub fn blend(self, foreground: Color) -> Self {
         let top = foreground.a as f32 / 255.;
         let bottom = self.a as f32 / 255. * (1. - top);

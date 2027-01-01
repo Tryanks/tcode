@@ -256,6 +256,13 @@ impl Color {
     pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self { r, g, b, a }
     }
+    /// Scale an existing opacity by a factor between zero and one.
+    pub fn opacity(self, factor: f32) -> Self {
+        Self {
+            a: (self.a as f32 * factor.clamp(0., 1.)).round() as u8,
+            ..self
+        }
+    }
     pub const fn hex(v: u32) -> Self {
         Self::rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
     }

@@ -232,3 +232,54 @@ fn hints_follow_overrides_and_the_active_keyboard_scope() {
     assert_eq!(hints(&app).convention, EditingConvention::Apple);
     assert_eq!(events.borrow().as_slice(), &[1, 0, 2]);
 }
+
+#[test]
+fn back_does_not_cross_a_popup_or_skip_the_focused_navigation_stack() {
+    let mut shared = None;
+    let mut app = App::new(|ui| {
+        let levels = ui.state(2usize);
+        let detail = ui.state(true);
+        let popup = ui.state(false);
+        let dismissible = ui.state(false);
+        shared = Some((levels, detail, popup, dismissible));
+        ui.root().on_back(levels.select(|l| *l > 0), move |cx| {
+            levels.update(cx, |n| *n -= 1);
+        });
+        ui.text("Item")
+            .focusable()
+            .on_back(detail, move |cx| {
+                detail.set(cx, false);
+            })
+            .test_id("item");
+        ui.popup_with(
+            popup,
+            dismissible.select(|enabled| PopupOptions {
+                dismiss_on_escape: *enabled,
+                ..Default::default()
+            }),
+            |ui| {
+                ui.text("Confirm");
+            },
+        );
+    });
+    let (levels, detail, popup, dismissible) = shared.unwrap();
+    let item = app.find("item").unwrap();
+    app.focus(Some(item));
+    app.update(|cx| popup.set(cx, true));
+    assert!(app.go_back());
+    assert!(app.peek(|rx| popup.get(rx)));
+    app.update(|cx| dismissible.set(cx, true));
+    assert!(app.go_back());
+    assert_eq!(app.focused(), Some(item));
+    assert!(app.peek(|rx| detail.get(rx)));
+    assert!(app.key_input(KeyInput::press("BrowserBack", Modifiers::default())));
+    assert!(!app.peek(|rx| detail.get(rx)));
+    assert_eq!(app.peek(|rx| levels.get(rx)), 2);
+    for n in [1, 0] {
+        assert!(app.can_go_back());
+        assert!(app.go_back());
+        assert_eq!(app.peek(|rx| levels.get(rx)), n);
+    }
+    assert!(!app.can_go_back());
+    assert!(!app.go_back());
+}

@@ -30,6 +30,8 @@ public final class FujuInput {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final long route;
     private Client view;
+    private Runnable removeBack;
+    private Runnable restoreBars;
 
     private static native void deliver(long route, long session, int kind, String value,
                                        int start, int end, int from, int to);
@@ -79,8 +81,69 @@ public final class FujuInput {
 
     public void blur() { main.post(() -> { if (view != null) view.blur(); }); }
 
+    // Let the platform handle the root destination and let a visible IME
+    // dismiss itself before the application's navigation stack changes.
+    public void back(boolean enabled) {
+        if (Build.VERSION.SDK_INT < 33) return;
+        main.post(() -> {
+            if (view == null || enabled == (removeBack != null)) return;
+            if (enabled) {
+                removeBack = Back.install((Activity) view.getContext(), () ->
+                    deliver(route, 0, 4, null, 0, 0, 0, 0));
+            } else {
+                removeBack.run();
+                removeBack = null;
+            }
+        });
+    }
+
+    private static final class Back {
+        static Runnable install(Activity activity, Runnable take) {
+            android.window.OnBackInvokedDispatcher dispatcher = activity.getOnBackInvokedDispatcher();
+            android.window.OnBackInvokedCallback callback = take::run;
+            dispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+            return () -> dispatcher.unregisterOnBackInvokedCallback(callback);
+        }
+    }
+
+    public void fullscreen(boolean enabled) {
+        main.post(() -> {
+            if (view == null || enabled == (restoreBars != null)) return;
+            if (enabled) {
+                Activity activity = (Activity) view.getContext();
+                android.view.WindowInsetsController bars = activity.getWindow().getInsetsController();
+                if (bars == null) return;
+                int behavior = bars.getSystemBarsBehavior();
+                WindowInsets insets = view.getRootWindowInsets();
+                int status = WindowInsets.Type.statusBars();
+                int nav = WindowInsets.Type.navigationBars();
+                int shown = (insets == null || insets.isVisible(status) ? status : 0)
+                          | (insets == null || insets.isVisible(nav) ? nav : 0);
+                bars.setSystemBarsBehavior(
+                    android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                bars.hide(status | nav);
+                restoreBars = () -> {
+                    bars.setSystemBarsBehavior(behavior);
+                    if (shown != 0) bars.show(shown);
+                };
+            } else {
+                restoreBars.run();
+                restoreBars = null;
+            }
+        });
+    }
+
     public void close() {
         main.post(() -> {
+            if (restoreBars != null) {
+                restoreBars.run();
+                restoreBars = null;
+            }
+            if (removeBack != null) {
+                removeBack.run();
+                removeBack = null;
+            }
             if (view == null) return;
             view.blur();
             if (view.getParent() instanceof ViewGroup) {

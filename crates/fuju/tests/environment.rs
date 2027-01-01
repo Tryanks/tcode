@@ -72,3 +72,38 @@ fn a_deferred_window_action_and_close_check_follow_their_owners() {
     assert!(app.allow_close());
     assert!(!app.has_window_requests());
 }
+
+#[test]
+fn a_repeating_phase_does_not_keep_an_inactive_window_awake() {
+    let mut handles = None;
+    let period = Duration::from_secs(2);
+    let mut app = App::new(|ui| {
+        let visible = ui.state(true);
+        let phase = ui.cycle_while(period, 0.75, move |rx| visible.get(rx));
+        handles = Some((visible, phase));
+        ui.text("Loading")
+            .color(phase.select(|t| Color::rgba(20, 70, 121, 0).interpolate(Color::WHITE, *t)));
+    });
+    let (visible, phase) = handles.unwrap();
+    app.advance(Duration::from_millis(121_000));
+    assert_eq!(app.peek(|rx| phase.get(rx)), 0.5);
+    let scene = app.scene();
+    assert!(scene.items.iter().any(|draw| matches!(
+        draw.paint, Paint::Text { color, .. } if color == Color::WHITE.opacity(0.5)
+    )));
+    app.update_window(|info| info.occluded = true);
+    app.scene();
+    assert_eq!(app.next_wake(), None);
+    assert_eq!(app.peek(|rx| phase.get(rx)), 0.75);
+
+    app.update_window(|info| info.occluded = false);
+    app.advance(Duration::from_millis(500));
+    assert_eq!(app.peek(|rx| phase.get(rx)), 0.25);
+    app.update_window(|info| info.preferences.reduce_motion = true);
+    app.scene();
+    assert_eq!(app.next_wake(), None);
+    app.update_window(|info| info.preferences.reduce_motion = false);
+    app.update(|cx| visible.set(cx, false));
+    app.scene();
+    assert_eq!(app.next_wake(), None);
+}

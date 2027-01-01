@@ -3,7 +3,10 @@ use std::any::{Any, TypeId};
 
 type Handler = Box<dyn FnMut(&mut Cx, &dyn Any) -> bool>;
 
+pub(crate) struct NavigateBack;
+
 pub(crate) struct ActionHandler {
+    pub enabled: bool,
     pub ty: TypeId,
     pub capture: bool,
     pub handle: Handler,
@@ -25,6 +28,40 @@ impl View<'_> {
     pub fn on_action<A: 'static>(self, handle: impl FnMut(&mut Cx, &A) -> bool + 'static) -> Self {
         self.register_action(false, handle)
     }
+    /// Advertise and receive an action only while its handler is available.
+    pub fn on_action_when<A: 'static>(
+        self,
+        enabled: impl Input<bool>,
+        handle: impl FnMut(&mut Cx, &A) -> bool + 'static,
+    ) -> Self {
+        let v = self.on_action(handle);
+        let (tree, id) = (v.tree.clone(), v.id);
+        let index = tree.borrow().nodes[id].actions.len() - 1;
+        v.rt.bind(v.scope, enabled, move |enabled| {
+            let mut t = tree.borrow_mut();
+            if let Some(node) = t.nodes.get_mut(id)
+                && node.actions[index].enabled != enabled
+            {
+                node.actions[index].enabled = enabled;
+                t.changed = true;
+            }
+        });
+        v
+    }
+
+    /// Handle system Back while this view is on the focus path and navigation
+    /// is available. Register on [Ui::root] for application-wide navigation.
+    pub fn on_back(
+        self,
+        enabled: impl Input<bool>,
+        mut back: impl FnMut(&mut Cx) + 'static,
+    ) -> Self {
+        self.on_action_when(enabled, move |cx, _: &NavigateBack| {
+            back(cx);
+            true
+        })
+    }
+
     /// Inspect a typed action on the way to the focused element. Return
     /// true to consume it before the element or its ancestors act.
     pub fn capture_action<A: 'static>(
@@ -40,6 +77,7 @@ impl View<'_> {
     ) -> Self {
         self.modify(|n| {
             n.actions.push(ActionHandler {
+                enabled: true,
                 ty: TypeId::of::<A>(),
                 capture,
                 handle: Box::new(move |cx, a| a.downcast_ref::<A>().is_some_and(|a| handle(cx, a))),

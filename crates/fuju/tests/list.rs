@@ -312,9 +312,9 @@ fn a_variable_height_jump_lands_on_the_measured_row_and_restores_the_reading_pos
             .padding(4.5)
             .estimated_row_height(42.)
             .overscan(24.);
-        handles = Some((rows, list.target(), list.list_info()))
+        handles = Some((rows, list.target(), list.list_info(), list.list_metrics()))
     });
-    let (rows, target, info) = handles.unwrap();
+    let (rows, target, info, metrics) = handles.unwrap();
     app.resize(Size::new(222., 148.), 1.5);
     let source = |i: usize| (i.to_string(), 15.25 + (i % 7) as f32 * 4.);
     app.update(|cx| {
@@ -328,6 +328,18 @@ fn a_variable_height_jump_lands_on_the_measured_row_and_restores_the_reading_pos
     assert_eq!(read.row(3210).unwrap().bounds.bottom(), 143.5);
     let pos = read.top.unwrap();
     let anchored = read.row(pos.index).unwrap().clone();
+    assert_eq!(metrics.offset(pos), Some(read.offset));
+    assert_eq!(metrics.position(read.offset), Some(pos));
+    assert_eq!(metrics.extent(), Some(read.max_offset + 139.));
+    assert_eq!(metrics.measured(3210), Some(true));
+    let range = metrics.row(3210).unwrap();
+    assert_eq!(range.end - range.start, f64::from(source(3210).1));
+    assert_eq!(metrics.position(range.end + 1.).unwrap().index, 3210);
+    assert_eq!(metrics.position(range.end + 1.5).unwrap().index, 3211);
+    assert_eq!(metrics.measured(1000), Some(false));
+    let estimate = metrics.row(1000).unwrap();
+    assert_eq!(estimate.end - estimate.start, 42.);
+    assert!(app.find("1000").is_none());
     app.update(|cx| target.follow_tail(cx, true));
     assert!(app.peek(|rx| info.with(rx, |i| i.following_tail)));
     assert_eq!(
@@ -354,6 +366,14 @@ fn a_variable_height_jump_lands_on_the_measured_row_and_restores_the_reading_pos
     });
     let r = app.peek(|rx| info.with(rx, |i| i.row(11).unwrap().bounds));
     assert_eq!(r.y + r.height * 0.5, 74.);
+    assert_eq!(metrics.measured(3210), Some(false));
+    assert_eq!(metrics.measured(11), Some(true));
+    assert_eq!(
+        metrics.row(11),
+        app.list_metrics(target.id()).unwrap().row(11)
+    );
+    drop(app);
+    assert_eq!(metrics.extent(), None);
 }
 
 #[test]
