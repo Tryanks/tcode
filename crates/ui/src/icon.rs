@@ -108,10 +108,8 @@ impl Control for Icon {
 
 impl Icon {
     pub(crate) fn into_block(self) -> Block {
-        let mut icon = Block {
-            skin: self.style,
-            ..block()
-        };
+        let mut icon = block();
+        icon.skin = self.style;
         icon.skin.glyph = true;
         icon.skin.props.image = mask(&self.path);
         icon.skin.props.image_options.fit = fuju::ImageFit::Contain;

@@ -68,8 +68,10 @@ pub trait Container: Sized {
     }
 }
 
+pub type Block = Box<BlockData>;
+
 #[derive(Default)]
-pub struct Block {
+pub struct BlockData {
     pub(crate) skin: Skin,
     pub(crate) input: Input,
     pub(crate) children: Vec<Widget>,
@@ -96,12 +98,12 @@ pub fn canvas(draw: impl Fn(&mut fuju::Canvas) + 'static) -> Block {
     block().element(Draw(draw))
 }
 
-impl Block {
-    pub(crate) fn element(mut self, element: impl fuju::Element) -> Self {
+impl BlockData {
+    pub(crate) fn element(mut self: Box<Self>, element: impl fuju::Element) -> Block {
         self.element = Some((Box::new(element), false));
         self
     }
-    pub(crate) fn layout_children(mut self, element: impl fuju::Element) -> Self {
+    pub(crate) fn layout_children(mut self: Box<Self>, element: impl fuju::Element) -> Block {
         self.element = Some((Box::new(element), true));
         self
     }
@@ -142,7 +144,7 @@ enum Contents {
     Empty,
     Text(Arc<str>),
     Rich(RichText),
-    Box(Box<Block>),
+    Block(Block),
     Control(Factory),
     Mount(Option<Key>, Mount),
 }
@@ -193,7 +195,7 @@ impl Widget {
         Self::build(move |surface, cx| {
             self.expand(surface, cx);
             let base = match self.0 {
-                Contents::Box(block) => *block,
+                Contents::Block(block) => block,
                 _ => block().child(self),
             };
             modify(base, surface, cx).widget()
@@ -236,33 +238,37 @@ impl Widget {
 
     pub(crate) fn resolve(&mut self, surface: &mut Surface, cx: &mut ClientUi) {
         self.expand(surface, cx);
-        if let Contents::Box(block) = &mut self.0 {
-            let scope = surface.enter(block.input.id.as_ref());
-            for setup in std::mem::take(&mut block.input.setup) {
-                **block = setup(std::mem::take(block.as_mut()), surface, cx);
-            }
-            if block.input.scroll.is_some() {
-                block.input.scroll_owner = surface.projection.clone();
-            }
-            if let Some(mut ring) = block.input.ring
-                && let Some(id) = block.input.id.as_ref()
-                && block.skin.props.enabled
-            {
-                let focus = block
-                    .input
-                    .focus
-                    .get_or_insert_with(|| crate::motion::focus_ring::handle(id, surface, cx));
-                let amount = crate::motion::focus_ring::reveal(focus, surface, cx);
-                if amount > 0. {
-                    ring.color = ring.color.opacity(amount);
-                    block.skin.props.shadows.push(ring);
+        self.0 = match std::mem::replace(&mut self.0, Contents::Empty) {
+            Contents::Block(mut block) => {
+                let scope = surface.enter(block.input.id.as_ref());
+                for setup in std::mem::take(&mut block.input.setup) {
+                    block = setup(block, surface, cx);
                 }
+                if block.input.scroll.is_some() {
+                    block.input.scroll_owner = surface.projection.clone();
+                }
+                if let Some(mut ring) = block.input.ring
+                    && let Some(id) = block.input.id.as_ref()
+                    && block.skin.props.enabled
+                {
+                    let focus = block
+                        .input
+                        .focus
+                        .get_or_insert_with(|| crate::motion::focus_ring::handle(id, surface, cx));
+                    let amount = crate::motion::focus_ring::reveal(focus, surface, cx);
+                    if amount > 0. {
+                        ring.color = ring.color.opacity(amount);
+                        block.skin.props.shadows.push(ring);
+                    }
+                }
+                for child in &mut block.children {
+                    child.resolve(surface, cx);
+                }
+                surface.leave(scope);
+                Contents::Block(block)
             }
-            for child in &mut block.children {
-                child.resolve(surface, cx);
-            }
-            surface.leave(scope);
-        }
+            other => other,
+        };
     }
 
     pub(crate) fn place(
@@ -292,8 +298,8 @@ impl Widget {
                 properties.pointer_events = fuju::PointerEvents::Children;
                 branch.node(key, properties, |_, _| {}, |_| {});
             }
-            Contents::Box(block) => {
-                let Block {
+            Contents::Block(block) => {
+                let BlockData {
                     skin,
                     mut input,
                     children,
@@ -333,7 +339,7 @@ impl IntoWidget for Widget {
 }
 impl IntoWidget for Block {
     fn widget(self) -> Widget {
-        Widget(Contents::Box(Box::new(self)))
+        Widget(Contents::Block(self))
     }
 }
 

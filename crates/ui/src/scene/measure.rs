@@ -39,7 +39,7 @@ impl Widget {
         layout: &mut TaffyTree<Size>,
     ) -> NodeId {
         let (props, ty, element) = match self.0 {
-            Contents::Box(block) => {
+            Contents::Block(block) => {
                 let (props, ty) = block.skin.apply(parent);
                 if !block.children.is_empty() {
                     let children = block

@@ -467,16 +467,15 @@ impl Control for Mark {
             return marker;
         }
         let [left, top, right, bottom] = edges.map(|edge| edge / total);
+        let mut indicator = block();
+        indicator.skin = self.style;
         marker.child(
-            Block {
-                skin: self.style,
-                ..block()
-            }
-            .absolute()
-            .left(left - list.x)
-            .top(top - list.y)
-            .width((right - left).max(0.))
-            .height((bottom - top).max(0.)),
+            indicator
+                .absolute()
+                .left(left - list.x)
+                .top(top - list.y)
+                .width((right - left).max(0.))
+                .height((bottom - top).max(0.)),
         )
     }
 }

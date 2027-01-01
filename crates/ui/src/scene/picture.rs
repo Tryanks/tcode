@@ -1,4 +1,4 @@
-use super::{Block, Container, Interactive, IntoWidget, ViewKey, block};
+use super::{Block, BlockData, Container, Interactive, IntoWidget, ViewKey, block};
 use crate::session::{ClientUi, Surface};
 use fuju::{Image, ImageFit, Size};
 use image::{AnimationDecoder as _, ImageDecoder as _};
@@ -178,12 +178,15 @@ pub fn picture(source: impl Into<PictureSource>) -> Block {
     })
 }
 
-impl Block {
-    pub fn object_fit(mut self, fit: ImageFit) -> Self {
+impl BlockData {
+    pub fn object_fit(mut self: Box<Self>, fit: ImageFit) -> Block {
         self.skin.props.image_options.fit = fit;
         self
     }
-    pub fn with_fallback<T: IntoWidget>(mut self, f: impl FnOnce() -> T + 'static) -> Self {
+    pub fn with_fallback<T: IntoWidget>(
+        mut self: Box<Self>,
+        f: impl FnOnce() -> T + 'static,
+    ) -> Block {
         self.input.fallback = Some(Box::new(move || f().widget()));
         self
     }
