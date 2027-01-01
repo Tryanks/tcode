@@ -188,6 +188,22 @@ impl Node {
     }
 }
 
+struct ChildPlacement {
+    bounds: Rect,
+    shape: Option<ClipShape>,
+    list_y: Option<f32>,
+}
+
+impl From<Rect> for ChildPlacement {
+    fn from(bounds: Rect) -> Self {
+        Self {
+            bounds,
+            shape: None,
+            list_y: None,
+        }
+    }
+}
+
 impl Tree {
     fn flatten(&self, id: NodeId, out: &mut Vec<taffy::NodeId>) {
         let node = &self.nodes[id];
@@ -317,7 +333,7 @@ impl Tree {
             self.root,
             fonts,
             Affine::IDENTITY,
-            (size.into(), None),
+            ChildPlacement::from(Rect::from(size)),
             1.,
             true,
         );
@@ -348,7 +364,7 @@ impl Tree {
                 id,
                 fonts,
                 Affine::translate(x, y),
-                (size.into(), None),
+                ChildPlacement::from(Rect::from(size)),
                 1.,
                 true,
             )
@@ -359,7 +375,11 @@ impl Tree {
         id: NodeId,
         fonts: &dyn TextSystem,
         mut world: Affine,
-        (mut clip, placed_clip): (Rect, Option<ClipShape>),
+        ChildPlacement {
+            bounds: mut clip,
+            shape: placed_clip,
+            list_y,
+        }: ChildPlacement,
         mut opacity: f32,
         mut enabled: bool,
     ) {
@@ -391,7 +411,8 @@ impl Tree {
             let l = n.layout.result;
             n.layout.visible = true;
             let size = Size::new(l.size.width, l.size.height);
-            world = world * Affine::translate(l.location.x, l.location.y) * n.transform;
+            let y = list_y.unwrap_or(l.location.y);
+            world = world * Affine::translate(l.location.x, y) * n.transform;
             if let Some(adjust) = &n.adjust {
                 let mut arranged = Arrangement {
                     inherited: travel,
@@ -467,7 +488,9 @@ impl Tree {
                     } else {
                         0.
                     },
-                    if n.style.overflow.y == taffy::Overflow::Scroll {
+                    if n.list.is_some() {
+                        n.scroll_max.y
+                    } else if n.style.overflow.y == taffy::Overflow::Scroll {
                         l.scroll_height().max(0.)
                     } else {
                         0.
@@ -475,7 +498,8 @@ impl Tree {
                 );
                 n.scroll.x = n.scroll.x.clamp(0., n.scroll_max.x);
                 n.scroll.y = n.scroll.y.clamp(0., n.scroll_max.y);
-                world = world * Affine::translate(-n.scroll.x, -n.scroll.y)
+                let y = if n.list.is_some() { 0. } else { n.scroll.y };
+                world = world * Affine::translate(-n.scroll.x, -y)
             }
             self.order.push(id);
             self.paint_order.push((id, false));
@@ -504,13 +528,38 @@ impl Tree {
                 });
                 let enclosure = constraint.map_or(clip, |c| clip.intersection(c.enclosure()));
                 let precise = constraint.filter(|shape| !shape.simple());
-                self.place(child, fonts, world, (enclosure, precise), opacity, enabled)
+                self.place(
+                    child,
+                    fonts,
+                    world,
+                    ChildPlacement {
+                        bounds: enclosure,
+                        shape: precise,
+                        list_y: None,
+                    },
+                    opacity,
+                    enabled,
+                )
+            }
+        } else if let Some(list) = &n.list {
+            // Keep the large leading/trailing boxes out of the transform
+            // chain. Only mounted rows need to be painted or hit tested.
+            let (mut y, gap) = list.origin_and_gap();
+            y += f64::from(n.padding.y);
+            for i in 1..n.children.len() - 1 {
+                let child = self.nodes[id].children[i];
+                let placement = ChildPlacement {
+                    list_y: Some(y as f32),
+                    ..clip.into()
+                };
+                y += f64::from(self.nodes[child].layout.result.size.height) + gap;
+                self.place(child, fonts, world, placement, opacity, enabled);
             }
         } else {
             for i in 0..n.children.len() {
                 let child = self.nodes[id].children[i];
                 if self.nodes[child].overlay.is_none() {
-                    self.place(child, fonts, world, (clip, None), opacity, enabled)
+                    self.place(child, fonts, world, clip.into(), opacity, enabled)
                 }
             }
         }

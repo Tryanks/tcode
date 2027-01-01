@@ -188,7 +188,7 @@ pub(crate) struct Node {
     #[cfg(feature = "webview")]
     pub webview: Option<crate::webview::Mount>,
     pub overlay: Option<Overlay>,
-    pub list: Option<list::ListState>,
+    pub list: Option<Box<list::ListState>>,
     pub parent: Option<NodeId>,
     pub children: Vec<NodeId>,
     pub layout: crate::app::LayoutNode,
@@ -230,7 +230,7 @@ pub(crate) struct Node {
     pub scroll: Point,
     pub scroll_max: Point,
     pub scroll_source: ScrollSource,
-    pub reported_scroll: Point,
+    pub reported_scroll: (f32, f64),
     pub transform: Affine,
     pub placement_offset: Point,
     pub world: Affine,
@@ -294,6 +294,7 @@ pub(crate) struct Tree {
     pub requests: State<Vec<Request>>,
     pub window: WindowHandle,
     pub host: crate::app::WindowHost,
+    pub pan: Option<State<Option<crate::PanOrigin>>>,
     pub nodes: SlotMap<NodeId, Node>,
     pub root: NodeId,
     pub paint_order: Vec<(NodeId, bool)>,
@@ -311,6 +312,7 @@ impl Tree {
             requests,
             window,
             host: Default::default(),
+            pan: None,
             nodes: SlotMap::with_key(),
             root: NodeId::default(),
             paint_order: vec![],
@@ -474,6 +476,12 @@ pub struct Ui<'a> {
 impl Ui<'_> {
     pub fn state<T: 'static>(&mut self, v: T) -> State<T> {
         self.rt.state(self.scope, v)
+    }
+    pub fn middle_scroll(&mut self) -> Read<Option<crate::PanOrigin>> {
+        let mut tree = self.tree.borrow_mut();
+        tree.pan
+            .get_or_insert_with(|| self.rt.state(self.rt.root(), None))
+            .read()
     }
     pub fn keyed<K: Eq + Hash + Clone + 'static, V: 'static>(&mut self) -> Keyed<K, V> {
         self.rt.keyed(self.scope)
@@ -1118,6 +1126,7 @@ mod canvas;
 pub(crate) use canvas::LocalPaint;
 mod list;
 mod list_control;
+pub use list::ListMetrics;
 pub(crate) use list::refresh_lists;
 use list_control::ListRequest;
 pub use list_control::{ListAlign, ListInfo, ListPosition, ListRow};
@@ -1129,7 +1138,6 @@ pub use popup::{Placement, PopupAlign, PopupMode, PopupOptions, Side};
 mod shortcuts;
 use shortcuts::{ActionHandler, Binding, CapturedKey};
 
-/// Last arranged window-space rectangles and logical scroll offsets.
 pub(crate) enum Request {
     Window(WindowRequest),
     Focus(NodeId),
@@ -1142,6 +1150,7 @@ pub(crate) enum Request {
     FocusAction(Box<dyn std::any::Any>),
     Hold(u64),
     Fling(NodeId, u64, Point),
+    Pan(crate::PanOrigin, f32),
     Blur(NodeId),
 }
 

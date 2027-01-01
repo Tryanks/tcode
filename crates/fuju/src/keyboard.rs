@@ -41,7 +41,7 @@ impl KeyInput {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum KeyMatch {
     Logical(String),
     Physical(String),

@@ -36,6 +36,8 @@ struct Pair {
 #[derive(Default)]
 pub(super) struct Pointers {
     pub kind: PointerKind,
+    pub device: Option<InputDevice>,
+    pub present: bool,
     pub keyboard: bool,
     pub target: Option<NodeId>,
     pub prevent: bool,
@@ -56,9 +58,17 @@ pub(super) struct Pointers {
     wheel_target: Option<NodeId>,
     incoming: Option<(PointerKind, u8)>,
     fling: Option<Timer>,
+    pan: Option<Timer>,
     serial: u64,
 }
 impl Pointers {
+    pub(super) fn locate(&mut self, position: Point, kind: PointerKind) {
+        self.position = position;
+        self.kind = kind;
+        self.device = Some(InputDevice::Pointer(kind));
+        self.present = true;
+    }
+
     pub fn info(
         &self,
         pressed: Option<NodeId>,
@@ -133,6 +143,18 @@ impl App {
     pub(super) fn input_started(&mut self, event: &Event) {
         let (kind, count) = self.pointer.incoming.take().unwrap_or_default();
         let old = self.pointer.keyboard;
+        if matches!(
+            event,
+            Event::PointerUp {
+                button: Button::Middle,
+                ..
+            } | Event::PointerDown { .. }
+                | Event::WindowFocus(false)
+                | Event::PointerCancel
+                | Event::Key { down: true, .. }
+        ) {
+            self.end_pan();
+        }
         match *event {
             Event::PointerDown {
                 position,
@@ -142,10 +164,9 @@ impl App {
                 self.stop_fling();
                 let target = self.hit_test(position);
                 let p = &mut self.pointer;
-                p.position = position;
+                p.locate(position, kind);
                 p.modifiers = modifiers;
                 p.keyboard = false;
-                p.kind = kind;
                 let at = Instant::now();
                 let count = if count > 0 {
                     count
@@ -171,25 +192,30 @@ impl App {
                 });
             }
             Event::PointerMove(position) | Event::PointerUp { position, .. } => {
-                self.pointer.position = position;
-                self.pointer.kind = kind;
+                self.pointer.locate(position, kind);
                 if let Event::PointerUp { modifiers, .. } = *event {
-                    self.pointer.modifiers = modifiers
+                    self.pointer.modifiers = modifiers;
+                    self.pointer.present = kind != PointerKind::Touch;
                 }
             }
             Event::Scroll { position, .. } => {
-                self.pointer.position = position;
-                if kind == PointerKind::Mouse {
-                    self.pointer.kind = kind
-                }
+                self.pointer.locate(position, kind);
                 self.pointer.source = ScrollSource::Trackpad;
+            }
+            Event::PointerLeave | Event::PointerCancel => self.pointer.present = false,
+            Event::WindowFocus(false) => {
+                self.pointer.present = false;
+                self.pointer.modifiers = Modifiers::default();
             }
             Event::ModifiersChanged(m) => self.pointer.modifiers = m,
             Event::Key {
                 modifiers, down, ..
             } => {
                 self.pointer.modifiers = modifiers;
-                self.pointer.keyboard |= down;
+                if down {
+                    self.pointer.device = Some(InputDevice::Keyboard);
+                    self.pointer.keyboard = true;
+                }
             }
             _ => (),
         }
@@ -206,8 +232,9 @@ impl App {
         for (id, n) in &mut t.nodes {
             if n.scrollable && n.layout.visible {
                 let source = std::mem::take(&mut n.scroll_source);
-                if n.reported_scroll != n.scroll {
-                    n.reported_scroll = n.scroll;
+                let offset = (n.scroll.x, n.vertical_scroll().0);
+                if n.reported_scroll != offset {
+                    n.reported_scroll = offset;
                     if !n.events.is_empty() || n.custom.is_some() {
                         changes.push((
                             id,
@@ -239,8 +266,7 @@ impl App {
     ) -> bool {
         self.flush();
         self.stop_fling();
-        self.pointer.position = position;
-        self.pointer.kind = PointerKind::Mouse;
+        self.pointer.locate(position, PointerKind::Mouse);
         self.pointer.modifiers = modifiers;
         self.pointer.source = if notched {
             ScrollSource::Wheel
@@ -302,9 +328,10 @@ impl App {
             {
                 continue;
             }
-            let can = |p: f32, d: f32, max: f32| (d < 0. && p > 0.) || (d > 0. && p < max);
-            let x = can(n.scroll.x, delta.x, n.scroll_max.x);
-            let y = can(n.scroll.y, delta.y, n.scroll_max.y);
+            let can = |p: f64, d: f32, max: f64| (d < 0. && p > 0.) || (d > 0. && p < max);
+            let x = can(n.scroll.x.into(), delta.x, n.scroll_max.x.into());
+            let (position, limit) = n.vertical_scroll();
+            let y = can(position, delta.y, limit);
             if if vertical { y } else { x } {
                 return Some(id);
             }
@@ -329,8 +356,8 @@ impl App {
         at: Instant,
     ) -> bool {
         self.flush();
-        self.pointer.position = position;
-        self.pointer.kind = kind;
+        self.pointer.locate(position, kind);
+        self.pointer.present = !matches!(phase, Touch::Cancel | Touch::End);
         self.pointer.modifiers = Modifiers::default();
         self.pointer.source = ScrollSource::Touch;
         let hit = self
@@ -678,18 +705,99 @@ impl App {
         if self.available(id) && self.in_scope(id) {
             let mut t = self.tree.borrow_mut();
             let n = &mut t.nodes[id];
-            let offset = n.scroll + delta;
-            let next = Point::new(
-                offset.x.clamp(0., n.scroll_max.x),
-                offset.y.clamp(0., n.scroll_max.y),
-            );
-            if next != n.scroll && n.user_scroll {
-                n.scroll = next;
+            if n.user_scroll && n.scroll_by(delta) != Point::ZERO {
                 n.scroll_source = ScrollSource::Touch;
                 t.changed = true;
                 return;
             }
         }
         self.stop_fling();
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanOrigin {
+    pub position: Point,
+    pub horizontal: bool,
+    pub vertical: bool,
+}
+
+impl App {
+    pub(super) fn begin_pan(&mut self, path: &[NodeId]) -> bool {
+        let Some(state) = self.tree.borrow().pan else {
+            return false;
+        };
+        let mut origin = PanOrigin {
+            position: self.pointer.position,
+            horizontal: false,
+            vertical: false,
+        };
+        let queue = {
+            let t = self.tree.borrow();
+            for &id in path {
+                let n = &t.nodes[id];
+                if n.editor.is_some() {
+                    return false;
+                }
+                if n.scrollable && n.user_scroll && n.effective_enabled {
+                    origin.horizontal |= n.scroll_max.x > 1.;
+                    origin.vertical |= n.scroll_max.y > 1.;
+                }
+            }
+            t.requests
+        };
+        if !origin.vertical && !origin.horizontal {
+            return false;
+        }
+        self.pointer.pan = Some(self.rt.run(self.rt.root(), |cx| {
+            state.set(cx, Some(origin));
+            cx.on_frame(move |cx, elapsed| {
+                queue.update(cx, |q| {
+                    q.push(ui::Request::Pan(origin, elapsed.as_secs_f32()))
+                });
+                true
+            })
+        }));
+        true
+    }
+
+    fn end_pan(&mut self) {
+        if let Some(timer) = self.pointer.pan.take() {
+            self.cancel_timer(timer);
+            if let Some(state) = self.tree.borrow().pan {
+                self.rt.run(self.rt.root(), |cx| state.set(cx, None));
+            }
+        }
+    }
+
+    pub(super) fn pan(&mut self, origin: PanOrigin, seconds: f32) {
+        if self.pointer.pan.is_none() {
+            return;
+        }
+        let speed = |distance: f32| {
+            let steps = distance.abs() / 12.;
+            distance.signum() * (steps * steps.sqrt() - 1.).max(0.) * seconds.min(0.1) * 50.
+        };
+        let position = origin.position;
+        let point = self.pointer.position - position;
+        let delta = Point::new(
+            if origin.horizontal {
+                speed(point.x)
+            } else {
+                0.
+            },
+            if origin.vertical { speed(point.y) } else { 0. },
+        );
+        if delta == Point::ZERO {
+            return;
+        }
+        let hit = self
+            .hit_test(position)
+            .filter(|&id| self.in_scope(id) && self.available(id));
+        let path = self.path(hit);
+        let source = std::mem::replace(&mut self.pointer.source, ScrollSource::Wheel);
+        self.pointer.scroll_target = self.scroll_target(&path, delta, false);
+        self.route(&path, &Event::Scroll { position, delta });
+        self.pointer.source = source;
     }
 }

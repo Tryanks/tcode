@@ -500,6 +500,9 @@ impl Session {
                     4 => Event::PointerCancel,
                     _ => return Err(invalid()),
                 };
+                if matches!(event, Event::PointerMove(_)) && self.app.modifiers() != modifiers {
+                    self.app.event(Event::ModifiersChanged(modifiers));
+                }
                 self.app.pointer_event(device, a[5] as u8, event);
                 return Ok(true);
             }

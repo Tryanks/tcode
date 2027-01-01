@@ -609,7 +609,12 @@ impl Surface {
                 self.after_input();
                 return Ok(());
             }
-            WindowEvent::Focused(value) => Event::WindowFocus(value),
+            WindowEvent::Focused(value) => {
+                if !value {
+                    self.mods = Modifiers::default();
+                }
+                Event::WindowFocus(value)
+            }
             _ => return Ok(()),
         };
         app.event(event);

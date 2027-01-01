@@ -82,6 +82,7 @@ impl View<'_> {
                 && node.captured_keys[index].enabled != enabled
             {
                 node.captured_keys[index].enabled = enabled;
+                t.shortcuts_changed();
                 t.changed = true;
             }
         });
@@ -120,8 +121,12 @@ impl View<'_> {
             bindings.len() - 1
         };
         self.rt.bind(self.scope, enabled, move |enabled| {
-            if let Some(node) = tree.borrow_mut().nodes.get_mut(id) {
+            let mut tree = tree.borrow_mut();
+            if let Some(node) = tree.nodes.get_mut(id)
+                && node.shortcuts[index].enabled != enabled
+            {
                 node.shortcuts[index].enabled = enabled;
+                tree.shortcuts_changed();
             }
         });
         self

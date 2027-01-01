@@ -355,3 +355,98 @@ fn a_variable_height_jump_lands_on_the_measured_row_and_restores_the_reading_pos
     let r = app.peek(|rx| info.with(rx, |i| i.row(11).unwrap().bounds));
     assert_eq!(r.y + r.height * 0.5, 74.);
 }
+
+#[test]
+fn a_long_document_keeps_fractional_row_origins_and_small_scroll_deltas() {
+    let mut app = App::new(|ui| {
+        let pages = ui.keyed::<usize, ()>();
+        ui.effect(
+            |_| (),
+            move |cx, ()| {
+                for i in 0..10_000 {
+                    pages.insert(cx, i, ());
+                }
+            },
+        );
+        ui.list(pages, |ui, _, _| {
+            ui.column(|_| {}).height(1024.375);
+        })
+        .gap(3.25)
+        .grow()
+        .overscan(100.)
+        .estimated_row_height(1024.375)
+        .test_id("pages");
+    });
+    app.resize(Size::new(904., 2150.), 1.5);
+    app.flush();
+    let id = app.find("pages").unwrap();
+    app.scroll_to_row(id, 9001, ListAlign::Start);
+    let top = |app: &App, index| app.list_info(id).unwrap().row(index).unwrap().bounds.y;
+    assert_eq!(top(&app, 9001), 0.);
+    assert_eq!(top(&app, 9002), 1027.625);
+    for i in 1..=8 {
+        app.event(Event::Scroll {
+            position: Point::new(10., 20.),
+            delta: Point::new(0., 0.125),
+        });
+        assert_eq!(top(&app, 9001), -(i as f32) * 0.125);
+    }
+    app.scroll_to_row(id, 9999, ListAlign::End);
+    assert_eq!(top(&app, 9999) + 1024.375, 2150.);
+    app.scene();
+    assert!(!app.needs_frame());
+}
+
+#[test]
+fn virtual_row_offsets_reuse_measured_heights_across_a_prepend_and_jump() {
+    let mut handles = None;
+    let mut app = App::new(|ui| {
+        let rows = ui.keyed::<u64, f32>();
+        let list = ui
+            .list(rows, |ui, _, height| {
+                ui.column(|_| {}).height(height);
+            })
+            .grow()
+            .estimated_row_height(20.)
+            .test_id("history");
+        handles = Some((rows, list.list_metrics(), list.target()));
+    });
+    app.resize(Size::new(200., 100.), 1.25);
+    let (rows, metrics, target) = handles.unwrap();
+    app.update(|cx| {
+        for i in 0..10_000 {
+            rows.insert(cx, i, if i == 1 { 36.25 } else { 20. });
+        }
+    });
+    assert_eq!(metrics.row(1), Some(20.0..56.25));
+    assert_eq!(metrics.row(10_000), None);
+    assert_eq!(metrics.extent(), Some(200016.25));
+    let position = ListPosition {
+        index: 5000,
+        offset: 3.25,
+    };
+    assert_eq!(metrics.offset(position), Some(100019.5));
+    assert_eq!(metrics.position(100019.5), Some(position));
+    app.update(|cx| target.restore_position(cx, position));
+    let list = app.find("history").unwrap();
+    assert_eq!(app.list_info(list).unwrap().top, Some(position));
+    app.update(|cx| rows.insert_at(cx, 0, 10001, 20.));
+    let after = app.list_info(list).unwrap();
+    assert_eq!(
+        after.top,
+        Some(ListPosition {
+            index: 5001,
+            ..position
+        })
+    );
+    assert_eq!(metrics.offset(after.top.unwrap()), Some(after.offset));
+    app.update(|cx| {
+        target.remeasure(cx, 1..3);
+        target.restore_position(cx, position);
+    });
+    assert_eq!(metrics.extent(), Some(200020.));
+    assert_eq!(
+        metrics.position(app.list_info(list).unwrap().offset),
+        Some(position)
+    );
+}

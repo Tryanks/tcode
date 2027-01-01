@@ -224,12 +224,6 @@ impl App {
                 for row in list.rows {
                     rows.insert(row.id, (row.index + 1, list.count));
                 }
-                if let Some(&first) = n.children.first() {
-                    omitted.insert(first);
-                }
-                if let Some(&last) = n.children.last() {
-                    omitted.insert(last);
-                }
             }
             if omitted.contains(&id) {
                 continue;

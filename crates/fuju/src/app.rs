@@ -16,9 +16,12 @@ pub use geometry::*;
 mod gestures;
 pub(crate) use drag::DragSource;
 pub use drag::{DragData, DragPhase};
+pub use gestures::PanOrigin;
 mod input;
 mod layout;
 mod route;
+mod shortcuts;
+pub use shortcuts::{ActionBinding, Shortcuts};
 mod text_geometry;
 pub use text_geometry::TextGeometry;
 
@@ -181,6 +184,7 @@ impl App {
     pub fn flush(&mut self) {
         let mut settling = false;
         for _ in 0..32 {
+            self.publish_input();
             self.rt.flush();
             if self.tree.borrow().changed {
                 self.layout();
@@ -213,8 +217,8 @@ impl App {
         self.tree.borrow_mut().changed = true;
     }
     fn publish_geometry(&mut self) -> bool {
+        let mut changed = self.publish_shortcuts();
         let t = self.tree.borrow();
-        let mut changed = false;
         for (id, n) in &t.nodes {
             if n.list.is_some() {
                 changed |= t.publish_list(&mut self.rt, id);
@@ -349,7 +353,7 @@ impl App {
         if let Some(n) = t.nodes.get_mut(id)
             && n.scrollable
         {
-            n.scroll = p;
+            n.scroll_to(p);
             n.scroll_source = ScrollSource::Program;
             t.changed = true
         }

@@ -121,6 +121,16 @@ fn a_drag_survives_unmounting_its_source_and_drops_in_target_coordinates() {
     let mut app = App::new(|ui| {
         let source = ui.state(true);
         let result = ui.state(String::new());
+        let drag = ui.window().drag();
+        let pointer = ui.window().pointer();
+        ui.show(drag.select(Option::is_some), move |ui| {
+            ui.text(drag.select(|payload| {
+                format!("{:?}", payload.as_ref().and_then(|d| d.get::<usize>()))
+            }))
+            .position(pointer.select(|p| p.unwrap_or_default()))
+            .pointer_events(PointerEvents::None)
+            .test_id("preview");
+        });
         ui.show(source, move |ui| {
             ui.text("source")
                 .size(50., 40.)
@@ -147,12 +157,15 @@ fn a_drag_survives_unmounting_its_source_and_drops_in_target_coordinates() {
     app.event(Event::PointerMove(position));
     assert!(app.find("source").is_none());
     assert_eq!(app.drag_data().unwrap().get::<usize>(), Some(&42));
+    let preview = app.find("preview").unwrap();
+    assert_eq!(app.bounds(preview).unwrap().origin(), position);
     app.event(Event::PointerUp {
         position,
         button,
         modifiers,
     });
     assert!(app.drag_data().is_none());
+    assert!(app.bounds(preview).is_none());
     assert!(app.semantics().iter().any(|n| n.name == "42 at 9.5"));
 }
 
@@ -202,4 +215,101 @@ fn escape_reports_cancellation_even_if_the_dragged_row_is_gone() {
     });
     assert!(app.drag_data().is_none());
     assert_eq!(&*results.borrow(), &[false]);
+}
+
+#[test]
+fn window_input_signals_separate_pointer_motion_from_changes_of_modality() {
+    let updates = Rc::new(std::cell::Cell::new(0));
+    let mut app = App::new(|ui| {
+        let input = ui.window().input();
+        let updates = updates.clone();
+        ui.effect(
+            move |rx| input.get(rx),
+            move |_, _| updates.set(updates.get() + 1),
+        );
+        ui.text("area").size(200., 100.).on_activate(|_| {});
+    });
+    let input = app.window().input();
+    let pointer = app.window().pointer();
+    let status = |app: &App| app.peek(|rx| input.get(rx));
+    let position = |app: &App| app.peek(|rx| pointer.get(rx));
+    app.event(Event::PointerMove(Point::new(5., 5.)));
+    let before = updates.get();
+    let p = Point::new(18., 16.);
+    app.event(Event::PointerMove(p));
+    assert_eq!(position(&app), Some(p));
+    assert_eq!(updates.get(), before);
+    app.event(Event::PointerLeave);
+    assert_eq!(position(&app), None);
+    app.touch(19, Touch::Start, p);
+    app.touch(19, Touch::End, p);
+    assert_eq!(position(&app), None);
+    assert_eq!(
+        status(&app).device,
+        Some(InputDevice::Pointer(PointerKind::Touch))
+    );
+    assert_eq!(status(&app).focused, app.hit_test(p));
+    let modifiers = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+    app.key_input(KeyInput::press("Alt", modifiers));
+    assert_eq!(status(&app).device, Some(InputDevice::Keyboard));
+    assert_eq!(status(&app).modifiers, modifiers);
+    app.event(Event::WindowFocus(false));
+    assert_eq!(status(&app).modifiers, Modifiers::default());
+}
+
+#[test]
+fn middle_scroll_stays_over_the_original_target_and_respects_claimed_presses() {
+    let mut app = App::new(|ui| {
+        let origin = ui.middle_scroll();
+        ui.scroll(|ui| {
+            ui.column(|_| {}).height(1000.).on_event(
+                |_, event| matches!(event,Event::PointerDown{position,..} if position.x<10.),
+            );
+        })
+        .size(120., 100.)
+        .test_id("long");
+        ui.text(bind(move |rx: &Rx| {
+            if origin.get(rx).is_some() {
+                "panning"
+            } else {
+                "idle"
+            }
+            .to_owned()
+        }));
+    });
+    let list = app.find("long").unwrap();
+    let button = Button::Middle;
+    let modifiers = Modifiers::default();
+    let to = Point::new(140., 180.);
+    let press = |app: &mut App, x| {
+        app.event(Event::PointerDown {
+            position: Point::new(x, 20.),
+            button,
+            modifiers,
+        });
+        app.event(Event::PointerMove(to));
+        app.advance(std::time::Duration::from_millis(20));
+    };
+    press(&mut app, 4.);
+    assert_eq!(app.scroll_offset(list), Some(Point::ZERO));
+    app.event(Event::PointerUp {
+        position: to,
+        button,
+        modifiers,
+    });
+    press(&mut app, 30.);
+    assert!(app.semantics().iter().any(|n| n.name == "panning"));
+    let offset = app.scroll_offset(list).unwrap();
+    assert!(offset.y > 0.);
+    app.event(Event::PointerUp {
+        position: to,
+        button,
+        modifiers,
+    });
+    app.advance(std::time::Duration::from_millis(50));
+    assert_eq!(app.scroll_offset(list), Some(offset));
+    assert!(app.semantics().iter().any(|n| n.name == "idle"));
 }

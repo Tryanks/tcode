@@ -35,6 +35,10 @@ pub struct ListInfo {
     pub count: usize,
     pub top: Option<ListPosition>,
     pub following_tail: bool,
+    /// Total distance from the start, including offscreen estimates.
+    pub offset: f64,
+    /// The furthest offset under the current estimates.
+    pub max_offset: f64,
     pub rows: Vec<ListRow>,
 }
 impl ListInfo {
@@ -67,6 +71,10 @@ pub(super) struct ListControl {
     pub count: usize,
     pub top: Option<ListPosition>,
     pub following: bool,
+    pub offset: f64,
+    pub max_offset: f64,
+    pub first_top: f64,
+    pub gap: f64,
     pub watch: Option<State<ListInfo>>,
 }
 
@@ -109,6 +117,46 @@ impl Target {
     }
 }
 
+impl Node {
+    pub(crate) fn vertical_scroll(&self) -> (f64, f64) {
+        if let Some(list) = &self.list {
+            (list.control.offset, list.control.max_offset)
+        } else {
+            (self.scroll.y.into(), self.scroll_max.y.into())
+        }
+    }
+
+    pub(crate) fn scroll_to(&mut self, offset: Point) {
+        self.scroll = offset;
+        if let Some(list) = &mut self.list {
+            list.control.offset = if offset.y >= self.scroll_max.y {
+                list.control.max_offset
+            } else {
+                f64::from(offset.y).max(0.)
+            };
+            self.scroll.y = list.control.offset as f32;
+        }
+    }
+
+    /// Keep the vertical component of a virtual list in double precision.
+    /// Return the distance actually consumed, local to this viewport.
+    pub(crate) fn scroll_by(&mut self, delta: Point) -> Point {
+        let old = self.scroll;
+        self.scroll.x = (old.x + delta.x).clamp(0., self.scroll_max.x);
+        let moved_y = if let Some(list) = &mut self.list {
+            let c = &mut list.control;
+            let before = c.offset;
+            c.offset = (before + f64::from(delta.y)).clamp(0., c.max_offset);
+            self.scroll.y = c.offset as f32;
+            (c.offset - before) as f32
+        } else {
+            self.scroll.y = (old.y + delta.y).clamp(0., self.scroll_max.y);
+            self.scroll.y - old.y
+        };
+        Point::new(self.scroll.x - old.x, moved_y)
+    }
+}
+
 impl Tree {
     pub(crate) fn request_list(&mut self, id: NodeId, request: ListRequest) {
         if let Some(list) = self.nodes.get_mut(id).and_then(|n| n.list.as_mut()) {
@@ -140,6 +188,8 @@ impl Tree {
             count: control.count,
             top: control.top,
             following_tail: control.following,
+            offset: control.offset,
+            max_offset: control.max_offset,
             rows,
         })
     }

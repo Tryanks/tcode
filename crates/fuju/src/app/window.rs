@@ -101,10 +101,31 @@ pub enum WindowRequest {
     Host(Box<dyn std::any::Any>),
 }
 
+/// The device that most recently produced a key press or pointer activity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputDevice {
+    Keyboard,
+    Pointer(PointerKind),
+}
+
+/// Window-local input state. Pointer coordinates have their own signal so
+/// that moving inside a view does not invalidate keyboard hints.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InputStatus {
+    pub device: Option<InputDevice>,
+    pub modifiers: Modifiers,
+    pub focused: Option<NodeId>,
+    pub hovered: Option<NodeId>,
+    pub pressed: Option<NodeId>,
+}
+
 /// A weak, UI-thread-local address for the containing window.
 #[derive(Clone, Copy)]
 pub struct WindowHandle {
     info: State<WindowInfo>,
+    input: State<InputStatus>,
+    pointer: State<Option<Point>>,
+    drag: State<Option<DragData>>,
     pub(super) fonts: State<Rc<dyn TextSystem>>,
     language: State<String>,
     requests: State<Vec<ui::Request>>,
@@ -118,6 +139,9 @@ impl WindowHandle {
         let root = rt.root();
         Self {
             info: rt.state(root, WindowInfo::default()),
+            input: rt.state(root, InputStatus::default()),
+            pointer: rt.state(root, None),
+            drag: rt.state(root, None),
             fonts: rt.state(root, fonts),
             language: rt.state(root, String::new()),
             requests,
@@ -125,6 +149,20 @@ impl WindowHandle {
     }
     pub fn info(self) -> Read<WindowInfo> {
         self.info.read()
+    }
+    /// The latest input status after event dispatch. For the event
+    /// currently being routed use [Cx::event_info] or [Cx::key_input].
+    pub fn input(self) -> Read<InputStatus> {
+        self.input.read()
+    }
+    /// Last pointer position in the window. Cleared on exit, cancellation,
+    /// focus loss, and when touch ends.
+    pub fn pointer(self) -> Read<Option<Point>> {
+        self.pointer.read()
+    }
+    /// The active drag payload. A drag may outlive its source view.
+    pub fn drag(self) -> Read<Option<DragData>> {
+        self.drag.read()
     }
     /// The text system used by this window's layout. Read the signal inside
     /// a binding to follow replacement of application fonts.
@@ -213,6 +251,7 @@ impl WindowHandle {
 
 #[derive(Default)]
 pub(crate) struct WindowHost {
+    pub(super) shortcuts: Option<shortcuts::ShortcutWatch>,
     requests: Vec<WindowRequest>,
     guards: Rc<RefCell<Guards>>,
 }
@@ -241,6 +280,23 @@ impl Ui<'_> {
 impl App {
     pub fn window(&self) -> WindowHandle {
         self.tree.borrow().window
+    }
+    pub(super) fn publish_input(&mut self) {
+        let w = self.window();
+        let status = InputStatus {
+            device: self.pointer.device,
+            modifiers: self.modifiers(),
+            focused: self.focus,
+            hovered: self.hover,
+            pressed: self.pressed,
+        };
+        let point = self.pointer.present.then(|| self.pointer_position());
+        let drag = self.drag_data().cloned();
+        self.rt.run(self.rt.root(), |cx| {
+            w.input.set(cx, status);
+            w.pointer.set(cx, point);
+            w.drag.set(cx, drag);
+        });
     }
     pub fn window_info(&self) -> WindowInfo {
         let info = self.window().info();

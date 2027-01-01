@@ -227,7 +227,7 @@ impl App {
         self.flush();
         handled
     }
-    fn action_target(&self) -> NodeId {
+    pub(super) fn action_target(&self) -> NodeId {
         self.focus
             .or_else(|| self.focus_stack.last().map(|p| p.0))
             .unwrap_or_else(|| self.tree.borrow().root)
@@ -472,11 +472,7 @@ impl App {
                     && n.scrollable
                     && n.user_scroll
                 {
-                    let mut next = n.scroll + delta;
-                    next.x = next.x.clamp(0., n.scroll_max.x);
-                    next.y = next.y.clamp(0., n.scroll_max.y);
-                    if n.scroll != next {
-                        n.scroll = next;
+                    if n.scroll_by(delta) != Point::ZERO {
                         n.scroll_source = info.scroll_source;
                         inv.paint()
                     }
@@ -608,16 +604,12 @@ impl App {
                 (local.right() - n.local_size.width).max(0.).min(local.x),
                 (local.bottom() - n.local_size.height).max(0.).min(local.y),
             );
-            let old = n.scroll;
-            n.scroll = Point::new(
-                (old.x + delta.x).clamp(0., n.scroll_max.x),
-                (old.y + delta.y).clamp(0., n.scroll_max.y),
-            );
-            if old != n.scroll {
-                n.scroll_source = ScrollSource::Focus
+            let moved = n.scroll_by(delta);
+            if moved != Point::ZERO {
+                n.scroll_source = ScrollSource::Focus;
+                rect = rect.offset(n.world.point(Point::ZERO) - n.world.point(moved));
+                t.changed = true;
             }
-            rect = rect.offset(n.world.point(old) - n.world.point(n.scroll));
-            t.changed |= old != n.scroll;
         }
     }
     pub fn activate(&mut self, id: NodeId) -> bool {
@@ -898,6 +890,10 @@ impl App {
                 self.pointer.scroll_target = self.scroll_target(&path, *delta, false);
                 self.route(&path, &event)
             }
+            Event::PointerDown {
+                button: Button::Middle,
+                ..
+            } => self.route(&path, &event) || self.begin_pan(&path),
             Event::Pinch { center, phase, .. } => self.route_pinch(*phase, *center, &event),
             Event::PointerDown {
                 button: Button::Primary,
@@ -1026,8 +1022,11 @@ impl App {
                 }
                 ui::Request::Scroll(id, p) if self.available(id) => self.scroll_to(id, p),
                 ui::Request::ScrollBy(id, p) if self.available(id) => {
-                    if let Some(offset) = self.scroll_offset(id) {
-                        self.scroll_to(id, offset + p)
+                    let mut tree = self.tree.borrow_mut();
+                    let node = &mut tree.nodes[id];
+                    if node.scrollable && node.scroll_by(p) != Point::ZERO {
+                        node.scroll_source = ScrollSource::Program;
+                        tree.changed = true;
                     }
                 }
                 ui::Request::Edit(id, edit) => {
@@ -1035,6 +1034,7 @@ impl App {
                 }
                 ui::Request::Hold(id) => self.hold(id),
                 ui::Request::Fling(id, serial, delta) => self.inertia(id, serial, delta),
+                ui::Request::Pan(origin, seconds) => self.pan(origin, seconds),
                 ui::Request::FocusAction(action) => {
                     self.action_inner(self.action_target(), action.as_ref());
                 }

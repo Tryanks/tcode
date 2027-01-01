@@ -151,3 +151,84 @@ fn a_menu_and_a_key_can_invoke_the_same_action_through_a_capture_handler() {
         ]
     );
 }
+
+#[test]
+fn hints_follow_overrides_and_the_active_keyboard_scope() {
+    #[derive(PartialEq)]
+    struct Edit(u8);
+    let mut handles = None;
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let ctrl = Modifiers {
+        ctrl: true,
+        ..Modifiers::default()
+    };
+    let mut app = App::new(|ui| {
+        let map = ui.shortcuts();
+        let local = ui.state(true);
+        let capture = ui.state(false);
+        let open = ui.state(false);
+        handles = Some((map, local, capture, open));
+        let log = events.clone();
+        ui.root()
+            .on_action(move |_, edit: &Edit| {
+                log.borrow_mut().push(edit.0);
+                true
+            })
+            .bind_key(Shortcut::primary("e"), Edit(0))
+            .capture_shortcut_when(Shortcut::logical("e", ctrl), capture, |_| {});
+        ui.text("Editor")
+            .focusable()
+            .test_id("editor")
+            .bind_key_when(Shortcut::logical("E", ctrl), local, Edit(1));
+        ui.text("Preview")
+            .focusable()
+            .test_id("preview")
+            .block_shortcut(Shortcut::primary("e"));
+        let log = events.clone();
+        ui.popup(open, None, move |ui| {
+            let log = log.clone();
+            ui.text("Confirm")
+                .focusable()
+                .on_action(move |_, action: &Edit| {
+                    log.borrow_mut().push(action.0);
+                    true
+                })
+                .bind_key(Shortcut::logical("Enter", Modifiers::default()), Edit(2));
+        });
+    });
+    let (map, local, capture, open) = handles.unwrap();
+    let hints = |app: &App| app.peek(|rx| map.cloned(rx));
+    app.flush();
+    let editor = app.find("editor").unwrap();
+    assert!(app.shortcuts_at(editor).for_action(&Edit(1)).is_some());
+    assert!(hints(&app).for_action(&Edit(0)).is_some());
+    app.focus(Some(editor));
+    assert!(hints(&app).for_action(&Edit(0)).is_none());
+    assert!(app.key_input(KeyInput::press("e", ctrl)));
+    app.update(|cx| local.set(cx, false));
+    assert_eq!(
+        hints(&app).for_action(&Edit(0)),
+        Some(&Shortcut::primary("e"))
+    );
+    assert!(app.key_input(KeyInput::press("E", ctrl)));
+    app.update(|cx| capture.set(cx, true));
+    assert!(hints(&app).bindings().is_empty());
+    assert!(app.key_input(KeyInput::press("e", ctrl)));
+    app.update(|cx| capture.set(cx, false));
+    app.focus(app.find("preview"));
+    assert!(hints(&app).bindings().is_empty());
+    assert!(app.key_input(KeyInput::press("e", ctrl)));
+    app.update(|cx| open.set(cx, true));
+    assert!(hints(&app).for_action(&Edit(2)).is_some());
+    assert!(hints(&app).for_action(&Edit(0)).is_none());
+    assert!(app.key_input(KeyInput::press("Enter", Modifiers::default())));
+    app.update(|cx| open.set(cx, false));
+    assert!(hints(&app).bindings().is_empty());
+    app.focus(Some(editor));
+    app.update(|cx| local.set(cx, true));
+    app.set_editing_convention(EditingConvention::Apple);
+    app.flush();
+    assert_eq!(hints(&app).bindings().len(), 2);
+    assert_eq!(hints(&app).convention, EditingConvention::Apple);
+    assert_eq!(events.borrow().as_slice(), &[1, 0, 2]);
+}

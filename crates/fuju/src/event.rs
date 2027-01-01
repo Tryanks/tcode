@@ -1,7 +1,7 @@
 use crate::{Color, Font, NodeId, Point, Rect};
 use std::ops::Range;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Modifiers {
     pub shift: bool,
     pub ctrl: bool,

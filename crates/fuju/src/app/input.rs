@@ -30,7 +30,11 @@ impl Node {
 impl App {
     pub fn set_editing_convention(&mut self, convention: EditingConvention) {
         let mut t = self.tree.borrow_mut();
+        if t.editing_convention == convention {
+            return;
+        }
         t.editing_convention = convention;
+        t.shortcuts_changed();
         for n in t.nodes.values_mut() {
             if let Some(e) = &mut n.editor {
                 e.edit().convention = convention;
