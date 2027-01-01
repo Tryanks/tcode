@@ -206,12 +206,12 @@ fn a_moving_control_exposes_only_its_visible_destination_to_pointer_and_screen_r
 
 #[test]
 fn editing_an_inline_link_preserves_source_offsets_and_history() {
-    use fuju::{EditBuffer, Editor, Event, Movement, TextCommand, TextEdit, TextSpan, TextStyle};
+    use fuju::{Editor, Event, Movement, TextCommand, TextEdit, TextSpan, TextStyle};
     let link = "[@路线图](tcode-thread://team)";
     let label = format!("a{link}!");
     let mut editor = Editor::new(label.clone());
     editor.select(label.len(), label.len());
-    let buffer = EditBuffer::new(editor);
+    let buffer = std::rc::Rc::new(std::cell::RefCell::new(editor));
     let mounted = buffer.clone();
     let mut app = App::new(|ui| {
         let refreshed = ui.state(0);
@@ -225,11 +225,11 @@ fn editing_an_inline_link_preserves_source_offsets_and_history() {
                 };
                 props.layout.size.width = length(160.);
                 props.layout.size.height = length(30.);
-                if mounted.read().text().get(1..1 + link.len()) == Some(link) {
+                if mounted.borrow().text().get(1..1 + link.len()) == Some(link) {
                     props.spans.push(TextSpan {
                         range: 1..1 + link.len(),
                         style: TextStyle {
-                            object_width: Some(56.),
+                            object: Some(fuju::InlineObject::new(fuju::Size::new(56., 0.))),
                             ..Default::default()
                         },
                     });
@@ -256,12 +256,12 @@ fn editing_an_inline_link_preserves_source_offsets_and_history() {
             by: Movement::Left,
             extend: false,
         }));
-        assert_eq!(buffer.read().cursor(), step);
+        assert_eq!(buffer.borrow().cursor(), step);
     }
     app.event(Event::TextCommand(TextCommand::Delete(Movement::Forward)));
     assert_eq!(app.text_input(id).unwrap().text.as_ref(), "a!");
     app.apply_edit(id, TextEdit::Undo);
-    assert_eq!(buffer.read().text(), label);
+    assert_eq!(buffer.borrow().text(), label);
     assert_eq!(app.text_rects(id, 1..1 + link.len())[0].width, 56.);
 }
 
@@ -417,7 +417,7 @@ fn selection_tracks_the_current_text_and_drops_a_recycled_paragraph() {
                 branch.node(
                     1,
                     label,
-                    |mut v, _| {
+                    |v, _| {
                         probe.replace(v.layout_ref());
                     },
                     |_| {},
@@ -477,7 +477,8 @@ fn a_wrapped_inline_child_occupies_the_replaced_range_and_fits_its_line() {
             |branch, _| {
                 let mut text = Presentation {
                     test_id: "paragraph".into(),
-                    text: Some("abc 界 xyz".into()),
+                    text: Some("abc \u{fffc} xyz".into()),
+                    inline_offsets: vec![4],
                     ..Default::default()
                 };
                 text.text_options.wrap = true;
@@ -486,7 +487,7 @@ fn a_wrapped_inline_child_occupies_the_replaced_range_and_fits_its_line() {
                 branch.node(
                     0,
                     text,
-                    |mut v, _| v.inline_objects(std::iter::once(4..7).collect()),
+                    |_, _| {},
                     |children| {
                         children.once(1, |ui| {
                             ui.spacer().size(69., 42.).test_id("chip");

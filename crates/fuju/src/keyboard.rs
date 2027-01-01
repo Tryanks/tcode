@@ -1,5 +1,7 @@
 //! Logical shortcuts and keyboard positions for application-defined controls.
+mod parse;
 use crate::{EditingConvention, Event, Modifiers};
+pub use parse::ParseKeyError;
 
 /// The key that caused a routed [Event::Key]. The text is a preview.
 /// Committed text and IME updates arrive separately.

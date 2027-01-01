@@ -2,6 +2,7 @@
 use crate::{Field, NodeId};
 use std::sync::Arc;
 mod color;
+pub use color::Color;
 mod geometry;
 pub use geometry::*;
 mod vector;
@@ -67,9 +68,10 @@ impl Rect {
             height,
         }
     }
-    pub fn at(origin: Point, size: Size) -> Self {
+    pub const fn at(origin: Point, size: Size) -> Self {
         Self::new(origin.x, origin.y, size.width, size.height)
     }
+    /// The bounding rectangle of two points, in either order.
     pub fn from_corners(a: Point, b: Point) -> Self {
         Self::new(
             a.x.min(b.x),
@@ -78,28 +80,28 @@ impl Rect {
             (a.y - b.y).abs(),
         )
     }
-    pub fn center(self) -> Point {
+    pub const fn center(self) -> Point {
         Point::new(self.x + self.width * 0.5, self.y + self.height * 0.5)
     }
-    pub fn top_right(self) -> Point {
+    pub const fn top_right(self) -> Point {
         Point::new(self.right(), self.y)
     }
-    pub fn bottom_right(self) -> Point {
-        Point::new(self.right(), self.bottom())
-    }
-    pub fn bottom_left(self) -> Point {
+    pub const fn bottom_left(self) -> Point {
         Point::new(self.x, self.bottom())
     }
-    pub fn origin(self) -> Point {
+    pub const fn bottom_right(self) -> Point {
+        Point::new(self.right(), self.bottom())
+    }
+    pub const fn origin(self) -> Point {
         Point::new(self.x, self.y)
     }
-    pub fn size(self) -> Size {
+    pub const fn size(self) -> Size {
         Size::new(self.width, self.height)
     }
-    pub fn right(self) -> f32 {
+    pub const fn right(self) -> f32 {
         self.x + self.width
     }
-    pub fn bottom(self) -> f32 {
+    pub const fn bottom(self) -> f32 {
         self.y + self.height
     }
     pub fn contains(self, p: Point) -> bool {
@@ -110,6 +112,10 @@ impl Rect {
     }
     pub fn offset(self, p: Point) -> Self {
         Self::new(self.x + p.x, self.y + p.y, self.width, self.height)
+    }
+    /// True when the overlap has positive area. Touching edges do not count.
+    pub fn intersects(self, other: Self) -> bool {
+        !self.intersection(other).is_empty()
     }
     pub fn intersection(self, r: Self) -> Self {
         let x = self.x.max(r.x);
@@ -140,7 +146,7 @@ impl Rect {
 }
 impl From<Size> for Rect {
     fn from(s: Size) -> Self {
-        Self::new(0., 0., s.width, s.height)
+        Self::at(Point::ZERO, s)
     }
 }
 
@@ -237,34 +243,6 @@ impl std::ops::Mul for Affine {
             tx: p.x,
             ty: p.y,
         }
-    }
-}
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Color {
-    pub r: u8,
-    pub g: u8,
-    pub b: u8,
-    pub a: u8,
-}
-impl Color {
-    pub const TRANSPARENT: Self = Self::rgba(0, 0, 0, 0);
-    pub const WHITE: Self = Self::rgb(255, 255, 255);
-    pub const BLACK: Self = Self::rgb(0, 0, 0);
-    pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
-        Self::rgba(r, g, b, 255)
-    }
-    pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
-        Self { r, g, b, a }
-    }
-    /// Scale an existing opacity by a factor between zero and one.
-    pub fn opacity(self, factor: f32) -> Self {
-        Self {
-            a: (self.a as f32 * factor.clamp(0., 1.)).round() as u8,
-            ..self
-        }
-    }
-    pub const fn hex(v: u32) -> Self {
-        Self::rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
     }
 }
 /// A four-byte OpenType feature and its numeric parameter.

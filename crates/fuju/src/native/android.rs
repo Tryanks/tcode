@@ -1,3 +1,4 @@
+pub(super) mod accessibility;
 pub(crate) mod ime;
 use jni::{JNIEnv, JavaVM, errors::Result, objects::JObject};
 

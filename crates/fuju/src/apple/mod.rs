@@ -242,7 +242,11 @@ fn encode_text(
     let (glyphs, faces) = shaper.shape(text, font);
     let gray = if smooth { tone(*color) } else { 0 };
     let rgb = u32::from_be_bytes([0, color.r, color.g, color.b]);
+    let visible = pen_range(draw, origin.x, font.size);
     for g in glyphs {
+        if !visible.contains(&g.x) {
+            continue;
+        }
         let (x, sx) = quarter((origin.x + g.x) * scale + offset.x);
         let (y, sy) = quarter((origin.y + g.y) * scale + offset.y);
         let face = &faces[g.face];

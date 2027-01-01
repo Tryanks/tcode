@@ -338,6 +338,18 @@ impl App {
         if next == old {
             return;
         }
+        // A keyboard or a smaller window can cover the focused field
+        // without changing the size of the field itself. Do not undo a
+        // deliberate scroll away from the caret.
+        if next.visual_viewport() != old.visual_viewport()
+            && let Some(id) = self.focus
+            && let Some(caret) = self.caret()
+            && self.tree.borrow().nodes[id].viewport.intersects(caret)
+            && old.visual_viewport().intersects(caret)
+        {
+            self.follow_caret = Some(id);
+            self.tree.borrow_mut().changed = true;
+        }
         if next.size != old.size || next.scale != old.scale {
             self.size = next.size;
             self.scale = next.scale;

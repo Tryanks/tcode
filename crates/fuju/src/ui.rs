@@ -164,6 +164,12 @@ pub trait Element: 'static {
         None
     }
 }
+impl<E: Element> From<E> for Box<dyn Element> {
+    fn from(element: E) -> Self {
+        Box::new(element)
+    }
+}
+
 struct Painted<F>(F);
 impl<F: Fn(&mut Canvas<'_>) + 'static> Element for Painted<F> {
     fn paint(&self, canvas: &mut Canvas<'_>) {
@@ -182,6 +188,7 @@ pub(crate) struct FieldVersion {
 }
 pub(crate) type Handler = Box<dyn FnMut(&mut Cx, &Event) -> bool>;
 type Adjustment = Box<dyn Fn(&mut Arrangement)>;
+mod inline;
 mod properties;
 use properties::{Properties, Property};
 
@@ -261,14 +268,15 @@ pub(crate) struct Node {
     pub spans: Vec<TextSpan>,
     pub text_marks: Vec<(std::ops::Range<usize>, Color)>,
     pub links: Vec<std::ops::Range<usize>>,
+    pub inline: Option<Box<inline::InlineData>>,
     pub text_layout: Rc<TextLayout>,
-    pub snapshot: Option<crate::app::LayoutSnapshot>,
     pub text_geometry: Option<State<Option<TextGeometry>>>,
     pub text_width: f32,
     pub text_revision: Option<Box<TextRevision>>,
-    pub editor: Option<EditBuffer>,
+    pub editor: Option<edit::SharedEditor>,
     pub edit_listener: Option<EditListener>,
     pub field_version: Option<FieldVersion>,
+    pub edit_buffer: Option<EditBuffer>,
     pub editing: Option<State<Option<TextInputState>>>,
     pub value: Option<State<String>>,
     pub placeholder: String,
@@ -283,7 +291,9 @@ pub(crate) struct Node {
     pub effective_opacity: f32,
     pub effective_enabled: bool,
     pub painted_as_field: bool,
+    pub styled_text: bool,
     pub interaction: Option<State<Interaction>>,
+    pub layout_sample: Option<Rc<RefCell<LayoutSample>>>,
     pub geometry: Option<State<Geometry>>,
     pub observed: Option<compose::Observed>,
     pub observed_children: Option<compose::ObservedChildren>,
@@ -415,14 +425,15 @@ impl Tree {
             spans: Vec::new(),
             text_marks: Vec::new(),
             links: Vec::new(),
+            inline: None,
             text_layout: self.empty_text.clone(),
-            snapshot: None,
             text_geometry: None,
             text_width: f32::NAN,
             text_revision: None,
             editor: None,
             edit_listener: None,
             field_version: None,
+            edit_buffer: None,
             editing: None,
             value: None,
             placeholder: String::new(),
@@ -437,7 +448,9 @@ impl Tree {
             effective_opacity: 1.,
             effective_enabled: true,
             painted_as_field: false,
+            styled_text: false,
             interaction: None,
+            layout_sample: None,
             geometry: None,
             observed: None,
             observed_children: None,
@@ -634,16 +647,34 @@ impl Ui<'_> {
             .role(Role::Image)
             .prop(image, true, |n, v| n.image = Some(v))
     }
+    /// Attach an editor to an existing draft. Only one view can hold
+    /// the live selection and input-method session at a time.
+    pub fn editor(&mut self, buffer: EditBuffer) -> View<'_> {
+        let mut v = self.field();
+        let editor = buffer.mount(&mut v);
+        let convention = v.tree.borrow().editing_convention;
+        editor.borrow_mut().convention = convention;
+        v.modify(move |n| {
+            n.text = Some(editor.borrow().text().into());
+            n.editor = Some(editor);
+            n.edit_buffer = Some(buffer);
+        })
+    }
+
+    fn field(&mut self) -> View<'_> {
+        self.add().role(Role::TextInput).modify(|n| {
+            n.scrollable = true;
+            n.cursor = Some(Cursor::Text);
+            n.clip = true;
+            n.focusable = true;
+        })
+    }
     pub fn text_field(&mut self, value: State<String>) -> View<'_> {
         let mut editor = Editor::default();
         editor.convention = self.tree.borrow().editing_convention;
-        let mut v = self.add().role(Role::TextInput).modify(|n| {
-            n.editor = Some(EditBuffer::new(editor));
-            n.scrollable = true;
-            n.cursor = Some(Cursor::Text);
+        let mut v = self.field().modify(|n| {
+            n.editor = Some(Rc::new(RefCell::new(editor)));
             n.value = Some(value);
-            n.clip = true;
-            n.focusable = true;
         });
         v.set_text(value);
         v
@@ -651,23 +682,25 @@ impl Ui<'_> {
     pub fn canvas(&mut self, paint: impl Fn(&mut Canvas<'_>) + 'static) -> View<'_> {
         self.element(Painted(paint))
     }
-    pub fn element(&mut self, element: impl Element) -> View<'_> {
-        Self::attach(self.add(), element)
+    /// Mount a custom leaf. Both a concrete [Element] and a
+    /// `Box<dyn Element>` from a runtime-selected factory work here.
+    pub fn element(&mut self, element: impl Into<Box<dyn Element>>) -> View<'_> {
+        Self::attach(self.add(), element.into())
     }
     /// Mount ordinary children under a custom element. The element controls
     /// their size, placement and drawing order through [Element::layout].
     pub fn element_with_children(
         &mut self,
-        element: impl Element,
+        element: impl Into<Box<dyn Element>>,
         children: impl FnOnce(&mut Ui),
     ) -> View<'_> {
         let v = self
             .container(children)
             .modify(|n| n.layout.placed = Some(Vec::new()));
-        Self::attach(v, element)
+        Self::attach(v, element.into())
     }
-    fn attach<'a>(view: View<'a>, element: impl Element) -> View<'a> {
-        let v = view.modify(|n| n.custom = Some(Box::new(element)));
+    fn attach<'a>(view: View<'a>, element: Box<dyn Element>) -> View<'a> {
+        let v = view.modify(|n| n.custom = Some(element));
         let id = v.id;
         let tree = v.tree.clone();
         v.rt.bind(
@@ -745,6 +778,28 @@ impl View<'_> {
     pub fn id(&self) -> NodeId {
         self.id
     }
+    /// Like [Ui::effect] in the scope that built this view. A decorator can
+    /// subscribe to placement or interaction and still return the same view.
+    pub fn effect<T: 'static>(
+        &mut self,
+        read: impl Fn(&Rx) -> T + 'static,
+        apply: impl FnMut(&mut Cx, T) + 'static,
+    ) {
+        self.rt.effect(self.scope, read, apply)
+    }
+    /// Attach a weak delivery address without borrowing the parent builder.
+    /// The address closes with the current mounting scope, as in [Ui::inbox].
+    pub fn inbox<T: Send + 'static>(
+        &mut self,
+        receive: impl FnMut(&mut Cx, T) + 'static,
+    ) -> Addr<T> {
+        self.rt.inbox(self.scope, receive)
+    }
+    /// Register cleanup with this view's existing scope. Hiding or moving
+    /// a view does not dispose the scope.
+    pub fn on_dispose(&mut self, cleanup: impl FnOnce() + 'static) {
+        self.rt.on_dispose(self.scope, cleanup)
+    }
     pub fn interaction(&mut self) -> Read<Interaction> {
         let mut t = self.tree.borrow_mut();
         t.nodes[self.id]
@@ -781,7 +836,7 @@ impl View<'_> {
             };
             if n.text.as_deref() != Some(&s) {
                 if let Some(editor) = n.editor.as_mut() {
-                    editor.edit().sync(&s)
+                    editor.borrow_mut().sync(&s)
                 }
                 n.text = Some(s.into());
                 tree.change(id, true);
@@ -908,12 +963,13 @@ impl View<'_> {
     }
     /// Apply styles to ranges of the text in UTF-8 bytes.
     pub fn spans(self, spans: impl Input<Vec<TextSpan>>) -> Self {
-        self.property(Property::Spans, spans, |n, spans| {
-            if n.spans != spans {
-                n.spans = spans;
-                n.text_revision = None;
-            }
-        })
+        self.modify(|n| n.styled_text = true)
+            .property(Property::Spans, spans, |n, spans| {
+                if n.spans != spans {
+                    n.spans = spans;
+                    n.text_revision = None;
+                }
+            })
     }
     pub fn text_options(self, options: impl Input<TextOptions>) -> Self {
         self.property(Property::TextOptions, options, |n, mut options| {
@@ -1077,8 +1133,7 @@ impl View<'_> {
     }
     pub fn field_options(self, options: impl Input<FieldOptions>) -> Self {
         self.property(Property::FieldOptions, options, |n, mut options| {
-            if let Some(e) = &n.editor {
-                let mut e = e.edit();
+            if let Some(mut e) = n.editor.as_deref().map(RefCell::borrow_mut) {
                 if n.properties.read_only {
                     options.read_only = e.options.read_only;
                 }
@@ -1091,8 +1146,7 @@ impl View<'_> {
     }
     pub fn read_only(self, read_only: impl Input<bool>) -> Self {
         self.property(Property::ReadOnly, read_only, |n, read_only| {
-            if let Some(e) = &n.editor {
-                let mut e = e.edit();
+            if let Some(mut e) = n.editor.as_deref().map(RefCell::borrow_mut) {
                 e.options.read_only = read_only;
                 if read_only && e.is_composing() {
                     e.apply(&TextEdit::Cancel);
@@ -1104,16 +1158,14 @@ impl View<'_> {
     /// Validate a complete candidate value. Preedit remains private until commit.
     pub fn filter_edit(self, accept: impl Fn(&str) -> bool + 'static) -> Self {
         self.modify(|n| {
-            if let Some(e) = &n.editor {
-                let mut e = e.edit();
+            if let Some(mut e) = n.editor.as_deref().map(RefCell::borrow_mut) {
                 e.set_filter(accept)
             }
         })
     }
     pub fn multiline(self) -> Self {
         self.wrap().modify(|n| {
-            if let Some(e) = &n.editor {
-                let mut e = e.edit();
+            if let Some(mut e) = n.editor.as_deref().map(RefCell::borrow_mut) {
                 e.multiline = true
             }
         })

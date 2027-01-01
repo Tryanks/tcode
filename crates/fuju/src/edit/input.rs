@@ -258,7 +258,7 @@ impl Editor {
     }
 
     pub fn set_filter(&mut self, accept: impl Fn(&str) -> bool + 'static) {
-        self.filter = Some(Box::new(accept));
+        self.filter = Some(std::rc::Rc::new(accept));
     }
     fn allowed(&self, text: &str) -> bool {
         !self.options.read_only

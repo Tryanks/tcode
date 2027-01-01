@@ -1,40 +1,15 @@
 //! Text editing works in UTF-8 offsets. Preedit is never committed to the model.
 use crate::*;
-use std::{
-    cell::{Ref, RefCell, RefMut},
-    ops::Range,
-    rc::Rc,
-};
-
-#[derive(Default, Clone)]
-pub struct EditBuffer(Rc<RefCell<Editor>>);
-
-impl EditBuffer {
-    pub fn new(editor: Editor) -> Self {
-        Self(Rc::new(RefCell::new(editor)))
-    }
-    pub fn read(&self) -> Ref<'_, Editor> {
-        self.0.borrow()
-    }
-    pub fn edit(&self) -> RefMut<'_, Editor> {
-        self.0.borrow_mut()
-    }
-    pub(crate) fn same(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
-}
-impl std::fmt::Debug for EditBuffer {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("EditBuffer").finish_non_exhaustive()
-    }
-}
-
+use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
+mod buffer;
+pub use buffer::EditBuffer;
+pub(crate) use buffer::SharedEditor;
 mod commands;
 pub use commands::*;
 mod input;
 pub use input::*;
-type Filter = Box<dyn Fn(&str) -> bool>;
+type Filter = std::rc::Rc<dyn Fn(&str) -> bool>;
 
 #[derive(Clone, Default)]
 struct Snapshot {

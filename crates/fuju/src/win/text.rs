@@ -448,7 +448,11 @@ impl Shaper {
             }
         };
         let (clip, scale, offset) = glyph_space(list, clip);
+        let visible = pen_range(draw, origin.x, font.size);
         for g in glyphs {
+            if !visible.contains(&g.x) {
+                continue;
+            }
             let (x, sx) = quarter((origin.x + g.x) * scale + offset.x);
             let (y, sy) = quarter((origin.y + g.y) * scale + offset.y);
             let size = g.size * scale;

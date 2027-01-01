@@ -283,3 +283,31 @@ fn back_does_not_cross_a_popup_or_skip_the_focused_navigation_stack() {
     assert!(!app.can_go_back());
     assert!(!app.go_back());
 }
+
+#[test]
+fn a_configured_shortcut_follows_the_focused_windows_convention() {
+    let shortcut: Shortcut = "Primary+Shift+P".parse().unwrap();
+    let mut app = App::new(|ui| {
+        ui.root()
+            .bind_key(shortcut.clone(), Invoke("search"))
+            .on_action(|_, action: &Invoke| action.0 == "search");
+    });
+    app.set_editing_convention(EditingConvention::Apple);
+    assert!(app.key_input("cmd-shift-p".parse().unwrap()));
+    assert!(!app.key_input("ctrl+shift+p".parse().unwrap()));
+    app.set_editing_convention(EditingConvention::Standard);
+    assert!(app.key_input(shortcut.press(EditingConvention::Standard)));
+    assert!(app.key_input("Ctrl + Shift + p".parse().unwrap()));
+    assert!(!app.key_input("cmd-shift-p".parse().unwrap()));
+    assert_eq!(
+        "Primary+p".parse::<KeyInput>(),
+        Err(fuju::ParseKeyError::NeedsConvention)
+    );
+    for invalid in ["", "Ctrl-", "Cmd+Meta+p", "Ctrl+[]", "Ctrl+Returnn", "A-B"] {
+        assert!(invalid.parse::<Shortcut>().is_err(), "{invalid}");
+    }
+    assert_eq!("Ctrl++".parse::<KeyInput>().unwrap().key, "+");
+    assert_eq!("Alt+-".parse::<KeyInput>().unwrap().key, "-");
+    assert_eq!("Ctrl+[KeyQ]".parse::<KeyInput>().unwrap().code, "KeyQ");
+    assert_eq!("Shift+左".parse::<KeyInput>().unwrap().key, "左");
+}

@@ -1,7 +1,9 @@
 //! Event-loop host. Use `run` for a single window, `run_windows` for several,
 //! or `run_android` with a NativeActivity. Use [launch] for a custom event loop.
 use crate::*;
-use accesskit_winit::{Adapter, Event as Access, WindowEvent as AccessEvent};
+#[cfg(not(target_os = "android"))]
+use accesskit_winit::Adapter;
+use accesskit_winit::{Event as Access, WindowEvent as AccessEvent};
 use std::sync::Arc;
 pub use winit;
 use winit::{
@@ -49,6 +51,9 @@ pub struct WindowSpec {
     pub title: String,
     pub attributes: winit::window::WindowAttributes,
     hook: Option<host::Hook>,
+    // The accessibility delegate belongs to the Activity, not its EGL/Vulkan surface.
+    #[cfg(target_os = "android")]
+    accessibility: Option<accesskit_android::InjectingAdapter>,
     #[cfg(all(target_os = "android", feature = "webview"))]
     paused_pages: Option<webview::WebViews>,
 }
@@ -107,6 +112,8 @@ impl WindowSpec {
             backend: Default::default(),
             title: title.into(),
             hook: None,
+            #[cfg(target_os = "android")]
+            accessibility: None,
             #[cfg(all(target_os = "android", feature = "webview"))]
             paused_pages: None,
             attributes: Window::default_attributes().with_inner_size(LogicalSize::new(900., 640.)),
@@ -191,6 +198,7 @@ struct Surface {
     composition: composition::Stack,
     renderer: Renderer,
     scene: Scene,
+    #[cfg(not(target_os = "android"))]
     adapter: Adapter,
     window: Arc<Window>,
     pointer: Point,
@@ -269,9 +277,10 @@ impl Surface {
             .with_title(&spec.title)
             .with_visible(false);
         let window = Arc::new(events.create_window(attrs).map_err(|e| e.to_string())?);
+        #[cfg(not(target_os = "android"))]
+        let adapter = Adapter::with_event_loop_proxy(events, &window, proxy.clone());
         #[cfg(target_os = "ios")]
         environment::attach_scene(&window, spec.attributes.visible)?;
-        let adapter = Adapter::with_event_loop_proxy(events, &window, proxy.clone());
         let id = window.id();
         #[cfg(target_os = "windows")]
         environment::observe(&window, proxy.clone());
@@ -280,6 +289,10 @@ impl Surface {
         #[cfg(target_os = "android")]
         let keyboard = {
             use winit::platform::android::ActiveEventLoopExtAndroid;
+            if spec.accessibility.is_none() {
+                spec.accessibility =
+                    android::accessibility::attach(events.android_app(), id, proxy.clone())?;
+            }
             let input = android::ime::Keyboard::new(events.android_app(), proxy.clone());
             if input.is_none() {
                 spec.app.update_window(|info| info.fullscreen = false);
@@ -314,6 +327,7 @@ impl Surface {
             #[cfg(all(feature = "composition", not(target_os = "android")))]
             composition: Default::default(),
             scene: Scene::default(),
+            #[cfg(not(target_os = "android"))]
             adapter,
             pointer: Point::ZERO,
             mods: Modifiers::default(),
@@ -393,8 +407,13 @@ impl Surface {
     }
 
     fn update_access(&mut self) {
-        self.adapter
-            .update_if_active(|| accessibility::update(&self.spec.app, &self.spec.title));
+        #[cfg(not(target_os = "android"))]
+        let adapter = &mut self.adapter;
+        #[cfg(target_os = "android")]
+        let Some(adapter) = self.spec.accessibility.as_mut() else {
+            return;
+        };
+        adapter.update_if_active(|| accessibility::update(&self.spec.app, &self.spec.title));
     }
     fn input(&mut self, event: WindowEvent, clipboard: &mut Clipboard) -> Result<(), String> {
         let app = &mut self.spec.app;
@@ -759,6 +778,7 @@ impl ApplicationHandler<HostEvent> for Host {
                 return Ok(());
             };
             let s = &mut host.windows[i];
+            #[cfg(not(target_os = "android"))]
             s.adapter.process_event(&s.window, &event);
             if matches!(
                 event,

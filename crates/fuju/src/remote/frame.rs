@@ -24,7 +24,7 @@ enum Content {
         clips: std::sync::Arc<[ClipShape]>,
         transform: Affine,
         opacity: f32,
-        placeholder: Option<(String, Font, Color)>,
+        placeholder: Option<(String, Font, Color, f32)>,
     },
 }
 
@@ -90,8 +90,15 @@ impl PaintTarget for Dom {
         let wire_id = self
             .fields
             .place(id, f, self.focused == Some(id), &mut self.messages);
-        let placeholder = (self.fields.empty(id) && !f.placeholder.is_empty())
-            .then(|| (f.placeholder.clone(), f.font.clone(), f.color));
+        let placeholder = (self.fields.empty(id) && !f.placeholder.is_empty()).then(|| {
+            let height = if f.multiline {
+                f.line_height
+            } else {
+                f.local_bounds.height
+            };
+            let baseline = 0.5 * height + 0.35 * f.font.size;
+            (f.placeholder.clone(), f.font.clone(), f.color, baseline)
+        });
         self.record(
             id,
             Content::Field {
@@ -223,7 +230,14 @@ impl Dom {
         };
         begin_node(&mut self.encoder.ops, slot.id, self.size);
         match &slot.content {
-            Content::Item(item) => self.encoder.item(item, self.size, bitmap),
+            Content::Item(d) => self.encoder.draw_in(
+                self.size,
+                d.clip,
+                &d.clips,
+                d.opacity,
+                d.transform,
+                |encoder| encoder.item(&d.paint, bitmap),
+            ),
             Content::Field {
                 wire_id: field,
                 bounds: r,
@@ -232,34 +246,24 @@ impl Dom {
                 transform: t,
                 opacity,
                 placeholder,
-            } => {
-                self.encoder.clip(*clip);
-                self.encoder.push_shapes(clips);
-                self.encoder.ops.byte(14);
-                self.encoder.ops.floats([t.a, t.b, t.c, t.d, t.tx, t.ty]);
-                if *opacity < 1. {
-                    self.encoder.ops.byte(12);
-                    self.encoder.ops.byte(0);
-                    self.encoder.ops.float(*opacity);
-                }
-
-                if let Some((s, font, c)) = placeholder {
-                    self.encoder.clip(*r);
-                    let baseline = Point::new(r.x, r.y + 0.5 * r.height + 0.35 * font.size);
-                    self.encoder
-                        .text(baseline, s, font, Color { a: c.a / 2, ..*c }, 0.);
-                    self.encoder.ops.byte(11);
-                }
-                self.encoder.ops.byte(22);
-                self.encoder.ops.int(*field);
-                self.encoder.ops.rect(*r);
-                if *opacity < 1. {
-                    self.encoder.ops.byte(13);
-                }
-                self.encoder.ops.byte(15);
-                self.encoder.pop_shapes(clips);
-                self.encoder.ops.byte(11);
-            }
+            } => self
+                .encoder
+                .draw_in(self.size, *clip, clips, *opacity, *t, |encoder| {
+                    if let Some((s, font, c, baseline)) = placeholder {
+                        encoder.clip(*r);
+                        encoder.text(
+                            Point::new(r.x, r.y + baseline),
+                            s,
+                            font,
+                            Color { a: c.a / 2, ..*c },
+                            0.,
+                        );
+                        encoder.ops.byte(11);
+                    }
+                    encoder.ops.byte(22);
+                    encoder.ops.int(*field);
+                    encoder.ops.rect(*r);
+                }),
         }
         self.encoder.ops.byte(4);
         self.records.push(Record {
@@ -344,27 +348,51 @@ impl Encoder {
             self.ops.byte(15);
         }
     }
-    fn item(&mut self, d: &Draw, size: Size, bitmap: i32) {
-        if d.clips.iter().any(|c| c.transform.inverse().is_none()) {
+    fn draw_in(
+        &mut self,
+        size: Size,
+        clip: Rect,
+        shapes: &[ClipShape],
+        opacity: f32,
+        t: Affine,
+        draw: impl FnOnce(&mut Self),
+    ) {
+        if shapes.iter().any(|c| c.transform.inverse().is_none()) {
             return;
         }
-        let clip = d.clip != Rect::from(size);
-        if clip {
-            self.clip(d.clip)
-        }
-        self.push_shapes(&d.clips);
-        if d.opacity < 1. {
+        // Give the opacity layer the actual viewport before applying any
+        // transforms. In a clipped scroller WebKit can cull a zero-sized
+        // layer even when its transformed descendants are in view.
+        let pop = if opacity < 1. {
             self.ops.byte(12);
-            self.ops.byte(0);
-            self.ops.float(d.opacity);
-        }
-        let t = d.transform;
+            self.ops.byte(1); // hasBounds
+            self.ops.float(opacity);
+            self.ops.rect(clip);
+            self.ops.floats([0.; 4]);
+            Some(13)
+        } else if clip != Rect::from(size) {
+            self.clip(clip);
+            Some(11)
+        } else {
+            None
+        };
+        self.push_shapes(shapes);
         if t != Affine::IDENTITY {
             self.ops.byte(14);
             self.ops.floats([t.a, t.b, t.c, t.d, t.tx, t.ty]);
         }
+        draw(self);
+        if t != Affine::IDENTITY {
+            self.ops.byte(15)
+        }
+        self.pop_shapes(shapes);
+        if let Some(op) = pop {
+            self.ops.byte(op)
+        }
+    }
+    fn item(&mut self, paint: &Paint, bitmap: i32) {
         let o = &mut self.ops;
-        match &d.paint {
+        match paint {
             Paint::Panel {
                 rect,
                 color,
@@ -470,16 +498,6 @@ impl Encoder {
                 FillRule::NonZero,
                 (*stroke > 0.).then(|| Stroke::new(*stroke)).as_ref(),
             ),
-        }
-        if t != Affine::IDENTITY {
-            self.ops.byte(15)
-        }
-        if d.opacity < 1. {
-            self.ops.byte(13)
-        }
-        self.pop_shapes(&d.clips);
-        if clip {
-            self.ops.byte(11)
         }
     }
     fn text(&mut self, origin: Point, text: &str, font: &Font, color: Color, width: f32) {

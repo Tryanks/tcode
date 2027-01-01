@@ -68,7 +68,7 @@ impl App {
         }
     }
 
-    pub(super) fn cancel_scroll(&mut self) {
+    pub(in crate::app) fn cancel_scroll(&mut self) {
         self.stop_motion();
         self.pointer.middle = None;
     }

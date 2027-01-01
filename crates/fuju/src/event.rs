@@ -158,12 +158,18 @@ pub enum ScrollSource {
     MiddleButton,
     Touch,
     Keyboard,
+    Accessibility,
 }
 impl ScrollSource {
     pub fn is_user(self) -> bool {
         matches!(
             self,
-            Self::Wheel | Self::Trackpad | Self::MiddleButton | Self::Touch | Self::Keyboard
+            Self::Wheel
+                | Self::Trackpad
+                | Self::MiddleButton
+                | Self::Touch
+                | Self::Keyboard
+                | Self::Accessibility
         )
     }
 }

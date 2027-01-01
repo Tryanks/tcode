@@ -7,7 +7,7 @@ impl Node {
         if self.text_width == width {
             return;
         }
-        let editor = self.editor.as_ref().map(EditBuffer::read);
+        let editor = self.editor.as_ref().map(|e| e.borrow());
         let content = if let Some(e) = &editor {
             e.presented()
         } else if let Some(text) = &self.text {
@@ -40,12 +40,24 @@ impl Node {
                 .filter(|s| s.as_ref() == content.as_ref())
                 .cloned()
                 .unwrap_or_else(|| content.as_ref().into());
+            let extended;
+            let spans = if let Some(inline) = self.inline.as_ref().filter(|i| !i.boxes.is_empty()) {
+                extended = self
+                    .spans
+                    .iter()
+                    .chain(inline.boxes.iter().map(|(_, span)| span))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                &extended
+            } else {
+                &self.spans
+            };
             TextRevision::new(text, width, options).typeset(
                 &mut self.text_revision,
                 &mut self.text_layout,
                 fonts,
                 &self.inherited_font,
-                &self.spans,
+                spans,
             );
         }
         self.text_width = width;
@@ -78,7 +90,7 @@ impl Node {
             return;
         };
         let clip = inverse.bounds(self.draw_clip);
-        let y = clip.y - self.padding.y + self.editor.as_ref().map_or(0., |e| e.read().offset.y);
+        let y = clip.y - self.padding.y + self.editor.as_ref().map_or(0., |e| e.borrow().offset.y);
         let lines = self
             .text_layout
             .line_range(y - revision.margin..y + clip.height + revision.margin);
@@ -160,7 +172,7 @@ impl Node {
                 - self
                     .editor
                     .as_ref()
-                    .map_or(Point::ZERO, |e| e.read().offset);
+                    .map_or(Point::ZERO, |e| e.borrow().offset);
             let lines = self
                 .text_revision
                 .as_ref()
@@ -172,7 +184,7 @@ impl Node {
                 }
             }
             if let Some(e) = &self.editor {
-                let e = e.read();
+                let e = e.borrow();
                 if e.text().is_empty() && !e.is_composing() && !self.placeholder.is_empty() {
                     let y = self
                         .text_layout
@@ -369,6 +381,7 @@ impl Tree {
         for &id in &self.order {
             if let Some(n) = self.nodes.get_mut(id) {
                 n.layout.visible = false;
+                n.sample_layout();
             }
         }
         self.order.clear();
@@ -513,8 +526,8 @@ impl Tree {
                 el.arrange(n.content_size, &n.inherited_font, fonts)
             }
             n.typeset(fonts, n.content_size.width);
-            if let Some(e) = &n.editor {
-                let mut e = e.edit();
+            if let Some(e) = &mut n.editor {
+                let mut e = e.borrow_mut();
                 e.viewport = n.content_size;
                 n.scroll_max = Point::new(
                     (n.text_layout.size.width + 1. - n.content_size.width).max(0.),
@@ -530,6 +543,7 @@ impl Tree {
                     n.scroll_source = ScrollSource::Focus;
                 }
                 n.scroll = e.offset;
+                world = world * Affine::translate(-e.offset.x, -e.offset.y);
                 n.redraw |= old != e.offset;
             }
             opacity *= n.opacity;
@@ -570,8 +584,9 @@ impl Tree {
         }
         if let Some(e) = &n.editor {
             let geometry = n.text_geometry();
-            e.edit().geometry = geometry;
+            e.borrow_mut().geometry = geometry;
         }
+        n.sample_layout();
         let after = n.custom.is_some();
         if let Some(placed) = &n.layout.placed {
             for i in 0..placed.len() {

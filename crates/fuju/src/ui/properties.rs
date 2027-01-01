@@ -15,6 +15,7 @@ pub(super) enum Property {
     Font,
     FontSize,
     Spans,
+    InlineAt,
     TextOptions,
     LineHeight,
     TextAlign,
@@ -127,8 +128,8 @@ impl View<'_> {
                         Color | Corners | Background | Gradient | Border | BorderColor
                         | Shadows => tree.change(id, false),
                         Width | Height | Position | Gap | Padding | Font | FontSize | Spans
-                        | TextOptions | LineHeight | TextAlign | ImageOptions | Visible
-                        | FieldOptions | ReadOnly => tree.change(id, true),
+                        | InlineAt | TextOptions | LineHeight | TextAlign | ImageOptions
+                        | Visible | FieldOptions | ReadOnly => tree.change(id, true),
                     }
                 }
             });

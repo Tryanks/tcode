@@ -5,6 +5,7 @@
 pub(crate) mod composition;
 mod data;
 mod readback;
+mod text;
 mod textures;
 
 use crate::{
@@ -443,9 +444,13 @@ impl Painter {
         target: &TextureView,
     ) -> Result<(), String> {
         let data = &mut self.instances;
-        data.reset(size, scale);
-        self.textures
-            .prepare((&self.device, &self.queue), &self.pipelines, scene, data)?;
+        self.textures.prepare(
+            (&self.device, &self.queue),
+            &self.pipelines,
+            scene,
+            (size, scale),
+            data,
+        )?;
         let [width, height] = [(size.width * scale).round(), (size.height * scale).round()];
         let mut uniforms = [0u32; 12];
         uniforms[0] = width.to_bits();
@@ -512,7 +517,7 @@ impl Painter {
                 pass.set_pipeline(&p.pipeline);
                 pass.set_bind_group(0, p.group.as_ref().unwrap(), &[]);
                 if matches!(kind, Kind::Mask | Kind::Sprite) {
-                    pass.set_bind_group(1, &self.textures.groups[batch.texture as usize], &[])
+                    pass.set_bind_group(1, self.textures.group(batch.texture), &[])
                 }
                 pass.draw(0..4, batch.start..batch.start + batch.count);
             }

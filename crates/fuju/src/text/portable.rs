@@ -44,7 +44,7 @@ impl Families {
 /// A clone shares the same font inventory, shaping cache and fallback choices.
 #[derive(Clone)]
 pub struct PortableFonts {
-    system: Rc<RefCell<FontSystem>>,
+    pub(crate) system: Rc<RefCell<FontSystem>>,
     families: Rc<RefCell<Families>>,
 }
 impl Default for PortableFonts {
@@ -90,7 +90,7 @@ impl PortableFonts {
         self.families.borrow_mut().0.clear();
         self.system.borrow_mut().db_mut().load_font_data(bytes)
     }
-    fn buffer(&self, text: &str, font: &Font, scale: f32) -> Option<Buffer> {
+    pub(crate) fn buffer(&self, text: &str, font: &Font, scale: f32) -> Option<Buffer> {
         let mut fs = self.system.borrow_mut();
         if fs.db().is_empty() {
             return None;

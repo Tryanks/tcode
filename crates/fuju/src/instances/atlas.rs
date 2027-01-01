@@ -26,6 +26,10 @@ pub(crate) struct Tile {
     pub offset: Point,
 }
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) type GlyphKey = cosmic_text::CacheKey;
+
+#[cfg(any(target_vendor = "apple", target_os = "windows"))]
 #[derive(PartialEq, Eq, Hash)]
 pub(crate) struct GlyphKey {
     pub face: usize,
@@ -50,6 +54,21 @@ pub(crate) struct Upload {
 pub(crate) trait Device {
     type Texture;
     fn texture(&self, w: u32, h: u32, color: bool) -> Result<Self::Texture, String>;
+
+    /// A constrained device may have to resample large images or paths.
+    /// The caller supplies premultiplied RGBA or one byte of coverage.
+    fn max_edge(&self) -> u32 {
+        16384
+    }
+    fn fit(
+        &self,
+        width: u32,
+        height: u32,
+        _color: bool,
+        _bytes: &[u8],
+    ) -> Result<(u32, u32, Vec<u8>), String> {
+        Err(format!("Unsupported atlas upload size {width} × {height}"))
+    }
 }
 
 type VectorCache = HashMap<(usize, u32), (Arc<crate::Vector>, Rect, Tile)>;
@@ -155,6 +174,14 @@ impl<T> Atlas<T> {
         bytes: &[u8],
         offset: Point,
     ) -> Result<Tile, String> {
+        let fitted;
+        let (width, height, bytes) = if width.max(height) > device.max_edge() {
+            let (w, h, data) = device.fit(width, height, color, bytes)?;
+            fitted = data;
+            (w, h, fitted.as_slice())
+        } else {
+            (width, height, bytes)
+        };
         if !(1..=16384).contains(&width) || !(1..=16384).contains(&height) {
             return Err(format!("Unsupported atlas upload size {width} × {height}"));
         }
@@ -194,18 +221,22 @@ impl<T> Atlas<T> {
         if let Some((_, tile)) = self.images.get(&key) {
             return Ok(*tile);
         }
-        let tile = self.upload(
-            device,
-            image.width,
-            image.height,
-            true,
-            &image.pixels,
-            Point::ZERO,
-        )?;
-        // Only caller-supplied RGBA is straight. Core Text's color glyphs
-        // already arrive premultiplied. Padding bytes in this upload are zero.
-        let start = self.uploads.last().unwrap().offset;
-        super::premultiply(&mut self.pixels[start..]);
+        // Caller-supplied RGBA is straight. Premultiply before any
+        // filtering. Normally this can happen in the staging buffer.
+        let large = image.width.max(image.height) > device.max_edge();
+        let mut resized;
+        let bytes = if large {
+            resized = image.pixels.to_vec();
+            super::premultiply(&mut resized);
+            &resized[..]
+        } else {
+            &image.pixels
+        };
+        let tile = self.upload(device, image.width, image.height, true, bytes, Point::ZERO)?;
+        if !large {
+            let start = self.uploads.last().unwrap().offset;
+            super::premultiply(&mut self.pixels[start..]);
+        }
         self.images.insert(key, (image.pixels.clone(), tile));
         Ok(tile)
     }
@@ -378,6 +409,18 @@ pub(crate) fn glyph_space(instances: &mut Instances, clip: u32) -> (u32, f32, Po
     (instances.push_clip(c), scale, offset)
 }
 
+/// Keep overhangs around the visible part of a long run. Pens and clip
+/// edges live in local logical pixels, before subpixel raster placement.
+pub(crate) fn pen_range(draw: &Draw, x: f32, em: f32) -> std::ops::RangeInclusive<f32> {
+    let Some(inverse) = draw.transform.inverse() else {
+        return f32::NEG_INFINITY..=f32::INFINITY;
+    };
+    let visible = inverse.bounds(draw.clip);
+    let margin = 4. * em;
+    visible.x - x - margin..=visible.right() - x + margin
+}
+
+#[cfg(any(target_vendor = "apple", target_os = "windows", test))]
 pub(crate) fn quarter(p: f32) -> (f32, u8) {
     let q = (p * 4.).round() * 0.25;
     (q.floor(), ((q - q.floor()) * 4.) as u8)

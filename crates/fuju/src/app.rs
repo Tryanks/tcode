@@ -32,6 +32,7 @@ pub struct App {
     size: Size,
     scale: f32,
     focus: Option<NodeId>,
+    follow_caret: Option<NodeId>,
     focus_path: Vec<NodeId>,
     hover: Option<NodeId>,
     pressed: Option<NodeId>,
@@ -77,6 +78,7 @@ impl App {
             size: WindowInfo::default().size,
             scale: 1.,
             focus: None,
+            follow_caret: None,
             focus_path: vec![],
             hover: None,
             pressed: None,
@@ -179,6 +181,14 @@ impl App {
         if t.layout_dirty || t.structure {
             t.compute(self.fonts.as_ref(), self.size);
         }
+        // Placing an editor consumes its one-shot request to follow the
+        // insertion point. Its containing scroll views need that request too.
+        if let Some(id) = self.focus
+            && let Some(editor) = t.nodes.get(id).and_then(|n| n.editor.as_ref())
+            && editor.borrow().follow
+        {
+            self.follow_caret = Some(id);
+        }
         t.place_all(self.fonts.as_ref(), self.size);
     }
     pub fn flush(&mut self) {
@@ -199,6 +209,7 @@ impl App {
             // moving any node. Finish publication even in that case.
             if self.sync_overlays()
                 || self.release_inactive_targets()
+                || self.reveal_caret()
                 || self.deliver_requests()
                 || self.report_scroll()
             {
@@ -223,12 +234,12 @@ impl App {
             if n.list.is_some() {
                 changed |= t.publish_list(&mut self.rt, id);
             }
+            if let Some(buffer) = n.edit_buffer {
+                changed |= buffer.placed(&mut self.rt, n.scope, id);
+            }
             if let Some(state) = n.editing {
                 let input = n.layout.visible.then(|| n.input_state()).flatten();
                 changed |= self.rt.run(n.scope, |cx| state.set(cx, input));
-            }
-            if let Some(snapshot) = &n.snapshot {
-                snapshot.replace((n.geometry(), n.text_geometry()));
             }
             if let Some(state) = n.text_geometry {
                 changed |= self.rt.run(n.scope, |cx| state.set(cx, n.text_geometry()));
@@ -292,7 +303,9 @@ impl App {
                 false
             });
             let n = &mut tree.nodes[id];
-            let native = fields && n.editor.is_some() && active;
+            // A native plain input would obscure styled runs and inline
+            // children. Keep the editing path stable even for empty spans.
+            let native = fields && n.editor.is_some() && !n.styled_text && active;
             if !native && !after {
                 n.prepare_text_paint();
             }
@@ -388,7 +401,7 @@ impl App {
         };
         if !n.effective_enabled
             || !editor
-                .edit()
+                .borrow_mut()
                 .submit(text, TextSelection::new(selection.start, selection.end))
         {
             return false;
@@ -406,7 +419,7 @@ impl App {
         let t = self.tree.borrow();
         let n = t.nodes.get(self.focus?)?;
         let r = if let Some(e) = &n.editor {
-            let e = e.read();
+            let e = e.borrow();
             if e.options.read_only {
                 return None;
             }
@@ -438,7 +451,7 @@ impl Tree {
 
 impl Node {
     fn field(&self, reports_paste: bool) -> Option<Field> {
-        let e = self.editor.as_ref()?.read();
+        let e = self.editor.as_ref()?.borrow();
         Some(Field {
             reports_paste,
             disabled: !self.effective_enabled,

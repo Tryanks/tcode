@@ -186,6 +186,8 @@ pub enum AccessAction {
     Blur,
     Reveal,
     ScrollTo(Point),
+    /// Move by a distance in local logical pixels, limited to this viewport.
+    ScrollBy(Point),
     Expand(bool),
     SetValue(String),
     SetNumber(f64),
@@ -236,7 +238,7 @@ impl App {
                 info.checked = Some(if n.selected { Toggle::On } else { Toggle::Off });
             }
             if let Some(editor) = &n.editor {
-                let editor = editor.read();
+                let editor = editor.borrow();
                 info.read_only |= editor.options.read_only;
                 if editor.options.purpose == InputPurpose::Password {
                     info.value = None;
@@ -269,7 +271,7 @@ impl App {
                 selected: n.selected,
                 focusable: n.focusable,
                 clickable: n.clickable,
-                scroll: n.scrollable.then_some((n.scroll, n.scroll_max)),
+                scroll: (n.scrollable && n.user_scroll).then_some((n.scroll, n.scroll_max)),
                 modal,
             });
         }
@@ -301,11 +303,25 @@ impl App {
                 self.reveal(id);
                 true
             }
-            AccessAction::ScrollTo(offset) => {
-                if entry.scroll.is_none() || !offset.x.is_finite() || !offset.y.is_finite() {
+            AccessAction::ScrollTo(p) | AccessAction::ScrollBy(p) => {
+                let Some((_, max)) = entry.scroll else {
+                    return false;
+                };
+                if !p.x.is_finite() || !p.y.is_finite() {
                     return false;
                 }
-                self.scroll_to(id, offset);
+                self.cancel_scroll();
+                let mut tree = self.tree.borrow_mut();
+                let node = &mut tree.nodes[id];
+                if matches!(action, AccessAction::ScrollBy(_)) {
+                    if node.scroll_by(p) == Point::ZERO {
+                        return false;
+                    }
+                } else {
+                    node.scroll_to(Point::new(p.x.clamp(0., max.x), p.y.clamp(0., max.y)));
+                }
+                node.scroll_source = ScrollSource::Accessibility;
+                tree.changed = true;
                 true
             }
             AccessAction::SetValue(text) if self.field(id).is_some() => {

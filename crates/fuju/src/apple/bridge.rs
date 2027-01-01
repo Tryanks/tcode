@@ -40,6 +40,7 @@ pub(super) struct Metrics {
 pub(super) struct Caret {
     pub utf16: i64,
     pub x: f32,
+    pub edges: u32,
 }
 
 #[derive(Default, Clone, Copy)]

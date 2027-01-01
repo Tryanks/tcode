@@ -283,3 +283,265 @@ fn a_committed_input_and_its_selection_reach_observers_together() {
     app.event_with_clipboard(Event::Cut, |_| true);
     assert!(app.edit(id, "changed".to_owned(), 3..5));
 }
+
+#[test]
+fn an_embedded_view_follows_preedit_and_the_fields_own_scroll() {
+    #[derive(Default)]
+    struct Host {
+        fields: Vec<NodeId>,
+    }
+    impl PaintTarget for Host {
+        fn places_fields(&self) -> bool {
+            true
+        }
+        fn begin(&mut self, _: Color) {
+            self.fields.clear()
+        }
+        fn field(&mut self, id: NodeId, _: &Field) {
+            self.fields.push(id)
+        }
+        fn draw(&mut self, _: &Draw) {}
+        fn end(&mut self) {}
+    }
+    let mut app = App::new(|ui| {
+        let value = ui.state("aa\u{fffc}".to_owned());
+        let mut field = ui
+            .text_field(value)
+            .size(59., 27.)
+            .font_size(10.)
+            .padding(2.25)
+            .test_id("edit");
+        let input = field.editing();
+        field.inline_children(|ui| {
+            ui.row(|_| {}).size(16.25, 12.).test_id("chip").inline_at(
+                input.select(|s| {
+                    s.as_ref()
+                        .and_then(|s| s.text.find(OBJECT_REPLACEMENT))
+                        .unwrap_or(usize::MAX)
+                }),
+                InlineAlign::Center,
+            );
+        });
+        let plain = ui.state(String::new());
+        ui.text_field(plain).size(120., 27.).test_id("plain");
+    });
+    app.flush();
+    let field = app.find("edit").unwrap();
+    let chip = app.find("chip").unwrap();
+    app.focus(Some(field));
+    let before = app.bounds(chip).unwrap();
+    let mut host = Host::default();
+    app.paint(&mut host);
+    assert_eq!(host.fields, [app.find("plain").unwrap()]);
+    let mark = "拼音yinyue";
+    assert!(app.apply_edit(
+        field,
+        TextEdit::Mark {
+            range: Some(2..2),
+            text: mark.into(),
+            selection: None
+        }
+    ));
+    assert!(app.geometry(field).unwrap().scroll.x > 0.);
+    assert_eq!(
+        app.bounds(chip),
+        app.text_geometry(field)
+            .unwrap()
+            .object_rect(2 + mark.len())
+    );
+    assert!(app.apply_edit(field, TextEdit::Cancel));
+    assert_eq!(app.bounds(chip), Some(before));
+    assert_eq!(app.focused(), Some(field));
+}
+
+#[test]
+fn deleting_a_mark_after_an_inline_object_leaves_the_object_in_place() {
+    for embedded in [false, true] {
+        let mut app = App::new(|ui| {
+            let value = ui.state(String::from("\u{fffc}\u{301}z"));
+            let field = ui.text_field(value).test_id("input");
+            if embedded {
+                field.spans(vec![TextSpan::object(
+                    0,
+                    InlineObject::new(Size::new(10., 15.)),
+                )]);
+            }
+        });
+        let field = app.find("input").unwrap();
+        app.focus(Some(field));
+        app.apply_edit(field, TextEdit::Select(TextSelection::caret(5)));
+        app.event(Event::TextCommand(TextCommand::Delete(Movement::Backward)));
+        assert_eq!(
+            app.field(field).unwrap().text,
+            if embedded { "\u{fffc}z" } else { "z" }
+        );
+        app.event(Event::TextCommand(TextCommand::Undo));
+        app.apply_edit(field, TextEdit::Select(TextSelection::caret(0)));
+        app.event(Event::TextCommand(TextCommand::Delete(Movement::Forward)));
+        assert_eq!(
+            app.field(field).unwrap().text,
+            if embedded { "\u{301}z" } else { "z" }
+        );
+    }
+}
+
+#[test]
+fn editor_history_outlives_a_view_but_uncommitted_input_does_not() {
+    let mut handles = None;
+    let mut app = App::new(|ui| {
+        let active = ui.state(true);
+        let draft = ui.edit_buffer(Editor::new("alpha".into()));
+        ui.text(draft.select(|e| format!("{}:{}:{}", e.text(), e.cursor(), e.is_composing())))
+            .test_id("state");
+        ui.show(active, move |ui| {
+            ui.editor(draft).test_id("field").size(140., 32.);
+        });
+        handles = Some((active, draft));
+    });
+    let (active, draft) = handles.unwrap();
+    let first = app.find("field").unwrap();
+    app.focus(Some(first));
+    app.update(|cx| draft.update(cx, |e| e.select(5, 5)));
+    app.event(Event::Text("β".into()));
+    app.event(Event::Preedit {
+        text: "pin".into(),
+        selection: None,
+    });
+    assert!(app.peek(|rx| draft.with(rx, Editor::is_composing)));
+    assert_eq!(app.text_input(first).unwrap().text.as_ref(), "alphaβpin");
+    app.update(|cx| active.set(cx, false));
+    app.peek(|rx| {
+        draft.with(rx, |e| {
+            assert!(!e.is_composing());
+            assert_eq!(e.text(), "alphaβ");
+            assert_eq!(e.cursor(), 7);
+            assert!(e.can_undo());
+        })
+    });
+    app.update(|cx| draft.update(cx, Editor::undo));
+    app.update(|cx| active.set(cx, true));
+    let second = app.find("field").unwrap();
+    assert_ne!(first, second);
+    assert_eq!(app.field(second).unwrap().text, "alpha");
+    assert_eq!(app.field(second).unwrap().selection, 5..5);
+    app.focus(Some(second));
+    app.event(Event::TextCommand(TextCommand::Redo));
+    assert_eq!(app.field(second).unwrap().text, "alphaβ");
+    app.update(|cx| draft.update(cx, |e| e.select(7, 2)));
+    assert_eq!(
+        app.text_input(second).unwrap().selection,
+        TextSelection::new(7, 2)
+    );
+    assert!(!app.apply_edit(first, TextEdit::SelectAll));
+    assert!(
+        app.scene().items.iter().any(
+            |item| matches!(&item.paint,Paint::Text{text,..} if text.as_ref()=="alphaβ:2:false")
+        )
+    );
+}
+
+#[test]
+fn moving_the_draft_between_conditional_views_does_not_retain_their_editing_policy() {
+    let mut flip = None;
+    let mut app = App::new(|ui| {
+        let draft = ui.edit_buffer(Editor::new("preserved".into()));
+        let editing = ui.state(false);
+        flip = Some(editing);
+        ui.show(editing, move |ui| {
+            ui.editor(draft).test_id("write").size(140., 28.);
+        });
+        ui.show(editing.select(|&v| !v), move |ui| {
+            ui.editor(draft)
+                .test_id("read")
+                .read_only(true)
+                .filter_edit(|_| false)
+                .multiline();
+        });
+    });
+    let flip = flip.unwrap();
+    for _ in 0..2 {
+        assert!(
+            app.field(app.find("read").unwrap())
+                .unwrap()
+                .options
+                .read_only
+        );
+        app.update(|cx| flip.set(cx, true));
+        let id = app.find("write").unwrap();
+        assert!(!app.field(id).unwrap().options.read_only);
+        assert!(!app.field(id).unwrap().multiline);
+        assert!(app.apply_edit(
+            id,
+            TextEdit::Replace {
+                range: None,
+                text: "a".into()
+            }
+        ));
+        app.update(|cx| flip.set(cx, false));
+    }
+    assert_eq!(
+        app.field(app.find("read").unwrap()).unwrap().text,
+        "aapreserved"
+    );
+}
+
+#[test]
+fn an_entry_owns_its_draft_across_virtualization_and_retires_it_on_removal() {
+    let mut source = None;
+    let mut app = App::new(|ui| {
+        let rows = ui.keyed::<usize, EditBuffer>();
+        source = Some(rows);
+        ui.list(rows, |ui, key, item| {
+            let draft = ui.peek(|rx| item.get(rx));
+            ui.editor(draft).height(32.).test_id(key.to_string());
+        })
+        .grow()
+        .estimated_row_height(32.)
+        .overscan(0.)
+        .test_id("list");
+    });
+    let rows = source.unwrap();
+    let add = |cx: &mut Cx, i| {
+        rows.or_insert_with(cx, i, |o| o.edit_buffer(Editor::new(format!("item {i}"))))
+            .get(cx)
+    };
+    app.resize(Size::new(180., 96.), 1.);
+    let old = app.update(|cx| {
+        for i in 0..100 {
+            add(cx, i);
+        }
+        add(cx, 0)
+    });
+    let first = app.find("0").unwrap();
+    app.focus(Some(first));
+    app.event(Event::Text("draft ".into()));
+    let list = app.find("list").unwrap();
+    app.scroll_to_row(list, 60, ListAlign::Start);
+    assert_eq!(app.find("0"), None);
+    app.update(|cx| old.update(cx, |e| e.select(5, 1)));
+    app.scroll_to_row(list, 0, ListAlign::Start);
+    let next = app.find("0").unwrap();
+    assert_ne!(first, next);
+    let state = app.text_input(next).unwrap();
+    assert_eq!(state.text.as_ref(), "draft item 0");
+    assert_eq!(state.selection, TextSelection::new(5, 1));
+    app.focus(Some(next));
+    app.event(Event::TextCommand(TextCommand::Undo));
+    assert_eq!(app.field(next).unwrap().text, "item 0");
+    app.event(Event::Preedit {
+        text: "abc".into(),
+        selection: None,
+    });
+    app.update(|cx| {
+        rows.remove(cx, &0);
+        add(cx, 0);
+        rows.move_to(cx, &0, 0);
+    });
+    // Reinserting above the new anchor leaves the replacement out of view.
+    app.scroll_to_row(list, 0, ListAlign::Start);
+    let fresh = app.find("0").unwrap();
+    assert_ne!(fresh, next);
+    assert_eq!(app.update(|cx| old.try_update(cx, Editor::redo)), Err(Gone));
+    assert_eq!(app.field(fresh).unwrap().text, "item 0");
+    assert_eq!(app.text_input(fresh).unwrap().marked, None);
+}

@@ -130,9 +130,19 @@ fn same_order_updates_only_changed_content_and_releases_unused_bitmaps() {
     assert_eq!(&added[0][20..], [128, 64, 0, 128]);
     assert_eq!(added[1][21], 3); // BeginNode, reordered
     items[0].opacity = 0.25;
+    items[0].clip = Rect::new(0., 10., 110., 60.);
+    items[0].transform = Affine::translate(8., 11.);
     let changed = paint(&mut dom, &items);
     assert_eq!(changed.len(), 1);
     assert_eq!(changed[0][21], 24); // KeepNode, with changed child
+    // The first child needs a bounded opacity layer in window coordinates.
+    // WebKit can cull transformed content inside a zero-size layer in a clip.
+    let start = 21 + 13 + 29; // header + KeepNode + BeginNode
+    let layer = &changed[0][start..];
+    assert_eq!(&layer[..2], &[12, 1]); // PushLayer, hasBounds
+    let rect = [0_f32, 10., 110., 60.].map(f32::to_le_bytes);
+    assert_eq!(&layer[6..22], rect.as_flattened());
+    assert_eq!(layer[38], 14); // PushTransform
     let removed = paint(&mut dom, &items[..1]);
     assert_eq!(removed[0][21], 6); // DropNode
     assert_eq!(removed[0][26], 21); // ReleaseBitmap

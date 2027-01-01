@@ -709,3 +709,51 @@ fn a_selection_popup_flips_with_the_keyboard_without_losing_its_contents() {
     app.update(|cx| anchor.set(cx, Some(caret)));
     assert_eq!(app.focused(), Some(menu));
 }
+
+#[test]
+fn the_keyboard_keeps_a_visible_caret_in_view_until_the_user_scrolls_away() {
+    let mut app = App::new(|ui| {
+        let info = ui.window().info();
+        ui.column(|ui| {
+            ui.scroll(|ui| {
+                ui.text("heading").height(220.);
+                let draft = ui.state("First line\n".to_owned());
+                ui.text_field(draft)
+                    .multiline()
+                    .height(120.)
+                    .test_id("input");
+            })
+            .grow()
+            .test_id("port");
+        })
+        .fill()
+        .padding_edges(info.select(|w| w.keyboard));
+    });
+    app.resize(Size::new(312., 365.), 1.5);
+    app.flush();
+    let input = app.find("input").unwrap();
+    let port = app.find("port").unwrap();
+    app.focus(Some(input));
+    app.event(Event::Preedit {
+        text: "pin".into(),
+        selection: None,
+    });
+    let before = app.caret().unwrap();
+    assert!(before.y >= 220. && before.bottom() <= 365.);
+    app.update_window(|w| w.keyboard.bottom = 200.);
+    app.flush();
+    assert!(app.caret().unwrap().bottom() <= 165.01);
+    app.resize(Size::new(312., 285.), 2.);
+    app.flush();
+    let caret = app.caret().unwrap();
+    assert!(caret.y >= 0. && caret.bottom() <= 85.01);
+    assert!(app.text_input(input).unwrap().marked.is_some());
+
+    app.scroll_to(port, Point::ZERO);
+    app.flush();
+    app.update_window(|w| w.keyboard.bottom = 210.);
+    app.flush();
+    assert_eq!(app.geometry(port).unwrap().scroll, Point::ZERO);
+    app.event(Event::Text("拼".into()));
+    assert!(app.caret().unwrap().bottom() <= 75.01);
+}

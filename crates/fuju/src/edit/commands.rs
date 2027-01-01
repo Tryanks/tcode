@@ -178,6 +178,33 @@ impl TextBoundaries<'_> {
             .next()
             .map_or(at, |s| at + s.len())
     }
+    // U+FFFC normally forms one grapheme with a following combining
+    // mark. A placed object is an independent editing unit on both sides.
+    fn step(&self, layout: &TextLayout, at: usize, backward: bool) -> usize {
+        let other = if backward {
+            self.previous(at)
+        } else {
+            self.next(at)
+        };
+        let start = other.min(at);
+        let end = other.max(at);
+        if end - start > OBJECT_REPLACEMENT.len_utf8()
+            && let Some(offset) = self.0[start..end].find(OBJECT_REPLACEMENT)
+        {
+            let pos = start + offset;
+            if layout.object_rect(pos).is_some() {
+                let after = pos + OBJECT_REPLACEMENT.len_utf8();
+                return if backward {
+                    if end > after { after } else { pos }
+                } else if start < pos {
+                    pos
+                } else {
+                    after
+                };
+            }
+        }
+        other
+    }
     pub fn previous_word(&self, at: usize) -> usize {
         self.0[..floor(self.0, at)]
             .split_word_bound_indices()
@@ -266,8 +293,7 @@ impl Editor {
         let mut affinity = Affinity::Downstream;
         let offset = match by {
             Left | Right => return layout.move_visually(hit, by == Left),
-            Backward => boundaries.previous(p),
-            Forward => boundaries.next(p),
+            Backward | Forward => boundaries.step(layout, p, by == Backward),
             WordStart => boundaries.previous_word(p),
             WordEnd => boundaries.word_end(p),
             NextWord => boundaries.next_word(p),
@@ -316,9 +342,7 @@ impl Editor {
             .line_at(offset)
             .and_then(|line| {
                 line.runs.iter().find(|run| {
-                    run.style.object_width.is_some()
-                        && run.range.start < offset
-                        && offset < run.range.end
+                    run.style.object.is_some() && run.range.start < offset && offset < run.range.end
                 })
             })
             .map_or(offset, |r| {
@@ -418,12 +442,12 @@ impl Editor {
                 }
                 let b = TextBoundaries(self.text());
                 let end = if self.cursor() < self.text().len() {
-                    b.next(self.cursor())
+                    b.step(layout, self.cursor(), false)
                 } else {
                     self.cursor()
                 };
-                let middle = b.previous(end);
-                let start = b.previous(middle);
+                let middle = b.step(layout, end, true);
+                let start = b.step(layout, middle, true);
                 if start == middle || self.text()[start..end].contains(['\n', '\r']) {
                     return false;
                 }

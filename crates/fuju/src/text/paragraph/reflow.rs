@@ -67,10 +67,25 @@ impl Revision {
         font: &Font,
         spans: &[TextSpan],
     ) {
-        if previous.as_ref().is_some_and(|p| {
-            p.width == self.width && p.options == self.options && p.text == self.text
-        }) {
-            return;
+        if let Some(p) = previous.as_mut()
+            && p.options == self.options
+            && p.text == self.text
+        {
+            if p.width == self.width {
+                return;
+            }
+            // A trial width cannot change the break points or glyphs of an
+            // unwrapped document. Keep any earlier geometry snapshot intact.
+            if !self.options.wrap && !self.options.ellipsis && self.options.max_lines == usize::MAX
+            {
+                let out = Rc::make_mut(layout);
+                for line in &mut out.lines {
+                    line.position(self.width, self.options.align);
+                }
+                out.truncated = !wrap::fits(out.size.width, self.width);
+                p.width = self.width;
+                return;
+            }
         }
         let measure = (self.text.len() > 4096 && self.options.wrap).then(|| Measuring {
             system,
@@ -95,7 +110,7 @@ impl Revision {
                 spans,
             ));
         }
-        if layout.lines.len() > 1 {
+        if layout.lines.len() > 1 || self.text.len() > 256 {
             self.painted = 0..layout.lines.len();
             self.margin = spans.iter().fold(2. * font.size, |margin, span| {
                 let size = span.style.font.as_ref().unwrap_or(font).size;
@@ -184,11 +199,12 @@ impl Revision {
         out.lines.truncate(head);
         out.size.width = out.lines.iter().fold(0_f32, |w, l| w.max(l.metrics.width));
         out.size.height = out.lines.last().map_or(0., |l| l.top + l.height);
+        let mut styles = SpanSweep::new(spans, new, start..stop);
         let mut pos = start;
         let last = suffix.is_empty().then_some((stop - start, 0));
         for (end, skip) in paragraph_breaks(&new[start..stop]).chain(last) {
             let end = start + end;
-            let p = Paragraph::new(system, &new[pos..end], pos, font, self.options, spans);
+            let p = Paragraph::new(system, &new[pos..end], pos, font, self.options, &mut styles);
             p.layout(out, self.width, skip > 0);
             pos = end + skip;
         }

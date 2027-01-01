@@ -119,9 +119,50 @@ const void *fj_apple_line(FjSlice text, FjFaceRequest primary, FjSlice fallbacks
     }
 }
 
+static FjCaret *caretAt(FjCaret *indices, size_t n, CFIndex pos) {
+    size_t lo = 0, hi = n;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (indices[mid].utf16 < pos) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo == n || indices[lo].utf16 != pos) return NULL;
+    return &indices[lo];
+}
+
 void fj_apple_carets(const void *line, FjCaret *indices, size_t n) {
+    // Repeatedly asking Core Text to find a character in a long line
+    // scans the line again for each caret. Collect both logical edges at
+    // once, in the visual order supplied by Core Text. The trailing edge
+    // belongs to the position after the last UTF-16 unit of the cluster.
+    if (n > 16) {
+        CTLineEnumerateCaretOffsets(line, ^(double x, CFIndex unit, bool leading, bool *stop) {
+            (void)stop;
+            CFIndex pos = unit + (leading ? 0 : 1);
+            FjCaret *caret = caretAt(indices, n, pos);
+            if (!caret) return;
+            if (caret->edges && caret->x != (float)x) caret->edges |= 4;
+            caret->edges |= leading ? 1 : 2;
+            caret->x = x;
+        });
+        // At a reordered run boundary (including bidi controls and tabs),
+        // the visual edges may agree on the secondary position.
+        CFArrayRef runs = CTLineGetGlyphRuns(line);
+        for (CFIndex i = 0; i < CFArrayGetCount(runs); ++i) {
+            CTRunRef run = CFArrayGetValueAtIndex(runs, i);
+            if (!(CTRunGetStatus(run) & (kCTRunStatusRightToLeft | kCTRunStatusNonMonotonic))) continue;
+            CFRange range = CTRunGetStringRange(run);
+            FjCaret *start = caretAt(indices, n, range.location);
+            FjCaret *end = caretAt(indices, n, range.location + range.length);
+            if (start) start->edges = 0;
+            if (end) end->edges = 0;
+        }
+    }
     for (size_t i = 0; i < n; ++i) {
-        indices[i].x = CTLineGetOffsetForStringIndex(line, indices[i].utf16, NULL);
+        // Ask for the primary caret at a direction change or when Core
+        // Text did not report both sides of a grapheme boundary.
+        if (indices[i].edges != 3)
+            indices[i].x = CTLineGetOffsetForStringIndex(line, indices[i].utf16, NULL);
     }
 }
 

@@ -127,8 +127,27 @@ fn upload_paths_draw_and_rebind_arrays_that_grow() {
             if std::ptr::eq(next, &large) {
                 assert_eq!(painter.instances.batches.last().unwrap().start, 512);
             } else {
-                assert_eq!(painter.instances.masks.len(), 1);
+                assert!(!painter.instances.masks.is_empty());
+                assert!(painter.textures.atlas.uploads.is_empty());
             }
+        }
+        // One RGBA bitmap for this line would exceed the raster budget.
+        // Moving deep into the line must still emit only nearby glyphs.
+        let mut log = Scene::default();
+        log.items.push(draw(Paint::Text {
+            text: "W".repeat(9000).into(),
+            origin: Point::new(-8192.25, 38.5),
+            font: Font {
+                size: 36.,
+                ..Font::default()
+            },
+            width: 300_000.,
+            color: Color::WHITE,
+        }));
+        for new in [true, false] {
+            painter.paint(&log, size, 1.25, &view).unwrap();
+            assert!((1..64).contains(&painter.instances.masks.len()));
+            assert_eq!(!painter.textures.atlas.uploads.is_empty(), new);
         }
     }
     device.poll(PollType::wait_indefinitely()).unwrap();

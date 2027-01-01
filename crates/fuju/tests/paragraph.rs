@@ -277,3 +277,227 @@ fn scrolling_a_document_replaces_the_painted_lines_but_keeps_all_caret_positions
         old.layout.lines[750].range.start
     );
 }
+
+#[test]
+fn a_document_can_sample_many_text_boxes_without_keeping_removed_rows_alive() {
+    use std::{cell::RefCell, rc::Rc};
+    let rows = Rc::new(RefCell::new(Vec::new()));
+    let mut flags = None;
+    let mut app = App::new(|ui| {
+        let mounted = ui.state(true);
+        let visible = ui.state(true);
+        flags = Some((mounted, visible));
+        ui.show(mounted, {
+            let rows = rows.clone();
+            move |ui| {
+                rows.borrow_mut().push(
+                    ui.text("a漢אב")
+                        .font_size(10.)
+                        .width(28.)
+                        .clip()
+                        .transform(Affine::translate(2.25, 3.25))
+                        .visible(visible)
+                        .layout_ref(),
+                );
+            }
+        });
+    });
+    app.flush();
+    let (mounted, visible) = flags.unwrap();
+    let first = rows.borrow()[0].clone();
+    let g = first.text().unwrap();
+    let at = |x| g.transform.point(Point::new(x, 5.));
+    assert_eq!(g.hit(at(5.)).unwrap().offset, 1);
+    assert_eq!(g.character_at(at(5.)), Some(0));
+    assert_eq!(g.character_at(at(14.)), Some(1));
+    assert_eq!(g.character_at(at(17.)), Some(6));
+    assert_eq!(g.character_at(at(26.)), Some(4));
+    assert_eq!(g.character_at(at(29.)), None);
+    assert_eq!(g.character_at(at(-1.)), None);
+    app.update(|cx| visible.set(cx, false));
+    assert!(first.attached());
+    assert!(first.geometry().is_none() && first.text().is_none());
+    app.update(|cx| mounted.set(cx, false));
+    app.update(|cx| {
+        visible.set(cx, true);
+        mounted.set(cx, true);
+    });
+    assert!(!first.attached() && first.text().is_none());
+    assert_eq!(rows.borrow()[1].geometry().unwrap().bounds.width, 28.);
+    drop(app);
+    assert!(!rows.borrow()[1].attached());
+}
+
+#[test]
+fn spanning_styles_survive_line_breaks_and_stop_before_the_next_grapheme() {
+    let span = |range, color| TextSpan {
+        range,
+        style: TextStyle {
+            color: Some(color),
+            ..Default::default()
+        },
+    };
+    let layout = TextLayout::styled(
+        &TestFonts,
+        "one\n\ntwo\nx\u{0301}y\nz",
+        &Font::default(),
+        120.,
+        Default::default(),
+        &[span(5..14, Color::BLUE), span(0..10, Color::RED)],
+    );
+    assert_eq!(layout.lines[2].runs[0].style.color, Some(Color::RED));
+    assert_eq!(layout.lines[3].runs[0].text.as_ref(), "x\u{0301}");
+    assert_eq!(layout.lines[3].runs[0].style.color, Some(Color::RED));
+    assert_eq!(layout.lines[3].runs[1].style.color, Some(Color::BLUE));
+    assert_eq!(layout.lines[4].runs[0].style.color, None);
+}
+
+#[test]
+fn inline_objects_wrap_like_characters_and_keep_separate_boxes() {
+    let object = InlineObject {
+        baseline: Some(15.25),
+        ..InlineObject::new(Size::new(23.5, 18.5))
+    };
+    let text = "xx\u{fffc}\u{fffc}\u{0301}z";
+    let spans = vec![TextSpan::object(2, object), TextSpan::object(5, object)];
+    let mut app = App::new(|ui| {
+        ui.text(text)
+            .font_size(10.)
+            .width(30.)
+            .line_height(12.)
+            .wrap()
+            .spans(spans)
+            .test_id("annotated");
+    });
+    let scene = app.scene();
+    let p = app.text_geometry(app.find("annotated").unwrap()).unwrap();
+    let a = p.layout.object_rect(2).unwrap();
+    let b = p.layout.object_rect(5).unwrap();
+    assert_eq!(a.size(), object.size);
+    assert_eq!(b.size(), object.size);
+    assert!(a.y >= 12. && b.y >= a.bottom());
+    assert_eq!(a.y + 15.25, p.layout.line_at(2).unwrap().baseline);
+    assert_eq!(p.layout.character_at(b.center()), Some(5));
+    assert_eq!(p.layout.selection(2..8).count(), 2);
+    assert_eq!(p.layout.selection(5..8).next().unwrap().width, 23.5);
+    assert!(p.layout.object_rect(8).is_none());
+    assert!(scene.items.iter().all(
+        |item| !matches!(&item.paint, Paint::Text { text, .. } if text.contains(OBJECT_REPLACEMENT))
+    ));
+    let clipped = TextLayout::styled(
+        &TestFonts,
+        text,
+        &Font {
+            size: 10.,
+            ..Default::default()
+        },
+        22.,
+        TextOptions {
+            ellipsis: true,
+            ..Default::default()
+        },
+        &[TextSpan::object(2, object)],
+    );
+    assert!(clipped.object_rect(2).is_none());
+    assert_eq!(&*clipped.lines[0].runs.last().unwrap().text, "…");
+}
+
+#[test]
+fn inline_views_keep_their_identity_and_pointer_bounds_through_reflow_and_elision() {
+    let mut controls = None;
+    let mut app = App::new(|ui| {
+        let width = ui.state(110.);
+        let icon_width = ui.state(21.25);
+        let at = ui.state(3_usize);
+        let pressed = ui.state(false);
+        ui.text("AA \u{fffc} BB \u{fffc} end")
+            .inline_children(|ui| {
+                ui.row(|_| {})
+                    .width(icon_width)
+                    .height(16.)
+                    .inline_at(at, InlineAlign::Center)
+                    .on_activate(move |cx| {
+                        pressed.set(cx, true);
+                    })
+                    .test_id("item");
+            })
+            .font_size(10.)
+            .padding(2.25)
+            .line_clamp(2)
+            .width(width)
+            .test_id("line");
+        controls = Some((width, icon_width, at, pressed));
+    });
+    app.flush();
+    let (width, icon_width, at, pressed) = controls.unwrap();
+    let item = app.find("item").unwrap();
+    let line = app.find("line").unwrap();
+    let old = app.bounds(item).unwrap();
+    assert_eq!(old.width, 21.25);
+    assert_eq!(app.text_geometry(line).unwrap().object_rect(3), Some(old));
+    app.update(|cx| {
+        at.set(cx, 10);
+        width.set(cx, 67.);
+        icon_width.set(cx, 34.5);
+    });
+    assert_eq!(app.find("item"), Some(item));
+    let bounds = app.bounds(item).unwrap();
+    assert_eq!(bounds.width, 34.5);
+    assert!(bounds.y > old.y);
+    assert_eq!(
+        app.text_geometry(line).unwrap().object_rect(10),
+        Some(bounds)
+    );
+    let position = bounds.center();
+    assert_eq!(app.hit_test(position), Some(item));
+    app.event(Event::PointerDown {
+        position,
+        button: Button::Primary,
+        modifiers: Modifiers::default(),
+    });
+    app.event(Event::PointerUp {
+        position,
+        button: Button::Primary,
+        modifiers: Modifiers::default(),
+    });
+    assert!(app.peek(|rx| pressed.get(rx)));
+    app.update(|cx| width.set(cx, 25.));
+    assert!(!app.geometry(item).unwrap().arranged);
+    assert_ne!(app.hit_test(position), Some(item));
+    app.update(|cx| width.set(cx, 150.));
+    assert_eq!(app.bounds(item).unwrap().width, 34.5);
+}
+
+#[test]
+fn resizing_a_long_unwrapped_label_repositions_existing_runs() {
+    use std::{cell::Cell, rc::Rc};
+    struct Probe(Rc<Cell<usize>>);
+    impl TextSystem for Probe {
+        fn measure(&self, text: &str, font: &Font) -> TextMetrics {
+            self.0.set(self.0.get() + text.len());
+            TestFonts.measure(text, font)
+        }
+    }
+    let calls = Rc::new(Cell::new(0));
+    let mut width = None;
+    let mut app = App::with_text_system(Probe(calls.clone()), |ui| {
+        let constraint = ui.state(100.);
+        width = Some(constraint);
+        ui.text("אב abc ".repeat(300))
+            .text_align(TextAlign::Right)
+            .width(constraint)
+            .test_id("log");
+    });
+    app.flush();
+    let id = app.find("log").unwrap();
+    let first = app.text_geometry(id).unwrap().layout;
+    assert!(first.truncated);
+    calls.set(0);
+    app.update(|cx| width.unwrap().set(cx, first.size.width + 31.));
+    let second = app.text_geometry(id).unwrap().layout;
+    assert!(!second.truncated);
+    assert_eq!(second.lines[0].left, 31.);
+    assert_eq!(second.lines[0].runs[0].left, 31.);
+    assert_eq!(first.lines[0].runs[0].left, 0.);
+    assert_eq!(calls.get(), 0);
+}

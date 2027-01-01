@@ -3,6 +3,10 @@
 //! Visible lines are always shaped as complete lines.
 use super::*;
 
+pub(super) fn fits(x: f32, limit: f32) -> bool {
+    x <= limit + 0.000_976_562_5 + limit * 0.000_001
+}
+
 struct Stop {
     end: usize,
     advance: f32,
@@ -16,7 +20,7 @@ fn width(runs: &[TextRun]) -> f32 {
 impl Paragraph<'_> {
     pub(super) fn layout(&self, out: &mut TextLayout, width_limit: f32, more: bool) {
         let len = self.text.len();
-        let fits = |x: f32| x <= width_limit + 0.000_976_562_5 + width_limit * 0.000_001;
+        let fits = |x| fits(x, width_limit);
         const BLOCK: usize = 384;
         let mut measured = 0;
         let mut stops = Vec::new();

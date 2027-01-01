@@ -50,6 +50,8 @@ pub struct ScopeId {
     key: OwnerId,
 }
 
+type Cleanup = Box<dyn FnOnce(&mut Tx)>;
+
 #[derive(Default)]
 struct Scope {
     parent: Option<OwnerId>,
@@ -59,7 +61,7 @@ struct Scope {
     tasks: HashSet<TaskId>,
     clock_owner: OnceCell<Rc<()>>,
     inboxes: Vec<InboxId>,
-    cleanup: Vec<Box<dyn FnOnce()>>,
+    cleanup: Vec<Cleanup>,
 }
 
 /// A handle referred to an instance which has already left its owner.
@@ -459,6 +461,11 @@ impl Runtime {
 
     /// Runs on ordinary disposal, after all the owner's child scopes.
     pub fn on_dispose(&mut self, scope: ScopeId, f: impl FnOnce() + 'static) {
+        self.on_detach(scope, move |_| f());
+    }
+
+    /// Internal bindings may have to clear state in a surviving owner.
+    pub(crate) fn on_detach(&mut self, scope: ScopeId, f: impl FnOnce(&mut Tx) + 'static) {
         self.check_scope(scope);
         self.scopes[scope.key].cleanup.push(Box::new(f));
     }
@@ -506,7 +513,7 @@ impl Runtime {
             }
         }
         for f in data.cleanup.into_iter().rev() {
-            f()
+            f(&mut Tx { runtime: self })
         }
         true
     }

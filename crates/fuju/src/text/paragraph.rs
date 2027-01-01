@@ -1,6 +1,11 @@
 //! Paragraph geometry belongs to the core. Each platform measures and draws
 //! the same single-line runs, using its own shaping and fallback fonts.
+mod objects;
+pub use objects::{InlineAlign, InlineObject, OBJECT_REPLACEMENT};
 mod reflow;
+mod styles;
+use styles::SpanSweep;
+pub use styles::{TextSpan, TextStyle};
 mod wrap;
 use super::{TextMetrics, TextSystem};
 use crate::{Canvas, Color, Font, Paint, Point, Rect, Size};
@@ -50,41 +55,6 @@ impl Default for TextOptions {
             ellipsis: false,
             fade: 0.,
         }
-    }
-}
-
-/// A partial style applied to UTF-8 byte offsets. Later spans override
-/// individual attributes, leaving other attributes in place.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TextSpan {
-    pub range: Range<usize>,
-    pub style: TextStyle,
-}
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TextStyle {
-    pub font: Option<Font>,
-    pub color: Option<Color>,
-    pub background: Option<Color>,
-    pub underline: Option<bool>,
-    pub strikethrough: Option<bool>,
-    /// Positive values move the baseline up.
-    pub rise: Option<f32>,
-    pub object_width: Option<f32>,
-    pub object_height: Option<f32>,
-}
-
-impl TextStyle {
-    fn apply(&mut self, next: &Self) {
-        if let Some(font) = &next.font {
-            self.font = Some(font.clone());
-        }
-        self.color = next.color.or(self.color);
-        self.background = next.background.or(self.background);
-        self.underline = next.underline.or(self.underline);
-        self.strikethrough = next.strikethrough.or(self.strikethrough);
-        self.rise = next.rise.or(self.rise);
-        self.object_width = next.object_width.or(self.object_width);
-        self.object_height = next.object_height.or(self.object_height);
     }
 }
 
@@ -176,6 +146,25 @@ pub struct TextLine {
     pub elided: bool,
 }
 impl TextLine {
+    fn position(&mut self, width: f32, align: TextAlign) {
+        let spare = if width.is_finite() {
+            (width - self.metrics.width).max(0.)
+        } else {
+            0.
+        };
+        self.left = match align {
+            TextAlign::Center => spare / 2.,
+            TextAlign::Right => spare,
+            TextAlign::End if !self.rtl => spare,
+            TextAlign::Start if self.rtl => spare,
+            _ => 0.,
+        };
+        let mut x = self.left;
+        for run in &mut self.runs {
+            run.left = x;
+            x += run.metrics.width;
+        }
+    }
     pub fn x(&self, offset: usize) -> f32 {
         self.x_with_affinity(offset, Affinity::Downstream)
     }
@@ -261,7 +250,10 @@ impl TextLayout {
         options: TextOptions,
         spans: &[TextSpan],
     ) -> Self {
-        if spans.iter().any(|s| s.style.object_width.is_some()) {
+        if spans
+            .iter()
+            .any(|s| s.style.object.is_some() && text.get(s.range.clone()) != Some("\u{fffc}"))
+        {
             return Self::embedded(system, text, font, width, options, spans);
         }
         Self::shape(system, text, font, width, options, spans)
@@ -276,7 +268,7 @@ impl TextLayout {
     ) -> Self {
         let mut objects = spans
             .iter()
-            .filter(|s| s.style.object_width.is_some())
+            .filter(|s| s.style.object.is_some())
             .collect::<Vec<_>>();
         objects.sort_by_key(|s| s.range.start);
         let mut compact = String::new();
@@ -295,7 +287,9 @@ impl TextLayout {
             let start = compact.len();
             compact.push('\u{fffc}');
             let mut style = object.style.clone();
-            style.object_width = style.object_width.map(|w| w.max(0.).min(width.max(0.)));
+            if let Some(o) = &mut style.object {
+                o.size.width = o.size.width.clamp(0., width.max(0.));
+            }
             projected.push(TextSpan {
                 range: start..compact.len(),
                 style,
@@ -312,7 +306,7 @@ impl TextLayout {
                 .get(at)
                 .map_or(offset, |&(_, end)| offset.min(end - '\u{fffc}'.len_utf8()))
         };
-        for span in spans.iter().filter(|s| s.style.object_width.is_none()) {
+        for span in spans.iter().filter(|s| s.style.object.is_none()) {
             let mut span = span.clone();
             span.range = project(span.range.start)..project(span.range.end);
             projected.push(span);
@@ -338,13 +332,14 @@ impl TextLayout {
             f32::INFINITY
         };
         let mut result = Self::default();
+        let mut styles = SpanSweep::new(spans, text, 0..text.len());
         let mut start = 0;
         for (end, skip) in paragraph_breaks(text).chain(std::iter::once((text.len(), 0))) {
             if result.lines.len() >= options.max_lines {
                 result.truncated = true;
                 break;
             }
-            let p = Paragraph::new(system, &text[start..end], start, font, options, spans);
+            let p = Paragraph::new(system, &text[start..end], start, font, options, &mut styles);
             p.layout(&mut result, width, skip > 0);
             start = end + skip;
         }
@@ -352,6 +347,26 @@ impl TextLayout {
     }
     pub fn hit(&self, p: Point) -> usize {
         self.hit_caret(p).offset
+    }
+    /// Start of the grapheme whose advance contains this point. Unlike a
+    /// caret hit, this rejects padding, space past a line end and ellipses.
+    pub fn character_at(&self, p: Point) -> Option<usize> {
+        let i = self.lines.partition_point(|l| l.top + l.height <= p.y);
+        let line = self.lines.get(i)?;
+        if p.y < line.top {
+            return None;
+        }
+        let i = line.runs.partition_point(|run| run.right() <= p.x);
+        let run = line.runs.get(i)?;
+        if run.range.is_empty() {
+            return None;
+        }
+        let x = p.x - run.left;
+        let pair = run.metrics.carets.windows(2).find(|pair| {
+            let (a, b) = (pair[0].1, pair[1].1);
+            x >= a.min(b) && x < a.max(b)
+        })?;
+        Some(run.range.start + pair[0].0)
     }
     pub fn hit_caret(&self, p: Point) -> TextHit {
         let i = self.lines.partition_point(|l| l.top + l.height <= p.y);
@@ -508,7 +523,7 @@ impl TextLayout {
     ) {
         for line in &self.lines[lines] {
             for run in &line.runs {
-                if run.text.is_empty() || run.style.object_width.is_some() {
+                if run.text.is_empty() || run.style.object.is_some() {
                     continue;
                 }
                 let color = run.style.color.unwrap_or(color);
@@ -583,7 +598,7 @@ impl<'a> Paragraph<'a> {
         start: usize,
         font: &'a Font,
         options: TextOptions,
-        spans: &[TextSpan],
+        styles: &mut SpanSweep<'_>,
     ) -> Self {
         let direction = match options.direction {
             TextDirection::Auto => None,
@@ -594,60 +609,37 @@ impl<'a> Paragraph<'a> {
             .then(|| ParagraphBidiInfo::new(text, direction));
         let base = bidi.as_ref().map_or(Level::ltr(), |b| b.paragraph_level);
         let mut parts: Vec<Part> = Vec::new();
-        if spans.is_empty() && bidi.as_ref().is_none_or(|b| b.is_pure_ltr) {
+        if !styles.overlaps(start..start + text.len())
+            && bidi.as_ref().is_none_or(|b| b.is_pure_ltr)
+        {
             parts.push(Part {
                 bytes: 0..text.len(),
                 level: base,
                 style: TextStyle::default(),
             });
         } else {
-            // Resolve an overlapping set only at a span boundary. An attribute
-            // change inside a grapheme takes effect at the following stop.
-            let mut edges = Vec::new();
-            for (index, span) in spans.iter().enumerate() {
-                if span.range.start >= start + text.len()
-                    || span.range.end <= start
-                    || span.range.is_empty()
-                {
-                    continue;
-                }
-                edges.push((span.range.start, index, true));
-                edges.push((span.range.end, index, false));
-            }
-            edges.sort_unstable();
-            let mut active = std::collections::BTreeSet::new();
-            let mut next = 0;
-            let mut style = TextStyle::default();
-            for (i, g) in text.grapheme_indices(true) {
-                let level = bidi.as_ref().map_or(base, |b| b.levels[i]);
-                if next < edges.len() && edges[next].0 <= start + i {
-                    while next < edges.len() && edges[next].0 <= start + i {
-                        let (_, index, add) = edges[next];
-                        if add {
-                            active.insert(index);
-                        } else {
-                            active.remove(&index);
-                        }
-                        next += 1;
-                    }
-                    style = TextStyle::default();
-                    for &index in &active {
-                        style.apply(&spans[index].style);
+            let mut from = 0;
+            while from < text.len() {
+                let end = styles.segment_end(start + from, start + text.len()) - start;
+                for (i, g) in text[from..end].grapheme_indices(true) {
+                    let i = from + i;
+                    let style = styles.at(start + i);
+                    let level = bidi.as_ref().map_or(base, |b| b.levels[i]);
+                    if style.object.is_none()
+                        && let Some(prev) = parts.last_mut()
+                        && prev.level == level
+                        && &prev.style == style
+                    {
+                        prev.bytes.end += g.len();
+                    } else {
+                        parts.push(Part {
+                            bytes: i..i + g.len(),
+                            level,
+                            style: style.clone(),
+                        });
                     }
                 }
-                if let Some(prev) = parts.last_mut()
-                    && prev.level == level
-                    && prev.style == style
-                    && style.object_width.is_none()
-                {
-                    prev.bytes.end += g.len();
-                } else {
-                    parts.push(Part {
-                        bytes: i..i + g.len(),
-                        level,
-                        style: style.clone(),
-                    });
-                }
+                from = end;
             }
         }
         Self {
@@ -662,11 +654,10 @@ impl<'a> Paragraph<'a> {
     }
     fn run(&self, bytes: Range<usize>, style: &TextStyle, rtl: bool, text: &str) -> TextRun {
         let font = style.font.as_ref().unwrap_or(self.font);
-        let mut metrics = self.system.measure(text, font);
-        if let Some(width) = style.object_width {
-            metrics.width = width;
-            metrics.carets = vec![(0, 0.), (text.len(), width)];
-        }
+        let mut metrics = match style.object {
+            Some(object) => object.metrics(font, bytes.len()),
+            None => self.system.measure(text, font),
+        };
         // Some engines use the paragraph edge for the last position in
         // an isolated RTL run. The run's own endpoints are unambiguous.
         if !text.is_empty() {
@@ -769,8 +760,7 @@ impl<'a> Paragraph<'a> {
         let elided = clip && self.options.ellipsis;
         if elided {
             let mut style = runs.last().map(|r| r.style.clone()).unwrap_or_default();
-            style.object_width = None;
-            style.object_height = None;
+            style.object = None;
             let mut end = bytes.end;
             let mut ellipsis = self.run(end..end, &style, self.base.is_rtl(), "…");
             if runs.iter().map(|r| r.metrics.width).sum::<f32>() + ellipsis.metrics.width > width {
@@ -804,9 +794,13 @@ impl<'a> Paragraph<'a> {
         if runs.is_empty() {
             metrics = self.system.measure("", self.font);
         }
+        let mut object_height = None::<f32>;
         let mut minimum = self.font.size * 1.2;
         let mut carets = Vec::new();
         for run in &runs {
+            if let Some(object) = run.style.object {
+                object_height = Some(object_height.unwrap_or_default().max(object.size.height));
+            }
             let rise = run.style.rise.unwrap_or_default();
             metrics.ascent = metrics.ascent.max(run.metrics.ascent + rise);
             metrics.descent = metrics.descent.max(run.metrics.descent - rise);
@@ -830,31 +824,11 @@ impl<'a> Paragraph<'a> {
             .options
             .line_height
             .filter(|h| h.is_finite() && *h > 0.)
-            .unwrap_or((metrics.ascent + metrics.descent).max(minimum))
-            .max(
-                runs.iter()
-                    .filter_map(|r| r.style.object_height)
-                    .fold(0., f32::max),
-            );
+            .unwrap_or((metrics.ascent + metrics.descent).max(minimum));
+        let height = object_height.map_or(height, |h| {
+            height.max(h).max(metrics.ascent + metrics.descent)
+        });
         let baseline = top + (height + metrics.ascent - metrics.descent) / 2.;
-        let spare = if width.is_finite() {
-            (width - metrics.width).max(0.)
-        } else {
-            0.
-        };
-        let rtl = self.base.is_rtl();
-        let left = match self.options.align {
-            TextAlign::Center => spare / 2.,
-            TextAlign::Right => spare,
-            TextAlign::End if !rtl => spare,
-            TextAlign::Start if rtl => spare,
-            _ => 0.,
-        };
-        let mut x = left;
-        for run in &mut runs {
-            run.left = x;
-            x += run.metrics.width;
-        }
         let text = if runs.len() == 1 && !elided {
             runs[0].text.clone()
         } else {
@@ -862,18 +836,20 @@ impl<'a> Paragraph<'a> {
         };
         out.size.width = out.size.width.max(metrics.width);
         out.size.height += height;
-        out.lines.push(TextLine {
+        let mut line = TextLine {
             range: self.start + bytes.start..self.start + bytes.end,
             text,
             metrics,
             baseline,
             top,
             height,
-            left,
+            left: 0.,
             runs,
-            rtl,
+            rtl: self.base.is_rtl(),
             elided,
-        });
+        };
+        line.position(width, self.options.align);
+        out.lines.push(line);
     }
 }
 

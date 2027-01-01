@@ -5,7 +5,10 @@ impl Node {
     /// together. Make both writes before the first flush after this edit.
     pub(super) fn publish_edit(&self, cx: &mut Cx) {
         let Some(editor) = &self.editor else { return };
-        let editor = editor.read();
+        let editor = editor.borrow();
+        if let Some(buffer) = self.edit_buffer {
+            buffer.input(cx);
+        }
         if let Some(value) = self.value
             && self.text.as_deref() != Some(editor.text())
         {
@@ -21,7 +24,7 @@ impl Node {
     }
     pub(super) fn input_state(&self) -> Option<TextInputState> {
         if let Some(e) = &self.editor {
-            Some(e.read().input_state())
+            Some(e.borrow().input_state())
         } else {
             self.custom.as_ref()?.text_input()
         }
@@ -34,10 +37,11 @@ impl App {
             return;
         }
         t.editing_convention = convention;
+        t.changed = true;
         t.shortcuts_changed();
         for n in t.nodes.values_mut() {
             if let Some(e) = &mut n.editor {
-                e.edit().convention = convention;
+                e.borrow_mut().convention = convention;
             }
         }
         drop(t);
@@ -76,7 +80,7 @@ impl App {
         let t = self.tree.borrow();
         let n = &t.nodes[id];
         if let Some(editor) = &n.editor {
-            editor.read().is_composing()
+            editor.borrow().is_composing()
         } else {
             n.input_state().is_some_and(|s| s.marked.is_some())
         }
@@ -85,7 +89,7 @@ impl App {
         let t = self.tree.borrow();
         let n = t.nodes.get(self.focus?)?;
         if let Some(e) = &n.editor {
-            let e = e.read();
+            let e = e.borrow();
             (!e.options.read_only).then_some(e.options.purpose)
         } else {
             let custom = n.custom.as_ref()?;

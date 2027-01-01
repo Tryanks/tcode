@@ -31,27 +31,19 @@ impl TextGeometry {
                 .hit_caret(self.transform.inverse()?.point(position)),
         )
     }
-    pub fn character_at(&self, position: Point) -> Option<usize> {
-        if !self.visible_at(position) {
+    /// The UTF-8 start of the grapheme under a window-space point.
+    /// A point outside the clip or beyond the last glyph misses.
+    pub fn character_at(&self, point: Point) -> Option<usize> {
+        if !self.visible_at(point) {
             return None;
         }
-        let point = self.transform.inverse()?.point(position);
-        let lines = &self.layout.lines;
-        let line = lines.get(lines.partition_point(|l| l.top + l.height <= point.y))?;
-        if point.y < line.top {
-            return None;
-        }
-        let run = line
-            .runs
-            .get(line.runs.partition_point(|r| r.right() <= point.x))?;
-        let x = point.x - run.left;
-        let pair = run.metrics.carets.windows(2).find(|pair| {
-            let (a, b) = (pair[0].1, pair[1].1);
-            a.min(b) <= x && x < a.max(b)
-        })?;
-        Some(run.range.start + pair[0].0)
+        self.layout
+            .character_at(self.transform.inverse()?.point(point))
     }
-
+    /// Box of a placed inline object in window coordinates, before clipping.
+    pub fn object_rect(&self, offset: usize) -> Option<Rect> {
+        Some(self.transform.bounds(self.layout.object_rect(offset)?))
+    }
     pub fn caret(&self, hit: TextHit) -> Rect {
         self.transform.bounds(self.layout.caret_rect(hit))
     }
@@ -72,7 +64,7 @@ impl Node {
             - self
                 .editor
                 .as_ref()
-                .map_or(Point::ZERO, |e| e.read().offset);
+                .map_or(Point::ZERO, |e| e.borrow().offset);
         Some(TextGeometry {
             layout: self.text_layout.clone(),
             transform: self.world * Affine::translate(offset.x, offset.y),

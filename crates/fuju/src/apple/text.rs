@@ -100,7 +100,10 @@ impl TextSystem for Fonts {
         // code-unit index are identical only before the first non-ASCII scalar.
         for (i, grapheme) in text.grapheme_indices(true) {
             utf16 += grapheme.encode_utf16().count() as i64;
-            indices.push(Caret { utf16, x: 0. });
+            indices.push(Caret {
+                utf16,
+                ..Caret::default()
+            });
             carets.push((i + grapheme.len(), 0.));
         }
         unsafe { fj_apple_carets(line.0, indices.as_mut_ptr(), indices.len()) };
@@ -208,5 +211,22 @@ mod tests {
         );
         assert!(m.carets.windows(2).all(|p| p[0].1 < p[1].1));
         assert!((m.carets.last().unwrap().1 - m.width).abs() < 0.001);
+
+        // Bulk lookup must preserve the primary edge even at reordering
+        // controls, tabs, ligatures and font fallback boundaries.
+        let text = "שלום WAVE 한별〰♦️\u{202e}\t\u{2069}한🧑‍💻e\u{301}汉x";
+        let fonts = Fonts::default();
+        let font = Font::default();
+        let m = fonts.measure(text, &font);
+        let (line, _) = line(&fonts, text, &font);
+        assert!(m.carets.len() > 16);
+        for (i, x) in m.carets {
+            let mut single = Caret {
+                utf16: text[..i].encode_utf16().count() as i64,
+                ..Caret::default()
+            };
+            unsafe { fj_apple_carets(line.0, &mut single, 1) }
+            assert_eq!(x, single.x, "at byte {i}");
+        }
     }
 }

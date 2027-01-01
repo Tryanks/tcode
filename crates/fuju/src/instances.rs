@@ -500,7 +500,6 @@ impl Instances {
     }
 }
 
-#[cfg(any(target_vendor = "apple", target_os = "windows"))]
 pub(crate) mod atlas;
 
 #[cfg(test)]

@@ -505,7 +505,7 @@ impl App {
                         return false;
                     }
                     let event = event.local(Affine::translate(n.padding.x, n.padding.y));
-                    let mut editor = editor.edit();
+                    let mut editor = editor.borrow_mut();
                     let before = editor.revision;
                     let mut transfer = None;
                     let consumed =
@@ -643,13 +643,47 @@ impl App {
     }
     /// Scroll each containing viewport just far enough to show a descendant.
     pub fn reveal(&mut self, id: NodeId) {
-        let Some(mut rect) = self.bounds(id) else {
-            return;
+        if let Some(rect) = self.bounds(id) {
+            self.reveal_rect(id, rect, None);
+        }
+    }
+    pub(super) fn reveal_caret(&mut self) -> bool {
+        let Some(id) = self.follow_caret.take() else {
+            return false;
         };
+        if self.focus != Some(id) {
+            return false;
+        }
+        let Some(caret) = self.caret() else {
+            return false;
+        };
+        let screen = self.window_info().visual_viewport();
+        let view = self.tree.borrow().nodes[id].viewport.intersection(screen);
+        if caret.x >= view.x
+            && caret.y >= view.y
+            && caret.right() <= view.right()
+            && caret.bottom() <= view.bottom()
+        {
+            return false;
+        }
+        self.reveal_rect(id, caret, Some(screen));
+        self.tree.borrow().changed
+    }
+    fn reveal_rect(&mut self, id: NodeId, mut rect: Rect, screen: Option<Rect>) {
         let path = self.path(Some(id));
         let mut t = self.tree.borrow_mut();
-        for &parent in path.iter().skip(1) {
-            let n = &mut t.nodes[parent];
+        // A popup has its own surface placement, even when it bubbles
+        // events to its owner. Scrolling the owner cannot move its contents.
+        let last = path
+            .iter()
+            .position(|id| t.nodes[*id].overlay.is_some())
+            .map_or(path.len(), |i| i + 1);
+        let Some(parents) = path.get(1..last) else {
+            return;
+        };
+        let outer = parents.iter().rfind(|id| t.nodes[**id].scrollable);
+        for parent in parents {
+            let n = &mut t.nodes[*parent];
             if !n.scrollable {
                 continue;
             }
@@ -657,9 +691,20 @@ impl App {
                 continue;
             };
             let local = inv.bounds(rect);
+            let mut view = Rect::from(n.local_size);
+            if outer == Some(parent)
+                && let Some(screen) = screen
+            {
+                view = view.intersection(inv.bounds(screen));
+                if view.is_empty() {
+                    break;
+                }
+            }
             let delta = Point::new(
-                (local.right() - n.local_size.width).max(0.).min(local.x),
-                (local.bottom() - n.local_size.height).max(0.).min(local.y),
+                (local.right() - view.right()).max(0.).min(local.x - view.x),
+                (local.bottom() - view.bottom())
+                    .max(0.)
+                    .min(local.y - view.y),
             );
             let moved = n.scroll_by(delta);
             if moved != Point::ZERO {
@@ -801,7 +846,7 @@ impl App {
                     .editor
                     .as_ref()
                     .unwrap()
-                    .read()
+                    .borrow()
                     .selected()
                     .to_owned()
             };
@@ -809,7 +854,7 @@ impl App {
                 let mut t = self.tree.borrow_mut();
                 let n = &mut t.nodes[id];
                 let editor = n.editor.as_mut().unwrap();
-                editor.edit().replace("");
+                editor.borrow_mut().replace("");
                 self.rt.run(n.scope, |cx| n.publish_edit(cx));
                 t.change(id, true);
             }

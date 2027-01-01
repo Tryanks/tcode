@@ -18,6 +18,7 @@ native = [
     "dep:arboard",
     "dep:clipboard-win",
     "dep:wgpu",
+    "dep:swash",
     "dep:windows",
     "dep:windows-core",
     "dep:pollster",
@@ -30,6 +31,7 @@ native = [
     "dep:async-channel",
     "dep:accesskit",
     "dep:accesskit_winit",
+    "dep:accesskit_android",
 ]
 composition = ["native", "dep:wayland-client", "dep:wayland-protocols", "dep:rustix", "windows?/Win32_Graphics_DirectComposition", "windows?/Win32_Graphics_Direct2D_Common"]
 webview = ["native", "dep:wry", "dep:gtk", "dep:gdkx11", "dep:serde_json", "dep:webkit2gtk", "dep:cairo-rs", "dep:webview2-com", "dep:http"]
@@ -54,8 +56,8 @@ serde_json = { version = "1", optional = true }
 raw-window-handle = { version = "0.6", optional = true }
 bytemuck = { version = "1.25", features = ["derive"], optional = true }
 winit = { version = "0.30", features = ["android-native-activity"], optional = true }
-accesskit = { version = "0.24", optional = true }
-accesskit_winit = { version = "0.32", optional = true }
+accesskit = { version = "0.25.2", optional = true }
+accesskit_winit = { version = "0.34.3", optional = true }
 
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
 arboard = { version = "3", optional = true, default-features = false, features = ["wayland-data-control"] }
@@ -78,6 +80,7 @@ futures-lite = { version = "2", optional = true }
 async-channel = { version = "2", optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
+accesskit_android = { version = "0.9.1", features = ["embedded-dex"], optional = true }
 ndk-context = { version = "0.1", optional = true }
 jni = { version = "0.21", optional = true }
 ndk-sys = { version = "0.6", optional = true, features = ["bitmap"] }
@@ -85,6 +88,7 @@ image = { version = "0.25", default-features = false, optional = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
 cosmic-text = "0.19"
+swash = { version = "0.2", default-features = false, features = ["scale"], optional = true }
 wgpu = { version = "30", default-features = false, features = ["std", "vulkan", "gles", "wgsl"], optional = true }
 pollster = { version = "0.4", optional = true }
 

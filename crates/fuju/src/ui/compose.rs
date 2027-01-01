@@ -1,5 +1,5 @@
 use super::*;
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Presentation {
     pub layout: Style,
     pub stack: bool,
@@ -32,7 +32,8 @@ pub struct Presentation {
     pub corners: Corners,
     pub shadows: Vec<BoxShadow>,
     pub text: Option<Arc<str>>,
-    pub editor: Option<EditBuffer>,
+    pub editor: Option<Rc<RefCell<Editor>>>,
+    pub inline_offsets: Vec<usize>,
     pub placeholder: String,
     pub font: Option<Font>,
     pub text_options: TextOptions,
@@ -82,6 +83,7 @@ impl Default for Presentation {
             shadows: Vec::new(),
             text: None,
             editor: None,
+            inline_offsets: Vec::new(),
             placeholder: String::new(),
             font: None,
             text_options: TextOptions::default(),
@@ -106,7 +108,7 @@ impl Presentation {
             }
         }
         let version = self.editor.as_ref().map(|editor| {
-            let mut e = editor.edit();
+            let mut e = editor.borrow_mut();
             e.convention = tree.editing_convention;
             self.role = Role::TextInput;
             self.cursor = Some(Cursor::Text);
@@ -129,11 +131,26 @@ impl Presentation {
             n.layout.placed = None;
         }
         let new_editor = match (&n.editor, &self.editor) {
-            (Some(a), Some(b)) => !a.same(b),
+            (Some(a), Some(b)) => !Rc::ptr_eq(a, b),
             (None, None) => false,
             _ => true,
         };
-        let layout = replaced
+        let inline = n
+            .inline
+            .as_deref()
+            .map_or(&[][..], |i| i.offsets.as_slice())
+            != self.inline_offsets;
+        if inline {
+            if self.inline_offsets.is_empty() {
+                n.layout.placed = None;
+                n.inline = None;
+            } else {
+                n.layout.placed.get_or_insert_default();
+                n.inline.get_or_insert_default().offsets = self.inline_offsets;
+            }
+        }
+        let layout = inline
+            || replaced
             || n.overlay.is_some() != self.popup.is_some()
             || new_editor
             || match (&n.field_version, &version) {
@@ -191,7 +208,7 @@ impl Presentation {
             };
         n.key = self.test_id;
         n.actions.clear();
-        n.snapshot = None;
+        n.layout_sample = None;
         n.adjust = None;
         n.captured_keys.clear();
         n.shortcuts.clear();
@@ -218,6 +235,7 @@ impl Presentation {
             n.text = self.text;
             n.font = self.font;
             n.text_options = self.text_options;
+            n.styled_text = !self.spans.is_empty() || n.inline.is_some();
             n.spans = self.spans;
             if !scrollable {
                 n.scroll = Point::ZERO;
@@ -264,20 +282,6 @@ impl Presentation {
 }
 
 impl View<'_> {
-    pub fn on_dispose(&mut self, f: impl FnOnce() + 'static) {
-        self.rt.on_dispose(self.scope, f);
-    }
-
-    pub fn watch<T: 'static>(
-        &mut self,
-        read: impl Fn(&Rx) -> T + 'static,
-        f: impl FnMut(&mut Cx, T) + 'static,
-    ) {
-        self.rt.effect(self.scope, read, f)
-    }
-}
-
-impl View<'_> {
     pub fn take_focus(&mut self) {
         let target = self.target();
         self.rt.run(self.scope, |cx| target.focus(cx));
@@ -288,10 +292,6 @@ type OnLayout = Box<dyn FnMut(&mut Cx, Geometry)>;
 pub(super) type Observed = Rc<RefCell<Option<OnLayout>>>;
 
 impl View<'_> {
-    pub fn inbox<T: Send + 'static>(&mut self, f: impl FnMut(&mut Cx, T) + 'static) -> Addr<T> {
-        self.rt.inbox(self.scope, f)
-    }
-
     pub fn observe_geometry(&mut self, f: impl FnMut(&mut Cx, Geometry) + 'static) {
         let mut tree = self.tree.borrow_mut();
         let node = &mut tree.nodes[self.id];
@@ -303,7 +303,7 @@ impl View<'_> {
         node.observed = Some(listener.clone());
         drop(tree);
         let geometry = self.geometry();
-        self.watch(
+        self.effect(
             move |rx| geometry.get(rx),
             move |cx, layout| {
                 if let Some(f) = listener.borrow_mut().as_mut() {
@@ -337,7 +337,7 @@ impl View<'_> {
         node.observed_children = Some(listener.clone());
         drop(tree);
         let geometry = self.child_geometry();
-        self.watch(
+        self.effect(
             move |rx| {
                 geometry.with(rx, |boxes| {
                     boxes
