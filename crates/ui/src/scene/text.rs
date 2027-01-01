@@ -15,18 +15,6 @@ pub struct RunStyle {
 }
 
 impl RunStyle {
-    pub fn over(self, other: Self) -> Self {
-        Self {
-            color: self.color.or(other.color),
-            background: self.background.or(other.background),
-            weight: self.weight.or(other.weight),
-            italic: self.italic.or(other.italic),
-            underline: self.underline || other.underline,
-            strike: self.strike || other.strike,
-            alpha: self.alpha.or(other.alpha),
-        }
-    }
-
     pub(crate) fn span(self, range: Range<usize>, text: &Typography) -> TextSpan {
         let font = if self.weight.is_some() || self.italic.is_some() {
             Some(fuju::Font {
@@ -58,48 +46,6 @@ impl RunStyle {
 }
 
 pub type Run = (Range<usize>, RunStyle);
-
-pub fn overlay_runs(
-    base: impl IntoIterator<Item = Run>,
-    marks: impl IntoIterator<Item = Run>,
-) -> std::vec::IntoIter<Run> {
-    let mut edges = Vec::new();
-    for (i, (span, style)) in base.into_iter().chain(marks).enumerate() {
-        if !span.is_empty() {
-            edges.push((span.start, i, Some(style)));
-            edges.push((span.end, i, None));
-        }
-    }
-    edges.sort_unstable_by_key(|(index, ..)| *index);
-    let mut active = std::collections::BTreeMap::new();
-    let mut output: Vec<Run> = Vec::new();
-    let mut start = 0;
-    for (position, index, value) in edges {
-        if position > start && !active.is_empty() {
-            let style = active
-                .values()
-                .copied()
-                .fold(RunStyle::default(), |under, over: RunStyle| {
-                    over.over(under)
-                });
-            if let Some((range, previous)) = output.last_mut()
-                && *previous == style
-                && range.end == start
-            {
-                range.end = position;
-            } else {
-                output.push((start..position, style));
-            }
-        }
-        if let Some(value) = value {
-            active.insert(index, value);
-        } else {
-            active.remove(&index);
-        }
-        start = position;
-    }
-    output.into_iter()
-}
 
 pub struct RichText {
     pub(super) text: Arc<str>,

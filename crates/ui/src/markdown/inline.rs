@@ -1,33 +1,14 @@
 use crate::ui_prelude::*;
-use std::{
-    ops::Range,
-    rc::Rc,
-    sync::{Arc, Mutex},
-};
+use std::{ops::Range, rc::Rc, sync::Arc};
 
 use super::{
-    nodes::LinkMark,
+    nodes::{InlineNode, LinkMark},
     selection::{PaintedRun, RunOrigin},
     state::{MarkdownState, PendingContextTarget, PendingLinkMenu},
 };
 use crate::scene::{Control, Key, RunStyle, Typography};
 use crate::widgets::tooltip::Tooltip;
 use fuju::{Button, Cursor, Event, TextSpan, TextStyle};
-
-#[derive(Debug, Default, PartialEq)]
-pub(super) struct InlineState {
-    pub(super) text: SmolStr,
-}
-
-impl InlineState {
-    pub(super) fn shared(text: SmolStr) -> Arc<Mutex<Self>> {
-        Arc::new(Mutex::new(Self { text }))
-    }
-
-    pub(super) fn set_text(&mut self, text: SmolStr) {
-        self.text = text;
-    }
-}
 
 struct Segment {
     origin: RunOrigin,
@@ -51,11 +32,11 @@ fn shifted(range: &Range<usize>, by: usize) -> Range<usize> {
 }
 
 impl Inline {
-    pub(super) fn empty(id: ViewKey, view: Model<MarkdownState>) -> Self {
+    pub(super) fn new(id: impl Into<ViewKey>, view: Model<MarkdownState>, text: String) -> Self {
         Self {
-            id,
+            id: id.into(),
             view,
-            text: String::new(),
+            text,
             links: vec![],
             highlights: vec![],
             font_overrides: vec![],
@@ -64,21 +45,9 @@ impl Inline {
         }
     }
 
-    pub(super) fn new(
-        id: impl Into<ViewKey>,
-        view: Model<MarkdownState>,
-        state: Arc<Mutex<InlineState>>,
-        links: Vec<(Range<usize>, LinkMark)>,
-        highlights: Vec<(Range<usize>, RunStyle)>,
-        font_overrides: Vec<(Range<usize>, SmolStr)>,
-    ) -> Self {
-        Self {
-            text: state.lock().unwrap().text.to_string(),
-            links,
-            highlights,
-            font_overrides,
-            ..Self::empty(id.into(), view)
-        }
+    pub(super) fn highlighted(mut self, runs: Vec<(Range<usize>, RunStyle)>) -> Self {
+        self.highlights = runs;
+        self
     }
 
     pub(super) fn origin(mut self, origin: Option<RunOrigin>) -> Self {
@@ -92,35 +61,61 @@ impl Inline {
         self
     }
 
-    pub(super) fn push_text(&mut self, origin: RunOrigin, run: super::inline_flow::TextRun) {
+    pub(super) fn push_text(
+        &mut self,
+        node: &InlineNode,
+        origin: Option<RunOrigin>,
+        cx: &ClientUi,
+    ) {
         let at = self.text.len();
-        self.text.push_str(&run.text);
-        self.font_overrides.extend(
-            run.fonts
-                .into_iter()
-                .map(|(range, family)| (shifted(&range, at), family)),
-        );
-        for (range, mark) in run.links {
-            let range = shifted(&range, at);
-            if let Some((prior, link)) = self.links.last_mut()
-                && *link == mark
-                && prior.end == range.start
+        self.text.push_str(&node.text);
+        if let Some(origin) = origin {
+            self.segments.push(Segment {
+                origin,
+                text: node.text.clone(),
+                at,
+            });
+        }
+        for (range, mark) in &node.marks {
+            if range.is_empty() {
+                continue;
+            }
+            let range = shifted(range, at);
+            let mut style = RunStyle {
+                weight: mark.bold.then_some(700),
+                italic: mark.italic.then_some(true),
+                strike: mark.strikethrough,
+                ..Default::default()
+            };
+            if mark.code {
+                style.background = Some(cx.theme().muted);
+                self.font_overrides
+                    .push((range.clone(), cx.theme().mono_font_family.clone()));
+            }
+            if let Some(link) = &mark.link {
+                if let Some((last, previous)) = self.links.last_mut()
+                    && last.end == range.start
+                    && previous == link
+                {
+                    last.end = range.end;
+                } else {
+                    self.links.push((range.clone(), link.clone()));
+                }
+                style.color = Some(cx.theme().link);
+                style.underline = true;
+            }
+            if style == RunStyle::default() {
+                continue;
+            }
+            if let Some((last, previous)) = self.highlights.last_mut()
+                && last.end == range.start
+                && *previous == style
             {
-                prior.end = range.end;
+                last.end = range.end;
             } else {
-                self.links.push((range, mark));
+                self.highlights.push((range, style));
             }
         }
-        self.highlights.extend(
-            run.highlights
-                .into_iter()
-                .map(|(r, v)| (shifted(&r, at), v)),
-        );
-        self.segments.push(Segment {
-            origin,
-            text: run.text,
-            at,
-        });
     }
 
     pub(super) fn embed(&mut self, item: Widget) {

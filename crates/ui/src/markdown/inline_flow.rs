@@ -1,85 +1,16 @@
 use crate::motion::STEP;
+use crate::scene::{ImageFit, fraction};
 use crate::ui_prelude::*;
-use std::{
-    ops::Range,
-    rc::Rc,
-    sync::{Arc, Mutex},
-};
-
-use crate::scene::RunStyle;
-use crate::scene::{Control, ImageFit, fraction};
 use crate::widgets::tooltip::{Tooltip, tooltip_area};
 use fuju::{Role, Size};
 
 use super::{
-    inline::{Inline, InlineState},
+    inline::Inline,
     menu_target::MenuTarget,
-    nodes::LinkMark,
+    nodes::{LinkMark, Paragraph},
     selection::RunOrigin,
     state::{MarkdownState, PendingContextTarget},
 };
-
-pub(super) struct InlineFlow {
-    id: ViewKey,
-    path: Rc<[u32]>,
-    view: Model<MarkdownState>,
-    items: Vec<InlineFlowItem>,
-}
-
-#[derive(Clone)]
-pub(super) struct TextRun {
-    pub(super) text: SmolStr,
-    pub(super) links: Vec<(Range<usize>, LinkMark)>,
-    pub(super) highlights: Vec<(Range<usize>, RunStyle)>,
-    pub(super) fonts: Vec<(Range<usize>, SmolStr)>,
-}
-
-pub(super) enum InlineFlowItem {
-    Math {
-        math: super::math_parse::MathSpan,
-        state: Arc<Mutex<InlineState>>,
-        base: usize,
-        path: String,
-    },
-    Text {
-        base: usize,
-        run: TextRun,
-    },
-    Image {
-        url: std::sync::Arc<str>,
-        link: Option<LinkMark>,
-        title: String,
-    },
-    ImageLink {
-        url: SmolStr,
-        label: SmolStr,
-    },
-    Mention {
-        url: SmolStr,
-        label: SmolStr,
-    },
-    Quote {
-        source: tcode_core::quote::QuoteSource,
-        text: SmolStr,
-    },
-    Directive(super::directive::Directive),
-}
-
-impl InlineFlow {
-    pub(super) fn new(
-        id: String,
-        path: Rc<[u32]>,
-        view: Model<MarkdownState>,
-        items: Vec<InlineFlowItem>,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            path,
-            view,
-            items,
-        }
-    }
-}
 
 pub(super) fn image_with_actions<E: IntoWidget>(
     ix: usize,
@@ -138,76 +69,93 @@ pub(super) fn image_with_actions<E: IntoWidget>(
     }
 }
 
-impl Control for InlineFlow {
-    fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
-        let view = self.view;
-        let mut paragraph = Inline::empty(self.id.clone(), view.clone());
-        for (index, item) in self.items.into_iter().enumerate() {
-            let origin = |offset| RunOrigin::new(self.path.clone()).offset(offset);
-            let element = match item {
-                InlineFlowItem::Text { base, run } => {
-                    paragraph.push_text(origin(base), run);
-                    continue;
-                }
-                InlineFlowItem::Image { url, link, title } => {
-                    let source = view.read(cx).image_source(&url);
-                    let intrinsic = source
-                        .resolve(window, cx)
-                        .and_then(Result::ok)
-                        .map(|frame| frame.size());
-                    let target = inline_image_size_for_line(intrinsic, 26.);
-                    let path = format!("{}/image/{index}", self.id);
-                    let glide = view.read(cx).glide(&path);
-                    let size = glide.toward(
-                        crate::motion::size_key(intrinsic.unwrap_or_default()),
-                        target,
+pub(super) fn mixed(
+    paragraph: &Paragraph,
+    id: &str,
+    view: &Model<MarkdownState>,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
+    let mut inline = Inline::new(id.to_owned(), view.clone(), String::new());
+    let path = super::selection::render_path(id);
+    let mut offset = 0;
+    for (index, child) in paragraph.children.iter().enumerate() {
+        let start = offset;
+        let origin = || RunOrigin::new(path.clone()).offset(start);
+        offset += child.text.len();
+        let element = if let Some(math) = &child.math {
+            let element = super::math::inline(
+                math,
+                &child.text,
+                &format!("{id}-math-{index}"),
+                origin(),
+                view,
+                cx,
+            );
+            offset = start + child.rendered_text().len();
+            element
+        } else if let Some(directive) = &child.directive {
+            super::directive_view::chip(index, view, directive, cx)
+        } else if let Some((url, label)) = super::link_target::mention_for_node(child) {
+            mention_chip(index, view, url, label.into(), cx)
+        } else if let Some(quote) = super::link_target::quote_for_node(child) {
+            quote_chip(index, view, &quote.source, &quote.text, cx)
+        } else if let Some(link) = super::image_link::for_node(child) {
+            super::image_link::badge(
+                index,
+                view.clone(),
+                link.url.clone(),
+                child.text.clone(),
+                window,
+                cx,
+            )
+            .widget()
+        } else if let Some(image) = &child.image {
+            let source = view.read(cx).image_source(&image.url);
+            let intrinsic = source
+                .resolve(window, cx)
+                .and_then(Result::ok)
+                .map(|frame| frame.size());
+            let target = inline_image_size_for_line(intrinsic, 26.);
+            let key = format!("{id}/image/{index}");
+            let glide = view.read(cx).glide(&key);
+            let size = glide.toward(
+                crate::motion::size_key(intrinsic.unwrap_or_default()),
+                target,
+                cx,
+            );
+            glide.painted_at(size, window);
+            image_with_actions(
+                index,
+                view,
+                (&image.url, image.link.as_ref(), &image.title()),
+                false,
+                |image, source, cx| {
+                    let arrived = crate::motion::image_arrival(
+                        crate::motion::Clock::from(&view.read(cx).motion()),
+                        key,
+                        &source,
+                        STEP,
+                        window,
                         cx,
                     );
-                    glide.painted_at(size, window);
-                    image_with_actions(
-                        index,
-                        &view,
-                        (&url, link.as_ref(), &title),
-                        false,
-                        |image, source, cx| {
-                            let arrived = crate::motion::image_arrival(
-                                crate::motion::Clock::from(&view.read(cx).motion()),
-                                path,
-                                &source,
-                                STEP,
-                                window,
-                                cx,
-                            );
-                            image
-                                .opacity(arrived)
-                                .max_width(fraction(1.))
-                                .width(size.width)
-                                .height(size.height)
-                        },
-                        cx,
-                    )
-                }
-                InlineFlowItem::ImageLink { url, label } => {
-                    super::image_link::badge(index, view.clone(), url, label, window, cx).widget()
-                }
-                InlineFlowItem::Mention { url, label } => {
-                    mention_chip(index, &view, &url, &label, window, cx)
-                }
-                InlineFlowItem::Quote { source, text } => {
-                    quote_chip(index, &view, &source, &text, cx)
-                }
-                InlineFlowItem::Directive(d) => super::directive_view::chip(index, &view, &d, cx),
-                InlineFlowItem::Math {
-                    math,
-                    state,
-                    base,
-                    path,
-                } => super::math::inline(&math, &state, &path, origin(base), &view, window, cx),
-            };
-            paragraph.embed(block().fixed().child(element).widget());
-        }
-        paragraph
+                    image
+                        .opacity(arrived)
+                        .max_width(fraction(1.))
+                        .width(size.width)
+                        .height(size.height)
+                },
+                cx,
+            )
+        } else {
+            if !child.text.is_empty() {
+                inline.push_text(child, Some(origin()), cx);
+            }
+            continue;
+        };
+        inline.embed(block().fixed().child(element).widget());
     }
+    inline.widget()
 }
 
 fn inline_image_size_for_line(intrinsic: Option<Size>, line_height: f32) -> Size {
@@ -223,7 +171,7 @@ fn quote_chip(
     ix: usize,
     view: &Model<MarkdownState>,
     source: &tcode_core::quote::QuoteSource,
-    text: &SmolStr,
+    text: &str,
     cx: &ClientUi,
 ) -> Widget {
     let opened = super::state::QuoteOpened {
@@ -243,13 +191,12 @@ fn quote_chip(
 fn mention_chip(
     ix: usize,
     view: &Model<MarkdownState>,
-    url: &SmolStr,
-    label: &SmolStr,
-    _window: &Surface,
+    url: String,
+    label: SmolStr,
     cx: &ClientUi,
 ) -> Widget {
     use tcode_core::mention::MentionRef;
-    let target = MentionRef::parse(url).unwrap_or_else(|| MentionRef::DecodedPath(url.to_string()));
+    let target = MentionRef::parse(&url).unwrap_or_else(|| MentionRef::DecodedPath(url.clone()));
     let base_dir = view.read(cx).base_dir().map(std::path::Path::to_path_buf);
     let conversation = view.read(cx).conversation(cx);
     let chip = crate::mention_chip::chip(
@@ -262,14 +209,13 @@ fn mention_chip(
     )
     .dbg("markdown-mention")
     .pointer();
-    let menu = crate::mention_chip::menu(target.clone(), label.clone(), base_dir, conversation);
+    let menu = crate::mention_chip::menu(target.clone(), label, base_dir, conversation);
     match target {
         MentionRef::Agent { .. } | MentionRef::Project { .. } => {
             crate::widgets::menu::DropdownMenu::dropdown_menu(chip, menu).widget()
         }
         MentionRef::Thread { .. } | MentionRef::DecodedPath(_) => {
             let view = view.clone();
-            let url = url.clone();
             crate::widgets::menu::ContextMenuExt::context_menu(
                 chip.on_activate(move |_, window, cx| {
                     cx.stop_propagation();

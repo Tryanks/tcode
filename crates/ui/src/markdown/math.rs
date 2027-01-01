@@ -2,7 +2,7 @@ use crate::ui_prelude::*;
 use std::{cell::RefCell, sync::Arc};
 
 use super::{
-    inline::{Inline, InlineState},
+    inline::Inline,
     math_layout::{self, FormulaSelection},
     selection::RunOrigin,
     state::{MarkdownState, PendingContextTarget},
@@ -79,7 +79,7 @@ pub(super) fn block(
         Ok(tree) => (Some(tree), None),
         Err(error) => (None, Some(error)),
     };
-    selection.set_active(false);
+    selection.clear();
     let show_source = view.read(cx).math_sources.contains(path);
     let compact = crate::window_seam::window_is_compact(window, cx);
     let latex = source.strip_suffix('\n').unwrap_or(source).to_string();
@@ -215,32 +215,21 @@ pub(super) fn actions_pinned(
 
 pub(super) fn inline(
     math: &super::math_parse::MathSpan,
-    raw_state: &Arc<std::sync::Mutex<InlineState>>,
+    raw: &str,
     path: &str,
     origin: RunOrigin,
     view: &Model<MarkdownState>,
-    _: &mut Surface,
     cx: &mut ClientUi,
 ) -> Widget {
     let show_source = view.read(cx).math_sources.contains(path);
-    math.selection.set_active(false);
+    math.selection.clear();
     let tree = formula(&math.source, false).ok();
     let body = if !show_source && let Some(tree) = &tree {
         math_layout::render(tree, &math.selection, Some(origin), view, cx)
     } else {
         crate::scene::block()
             .mono(cx)
-            .child(
-                Inline::new(
-                    "math-source",
-                    view.clone(),
-                    raw_state.clone(),
-                    Vec::new(),
-                    Vec::new(),
-                    Vec::new(),
-                )
-                .origin(Some(origin)),
-            )
+            .child(Inline::new("math-source", view.clone(), raw.to_owned()).origin(Some(origin)))
             .widget()
     };
     hstack()

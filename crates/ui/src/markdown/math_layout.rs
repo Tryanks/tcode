@@ -1,8 +1,4 @@
-use super::{
-    inline::{Inline, InlineState},
-    selection::RunOrigin,
-    state::MarkdownState,
-};
+use super::{inline::Inline, selection::RunOrigin, state::MarkdownState};
 use crate::ui_prelude::*;
 use fuju::Color;
 use fuju::{Point, Verb};
@@ -10,24 +6,14 @@ use latex_rust::{BoxContent, Dim, MathBox};
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Default, Clone)]
-pub(super) struct FormulaSelection(Arc<Mutex<SelectionData>>);
-#[derive(Debug, Default)]
-struct SelectionData {
-    active: bool,
-    glyphs: Vec<Arc<Mutex<InlineState>>>,
-}
+pub(super) struct FormulaSelection(Arc<Mutex<Option<String>>>);
+
 impl FormulaSelection {
-    pub(super) fn set_active(&self, active: bool) {
-        self.0.lock().unwrap().active = active;
+    pub(super) fn clear(&self) {
+        *self.0.lock().unwrap() = None;
     }
     pub(super) fn text(&self) -> Option<String> {
-        let data = self.0.lock().unwrap();
-        data.active.then(|| {
-            data.glyphs
-                .iter()
-                .map(|state| state.lock().unwrap().text.to_string())
-                .collect()
-        })
+        self.0.lock().unwrap().clone()
     }
 }
 
@@ -36,11 +22,10 @@ pub(super) fn em(dim: &Dim) -> f32 {
 }
 
 struct MathCtx<'a> {
-    previous: &'a [Arc<Mutex<InlineState>>],
-    glyphs: &'a mut Vec<Arc<Mutex<InlineState>>>,
+    glyphs: String,
+    glyph_index: usize,
     elements: &'a mut Vec<Widget>,
     origin: &'a Option<RunOrigin>,
-    offset: usize,
     view: &'a Model<MarkdownState>,
 }
 
@@ -51,21 +36,17 @@ pub(super) fn render(
     view: &Model<MarkdownState>,
     cx: &ClientUi,
 ) -> Widget {
-    let mut glyphs = Vec::new();
     let mut elements = Vec::new();
-    let mut data = selection.0.lock().unwrap();
-    data.active = true;
     let color = crate::theme::ActiveTheme::theme(cx).foreground;
     let mut mctx = MathCtx {
-        previous: &data.glyphs,
-        glyphs: &mut glyphs,
+        glyphs: String::new(),
+        glyph_index: 0,
         elements: &mut elements,
         origin: &origin,
-        offset: 0,
         view,
     };
     mctx.emit(tree, 0., em(&tree.height), color);
-    data.glyphs = glyphs;
+    *selection.0.lock().unwrap() = Some(mctx.glyphs);
     block()
         .fixed()
         .width(em(&tree.width) * 16.)
@@ -97,27 +78,16 @@ impl MathCtx<'_> {
                 scale,
                 ..
             } => {
-                let ix = self.glyphs.len();
-                let text = ch.to_string();
-                let text_len = text.len();
-                let state = self
-                    .previous
-                    .get(ix)
-                    .filter(|state| state.lock().unwrap().text.as_str() == text)
-                    .cloned()
-                    .unwrap_or_else(|| InlineState::shared(text.into()));
+                let ix = self.glyph_index;
+                self.glyph_index += 1;
                 let font_size = em(scale) * 16.;
-                let glyph = Inline::new(
-                    ix,
-                    self.view.clone(),
-                    state.clone(),
-                    Vec::new(),
-                    Vec::new(),
-                    Vec::new(),
-                )
-                .origin(self.origin.clone().map(|origin| origin.offset(self.offset)));
+                let glyph = Inline::new(ix, self.view.clone(), ch.to_string()).origin(
+                    self.origin
+                        .clone()
+                        .map(|origin| origin.offset(self.glyphs.len())),
+                );
+                self.glyphs.push(*ch);
                 let outline = outline(*glyph_id, font_size, em(&bx.height) * 16.);
-                self.offset += text_len;
                 let element = block()
                     .absolute()
                     .left(x * 16.)
@@ -144,7 +114,6 @@ impl MathCtx<'_> {
                     })
                     .dbg(format!("math-glyph-{ix}"));
                 self.elements.push(element.widget());
-                self.glyphs.push(state);
             }
             BoxContent::Rule => self.elements.push(rect(color).widget()),
             BoxContent::HList(children) => {

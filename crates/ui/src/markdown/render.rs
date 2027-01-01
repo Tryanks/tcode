@@ -2,7 +2,6 @@ use crate::ui_prelude::*;
 use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 
 use crate::highlight::HighlightTheme;
-use crate::scene::RunStyle;
 use crate::scene::{ImageFit, PointerButton, em};
 use crate::widgets::copy::copy_button;
 use crate::widgets::menu::ContextMenuExt as _;
@@ -11,10 +10,10 @@ use crate::highlight;
 
 use super::{
     fitted_image::FittedImage,
-    inline::{Inline, InlineState},
-    inline_flow::{InlineFlow, InlineFlowItem, TextRun, image_with_actions},
+    inline::Inline,
+    inline_flow::{self, image_with_actions},
     mermaid,
-    nodes::{BlockNode, CodeBlock, ColumnAlign, HeldHighlights, Paragraph, Table, TextMark},
+    nodes::{BlockNode, CodeBlock, ColumnAlign, HeldHighlights, Paragraph, Table},
     selection::RunOrigin,
     state::{MarkdownState, PendingContextTarget},
     utils::list_item_prefix,
@@ -27,13 +26,7 @@ const TABLE_BORDER_PX: f32 = 1.;
 pub(super) const BLOCK_GAP: f32 = 14.;
 pub(super) const CODE_BLOCK_RADIUS: f32 = 12.;
 pub(super) const CODE_BLOCK_PADDING: f32 = 14.;
-type HighlightRuns = Vec<(Range<usize>, RunStyle)>;
 type SharedHighlightRuns = Arc<highlight::HighlightedSource>;
-type LinkRuns = Vec<(Range<usize>, super::nodes::LinkMark)>;
-type FontOverrides = Vec<(Range<usize>, SmolStr)>;
-type ParagraphTextStyle = (String, LinkRuns, HighlightRuns, FontOverrides);
-type MarkRuns = (LinkRuns, HighlightRuns, FontOverrides);
-
 #[derive(Clone)]
 struct RenderOptions {
     path: String,
@@ -389,8 +382,9 @@ fn render_block(
             .pad_bottom(gap)
             .whitespace_normal()
             .child(
-                pending_images(paragraph, &options.path, state, window, cx)
-                    .unwrap_or_else(|| render_paragraph(paragraph, &options.path, state, cx)),
+                pending_images(paragraph, &options.path, state, window, cx).unwrap_or_else(|| {
+                    render_paragraph(paragraph, &options.path, state, window, cx)
+                }),
             )
             .widget(),
         BlockNode::Heading {
@@ -421,7 +415,7 @@ fn render_block(
                 .whitespace_normal()
                 .text_size(size)
                 .font_weight(weight)
-                .child(render_paragraph(children, &options.path, state, cx))
+                .child(render_paragraph(children, &options.path, state, window, cx))
                 .widget()
         }
         BlockNode::Blockquote { children, .. } => {
@@ -582,6 +576,7 @@ fn render_paragraph(
     paragraph: &Paragraph,
     id: &str,
     view: &Model<MarkdownState>,
+    window: &mut Surface,
     cx: &mut ClientUi,
 ) -> Widget {
     let has_image = paragraph.children.iter().any(|child| child.image.is_some());
@@ -599,13 +594,7 @@ fn render_paragraph(
         || has_inline_badge
         || paragraph.children.iter().any(|child| child.math.is_some())
     {
-        return InlineFlow::new(
-            id.to_string(),
-            super::selection::render_path(id),
-            view.clone(),
-            inline_flow_items(paragraph, id, cx),
-        )
-        .widget();
+        return inline_flow::mixed(paragraph, id, view, window, cx);
     }
     if has_image {
         let images = paragraph
@@ -632,149 +621,13 @@ fn render_paragraph(
             .widget();
     }
 
-    let (text, links, highlights, fonts) = paragraph_text_style(paragraph, cx);
-    paragraph.state.lock().unwrap().set_text(text.into());
-    Inline::new(
-        id.to_string(),
-        view.clone(),
-        paragraph.state.clone(),
-        links,
-        highlights,
-        fonts,
-    )
-    .origin(Some(RunOrigin::new(super::selection::render_path(id))))
-    .widget()
-}
-
-fn extend_links(
-    links: &mut LinkRuns,
-    more: impl IntoIterator<Item = (Range<usize>, super::nodes::LinkMark)>,
-) {
-    for (range, link) in more {
-        if let Some((last_range, last_link)) = links.last_mut()
-            && last_range.end == range.start
-            && *last_link == link
-        {
-            last_range.end = range.end;
-        } else {
-            links.push((range, link));
-        }
-    }
-}
-
-fn paragraph_text_style(paragraph: &Paragraph, cx: &mut ClientUi) -> ParagraphTextStyle {
-    let mut text = String::new();
-    let mut links = Vec::new();
-    let mut highlights = Vec::new();
-    let mut fonts = Vec::new();
+    let mut inline = Inline::new(id.to_owned(), view.clone(), String::new());
     for child in &paragraph.children {
-        let offset = text.len();
-        text.push_str(&child.text);
-        let (node_links, node_highlights, node_fonts) = marks_for_node(&child.marks, offset, cx);
-        extend_links(&mut links, node_links);
-        highlights = crate::scene::overlay_runs(highlights, node_highlights).collect();
-        fonts.extend(node_fonts);
+        inline.push_text(child, None, cx);
     }
-    (text, links, highlights, fonts)
-}
-
-fn marks_for_node(
-    marks: &[(Range<usize>, TextMark)],
-    offset: usize,
-    cx: &mut ClientUi,
-) -> MarkRuns {
-    let mut links = Vec::new();
-    let mut highlights = Vec::new();
-    let mut fonts = Vec::new();
-    for (range, mark) in marks {
-        let range = (offset + range.start)..(offset + range.end);
-        let mut highlight = RunStyle::default();
-        if mark.bold {
-            highlight.weight = Some(700);
-        }
-        if mark.italic {
-            highlight.italic = Some(true);
-        }
-        if mark.strikethrough {
-            highlight.strike = true;
-        }
-        if mark.code {
-            highlight.background = Some(cx.theme().muted);
-            fonts.push((range.clone(), cx.theme().mono_font_family.clone()));
-        }
-        if let Some(link) = mark.link.clone() {
-            links.push((range.clone(), link));
-            highlight.color = Some(cx.theme().link);
-            highlight.underline = true;
-        }
-        highlights.push((range, highlight));
-    }
-    (links, highlights, fonts)
-}
-
-fn inline_flow_items(paragraph: &Paragraph, id: &str, cx: &mut ClientUi) -> Vec<InlineFlowItem> {
-    let mut items = Vec::new();
-    let mut child_end = 0;
-    for (ix, child) in paragraph.children.iter().enumerate() {
-        let child_start = child_end;
-        child_end += child.rendered_text().len();
-        if let Some(math) = &child.math {
-            items.push(InlineFlowItem::Math {
-                math: math.clone(),
-                state: child.state.clone(),
-                base: child_start,
-                path: format!("{id}-math-{ix}"),
-            });
-            continue;
-        }
-        if let Some(directive) = &child.directive {
-            items.push(InlineFlowItem::Directive(directive.clone()));
-            continue;
-        }
-        if let Some((url, label)) = super::link_target::mention_for_node(child) {
-            items.push(InlineFlowItem::Mention {
-                url: url.into(),
-                label: label.into(),
-            });
-            continue;
-        }
-        if let Some(quote) = super::link_target::quote_for_node(child) {
-            items.push(InlineFlowItem::Quote {
-                source: quote.source,
-                text: quote.text.into(),
-            });
-            continue;
-        }
-        if let Some(link) = super::image_link::for_node(child) {
-            items.push(InlineFlowItem::ImageLink {
-                url: link.url.clone(),
-                label: child.text.clone(),
-            });
-            continue;
-        }
-        if let Some(image) = &child.image {
-            items.push(InlineFlowItem::Image {
-                url: image.url.clone(),
-                link: image.link.clone(),
-                title: image.title(),
-            });
-            continue;
-        }
-        if !child.text.is_empty() {
-            let (links, highlights, fonts) = marks_for_node(&child.marks, 0, cx);
-            items.push(InlineFlowItem::Text {
-                base: child_start,
-                run: TextRun {
-                    text: child.text.clone(),
-                    links,
-                    highlights: crate::scene::overlay_runs(std::iter::empty(), highlights)
-                        .collect(),
-                    fonts,
-                },
-            });
-        }
-    }
-    items
+    inline
+        .origin(Some(RunOrigin::new(super::selection::render_path(id))))
+        .widget()
 }
 
 fn span_id(path: &str, span: &Range<usize>) -> SmolStr {
@@ -966,7 +819,6 @@ fn render_code_lines(
     for ix in span {
         let line = prepared.lines[ix].clone();
         let runs = highlighted.runs_between(line.start, line.end);
-        let line_state = InlineState::shared(prepared.text[line].to_string().into());
         let line = block()
             .id(("code-line", ix))
             .min_height(18.)
@@ -974,7 +826,8 @@ fn render_code_lines(
             .font_family(mono_font_family.clone())
             .text_size(cx.theme().tokens.typography.mono_md.size)
             .child(
-                Inline::new(ix, view.clone(), line_state, Vec::new(), runs, Vec::new())
+                Inline::new(ix, view.clone(), prepared.text[line].to_owned())
+                    .highlighted(runs)
                     .origin(Some(RunOrigin::new(path.clone()).line(ix as u32))),
             )
             .dbg(format!("markdown-code-line-{ix}"));
@@ -1227,6 +1080,7 @@ fn render_scroll_table(
                             &cell.children,
                             &format!("{}-{row_ix}-{ix}", options.path),
                             view,
+                            window,
                             cx,
                         ))
                         .dbg(format!("markdown-table-cell-content-{row_ix}-{ix}"));

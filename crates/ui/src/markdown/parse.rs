@@ -29,7 +29,6 @@ pub(crate) fn parse_document(source: &str) -> ParsedDocument {
             } else {
                 vec![BlockNode::Paragraph(Paragraph {
                     children: vec![plain_inline(source)],
-                    ..Default::default()
                 })]
             };
             ParsedDocument {
@@ -169,7 +168,6 @@ fn block_node(
             let text = html.value().iter(source).collect::<String>();
             BlockNode::Paragraph(Paragraph {
                 children: vec![plain_inline(text)],
-                ..Default::default()
             })
         }
         KindData::LinkReferenceDefinition(_) => return None,

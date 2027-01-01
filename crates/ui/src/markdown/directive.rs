@@ -526,7 +526,6 @@ impl Written {
 fn line(text: &str, mark: TextMark) -> BlockNode {
     BlockNode::Paragraph(Paragraph {
         children: vec![InlineNode::new(text.to_owned()).marks(vec![(0..text.len(), mark)])],
-        ..Default::default()
     })
 }
 

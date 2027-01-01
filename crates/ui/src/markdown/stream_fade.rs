@@ -279,16 +279,46 @@ pub(super) fn fade_highlights(
     highlights: &[(Range<usize>, RunStyle)],
     fades: &[(Range<usize>, f32)],
 ) -> Vec<(Range<usize>, RunStyle)> {
-    let fades = fades.iter().map(|(range, fade)| {
-        (
-            range.clone(),
-            RunStyle {
-                alpha: Some(((1. - fade.clamp(0., 1.)) * 255.).round() as u8),
-                ..Default::default()
-            },
-        )
-    });
-    crate::scene::overlay_runs(highlights.iter().cloned(), fades).collect()
+    fn at<T: Copy>(runs: &mut &[(Range<usize>, T)], pos: usize) -> (Option<T>, usize) {
+        while let Some(((range, value), rest)) = runs.split_first() {
+            if range.start > pos {
+                return (None, range.start);
+            }
+            if range.end > pos {
+                return (Some(*value), range.end);
+            }
+            *runs = rest;
+        }
+        (None, usize::MAX)
+    }
+
+    let mut text = highlights;
+    let mut opacity = fades;
+    let mut output: Vec<(Range<usize>, RunStyle)> = Vec::with_capacity(text.len() + opacity.len());
+    let mut start = 0;
+    loop {
+        let (style, text_end) = at(&mut text, start);
+        let (fade, fade_end) = at(&mut opacity, start);
+        let end = text_end.min(fade_end);
+        if end == usize::MAX {
+            return output;
+        }
+        if style.is_some() || fade.is_some() {
+            let mut style = style.unwrap_or_default();
+            if let Some(fade) = fade {
+                style.alpha = Some(((1. - fade.clamp(0., 1.)) * 255.).round() as u8);
+            }
+            if let Some((previous, value)) = output.last_mut()
+                && previous.end == start
+                && *value == style
+            {
+                previous.end = end;
+            } else {
+                output.push((start..end, style));
+            }
+        }
+        start = end;
+    }
 }
 
 pub(super) fn surround_opacity(fades: &[(Range<usize>, f32)], len: usize) -> f32 {

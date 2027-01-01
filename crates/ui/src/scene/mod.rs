@@ -9,7 +9,7 @@ mod keys;
 pub use keys::*;
 mod style;
 mod text;
-pub use text::{RichText, RunStyle, overlay_runs};
+pub use text::{RichText, RunStyle};
 mod key;
 
 use crate::session::{ClientUi, Model, ModelCx, ModelId, Page, Surface};

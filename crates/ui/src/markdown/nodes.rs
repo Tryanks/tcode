@@ -5,8 +5,6 @@ use std::{
 
 use smol_str::SmolStr;
 
-use super::inline::InlineState;
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct TextPosition {
     pub(crate) path: Vec<u32>,
@@ -405,24 +403,13 @@ impl PartialEq for ImageNode {
     }
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct InlineNode {
     pub(crate) text: SmolStr,
     pub(crate) image: Option<ImageNode>,
     pub(super) math: Option<super::math_parse::MathSpan>,
     pub(super) directive: Option<super::directive::Directive>,
     pub(crate) marks: Vec<(Range<usize>, TextMark)>,
-    pub(super) state: Arc<Mutex<InlineState>>,
-}
-
-impl PartialEq for InlineNode {
-    fn eq(&self, other: &Self) -> bool {
-        self.text == other.text
-            && self.image == other.image
-            && self.math == other.math
-            && self.directive == other.directive
-            && self.marks == other.marks
-    }
 }
 
 impl InlineNode {
@@ -434,14 +421,9 @@ impl InlineNode {
     }
 
     pub(crate) fn new(text: impl Into<SmolStr>) -> Self {
-        let text = text.into();
         Self {
-            state: InlineState::shared(text.clone()),
-            text,
-            image: None,
-            math: None,
-            directive: None,
-            marks: vec![],
+            text: text.into(),
+            ..Self::default()
         }
     }
 
@@ -457,16 +439,9 @@ impl InlineNode {
     }
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct Paragraph {
     pub(crate) children: Vec<InlineNode>,
-    pub(super) state: Arc<Mutex<InlineState>>,
-}
-
-impl PartialEq for Paragraph {
-    fn eq(&self, other: &Self) -> bool {
-        self.children == other.children
-    }
 }
 
 impl Paragraph {
