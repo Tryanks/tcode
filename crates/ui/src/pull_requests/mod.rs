@@ -331,9 +331,7 @@ pub fn sidebar_badge(
         .text()
         .aria_label(badge_label(links, cx).unwrap_or_default())
         .pointer()
-        .on_press(crate::scene::PointerButton::Primary, |_, _, cx| {
-            cx.stop_propagation()
-        })
+        .stop_press()
         .on_activate(move |_, _, cx| {
             cx.stop_propagation();
             store.update(cx, |store, cx| {

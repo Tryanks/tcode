@@ -1,7 +1,6 @@
 use super::super::*;
 use crate::motion::drag_ghost;
 use crate::scene::DragMove;
-use crate::scene::PointerButton;
 use crate::session::WeakModel;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 
@@ -471,7 +470,7 @@ impl Composer {
                             .fixed()
                             .size(crate::material::TOUCH_TARGET)
                             .center()
-                            .on_press(PointerButton::Primary, |_, _, cx| cx.stop_propagation())
+                            .stop_press()
                             .child(crate::muted_icon(IconName::GripVertical, cx))
                             .drag_source(dragged, begin),
                     ),

@@ -393,8 +393,9 @@ impl RowList {
                     return;
                 }
                 let moved = list.0.viewport.replace(geom.bounds) != geom.bounds;
-                if moved || *list.0.info.borrow() != snapshot {
-                    list.0.info.replace(snapshot);
+                let changed = !list.0.info.borrow().same_layout(&snapshot);
+                list.0.info.replace(snapshot);
+                if moved || changed {
                     app.event(cx, |_, client| client.redraw(owner));
                 }
             },

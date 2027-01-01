@@ -1103,7 +1103,7 @@ impl TerminalDrawer {
                     .small()
                     .label(t!("add_context"))
                     .tooltip(format!("{} · {}", label, t!("selection")))
-                    .on_press(PointerButton::Primary, |_, _, cx| cx.stop_propagation())
+                    .stop_press()
                     .on_activate(cx.handler(move |this, _, _, cx| {
                         this.workspace_store.update(cx, |store, _cx| {
                             store.capture_terminal_selection_for(

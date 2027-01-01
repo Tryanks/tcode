@@ -593,3 +593,60 @@ fn auxiliary_actions_can_work_on_a_focused_field_without_blurring_it() {
     click(&mut app, p);
     assert_eq!(app.focused(), Some(other));
 }
+
+#[test]
+fn an_inline_suggestion_can_accept_the_marked_text_before_the_field_blurs() {
+    let mut observed = None;
+    let mut app = App::new(|ui| {
+        let text = ui.state(String::new());
+        let field = ui
+            .text_field(text)
+            .size(150., 30.)
+            .test_id("field")
+            .target();
+        let accepted = ui.state(false);
+        observed = Some(accepted);
+        ui.compose(
+            |_| (),
+            move |branch, _| {
+                let mut suggestion = panel("suggestion", 150., 24.);
+                suggestion.clickable = true;
+                branch.node(
+                    "row",
+                    suggestion,
+                    |view, _| {
+                        view.on_event(move |cx, event| {
+                            if *event == Event::Activate {
+                                field.edit(cx, TextEdit::Unmark);
+                                accepted.set(cx, true);
+                                return true;
+                            }
+                            false
+                        });
+                    },
+                    |_| {},
+                );
+            },
+        );
+        ui.column(|_| {}).size(150., 20.).test_id("space");
+    });
+    app.flush();
+    let field = app.find("field").unwrap();
+    app.focus(Some(field));
+    app.event(Event::Preedit {
+        text: "选".into(),
+        selection: None,
+    });
+    let tap = |app: &mut App, key: &str| {
+        let p = app.bounds(app.find(key).unwrap()).unwrap().center();
+        app.touch(1, Touch::Start, p);
+        app.touch(1, Touch::End, p);
+    };
+    tap(&mut app, "suggestion");
+    assert!(app.peek(|rx| observed.unwrap().get(rx)));
+    assert_eq!(app.focused(), Some(field));
+    assert_eq!(app.field(field).unwrap().text, "选");
+    assert_eq!(app.text_input(field).unwrap().marked, None);
+    tap(&mut app, "space");
+    assert_eq!(app.focused(), None);
+}

@@ -18,8 +18,11 @@ pub struct Presentation {
     pub popup: Option<PopupOptions>,
     pub test_id: String,
     pub enabled: bool,
+    /// Accept activation. If neither this view nor any ancestor takes
+    /// focus, pressing it leaves the current input session in place.
     pub clickable: bool,
     pub focusable: bool,
+    pub focus_on_press: bool,
     pub tab_index: i32,
     pub tab_scope: bool,
     pub pointer_events: PointerEvents,
@@ -82,6 +85,7 @@ impl Default for Presentation {
             enabled: true,
             clickable: false,
             focusable: false,
+            focus_on_press: true,
             tab_index: 0,
             tab_scope: false,
             pointer_events: PointerEvents::Auto,
@@ -231,6 +235,7 @@ impl Presentation {
         n.enabled = self.enabled;
         n.clickable = self.clickable;
         n.focusable = self.focusable;
+        n.focus_on_press = self.focus_on_press;
         n.tab_index = self.tab_index;
         n.tab_scope = self.tab_scope;
         n.pointer_events = self.pointer_events;

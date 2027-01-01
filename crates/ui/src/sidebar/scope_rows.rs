@@ -221,9 +221,7 @@ impl SessionsSidebar {
                 block().min_width(0.0),
                 cx => Self::on_select_scope, Self::on_manage_hosts
             )
-            .on_press(crate::scene::PointerButton::Primary, |_, _, cx| {
-                cx.stop_propagation()
-            })
+            .stop_press()
             .child(trigger)
             .widget(),
         )

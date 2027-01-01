@@ -537,8 +537,7 @@ impl TimelineView {
                     vstack()
                         .fill_width()
                         .pad_top(event_card::Beat::Fold.space())
-                        .on_press(crate::scene::PointerButton::Primary, |_, _, cx| cx
-                            .stop_propagation()),
+                        .stop_press(),
                     block()
                         .fill_width()
                         .text_body(false, cx)

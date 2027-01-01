@@ -42,6 +42,25 @@ pub struct ListInfo {
     pub rows: Vec<ListRow>,
 }
 impl ListInfo {
+    /// Compare scroll state and mounted row geometry, ignoring node identity.
+    ///
+    /// An overlay can use this to skip repositioning when new items fill the
+    /// same rectangles. Keep the new snapshot if you also need its node IDs.
+    /// Ordinary equality detects a remount even when every position matches.
+    pub fn same_layout(&self, other: &Self) -> bool {
+        let geometry = |r: &ListRow| (r.index, r.bounds, r.visible);
+        self.count == other.count
+            && self.top == other.top
+            && self.following_tail == other.following_tail
+            && self.offset == other.offset
+            && self.max_offset == other.max_offset
+            && self
+                .rows
+                .iter()
+                .map(geometry)
+                .eq(other.rows.iter().map(geometry))
+    }
+
     pub fn row(&self, index: usize) -> Option<&ListRow> {
         let offset = index.checked_sub(self.rows.first()?.index)?;
         self.rows.get(offset).filter(|row| row.index == index)

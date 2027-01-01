@@ -1,7 +1,6 @@
 use super::*;
 use crate::motion::drag_ghost;
 use crate::scene::DragMove;
-use crate::scene::PointerButton;
 use crate::session::WeakModel;
 use tcode_core::thread_sort::{active_rank, order_key_between, plan_reorder, thread_section};
 
@@ -1320,7 +1319,7 @@ impl SessionsSidebar {
         .size(ARRANGE_HANDLE_SIZE)
         .center()
         .cursor(fuju::Cursor::Grab)
-        .on_press(PointerButton::Primary, |_, _, cx| cx.stop_propagation())
+        .stop_press()
         .child(Icon::new(IconName::GripVertical).size(20.).muted_fg(cx));
         let handle = match self
             .dragged_thread(meta, &state, cx)

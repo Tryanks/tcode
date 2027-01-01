@@ -664,13 +664,7 @@ fn a_toolbar_press_can_activate_without_moving_the_caret() {
             .test_id("action")
             .focusable()
             .size(90., 24.)
-            .on_event(|cx, event| {
-                if matches!(event, Event::PointerDown { .. }) {
-                    cx.keep_focus_on_press();
-                    return true;
-                }
-                false
-            })
+            .focus_on_press(false)
             .on_activate(move |_| record.set(record.get() + 1));
         ui.text("other").test_id("other").focusable().size(90., 24.);
     });

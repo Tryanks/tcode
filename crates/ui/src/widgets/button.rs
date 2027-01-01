@@ -496,9 +496,7 @@ impl Control for Button {
 
 pub(crate) fn close_button(id: &'static str, tooltip: impl Into<SmolStr>) -> Button {
     Button::new_dbg(id)
-        .on_press(crate::scene::PointerButton::Primary, |_, _, cx| {
-            cx.stop_propagation()
-        })
+        .stop_press()
         .ghost_sm_compact()
         .icon_aria_tip(crate::icon::IconName::Close, tooltip)
 }

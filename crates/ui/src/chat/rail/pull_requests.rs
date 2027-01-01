@@ -188,10 +188,7 @@ fn row(
         ..review,
         ..watch
     )
-    .on_press(
-        crate::scene::PointerButton::Primary,
-        crate::chat::header::stop_press,
-    )
+    .stop_press()
     .on_activate(cx.handler(move |rail, _, _, cx| {
         let key = key.clone();
         let session = session.clone();

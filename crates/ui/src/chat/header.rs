@@ -165,10 +165,6 @@ fn pane_items(menu: PopupMenu, panes: crate::shell::PaneControls) -> PopupMenu {
     })
 }
 
-pub(super) fn stop_press(_: &crate::scene::Pointer, _: &mut Surface, cx: &mut ClientUi) {
-    cx.stop_propagation();
-}
-
 impl ChatView {
     pub(super) fn render_phone_strip(
         &self,
@@ -552,7 +548,7 @@ impl ChatView {
         Button::new("agent-parent-link")
             .motion(&self.motion)
             .dbg("agent-parent-link")
-            .on_press(crate::scene::PointerButton::Primary, stop_press)
+            .stop_press()
             .ghost_xs()
             .icon(IconName::ArrowLeft)
             .when(labelled, |link| link.max_width(160.).child(fade_box(title)))
@@ -1048,7 +1044,7 @@ impl ChatView {
         Button::new("toggle-sidebar")
             .motion(&self.motion)
             .dbg("toggle-sidebar")
-            .on_press(crate::scene::PointerButton::Primary, stop_press)
+            .stop_press()
             .ghost_sm_compact()
             .icon(if collapsed {
                 IconName::PanelLeftOpen
@@ -1242,7 +1238,7 @@ impl ChatView {
             .when_some(ids.1, |button, selector| {
                 button.test_id(move || selector.into())
             })
-            .on_press(crate::scene::PointerButton::Primary, stop_press)
+            .stop_press()
             .ghost_sm_compact()
             .icon(icon)
             .selected(selected)
@@ -1535,8 +1531,7 @@ impl ChatView {
             kids!(
                 hstack()
                     .fixed()
-                    .on_press(crate::scene::PointerButton::Primary, |_, _, cx| cx
-                        .stop_propagation())
+                    .stop_press()
                     .items_center()
                     .round(crate::material::radius_input(cx))
                     .text_body(false, cx)
@@ -1574,9 +1569,7 @@ impl ChatView {
                     .icon(Icon::empty().path("icons/git-branch.svg"))
                     .tooltip(error),
             )
-            .on_press(crate::scene::PointerButton::Primary, |_, _, cx| {
-                cx.stop_propagation()
-            })
+            .stop_press()
             .widget()
     }
 

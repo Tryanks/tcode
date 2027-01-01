@@ -617,3 +617,28 @@ fn placement_and_scroll_callbacks_see_the_new_viewport_and_row_measurements_toge
     assert_eq!(limit.get(), 60.);
     assert_eq!(reported.get(), 60.);
 }
+
+#[test]
+fn replacing_rows_preserves_geometry_but_invalidates_old_targets() {
+    let mut out = None;
+    let mut app = App::new(|ui| {
+        let rows = ui.keyed::<usize, f32>();
+        let mut list = ui
+            .list(rows, |ui, _, height| {
+                ui.column(|_| {}).height(height);
+            })
+            .height(52.);
+        out = Some((rows, list.list_info()));
+    });
+    let (rows, info) = out.unwrap();
+    let read = |app: &App| app.peek(|rx| info.cloned(rx));
+    app.update(|cx| rows.reconcile(cx, [(1, 20.), (2, 20.)]));
+    let before = read(&app);
+    app.update(|cx| rows.reconcile(cx, [(3, 20.), (4, 20.)]));
+    let after = read(&app);
+    assert!(before.same_layout(&after));
+    assert_ne!(before, after);
+    assert!(app.bounds(before.row(0).unwrap().id).is_none());
+    app.update(|cx| rows.reconcile(cx, [(3, 19.75), (4, 20.25)]));
+    assert!(!after.same_layout(&read(&app)));
+}

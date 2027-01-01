@@ -1060,3 +1060,32 @@ fn placement_observers_follow_siblings_even_when_the_first_mounts_later() {
     app.update(|cx| shown.unwrap().set(cx, true));
     assert_eq!(space.get(), 8.);
 }
+
+#[test]
+fn a_toolbar_button_can_leave_pointer_focus_alone_and_still_accept_tab() {
+    let clicks = Rc::new(Cell::new(0));
+    let mut app = App::new(|ui| {
+        let value = ui.state(String::from("text"));
+        ui.text_field(value).size(130., 32.).test_id("editor");
+        let count = clicks.clone();
+        ui.text("Bold")
+            .on_activate(move |_| count.set(count.get() + 1))
+            .focus_on_press(false)
+            .test_id("bold");
+    });
+    app.flush();
+    let field = app.find("editor").unwrap();
+    let bold = app.find("bold").unwrap();
+    app.focus(Some(field));
+    let selection = TextSelection::new(4, 0);
+    app.apply_edit(field, TextEdit::Select(selection));
+    let p = app.bounds(bold).unwrap().center();
+    click(&mut app, p);
+    assert_eq!(clicks.get(), 1);
+    assert_eq!(app.focused(), Some(field));
+    assert_eq!(app.text_input(field).unwrap().selection, selection);
+    app.event(key("Tab"));
+    assert_eq!(app.focused(), Some(bold));
+    app.event(key("Enter"));
+    assert_eq!(clicks.get(), 2);
+}

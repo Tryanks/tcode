@@ -212,6 +212,7 @@ pub(crate) struct Node {
     pub name: String,
     pub enabled: bool,
     pub focusable: bool,
+    pub focus_on_press: bool,
     pub tab_index: i32,
     pub tab_scope: bool,
     pub selected: bool,
@@ -362,6 +363,7 @@ impl Tree {
             name: String::new(),
             enabled: true,
             focusable: false,
+            focus_on_press: true,
             tab_index: Default::default(),
             tab_scope: false,
             selected: false,
@@ -1125,6 +1127,12 @@ impl View<'_> {
     }
     pub fn focusable(self) -> Self {
         self.modify(|n| n.focusable = true)
+    }
+    /// Set whether a primary press moves focus to this view or an ancestor.
+    /// Disable this on editing tools to keep the text field active during
+    /// a click or tap. Tab and explicit focus requests still work.
+    pub fn focus_on_press(self, enabled: bool) -> Self {
+        self.modify(|n| n.focus_on_press = enabled)
     }
     /// Metadata for the platform accessibility tree. The visual layout is unchanged.
     pub fn accessibility(self, info: impl Input<Accessibility>) -> Self {

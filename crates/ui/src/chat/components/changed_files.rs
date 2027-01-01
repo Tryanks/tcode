@@ -260,10 +260,7 @@ fn rail_row(
             cx,
         )
         .dbg(format!("changed-file-row-{selector}"))
-        .on_press(
-            crate::scene::PointerButton::Primary,
-            crate::chat::header::stop_press
-        )
+        .stop_press()
         .full_min()
         .pad_x(4.0)
         .pad_y(4.0)

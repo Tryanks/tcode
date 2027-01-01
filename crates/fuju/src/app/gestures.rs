@@ -54,7 +54,6 @@ pub(super) struct Pointers {
     pub prevent: bool,
     pub prevented: bool,
     pub suppress_tap: bool,
-    pub keep_focus: bool,
     pub capture: Option<NodeId>,
     pub scroll_target: Option<NodeId>,
     position: Point,

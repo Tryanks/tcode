@@ -437,7 +437,6 @@ impl App {
             info.text_hit = g.hit(info.position);
         }
         let mut captured = false;
-        let mut keep_focus = false;
         let mut local_prevent = false;
         let prevented = if self.pointer.target.is_some() {
             &mut self.pointer.prevent
@@ -528,10 +527,8 @@ impl App {
             let handled = dispatch(cx);
             *prevented |= cx.default_prevented();
             captured = cx.capture;
-            keep_focus = cx.keep_focus;
             handled
         });
-        self.pointer.keep_focus |= keep_focus;
         if captured {
             self.pointer.capture = Some(id)
         }
@@ -595,13 +592,15 @@ impl App {
         }
     }
     pub(super) fn focus_from_pointer(&mut self, path: &[NodeId], touch: bool) {
-        if self.pointer.keep_focus {
-            return;
-        }
         let tree = self.tree.borrow();
         let mut focus = None;
+        let mut action = false;
         for &id in path {
             let Some(n) = tree.nodes.get(id) else { return };
+            if !n.focus_on_press {
+                return;
+            }
+            action |= n.clickable;
             if n.focusable {
                 focus = Some(id);
                 break;
@@ -613,6 +612,11 @@ impl App {
             {
                 return;
             }
+        }
+        // An inline suggestion can act on the marked text. Blurring on
+        // pointer down would dismiss it before the activation arrives.
+        if action && focus.is_none() {
+            return;
         }
         drop(tree);
         if touch
@@ -1078,7 +1082,6 @@ impl App {
                 if let Some(id) = self.pressed {
                     self.interaction(id)
                 }
-                self.pointer.keep_focus = false;
                 let handled = self.route(&path, &event);
                 self.pointer.suppress_tap = self.pointer.prevented;
                 if !self.pointer.prevented && self.pointer.kind != PointerKind::Touch {

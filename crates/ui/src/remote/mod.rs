@@ -2,7 +2,7 @@ use crate::ui_prelude::*;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::scene::{PointerButton, Scroller};
+use crate::scene::Scroller;
 use crate::session::Subscription;
 use tcode_client::host::{ClientHost, WorkspaceScope};
 use tcode_client::pairing::PairedHost;
@@ -465,7 +465,7 @@ fn controls() -> crate::scene::Block {
         .fixed()
         .gap(4.0)
         .items_center()
-        .on_press(PointerButton::Primary, |_, _, cx| cx.stop_propagation())
+        .stop_press()
 }
 
 fn section(caption: impl Into<SmolStr>, rows: Widget, cx: &ClientUi) -> crate::scene::Block {

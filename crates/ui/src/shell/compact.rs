@@ -57,7 +57,7 @@ fn nav_heading(
         .dbg("thread-message-directory")
         .fill_height()
         .pointer()
-        .on_press(PointerButton::Primary, |_, _, cx| cx.stop_propagation())
+        .stop_press()
         .on_activate(move |_, window, cx| {
             timeline.update(cx, |view, cx| view.open_directory(window, cx))
         })
@@ -129,7 +129,7 @@ pub(super) fn back_button(id: &'static str, parent: SmolStr) -> crate::widgets::
         .touch(true)
         .icon(Icon::empty().path("icons/chevron-left.svg"))
         .label(parent)
-        .on_press(PointerButton::Primary, |_, _, cx| cx.stop_propagation())
+        .stop_press()
 }
 
 fn nav_icon_button(
@@ -138,13 +138,13 @@ fn nav_icon_button(
     icon: IconName,
 ) -> crate::widgets::button::Button {
     crate::material::toolbar_icon_button(id, icon, aria_label, true)
-        .on_press(PointerButton::Primary, |_, _, cx| cx.stop_propagation())
+        .stop_press()
 }
 
 fn nav_action(control: impl IntoWidget) -> Widget {
     block()
         .fixed()
-        .on_press(PointerButton::Primary, |_, _, cx| cx.stop_propagation())
+        .stop_press()
         .child(control)
         .widget()
 }
@@ -691,7 +691,7 @@ impl AppShell {
         let sidebar = self.sidebar.clone();
         use crate::widgets::button::{Button, ButtonVariants as _};
         let done = block()
-            .on_press(PointerButton::Primary, |_, _, cx| cx.stop_propagation())
+            .stop_press()
             .child(
                 Button::new("arrange-done")
                     .ghost()

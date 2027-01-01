@@ -583,8 +583,7 @@ impl SessionsSidebar {
             block().grow(),
             block()
                 .fixed()
-                .on_press(crate::scene::PointerButton::Primary, |_, _, cx| cx
-                    .stop_propagation())
+                .stop_press()
                 .child(menu)
         );
         block()
