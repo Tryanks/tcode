@@ -12,6 +12,8 @@ pub use animation::*;
 mod paint;
 pub use paint::*;
 mod event;
+#[cfg(feature = "svg")]
+pub mod svg;
 pub use event::*;
 mod keyboard;
 pub use keyboard::*;

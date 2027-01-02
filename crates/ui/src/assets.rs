@@ -1,5 +1,6 @@
 pub fn bundled_fonts() -> std::io::Result<Vec<fuju::Typeface>> {
     [
+        #[cfg(not(target_os = "ios"))]
         DM_SANS,
         LILEX_REGULAR,
         LILEX_BOLD,
@@ -21,15 +22,14 @@ macro_rules! font {
     };
 }
 
+#[cfg(any(feature = "browser", not(target_os = "ios")))]
 font!(DM_SANS, "DMSans[wght].ttf");
 font!(LILEX_REGULAR, "lilex/Lilex-Regular.ttf");
 font!(LILEX_BOLD, "lilex/Lilex-Bold.ttf");
 font!(LILEX_ITALIC, "lilex/Lilex-Italic.ttf");
 font!(LILEX_BOLD_ITALIC, "lilex/Lilex-BoldItalic.ttf");
+#[cfg(feature = "browser")]
 font!(TERMINAL_SYMBOLS, "nerd-symbols/TcodeTerminalSymbols.ttf");
-
-#[cfg(target_os = "ios")]
-font!(NOTO_SANS_SC, "noto-sans-sc/NotoSansSC-GB2312.otf");
 
 #[cfg(feature = "browser")]
 pub mod noto {

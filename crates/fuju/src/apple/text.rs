@@ -3,6 +3,9 @@ use crate::{Font, TextMetrics, TextSystem};
 use std::{ffi::c_void, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 
+#[cfg(feature = "svg")]
+pub(crate) mod svg;
+
 struct Owned(*const c_void);
 
 impl Drop for Owned {

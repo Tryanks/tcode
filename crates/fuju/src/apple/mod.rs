@@ -3,6 +3,8 @@ mod bridge;
 pub(crate) mod composition;
 mod text;
 pub use text::Fonts;
+#[cfg(feature = "svg")]
+pub(crate) use text::svg;
 
 use self::{bridge::*, text::Shaper};
 use crate::{

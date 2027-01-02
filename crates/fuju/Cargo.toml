@@ -40,7 +40,7 @@ native = [
 composition = ["native", "dep:wayland-client", "dep:wayland-protocols", "dep:rustix", "windows?/Win32_Graphics_DirectComposition", "windows?/Win32_Graphics_Direct2D_Common"]
 webview = ["native", "dep:wry", "dep:gtk", "dep:gdkx11", "dep:serde_json", "dep:webkit2gtk", "dep:cairo-rs", "dep:webview2-com", "dep:http"]
 remote-web = ["dep:ttf-parser", "dep:futures-channel", "dep:tungstenite", "dep:mio", "dep:getrandom", "dep:serde_json", "dep:cosmic-text", "dep:fuju-portable-text"]
-svg = ["dep:resvg"]
+svg = ["dep:resvg", "dep:kurbo", "dep:unicode-script", "dep:write-fonts"]
 
 [dependencies]
 http = { version = "1", optional = true }
@@ -52,7 +52,7 @@ unicode-linebreak = "0.1"
 unicode-bidi = "0.3.18"
 tiny-skia = "0.12"
 ttf-parser = { version = "0.25", optional = true, default-features = false, features = ["std", "variable-fonts"] }
-resvg = { version = "0.50", optional = true, default-features = false }
+resvg = { version = "0.50", optional = true, default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 tungstenite = { version = "0.30", optional = true }
 getrandom = { version = "0.4", optional = true }
 mio = { version = "1.2", features = ["os-poll", "net"], optional = true }
@@ -65,6 +65,11 @@ accesskit = { version = "0.25.2", optional = true }
 [target.'cfg(not(target_os = "android"))'.dependencies]
 winit = { version = "0.30", optional = true }
 accesskit_winit = { version = "0.34.3", optional = true }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+kurbo = { version = "0.13", optional = true }
+unicode-script = { version = "0.5", optional = true }
+write-fonts = { version = "0.55", optional = true }
 
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
 arboard = { version = "3", optional = true, default-features = false, features = ["wayland-data-control"] }

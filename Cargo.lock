@@ -2920,6 +2920,7 @@ dependencies = [
  "http",
  "image",
  "jni 0.21.1",
+ "kurbo",
  "lru 0.19.2",
  "mio",
  "ndk",
@@ -2938,6 +2939,7 @@ dependencies = [
  "tungstenite",
  "unicode-bidi",
  "unicode-linebreak",
+ "unicode-script",
  "unicode-segmentation",
  "wayland-client",
  "wayland-protocols",
@@ -2947,6 +2949,7 @@ dependencies = [
  "windows 0.62.2",
  "windows-core 0.62.2",
  "winit",
+ "write-fonts",
  "wry",
  "zbus 5.19.0",
 ]
@@ -9604,7 +9607,6 @@ dependencies = [
  "preview-mcp",
  "qrcode",
  "raw-window-handle",
- "resvg",
  "rfd",
  "rushdown",
  "rust-i18n",
@@ -12098,6 +12100,19 @@ dependencies = [
  "thiserror 2.0.21",
  "windows 0.62.2",
  "windows-core 0.62.2",
+]
+
+[[package]]
+name = "write-fonts"
+version = "0.55.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e91ad74b39f48f456560ed1ccc75959efa19bf6f0817d1560751bb49db84f6c"
+dependencies = [
+ "font-types 0.12.7",
+ "indexmap 2.14.2",
+ "kurbo",
+ "log",
+ "read-fonts 0.46.0",
 ]
 
 [[package]]

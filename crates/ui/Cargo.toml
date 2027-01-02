@@ -48,7 +48,6 @@ local-permissions = ["dep:computer-use-mcp"]
 window-attention = ["dep:windows"]
 
 [dependencies]
-resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 fuju = { path = "../fuju", default-features = false, features = ["svg"] }
 smol = "2"
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip", "socks-proxy"] }

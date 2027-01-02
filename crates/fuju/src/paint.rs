@@ -338,33 +338,6 @@ impl Image {
                 .and_then(|p| p.checked_mul(4))
                 == Some(self.pixels.len())
     }
-    #[cfg(feature = "svg")]
-    pub fn svg(bytes: &[u8], scale: f32) -> Result<Self, String> {
-        let tree =
-            resvg::usvg::Tree::from_data(bytes, &Default::default()).map_err(|e| e.to_string())?;
-        let (w, h) = (
-            (tree.size().width() * scale).ceil() as u32,
-            (tree.size().height() * scale).ceil() as u32,
-        );
-        if u64::from(w) * u64::from(h) > 67108864 {
-            return Err("SVG too large".into());
-        }
-        let mut pixmap = resvg::tiny_skia::Pixmap::new(w, h).ok_or("Invalid SVG size")?;
-        resvg::render(
-            &tree,
-            resvg::tiny_skia::Transform::from_scale(scale, scale),
-            &mut pixmap.as_mut(),
-        );
-        let bytes: Vec<_> = pixmap
-            .pixels()
-            .iter()
-            .flat_map(|p| {
-                let c = p.demultiply();
-                [c.red(), c.green(), c.blue(), c.alpha()]
-            })
-            .collect();
-        Self::rgba(w, h, bytes)
-    }
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Verb {

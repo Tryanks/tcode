@@ -178,6 +178,43 @@ static bool hasTable(CTFontRef font, CTFontTableTag tag) {
     return true;
 }
 
+const void *fj_apple_svg_face(FjSlice sample, uint16_t weight, bool italic, float size,
+                              FjMetrics *metrics, char *name, size_t capacity) {
+    @autoreleasepool {
+        CTFontRef base = createFont((FjFaceRequest){0}, (FjSlice){0}, (FjSlice){0}, size, weight, italic);
+        if (!base) return NULL;
+        NSString *text = string(sample);
+        CTFontRef face = CTFontCreateForString(base, (__bridge CFStringRef)text,
+                                              CFRangeMake(0, text.length));
+        CFRelease(base);
+        if (!face) return NULL;
+        NSString *ps = CFBridgingRelease(CTFontCopyPostScriptName(face));
+        if (![ps getCString:name maxLength:capacity encoding:NSUTF8StringEncoding]) {
+            CFRelease(face);
+            return NULL;
+        }
+        metrics->ascent = CTFontGetAscent(face);
+        metrics->descent = CTFontGetDescent(face);
+        return face;
+    }
+}
+
+double fj_apple_svg_outline(const void *raw, FjSlice text, void *context,
+                            void (*append)(void *, uint32_t, const CGPoint *)) {
+    CTFontRef face = raw;
+    CGGlyph glyphs[2] = {0};
+    if (text.len != sizeof(UniChar) && text.len != 2 * sizeof(UniChar)) return 0;
+    if (!CTFontGetGlyphsForCharacters(face, text.bytes, glyphs, text.len / sizeof(UniChar)) ||
+        !glyphs[0]) return 0;
+    CGPathRef path = CTFontCreatePathForGlyph(face, glyphs[0], NULL);
+    if (!path) return 0;
+    CGPathApplyWithBlock(path, ^(const CGPathElement *element) {
+        append(context, element->type, element->points);
+    });
+    CGPathRelease(path);
+    return CTFontGetAdvancesForGlyphs(face, kCTFontOrientationHorizontal, glyphs, NULL, 1);
+}
+
 uint8_t fj_apple_font_flags(const void *raw) {
     CTFontRef font = raw;
     if (!(CTFontGetSymbolicTraits(font) & kCTFontTraitColorGlyphs)) return 0;

@@ -167,7 +167,7 @@ struct ThemeFile {
 struct ThemeConfig {
     name: String,
     mode: String,
-    #[serde(rename = "font.family")]
+    #[serde(rename = "font.family", default = "interface_font")]
     font_family: String,
     #[serde(rename = "mono_font.family", default)]
     mono_font_family: Option<String>,
@@ -231,8 +231,8 @@ impl TryFrom<ThemeConfig> for Theme {
         let popover = color("popover.background")?;
         let danger = color("danger.background")?;
         let danger_foreground = color("danger.foreground")?;
-        let font_family = interface_font(config.font_family);
-        let tokens = Tokens::new(font_family.clone().into(), mono.clone());
+        let font_family = SmolStr::from(config.font_family);
+        let tokens = Tokens::new(font_family.clone(), mono.clone());
 
         Ok(Self {
             accent,
@@ -243,7 +243,7 @@ impl TryFrom<ThemeConfig> for Theme {
             danger_border: color("danger.border")?,
             danger_foreground,
             danger_subtle: color("danger.subtle.background")?,
-            font_family: font_family.into(),
+            font_family,
             foreground,
             highlight_theme: if mode.is_dark() {
                 HighlightTheme::dark(foreground)
@@ -288,6 +288,16 @@ impl TryFrom<ThemeConfig> for Theme {
             warning_foreground: color("warning.foreground")?,
             warning_subtle: color("warning.subtle.background")?,
         })
+    }
+}
+
+fn interface_font() -> String {
+    if crate::i18n::BROWSER_FONTS.get()
+        || cfg!(not(any(target_vendor = "apple", target_os = "windows")))
+    {
+        "DM Sans".into()
+    } else {
+        String::new()
     }
 }
 
@@ -452,12 +462,26 @@ pub(crate) fn apply_theme(
     glide_mode(mode, window, cx);
 }
 
-fn interface_font(family: String) -> String {
-    if family == ".SystemUIFont"
-        && (crate::i18n::BROWSER_FONTS.get()
-            || cfg!(not(any(target_vendor = "apple", target_os = "windows"))))
-    {
-        return "DM Sans".into();
+#[cfg(all(feature = "native", any(target_os = "macos", target_os = "windows")))]
+#[test]
+fn interface_text_uses_the_system_face_at_each_weight() {
+    use fuju::{Font, TextSystem};
+
+    let fonts = fuju::native::Fonts::default();
+    let themes = embedded_themes();
+    for theme in [&themes.light, &themes.dark] {
+        for weight in [400, 500, 600, 700] {
+            let system = Font {
+                weight,
+                ..Font::default()
+            };
+            let label = "New thread";
+            let expected = fonts.advance(label, &system);
+            let actual = Font {
+                family: theme.font_family.as_str().into(),
+                ..system
+            };
+            assert_eq!(fonts.advance(label, &actual), expected, "{weight}");
+        }
     }
-    family
 }

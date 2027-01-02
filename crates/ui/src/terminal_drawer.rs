@@ -1372,7 +1372,10 @@ pub(crate) fn terminal_font() -> fuju::Font {
     }
     .with_features([FontFeature::new(*b"liga", 0), FontFeature::new(*b"calt", 0)])
     .with_fallbacks(
-        std::iter::once("Tcode Terminal Symbols")
+        crate::i18n::BROWSER_FONTS
+            .get()
+            .then_some("Tcode Terminal Symbols")
+            .into_iter()
             .chain(crate::i18n::cjk_fallback_families().iter().copied()),
     )
 }

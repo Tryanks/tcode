@@ -101,6 +101,23 @@ unsafe extern "C" {
     pub fn fj_apple_carets(line: *const c_void, indices: *mut Caret, n: usize);
     pub fn fj_apple_glyphs(line: *const c_void, output: *mut Glyph);
     pub fn fj_apple_font_flags(font: *const c_void) -> u8;
+    #[cfg(feature = "svg")]
+    pub fn fj_apple_svg_face(
+        sample: Slice,
+        weight: u16,
+        italic: bool,
+        size: f32,
+        metrics: *mut Metrics,
+        name: *mut u8,
+        capacity: usize,
+    ) -> *const c_void;
+    #[cfg(feature = "svg")]
+    pub fn fj_apple_svg_outline(
+        font: *const c_void,
+        text: Slice,
+        context: *mut c_void,
+        append: unsafe extern "C" fn(*mut c_void, u32, *const [f64; 2]),
+    ) -> f64;
     pub fn fj_apple_smoothing() -> bool;
     pub fn fj_apple_raster(
         font: *const c_void,

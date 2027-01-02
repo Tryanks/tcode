@@ -5,7 +5,6 @@
     {
       "name": "tcode Light",
       "mode": "light",
-      "font.family": ".SystemUIFont",
       "colors": {
         "background": "#F2F4F7C7",
         "foreground": "#1F2328",
@@ -48,7 +47,6 @@
     {
       "name": "tcode Dark",
       "mode": "dark",
-      "font.family": ".SystemUIFont",
       "colors": {
         "background": "#15171CC7",
         "foreground": "#ECEEF1",
