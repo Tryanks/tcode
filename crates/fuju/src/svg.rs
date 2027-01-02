@@ -19,7 +19,17 @@ pub fn system_fonts() -> Arc<fontdb::Database> {
 
 pub fn parse(
     bytes: &[u8],
-    fonts: impl FnOnce() -> Arc<fontdb::Database>,
+    fonts: impl FnOnce() -> Arc<fontdb::Database> + Send,
+) -> Result<usvg::Tree, String> {
+    const MAX_NESTED_SVGS: u8 = 16;
+    let fonts = LazyLock::new(fonts);
+    document(bytes, &|| Arc::clone(&fonts), MAX_NESTED_SVGS)
+}
+
+fn document(
+    bytes: &[u8],
+    fonts: &(dyn Fn() -> Arc<fontdb::Database> + Sync),
+    remaining_depth: u8,
 ) -> Result<usvg::Tree, String> {
     let xml = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
     let doc = roxmltree::Document::parse_with_options(
@@ -30,10 +40,20 @@ pub fn parse(
         },
     )
     .map_err(|e| e.to_string())?;
+    let raster = usvg::ImageHrefResolver::default_data_resolver();
     let mut options = usvg::Options {
         image_href_resolver: usvg::ImageHrefResolver {
             resolve_string: Box::new(|_, _| None),
-            ..Default::default()
+            resolve_data: Box::new(move |mime, data, options| {
+                let xml = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data);
+                if mime == "image/svg+xml"
+                    || (mime == "text/plain" && xml.trim_ascii_start().starts_with(b"<"))
+                {
+                    let depth = remaining_depth.checked_sub(1)?;
+                    return document(&data, fonts, depth).ok().map(usvg::ImageKind::SVG);
+                }
+                raster(mime, data, options)
+            }),
         },
         ..Default::default()
     };

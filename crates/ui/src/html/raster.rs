@@ -199,12 +199,15 @@ fn browser_diagrams_show_chinese_and_japanese_on_hosts_without_fonts() {
 #[cfg(all(feature = "native", target_vendor = "apple"))]
 #[test]
 fn svg_uses_system_outlines_when_the_file_fonts_lack_chinese() {
+    use base64::Engine as _;
+
     let mut db = fontdb::Database::new();
     db.load_font_data(crate::assets::LILEX_REGULAR.to_vec());
+    let db = Arc::new(db);
     let xml = r#"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="48">
         <text x="24 72 120 168 216" y="36" font-family="Lilex" font-size="32" text-anchor="middle">A这<tspan fill="red">图龘&#x20bb7;</tspan></text>
     </svg>"#;
-    let tree = svg::parse(xml.as_bytes(), || Arc::new(db)).unwrap();
+    let tree = svg::parse(xml.as_bytes(), || db.clone()).unwrap();
     let [svg::usvg::Node::Text(text)] = tree.root().children() else {
         panic!("missing diagram label");
     };
@@ -224,4 +227,14 @@ fn svg_uses_system_outlines_when_the_file_fonts_lack_chinese() {
         assert!(mask.iter().any(|&alpha| alpha != 0), "blank glyph {c}");
         assert!(masks.insert(mask), "repeated glyph {c}");
     }
+
+    let data = base64::engine::general_purpose::STANDARD.encode(xml);
+    let outer = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="48">
+            <image width="240" height="48" href="data:image/svg+xml;base64,{data}"/>
+        </svg>"#
+    );
+    let nested = svg::parse(outer.as_bytes(), || db).unwrap();
+    let embedded = svg::render(&nested, 240, 48).unwrap();
+    assert!(embedded.pixels == image.pixels, "embedded labels changed");
 }
