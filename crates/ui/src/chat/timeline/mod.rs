@@ -1,7 +1,7 @@
 use super::*;
 use crate::markdown::SelectionGesture;
 use crate::motion::STEP;
-use gpui::WeakEntity;
+use crate::session::WeakModel;
 
 mod directory;
 mod expansion;
@@ -40,27 +40,26 @@ pub(in crate::chat) struct CallbackDraft {
     pub(in crate::chat) questions: Vec<agent::UserInputQuestion>,
     pub(in crate::chat) index: usize,
     pub(in crate::chat) selections: HashMap<String, Vec<String>>,
-    pub(in crate::chat) input: Entity<crate::widgets::input::TextareaState>,
-    pub(in crate::chat) _events: gpui::Subscription,
+    pub(in crate::chat) input: Model<crate::widgets::input::TextareaState>,
+    pub(in crate::chat) _events: crate::session::Subscription,
 }
 
 pub(crate) struct TimelineView {
-    pub(in crate::chat) workspace_store: Entity<WorkspaceStore>,
-    pub(in crate::chat) window_state: Entity<WindowState>,
+    pub(in crate::chat) workspace_store: Model<WorkspaceStore>,
+    pub(in crate::chat) window_state: Model<WindowState>,
     pub(in crate::chat) session_id: Option<String>,
-    chat: WeakEntity<ChatView>,
-    lead: Option<WeakEntity<ChatView>>,
+    chat: WeakModel<ChatView>,
+    lead: Option<WeakModel<ChatView>>,
     layout: TimelineLayout,
     pub(in crate::chat) scene: crate::motion::Epoch,
     pub(in crate::chat) motion: crate::motion::owned::Owned,
-    pub(in crate::chat) list_state: ListState,
-    spine: Entity<spine::SpineView>,
+    pub(in crate::chat) list_state: RowList,
+    spine: Model<spine::SpineView>,
     reading_origin: Option<directory::ReadingOrigin>,
-    followed: crate::scroll::FollowedList,
     pub(in crate::chat) timeline_stale: bool,
     timeline_revision: Option<u64>,
-    pub(in crate::chat) history_placeholder_height: gpui::Pixels,
-    history_turn_height: Option<gpui::Pixels>,
+    pub(in crate::chat) history_placeholder_height: f32,
+    history_turn_height: Option<f32>,
     history_unheld: Option<usize>,
     history_turn_height_stale: bool,
     had_unloaded_history: bool,
@@ -69,7 +68,7 @@ pub(crate) struct TimelineView {
     pub(in crate::chat) rows: Vec<TimelineRow>,
     pub(in crate::chat) turn_index_cache: TurnIndexCache,
     pub(in crate::chat) rows_motion: crate::motion::list_rows::ListRows<bool, LeftRow>,
-    pub(in crate::chat) row_folds: Vec<AnyElement>,
+    pub(in crate::chat) row_folds: Vec<Widget>,
     pub(in crate::chat) shared: crate::motion::shared::SharedMoves,
     pub(in crate::chat) side_origins: crate::motion::expand::Origins,
     pub(in crate::chat) timeline_folds: u64,
@@ -80,14 +79,13 @@ pub(crate) struct TimelineView {
     pub(in crate::chat) callback_requests: (bool, Vec<(String, String)>, usize),
     pub(in crate::chat) md_states: HashMap<String, MdState>,
     pub(in crate::chat) visuals: HashMap<String, components::visualize::Visual>,
-    pub(in crate::chat) selection: Entity<SelectionDocument>,
+    pub(in crate::chat) selection: Model<SelectionDocument>,
     entry_ends: Option<[(String, usize); 2]>,
     selection_hold: Option<bool>,
     pub(in crate::chat) pending_md_builds: HashMap<String, PendingMarkdownBuild>,
     pub(in crate::chat) next_md_build_generation: u64,
     pub(in crate::chat) markdown_visible_rows: Range<usize>,
     pub(in crate::chat) markdown_scroll_top: Option<usize>,
-    pub(in crate::chat) painted_rows: Rc<Cell<Option<(usize, usize)>>>,
     pub(in crate::chat) painted_tail_start: Option<usize>,
     pub(in crate::chat) expanded: HashSet<String>,
     /// Cards whose clamped body was drawn taller than the clamp.
@@ -107,65 +105,64 @@ pub(crate) struct TimelineView {
     pub(in crate::chat) session_key: Option<String>,
     pub(in crate::chat) highlighted_turn: Option<usize>,
     pub(in crate::chat) located: Option<String>,
-    located_unmark: Option<gpui::Task<()>>,
+    located_unmark: Option<crate::session::Task<()>>,
     pending_locate: Option<String>,
     quote_highlight: Option<quote::QuoteHighlight>,
     pending_quote: Option<(tcode_core::quote::QuoteSource, String)>,
-    missing_quote: Option<SharedString>,
+    missing_quote: Option<SmolStr>,
     pub(in crate::chat) copied: CopiedMark,
     pub(in crate::chat) capture: Option<CaptureSession>,
     machines: crate::machines::Followed,
     machine_lines: Vec<(String, crate::machines::Standing, Vec<String>, bool, u64)>,
-    asked_elsewhere: Vec<(Entity<WorkspaceStore>, String)>,
+    asked_elsewhere: Vec<(Model<WorkspaceStore>, String)>,
     asking: Vec<String>,
     _subscriptions: Vec<Subscription>,
 }
 
 #[derive(Clone, Default, PartialEq)]
 pub(in crate::chat) struct TimelineLayout {
-    pub(in crate::chat) width: gpui::Pixels,
-    pub(in crate::chat) overhang: gpui::Pixels,
-    pub(in crate::chat) shift: gpui::Pixels,
-    pub(in crate::chat) strip: gpui::Pixels,
+    pub(in crate::chat) width: f32,
+    pub(in crate::chat) overhang: f32,
+    pub(in crate::chat) shift: f32,
+    pub(in crate::chat) strip: f32,
     pub(in crate::chat) cwd: PathBuf,
     pub(in crate::chat) is_draft: bool,
 }
 
 impl TimelineView {
     pub(in crate::chat) fn new(
-        workspace_store: Entity<WorkspaceStore>,
-        window_state: Entity<WindowState>,
+        workspace_store: Model<WorkspaceStore>,
+        window_state: Model<WindowState>,
         session_id: Option<String>,
         scene: &crate::motion::Epoch,
-        chat: WeakEntity<ChatView>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        chat: WeakModel<ChatView>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
-        let height = f32::from(window.bounds().size.height);
+        let height = window.viewport_size().height;
         let overdraw = timeline_overdraw(height);
-        let list_state = ListState::new(0, ListAlignment::Bottom, px(overdraw)).measure_all();
-        list_state.set_follow_mode(FollowMode::Tail);
-        let timeline = cx.entity().downgrade();
+        let list_state = RowList::new(0, overdraw);
+        list_state.follow(true);
+        let timeline = cx.owner().downgrade();
         let list_scroll = crate::motion::ListScroll::default();
         let glide = list_scroll.clone();
-        list_state.set_scroll_handler(move |event, window, cx| {
+        list_state.on_scroll(move |visible_rows, window, cx| {
             glide.cancel();
-            let visible_rows = event.visible_range.clone();
             let timeline = timeline.clone();
             window.defer(cx, move |_, cx| {
                 let _ = timeline.update(cx, |timeline, cx| {
                     if timeline.window_state.read(cx).compact && timeline.located.take().is_some() {
-                        cx.notify();
+                        cx.changed();
                     }
                     timeline.set_markdown_visible_rows(visible_rows, cx);
                 });
             });
         });
-        let selection = transcript_selection(cx.entity().downgrade(), cx);
+        let selection = transcript_selection(cx.owner().downgrade(), cx);
         let subscriptions = vec![
             cx.observe(&workspace_store, |this, _, cx| {
                 this.timeline_stale = true;
-                cx.notify();
+                cx.changed();
             }),
             cx.on_release(|this, cx| {
                 for (store, thread) in std::mem::take(&mut this.asked_elsewhere) {
@@ -177,7 +174,7 @@ impl TimelineView {
             }),
         ];
         let spine =
-            cx.new(|_| spine::SpineView::new(workspace_store.clone(), session_id.clone(), scene));
+            cx.model(|_| spine::SpineView::new(workspace_store.clone(), session_id.clone(), scene));
         let mut this = Self {
             spine,
             reading_origin: None,
@@ -189,11 +186,10 @@ impl TimelineView {
             layout: TimelineLayout::default(),
             motion: crate::motion::owned::Owned::in_scene(scene),
             scene: scene.clone(),
-            followed: crate::scroll::FollowedList::new(&list_state),
             list_state,
             timeline_stale: false,
             timeline_revision: None,
-            history_placeholder_height: px(0.),
+            history_placeholder_height: 0.,
             history_turn_height: None,
             history_unheld: None,
             history_turn_height_stale: false,
@@ -221,7 +217,6 @@ impl TimelineView {
             next_md_build_generation: 0,
             markdown_visible_rows: 0..0,
             markdown_scroll_top: None,
-            painted_rows: Rc::default(),
             painted_tail_start: None,
             expanded: HashSet::new(),
             overflowing: HashSet::new(),
@@ -260,7 +255,7 @@ impl TimelineView {
     pub(in crate::chat) fn set_session(
         &mut self,
         session_id: Option<String>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         self.spine
             .update(cx, |spine, cx| spine.set_session(session_id.clone(), cx));
@@ -269,33 +264,33 @@ impl TimelineView {
         self.pending_locate = None;
         self.reading_origin = None;
         self.timeline_stale = true;
-        cx.notify();
+        cx.changed();
     }
 
-    pub(in crate::chat) fn set_lead(&mut self, lead: WeakEntity<ChatView>) {
+    pub(in crate::chat) fn set_lead(&mut self, lead: WeakModel<ChatView>) {
         self.lead = Some(lead);
     }
 
-    fn hold_still_for_selection(&mut self, gesture: SelectionGesture, cx: &mut Context<Self>) {
+    fn hold_still_for_selection(&mut self, gesture: SelectionGesture, cx: &mut ModelCx<Self>) {
         match gesture {
             SelectionGesture::Began => {
-                self.selection_hold = Some(self.list_state.is_following_tail());
-                let scrolled = -self.list_state.scroll_px_offset_for_scrollbar().y;
-                self.list_state.set_follow_mode(FollowMode::Normal);
-                self.list_state.scroll_to(ListOffset::default());
+                self.selection_hold = Some(self.list_state.following());
+                let scrolled = self.list_state.offset();
+                self.list_state.follow(false);
+                self.list_state.restore(ListPosition::default());
                 self.list_state.scroll_by(scrolled);
             }
             SelectionGesture::Ended => {
                 let Some(was_following) = self.selection_hold.take() else {
                     return;
                 };
-                let here = self.list_state.logical_scroll_top();
-                self.list_state.set_follow_mode(FollowMode::Tail);
+                let here = self.list_state.top();
+                self.list_state.follow(true);
                 if !was_following || self.selection.read(cx).has_selection() {
-                    self.list_state.pause_following_tail();
-                    self.list_state.scroll_to(here);
+                    self.list_state.pause();
+                    self.list_state.restore(here);
                 }
-                cx.notify();
+                cx.changed();
             }
         }
     }
@@ -304,7 +299,7 @@ impl TimelineView {
         if layout.strip != self.layout.strip
             && let Some(last) = self.rows.len().checked_sub(1)
         {
-            self.list_state.remeasure_items(last..last + 1);
+            self.list_state.remeasure_rows(last..last + 1);
         }
         self.layout = layout;
     }
@@ -313,11 +308,11 @@ impl TimelineView {
         self.lead.is_some()
     }
 
-    pub(in crate::chat) fn side_lead(&self) -> Option<Entity<ChatView>> {
+    pub(in crate::chat) fn side_lead(&self) -> Option<Model<ChatView>> {
         self.lead.as_ref()?.upgrade()
     }
 
-    pub(in crate::chat) fn agent_host(&self, cx: &App) -> Option<Entity<ChatView>> {
+    pub(in crate::chat) fn agent_host(&self, cx: &ClientUi) -> Option<Model<ChatView>> {
         super::side::agent_host(
             &self.chat,
             self.lead.as_ref(),
@@ -327,20 +322,20 @@ impl TimelineView {
         )
     }
 
-    pub(in crate::chat) fn dismiss_highlight(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::chat) fn dismiss_highlight(&mut self, cx: &mut ModelCx<Self>) {
         let quote = self.dismiss_quote_highlight(cx);
         if self.highlighted_turn.take().is_some() || quote {
-            cx.notify();
+            cx.changed();
         }
     }
 
-    pub(in crate::chat) fn settle_reveals(&self, cx: &mut App) {
+    pub(in crate::chat) fn settle_reveals(&self, cx: &mut ClientUi) {
         for md in self.md_states.values() {
             md.settle(cx);
         }
     }
 
-    pub(in crate::chat) fn scene_ready(&self, cx: &App) -> bool {
+    pub(in crate::chat) fn scene_ready(&self, cx: &ClientUi) -> bool {
         let Some(session_id) = self.session_id.as_deref() else {
             return true;
         };
@@ -348,7 +343,7 @@ impl TimelineView {
         store.timeline_settled_for(session_id)
             && !self.timeline_stale
             && store.timeline_revision_for(Some(session_id), cx) == self.timeline_revision
-            && (self.rows.is_empty() || self.painted_rows.get().is_some())
+            && (self.rows.is_empty() || self.list_state.layout_range().is_some())
             && self.pending_md_builds.is_empty()
             && !self
                 .md_states
@@ -359,8 +354,8 @@ impl TimelineView {
     }
 }
 
-impl Render for TimelineView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for TimelineView {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         self.motion.sweep();
         self.side_origins.begin_frame();
         let revision = self
@@ -384,18 +379,16 @@ impl Render for TimelineView {
         self.tool_texts.sweep(&cx.theme().highlight_theme);
         for key in self.rows_motion.settle(window, cx) {
             if let Some(row) = self.rows.iter().position(|row| row.identity == key) {
-                self.list_state.remeasure_items(row..row + 1);
+                self.list_state.remeasure_rows(row..row + 1);
             }
         }
-        self.painted_rows.set(None);
-        self.shared
-            .begin_frame(self.list_state.viewport_bounds(), cx);
+        self.shared.begin_frame(self.list_state.viewport(), cx);
         if self.carried_anchor {
             self.carried_anchor = !settle_carried_anchor(&self.list_state);
             if self.carried_anchor {
-                let timeline = cx.entity().downgrade();
-                window.on_next_frame(move |_, cx| {
-                    let _ = timeline.update(cx, |_, cx| cx.notify());
+                let timeline = cx.owner().downgrade();
+                window.next_frame(move |_, cx| {
+                    let _ = timeline.update(cx, |_, cx| cx.changed());
                 });
             }
         }
@@ -404,7 +397,7 @@ impl Render for TimelineView {
             jump_to_latest_visible(&self.list_state) && !self.list_scroll.running();
         self.sync_markdown_scroll_position(cx);
         self.apply_reservation_scroll_back(window, cx);
-        let timeline = cx.entity().downgrade();
+        let timeline = cx.owner().downgrade();
         window.defer(cx, move |_, cx| {
             let Some(timeline) = timeline.upgrade() else {
                 return;
@@ -418,7 +411,7 @@ impl Render for TimelineView {
                 timeline.update(cx, |timeline, cx| {
                     timeline.history_turn_height = Some(height);
                     timeline.history_turn_height_stale = false;
-                    cx.notify();
+                    cx.changed();
                 });
             }
             let timeline = timeline.read(cx);
@@ -430,7 +423,7 @@ impl Render for TimelineView {
             else {
                 return;
             };
-            let following_tail = timeline.list_state.is_following_tail();
+            let following_tail = timeline.list_state.following();
             let store = timeline.workspace_store.clone();
             let session_id = timeline.session_id.clone();
             if store.read(cx).history_window_changes_for(
@@ -450,18 +443,17 @@ impl Render for TimelineView {
         });
         let placeholder = self.history_reservation_height(window, cx);
         if placeholder != self.history_placeholder_height && !self.rows.is_empty() {
-            let anchor = self.list_state.logical_scroll_top();
-            let following = self.list_state.is_following_tail();
-            self.list_state.remeasure_items(0..1);
-            if anchor.item_ix == 0 && !following {
-                if self.sees_only_reservation(anchor.offset_in_item) {
+            let anchor = self.list_state.top();
+            let following = self.list_state.following();
+            self.list_state.reserve_leading_space(placeholder);
+            if anchor.index == 0 && !following {
+                if self.sees_only_reservation(anchor.offset) {
                     self.carried_anchor = true;
                 } else {
-                    self.list_state.scroll_to(ListOffset {
-                        item_ix: 0,
-                        offset_in_item: (anchor.offset_in_item + placeholder
-                            - self.history_placeholder_height)
-                            .max(px(0.)),
+                    self.list_state.restore(ListPosition {
+                        index: 0,
+                        offset: (anchor.offset + placeholder - self.history_placeholder_height)
+                            .max(0.),
                     });
                 }
             }
@@ -475,10 +467,9 @@ impl Render for TimelineView {
             .into_iter()
             .map(|(key, ..)| key)
             .collect();
-        v_flex()
+        vstack()
             .grow_min_h()
-            .w_full()
-            .relative()
+            .fill_width()
             .child(element)
             .child(self.render_settle_canvas(show_jump_to_latest, cx))
             .children(self.render_directory_pill(show_jump_to_latest, window, cx))
@@ -487,16 +478,16 @@ impl Render for TimelineView {
 }
 
 impl TimelineView {
-    pub(super) fn column_insets(&self, cx: &App) -> (gpui::Pixels, gpui::Pixels) {
-        let inset = px(if self.window_state.read(cx).compact {
+    pub(super) fn column_insets(&self, cx: &ClientUi) -> (f32, f32) {
+        let inset = if self.window_state.read(cx).compact {
             crate::material::COMPACT_PAGE_INSET
         } else {
             CONTENT_MIN_PADDING
-        });
+        };
         (inset, inset + self.layout.shift + self.layout.overhang)
     }
 
-    fn render_timeline(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_timeline(&mut self, _window: &mut Surface, cx: &mut ModelCx<Self>) -> Widget {
         let compact = self.window_state.read(cx).compact;
         let TimelineLayout {
             width,
@@ -505,16 +496,14 @@ impl TimelineView {
             is_draft,
             ..
         } = self.layout;
-        let cwd = cwd.clone();
         if compact && is_draft && self.rows.is_empty() {
-            return self.render_compact_draft_empty(&cwd, cx);
+            return self.render_compact_draft_empty(cwd, cx);
         }
-        let timeline = self.render_timeline_list(&cwd, cx);
-        v_flex()
+        let timeline = self.render_timeline_list(cx);
+        vstack()
             .grow_min_h()
-            .relative()
-            .when(overhang > px(0.), |timeline| timeline.w(width + overhang))
-            .pb(timeline_bottom_inset(cx))
+            .when(overhang > 0., |timeline| timeline.width(width + overhang))
+            .pad_bottom(timeline_bottom_inset(cx))
             .child(
                 self.motion
                     .keep::<crate::motion::bounce::BounceState>("timeline-bounce")
@@ -522,56 +511,60 @@ impl TimelineView {
                         "timeline-bounce",
                         SelectionArea::new(&self.selection, timeline)
                             .items(self.quote_items(cx))
-                            .flex()
-                            .flex_col()
+                            .vertical()
                             .grow_min_h(),
                         |content| {
-                            crate::scroll::page_viewport("timeline-bounce", &self.followed, content)
+                            crate::scroll::page_viewport(
+                                "timeline-bounce",
+                                &self.list_state,
+                                content,
+                            )
                         },
                     ),
             )
             .when(!compact && !self.is_side(), |timeline| {
                 timeline.child(
-                    div()
+                    block()
                         .absolute()
-                        .top_0()
-                        .left_0()
+                        .top(0.0)
+                        .left(0.0)
                         .bottom(timeline_bottom_inset(cx))
-                        .w(px(spine::SLOT))
+                        .width(spine::SLOT)
                         .child(self.spine.clone()),
                 )
             })
-            .when(!window.is_inspector_picking(cx), |timeline| {
+            .map_view(|timeline| {
                 let side = self.is_side();
                 let (left, right) = self.column_insets(cx);
                 timeline.child(
-                    v_flex()
+                    vstack()
+                        .pointer_events(fuju::PointerEvents::Children)
                         .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
+                        .top(0.0)
+                        .left(0.0)
+                        .right(0.0)
                         .bottom(timeline_bottom_inset(cx))
                         .items_center()
-                        .pl(left)
-                        .pr(right)
+                        .pad_left(left)
+                        .pad_right(right)
                         .child(
-                            div()
-                                .relative()
-                                .flex_1()
+                            block()
+                                .pointer_events(fuju::PointerEvents::Children)
+                                .grow()
                                 .full_min()
-                                .max_w(px(CONTENT_MAX_WIDTH))
+                                .max_width(CONTENT_MAX_WIDTH)
                                 .child(
-                                    div()
+                                    block()
                                         .dbg(if side {
                                             "chat-side-track"
                                         } else {
                                             "chat-track"
                                         })
                                         .absolute()
-                                        .top_0()
-                                        .bottom_0()
-                                        .left(gpui::relative(1.))
-                                        .w(TRACK)
+                                        .top(0.0)
+                                        .bottom(0.0)
+                                        .left(crate::scene::fraction(1.))
+                                        .width(TRACK)
                                         .child(
                                             Scrollbar::vertical(&self.list_state)
                                                 .id("timeline-scrollbar")
@@ -582,21 +575,21 @@ impl TimelineView {
                         ),
                 )
             })
-            .into_any_element()
+            .widget()
     }
 
     fn turn_being_read(&self, painted: Range<usize>) -> Option<usize> {
-        let viewport = self.list_state.viewport_bounds();
+        let viewport = self.list_state.viewport();
         let middle = viewport.center().y;
         let on_screen = |index: usize| {
             self.list_state
                 .bounds_for_item(index)
-                .filter(|row| row.top() < viewport.bottom() && row.bottom() > viewport.top())
+                .filter(|row| row.y < viewport.bottom() && row.bottom() > viewport.y)
         };
         let last = self.rows.len().checked_sub(1)?;
-        let offset = self.list_state.scroll_px_offset_for_scrollbar().y;
+        let offset = -self.list_state.offset();
         let at_end = self.at_end();
-        let at_start = offset >= px(-1.);
+        let at_start = offset >= -1.;
         let index = if at_end {
             last
         } else if at_start {
@@ -607,14 +600,14 @@ impl TimelineView {
                 .filter(|index| self.rows.get(*index).is_some_and(|row| row.first_in_turn))
                 .filter_map(|index| {
                     let row = on_screen(index)?;
-                    Some((index, f32::from(row.center().y - middle).abs()))
+                    Some((index, (row.center().y - middle).abs()))
                 })
                 .min_by(|(_, a), (_, b)| a.total_cmp(b))
                 .map(|(index, _)| index)
                 .or_else(|| {
                     painted.clone().find(|index| {
                         on_screen(*index)
-                            .is_some_and(|row| row.top() <= middle && middle < row.bottom())
+                            .is_some_and(|row| row.y <= middle && middle < row.bottom())
                     })
                 })
                 .unwrap_or(painted.start)
@@ -622,31 +615,32 @@ impl TimelineView {
         Some(self.rows.get(index)?.turn)
     }
 
-    fn render_settle_canvas(
-        &self,
-        show_jump_to_latest: bool,
-        cx: &mut Context<Self>,
-    ) -> gpui::Canvas<()> {
+    fn render_settle_canvas(&self, show_jump_to_latest: bool, cx: &mut ModelCx<Self>) -> Widget {
         let list = self.list_state.clone();
         let glide = self.list_scroll.clone();
-        let view = cx.entity().downgrade();
-        let painted = self.painted_rows.clone();
-        gpui::canvas(
-            move |_, window, cx| {
+        let view = cx.owner().downgrade();
+        block()
+            .absolute()
+            .fill()
+            .pointer_events(fuju::PointerEvents::None)
+            .widget()
+            .positioned(move |_, window, cx| {
                 if (jump_to_latest_visible(&list) && !glide.running()) != show_jump_to_latest {
                     let view = view.clone();
                     window.defer(cx, move |_, cx| {
-                        let _ = view.update(cx, |_, cx| cx.notify());
+                        let _ = view.update(cx, |_, cx| cx.changed());
                     });
                 }
-                let painted = painted.get();
+                let view = view.clone();
                 window.defer(cx, move |_, cx| {
                     let Some(view) = view.upgrade() else {
                         return;
                     };
                     let timeline = view.read(cx);
-                    if let Some(turn) =
-                        painted.and_then(|(start, end)| timeline.turn_being_read(start..end))
+                    let painted = timeline.list_state.layout_range();
+                    if let Some(turn) = painted
+                        .clone()
+                        .and_then(|range| timeline.turn_being_read(range))
                     {
                         timeline
                             .spine
@@ -655,8 +649,7 @@ impl TimelineView {
                     }
                     let timeline = view.read(cx);
                     let panels = timeline.command_panels.borrow_mut().settle();
-                    let painted =
-                        painted.and_then(|(start, end)| timeline.painted_rows_change(start..end));
+                    let painted = painted.and_then(|range| timeline.painted_rows_change(range));
                     if panels.is_empty() && painted.is_none() {
                         return;
                     }
@@ -667,124 +660,117 @@ impl TimelineView {
                         }
                     });
                 });
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_full()
+            })
     }
 }
 
 pub(super) const TURN_GAP: f32 = 36.;
 pub(super) const SEGMENT_GAP: f32 = 16.;
 
-pub(super) fn history_screens_covered(list: &ListState, leading: gpui::Pixels) -> Option<f32> {
-    let height = list.viewport_bounds().size.height;
-    (height > px(0.)).then(|| {
-        let above = -list.scroll_px_offset_for_scrollbar().y - leading;
-        f32::from(above.max(px(0.))) / f32::from(height)
+pub(super) fn history_screens_covered(list: &RowList, leading: f32) -> Option<f32> {
+    let height = list.viewport().height;
+    (height > 0.).then(|| {
+        let above = list.offset() - leading;
+        above.max(0.) / height
     })
 }
 
-pub(super) fn jump_to_latest_visible(list: &ListState) -> bool {
-    let height = list.viewport_bounds().size.height;
-    height > px(0.)
-        && list.max_offset_for_scrollbar().y + list.scroll_px_offset_for_scrollbar().y > height
+pub(super) fn jump_to_latest_visible(list: &RowList) -> bool {
+    let height = list.viewport().height;
+    height > 0. && list.limit() - list.offset() > height
 }
 
-pub(super) fn settle_carried_anchor(list: &ListState) -> bool {
-    if list.is_following_tail() {
+pub(super) fn settle_carried_anchor(list: &RowList) -> bool {
+    if list.following() {
         return true;
     }
-    let mut anchor = list.logical_scroll_top();
-    let start = anchor.item_ix;
+    let mut anchor = list.top();
+    let start = anchor.index;
     let settled = loop {
-        if anchor.item_ix + 1 >= list.item_count() {
+        if anchor.index + 1 >= list.len() {
             break true;
         }
-        let Some(bounds) = list.bounds_for_item(anchor.item_ix) else {
+        let Some(bounds) = list.bounds_for_item(anchor.index) else {
             break false;
         };
-        if anchor.offset_in_item < bounds.size.height {
+        if anchor.offset < bounds.height {
             break true;
         }
-        anchor.offset_in_item -= bounds.size.height;
-        anchor.item_ix += 1;
+        anchor.offset -= bounds.height;
+        anchor.index += 1;
     };
-    if anchor.item_ix != start {
-        list.scroll_to(anchor);
+    if anchor.index != start {
+        list.restore(anchor);
     }
     settled
 }
 
-pub(super) fn capture_scrolled(list: &ListState) -> gpui::Pixels {
-    (-list.scroll_px_offset_for_scrollbar().y).min(list.max_offset_for_scrollbar().y)
+pub(super) fn capture_scrolled(list: &RowList) -> f32 {
+    (list.offset()).min(list.limit())
 }
 
 pub(super) struct CaptureSession {
-    anchor: ListOffset,
+    anchor: ListPosition,
     following: bool,
-    origin: ListOffset,
+    origin: ListPosition,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CaptureScroll {
-    pub reached: gpui::Pixels,
+    pub reached: f32,
     pub moved: bool,
 }
 
 impl TimelineView {
-    pub(crate) fn capture_viewport(&self) -> Option<gpui::Bounds<gpui::Pixels>> {
-        let bounds = self.list_state.viewport_bounds();
-        (!self.rows.is_empty() && bounds.size.height > px(0.) && bounds.size.width > px(0.))
-            .then_some(bounds)
+    pub(crate) fn capture_viewport(&self) -> Option<fuju::Rect> {
+        let bounds = self.list_state.viewport();
+        (!self.rows.is_empty() && bounds.height > 0. && bounds.width > 0.).then_some(bounds)
     }
 
-    pub(crate) fn capture_begin(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn capture_begin(&mut self, cx: &mut ModelCx<Self>) -> bool {
         if self.capture_viewport().is_none() {
             return false;
         }
         if self.capture.is_none() {
             let list = &self.list_state;
-            let anchor = list.logical_scroll_top();
-            let following = list.is_following_tail();
-            list.set_follow_mode(FollowMode::Normal);
-            if anchor.item_ix >= list.item_count() {
-                list.scroll_by(-list.viewport_bounds().size.height);
+            let anchor = list.top();
+            let following = list.following();
+            list.follow(false);
+            if anchor.index >= list.len() {
+                list.scroll_by(-list.viewport().height);
             }
             self.capture = Some(CaptureSession {
                 anchor,
                 following,
-                origin: list.logical_scroll_top(),
+                origin: list.top(),
             });
             self.rows_motion.clear();
             self.reservation_scroll_back = None;
-            cx.notify();
+            cx.changed();
         }
         true
     }
 
     pub(crate) fn capture_scroll(
         &mut self,
-        offset: gpui::Pixels,
-        cx: &mut Context<Self>,
+        offset: f32,
+        cx: &mut ModelCx<Self>,
     ) -> Option<CaptureScroll> {
         let session = self.capture.as_ref()?;
         let list = &self.list_state;
-        let before = list.logical_scroll_top();
-        list.scroll_to(session.origin);
-        let origin = -list.scroll_px_offset_for_scrollbar().y;
-        let end = list.max_offset_for_scrollbar().y;
+        let before = list.top();
+        list.restore(session.origin);
+        let origin = list.offset();
+        let end = list.limit();
         let target = (origin + offset)
             .min(end)
             .max(self.history_placeholder_height)
-            .max(px(0.));
+            .max(0.);
         list.scroll_by(target - origin);
-        let after = list.logical_scroll_top();
-        let moved =
-            after.item_ix != before.item_ix || after.offset_in_item != before.offset_in_item;
+        let after = list.top();
+        let moved = after.index != before.index || after.offset != before.offset;
         if moved {
-            cx.notify();
+            cx.changed();
         }
         Some(CaptureScroll {
             reached: capture_scrolled(list) - origin.min(end),
@@ -796,21 +782,21 @@ impl TimelineView {
         self.pending_md_builds.is_empty()
     }
 
-    pub(crate) fn capture_end(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn capture_end(&mut self, cx: &mut ModelCx<Self>) {
         let Some(session) = self.capture.take() else {
             return;
         };
         let list = &self.list_state;
-        list.set_follow_mode(FollowMode::Tail);
+        list.follow(true);
         if !session.following {
-            list.scroll_to(session.anchor);
+            list.restore(session.anchor);
         }
-        cx.notify();
+        cx.changed();
     }
 }
 
 impl TimelineView {
-    pub(super) fn sync_markdown_states(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sync_markdown_states(&mut self, cx: &mut ModelCx<Self>) {
         self.timeline_stale = false;
         let session_key = self.session_id.clone();
         let session_changed = session_key != self.session_key;
@@ -901,7 +887,6 @@ impl TimelineView {
             .as_deref()
             .and_then(|session_id| self.workspace_store.read(cx).pending_chat_turn(session_id));
         if session_changed {
-            self.painted_rows.set(None);
             self.md_states.clear();
             self.visuals.clear();
             self.pending_md_builds.clear();
@@ -933,7 +918,7 @@ impl TimelineView {
                 self.history_unheld = None;
                 self.list_state.reset(count);
                 if session_changed {
-                    self.list_state.set_follow_mode(FollowMode::Tail);
+                    self.list_state.follow(true);
                 }
             }
             ListSync::Incremental {
@@ -941,11 +926,11 @@ impl TimelineView {
                 remeasure,
                 carried,
             } => {
-                let anchor = self.list_state.logical_scroll_top();
-                let following = self.list_state.is_following_tail();
+                let anchor = self.list_state.top();
+                let following = self.list_state.following();
                 let carried_offset = (!following
-                    && carried.iter().any(|range| range.contains(&anchor.item_ix)))
-                .then_some(anchor.offset_in_item);
+                    && carried.iter().any(|range| range.contains(&anchor.index)))
+                .then_some(anchor.offset);
                 let prepended = splices
                     .first()
                     .filter(|(range, _)| old_len > 0 && *range == (0..0))
@@ -960,33 +945,32 @@ impl TimelineView {
                     .unwrap_or_default();
                 for (range, count) in splices.iter().rev() {
                     if range.start > 0 {
-                        self.list_state
-                            .remeasure_items(range.start - 1..range.start);
+                        self.list_state.remeasure_rows(range.start - 1..range.start);
                     }
                     self.list_state.splice(range.clone(), *count);
                     if let Some(capture) = &mut self.capture {
                         for offset in [&mut capture.anchor, &mut capture.origin] {
-                            if range.end <= offset.item_ix {
-                                offset.item_ix = offset.item_ix - range.len() + count;
-                            } else if range.contains(&offset.item_ix) {
-                                offset.item_ix = range.start;
+                            if range.end <= offset.index {
+                                offset.index = offset.index - range.len() + count;
+                            } else if range.contains(&offset.index) {
+                                offset.index = range.start;
                             }
                         }
                     }
                 }
                 if let Some(count) = prepended {
-                    self.list_state.remeasure_items(count..count + 1);
-                    if anchor.item_ix == 0 && !following {
+                    self.list_state.remeasure_rows(count..count + 1);
+                    if anchor.index == 0 && !following {
                         self.keep_reading(anchor, count);
                     }
                 }
                 for index in remeasure {
-                    self.list_state.remeasure_items(index..index + 1);
+                    self.list_state.remeasure_rows(index..index + 1);
                 }
                 if let Some(offset) = carried_offset {
-                    self.list_state.scroll_to(ListOffset {
-                        item_ix: self.list_state.logical_scroll_top().item_ix,
-                        offset_in_item: offset,
+                    self.list_state.restore(ListPosition {
+                        index: self.list_state.top().index,
+                        offset,
                     });
                     self.carried_anchor = true;
                 }
@@ -1007,7 +991,7 @@ impl TimelineView {
             }
         }
 
-        if self.list_state.is_following_tail() {
+        if self.list_state.following() {
             self.markdown_visible_rows = self.markdown_tail_window();
             self.markdown_scroll_top = Some(self.rows.len());
         }
@@ -1038,7 +1022,7 @@ impl TimelineView {
         self.sync_deciding_plan(cx);
     }
 
-    fn remote_children(&self, cx: &App) -> Vec<tcode_core::control::RemoteChild> {
+    fn remote_children(&self, cx: &ClientUi) -> Vec<tcode_core::control::RemoteChild> {
         self.session_id
             .as_deref()
             .and_then(|id| self.workspace_store.read(cx).thread_meta(id))
@@ -1046,7 +1030,7 @@ impl TimelineView {
             .unwrap_or_default()
     }
 
-    fn follow_machines(&mut self, cx: &mut Context<Self>) {
+    fn follow_machines(&mut self, cx: &mut ModelCx<Self>) {
         let machines: Vec<String> = self
             .remote_children(cx)
             .into_iter()
@@ -1057,7 +1041,7 @@ impl TimelineView {
             machines,
             |this, cx| {
                 if this.remeasure_machine_cards(cx) {
-                    cx.notify();
+                    cx.changed();
                 }
             },
             cx,
@@ -1067,8 +1051,8 @@ impl TimelineView {
         self.remeasure_machine_cards(cx);
     }
 
-    fn hold_requests_elsewhere(&mut self, cx: &mut Context<Self>) {
-        let wanted: Vec<(Entity<WorkspaceStore>, String)> = self
+    fn hold_requests_elsewhere(&mut self, cx: &mut ModelCx<Self>) {
+        let wanted: Vec<(Model<WorkspaceStore>, String)> = self
             .remote_children(cx)
             .into_iter()
             .filter_map(|child| {
@@ -1097,7 +1081,7 @@ impl TimelineView {
         }
     }
 
-    fn remeasure_machine_cards(&mut self, cx: &mut Context<Self>) -> bool {
+    fn remeasure_machine_cards(&mut self, cx: &mut ModelCx<Self>) -> bool {
         let lines: Vec<_> =
             self.remote_children(cx)
                 .iter()
@@ -1170,7 +1154,7 @@ impl TimelineView {
         true
     }
 
-    fn remeasure_asking_runs(&mut self, cx: &mut Context<Self>) {
+    fn remeasure_asking_runs(&mut self, cx: &mut ModelCx<Self>) {
         let store = self.workspace_store.read(cx);
         let asking: Vec<String> = self
             .session_id
@@ -1205,18 +1189,18 @@ impl TimelineView {
     fn remeasure_turn(&self, turn: usize) {
         let rows = rows_of_turn(&self.rows, turn);
         if !rows.is_empty() {
-            self.list_state.remeasure_items(rows);
+            self.list_state.remeasure_rows(rows);
         }
     }
 
-    pub(in crate::chat) fn remeasure_activity(&self, turn: usize, entry_id: &str, cx: &App) {
+    pub(in crate::chat) fn remeasure_activity(&self, turn: usize, entry_id: &str, cx: &ClientUi) {
         match self.row_of_activity(turn, entry_id, cx) {
-            Some(row) => self.list_state.remeasure_items(row..row + 1),
+            Some(row) => self.list_state.remeasure_rows(row..row + 1),
             None => self.remeasure_turn(turn),
         }
     }
 
-    fn row_of_activity(&self, turn: usize, entry_id: &str, cx: &App) -> Option<usize> {
+    fn row_of_activity(&self, turn: usize, entry_id: &str, cx: &ClientUi) -> Option<usize> {
         self.workspace_store
             .read(cx)
             .with_timeline_for(
@@ -1240,17 +1224,17 @@ impl TimelineView {
         &mut self,
         turn: usize,
         entry_id: &str,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(row) = self.row_of_activity(turn, entry_id, cx) else {
             return;
         };
         self.jump_to_row(row, true, cx);
         self.sync_markdown_residency(Some(row), cx);
-        cx.notify();
+        cx.changed();
     }
 
-    fn reveal(&mut self, item_id: &str, cx: &mut Context<Self>) -> bool {
+    fn reveal(&mut self, item_id: &str, cx: &mut ModelCx<Self>) -> bool {
         let turn = self
             .workspace_store
             .read(cx)
@@ -1303,12 +1287,12 @@ impl TimelineView {
         true
     }
 
-    pub(in crate::chat) fn locate(&mut self, item_id: &str, cx: &mut Context<Self>) {
+    pub(in crate::chat) fn locate(&mut self, item_id: &str, cx: &mut ModelCx<Self>) {
         self.pending_locate = Some(item_id.to_owned());
         self.land_located(cx);
     }
 
-    fn land_located(&mut self, cx: &mut Context<Self>) {
+    fn land_located(&mut self, cx: &mut ModelCx<Self>) {
         let Some(item_id) = self.pending_locate.take() else {
             return;
         };
@@ -1325,33 +1309,31 @@ impl TimelineView {
         self.pending_locate = Some(item_id);
         if let Some(session_id) = self.session_id.clone() {
             let store = self.workspace_store.downgrade();
-            cx.defer(move |cx| {
+            cx.defer(move |_, cx| {
                 let _ = store.update(cx, |store, cx| store.load_earlier_history(&session_id, cx));
             });
         }
     }
 
-    fn point_out(&mut self, item_id: String, cx: &mut Context<Self>) {
+    fn point_out(&mut self, item_id: String, cx: &mut ModelCx<Self>) {
         self.located = Some(item_id.clone());
         self.located_unmark = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_secs(4))
-                .await;
+            cx.clock().sleep(std::time::Duration::from_secs(4)).await;
             let _ = this.update(cx, |timeline, cx| {
                 if timeline.located.as_deref() == Some(item_id.as_str()) {
                     timeline.located = None;
-                    cx.notify();
+                    cx.changed();
                 }
             });
         }));
     }
 
-    fn jump_to_row(&mut self, row: usize, glide: bool, cx: &mut Context<Self>) {
+    fn jump_to_row(&mut self, row: usize, glide: bool, cx: &mut ModelCx<Self>) {
         self.reservation_scroll_back = None;
-        self.list_state.pause_following_tail();
-        let target = ListOffset {
-            item_ix: row,
-            offset_in_item: px(0.),
+        self.list_state.pause();
+        let target = ListPosition {
+            index: row,
+            offset: 0.,
         };
         if glide {
             self.list_scroll.scroll_to(
@@ -1361,20 +1343,18 @@ impl TimelineView {
             );
         } else {
             self.list_scroll.cancel();
-            self.list_state.scroll_to(target);
+            self.list_state.restore(target);
         }
         self.markdown_visible_rows = viewport_row_window(row, self.rows.len());
         self.markdown_scroll_top = Some(row);
     }
 
-    pub(in crate::chat) fn await_sent_message(&mut self, cx: &App) {
+    pub(in crate::chat) fn await_sent_message(&mut self, cx: &ClientUi) {
         let store = self.workspace_store.read(cx);
         self.sent_message = self
             .session_id
             .clone()
-            .filter(|_| {
-                !self.list_state.is_following_tail() && store.settings().scroll_to_latest_on_send
-            })
+            .filter(|_| !self.list_state.following() && store.settings().scroll_to_latest_on_send)
             .and_then(|session| {
                 let key = store
                     .delivery_messages_for(Some(&session), cx)
@@ -1385,7 +1365,7 @@ impl TimelineView {
             });
     }
 
-    pub(in crate::chat) fn land_sent_message(&mut self, cx: &App) {
+    pub(in crate::chat) fn land_sent_message(&mut self, cx: &ClientUi) {
         let Some((session, key)) = &self.sent_message else {
             return;
         };
@@ -1404,7 +1384,7 @@ impl TimelineView {
             Some((_, _, Some(_), _)) => self.sent_message = None,
             None => {
                 self.sent_message = None;
-                if !self.list_state.is_following_tail() {
+                if !self.list_state.following() {
                     self.list_scroll.scroll_to(
                         &self.list_state,
                         crate::motion::ScrollTarget::End,
@@ -1418,7 +1398,7 @@ impl TimelineView {
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ReservationScrollBack {
-    distance: gpui::Pixels,
+    distance: f32,
     measured: bool,
 }
 
@@ -1428,23 +1408,23 @@ impl TimelineView {
             && (self.history_turn_height_stale || self.history_turn_height.is_none())
     }
 
-    fn measure_history_turn_height(&self) -> Option<gpui::Pixels> {
+    fn measure_history_turn_height(&self) -> Option<f32> {
         let list = &self.list_state;
         let turns = self.rows.last()?.turn + 1;
-        if list.is_scrollbar_dragging() || list.is_scrolled_to_end().is_none() {
+        if list.dragging() || list.at_end().is_none() {
             return None;
         }
-        let height = list.viewport_bounds().size.height;
-        let held = list.max_offset_for_scrollbar().y + height - self.leading_space();
-        (held > px(0.)).then(|| held / turns as f32)
+        let height = list.viewport().height;
+        let held = list.limit() + height - self.leading_space();
+        (held > 0.).then_some(held / turns as f32)
     }
 
-    fn history_reservation_height(&mut self, window: &Window, cx: &App) -> gpui::Pixels {
+    fn history_reservation_height(&mut self, window: &Surface, cx: &ClientUi) -> f32 {
         let store = self.workspace_store.read(cx);
         let session_id = self.session_id.as_deref();
         if !store.history_available_for(session_id) {
             self.history_unheld = None;
-            return px(0.);
+            return 0.;
         }
         let unheld = store.absolute_turn_for(session_id, 0);
         if self.history_unheld.replace(unheld) != Some(unheld) {
@@ -1456,33 +1436,33 @@ impl TimelineView {
         }
     }
 
-    pub(super) fn leading_space(&self) -> gpui::Pixels {
-        px(TIMELINE_EDGE_PADDING) + self.history_placeholder_height
+    pub(super) fn leading_space(&self) -> f32 {
+        TIMELINE_EDGE_PADDING + self.history_placeholder_height
     }
 
-    fn keep_reading(&mut self, anchor: ListOffset, row: usize) {
-        if anchor.item_ix != 0 || row == 0 {
-            self.list_state.scroll_to(ListOffset {
-                item_ix: row,
-                offset_in_item: anchor.offset_in_item,
+    fn keep_reading(&mut self, anchor: ListPosition, row: usize) {
+        if anchor.index != 0 || row == 0 {
+            self.list_state.restore(ListPosition {
+                index: row,
+                offset: anchor.offset,
             });
             return;
         }
-        if self.sees_only_reservation(anchor.offset_in_item) {
-            self.list_state.scroll_to(anchor);
+        if self.sees_only_reservation(anchor.offset) {
+            self.list_state.restore(anchor);
             self.carried_anchor = true;
             return;
         }
-        let into_reservation = self.leading_space() - anchor.offset_in_item;
-        self.list_state.scroll_to(ListOffset {
-            item_ix: row,
-            offset_in_item: (-into_reservation).max(px(0.)),
+        let into_reservation = self.leading_space() - anchor.offset;
+        self.list_state.restore(ListPosition {
+            index: row,
+            offset: (-into_reservation).max(0.),
         });
-        if into_reservation > px(0.) {
+        if into_reservation > 0. {
             let distance = self
                 .reservation_scroll_back
                 .take()
-                .map_or(px(0.), |back| back.distance);
+                .map_or(0., |back| back.distance);
             self.reservation_scroll_back = Some(ReservationScrollBack {
                 distance: distance + into_reservation,
                 measured: false,
@@ -1490,41 +1470,40 @@ impl TimelineView {
         }
     }
 
-    fn sees_only_reservation(&self, offset: gpui::Pixels) -> bool {
-        offset + self.list_state.viewport_bounds().size.height <= self.leading_space()
+    fn sees_only_reservation(&self, offset: f32) -> bool {
+        offset + self.list_state.viewport().height <= self.leading_space()
     }
 
     pub(super) fn apply_reservation_scroll_back(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(back) = self.reservation_scroll_back.as_mut() else {
             return;
         };
         if !back.measured {
             back.measured = true;
-            let chat = cx.entity().downgrade();
-            window.on_next_frame(move |_, cx| {
-                let _ = chat.update(cx, |_, cx| cx.notify());
+            let chat = cx.owner().downgrade();
+            window.next_frame(move |_, cx| {
+                let _ = chat.update(cx, |_, cx| cx.changed());
             });
             return;
         }
         let back = self.reservation_scroll_back.take().expect("checked above");
         let list = &self.list_state;
-        let anchor = list.logical_scroll_top();
-        if self.capture.is_none() && !list.is_following_tail() && anchor.item_ix < list.item_count()
-        {
+        let anchor = list.top();
+        if self.capture.is_none() && !list.following() && anchor.index < list.len() {
             list.scroll_by(-back.distance);
         }
     }
 }
 
-pub(super) fn timeline_bottom_inset(cx: &App) -> gpui::Pixels {
+pub(super) fn timeline_bottom_inset(cx: &ClientUi) -> f32 {
     if crate::window_seam::is_mobile(cx) {
-        px(0.)
+        0.
     } else {
-        px(TIMELINE_BOTTOM_INSET)
+        TIMELINE_BOTTOM_INSET
     }
 }
 

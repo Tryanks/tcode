@@ -2,7 +2,7 @@ use super::*;
 use tcode_client::host::WorkspaceScope;
 
 impl AppShell {
-    pub(super) fn navigation_snapshot(&self, cx: &App) -> NavigationSnapshot {
+    pub(super) fn navigation_snapshot(&self, cx: &ClientUi) -> NavigationSnapshot {
         let thread = self.page_thread(cx);
         let panel = self
             .pending_navigation_restore
@@ -31,7 +31,7 @@ impl AppShell {
         }
     }
 
-    pub(super) fn schedule_navigation_save(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn schedule_navigation_save(&mut self, cx: &mut ModelCx<Self>) {
         if self.navigation.is_none() {
             return;
         }
@@ -45,25 +45,21 @@ impl AppShell {
         if navigation.scheduled.as_ref() == Some(&snapshot) {
             return;
         }
+        let store = navigation.store.clone();
         navigation.scheduled = Some(snapshot.clone());
         navigation.task = Some(cx.spawn(async move |_, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(150))
-                .await;
-            if let Ok(snapshot) = serde_json::to_value(snapshot) {
-                cx.update(|cx| DevicePreferences::save_navigation(snapshot, cx));
-            }
+            cx.clock().sleep(Duration::from_millis(150)).await;
+            cx.update(|cx| store.save(snapshot, cx));
         }));
     }
 
-    fn withhold_arriving_thread(&mut self, cx: &mut Context<Self>) {
-        let Some(pending) = &self.pending_navigation_restore else {
+    fn withhold_arriving_thread(&mut self, cx: &mut ModelCx<Self>) {
+        let (Some(pending), Some(navigation)) =
+            (&self.pending_navigation_restore, &self.navigation)
+        else {
             return;
         };
-        if pending.withheld
-            || self.navigation.is_none()
-            || self.page_thread(cx).as_ref() != Some(&pending.thread)
-        {
+        if pending.withheld || self.page_thread(cx).as_ref() != Some(&pending.thread) {
             return;
         }
         let Some(link) = self.link_of(&pending.thread.host) else {
@@ -79,9 +75,7 @@ impl AppShell {
         }
         let mut checkpoint = self.navigation_snapshot(cx);
         checkpoint.without_thread();
-        if let Ok(checkpoint) = serde_json::to_value(checkpoint) {
-            DevicePreferences::save_navigation(checkpoint, cx);
-        }
+        navigation.store.save(checkpoint, cx);
         if let Some(pending) = &mut self.pending_navigation_restore {
             pending.withheld = true;
         }
@@ -89,8 +83,8 @@ impl AppShell {
 
     pub(super) fn reconcile_navigation_restore(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.withhold_arriving_thread(cx);
         let Some(pending) = &self.pending_navigation_restore else {
@@ -171,7 +165,11 @@ impl AppShell {
         self.schedule_navigation_save(cx);
     }
 
-    fn with_device<R>(&self, cx: &App, f: impl FnOnce(&crate::workspace::Device<'_>) -> R) -> R {
+    fn with_device<R>(
+        &self,
+        cx: &ClientUi,
+        f: impl FnOnce(&crate::workspace::Device<'_>) -> R,
+    ) -> R {
         let preference = DevicePreferences::workspace(cx);
         f(&self
             .machines
@@ -179,14 +177,14 @@ impl AppShell {
             .device(preference.as_ref(), self.setup.local.is_some()))
     }
 
-    fn linked_targets(&self, cx: &App) -> Vec<AttachmentTarget> {
+    fn linked_targets(&self, cx: &ClientUi) -> Vec<AttachmentTarget> {
         self.with_device(cx, |device| device.linked())
     }
 
     pub(super) fn arrange_workspace(
         &self,
         change: impl FnOnce(&mut tcode_client::host::WorkspacePreference),
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) {
         if self.client.load_hosts().is_err() {
             return;
@@ -202,8 +200,8 @@ impl AppShell {
         initial: Option<AttachmentTarget>,
         returning: Option<HostKey>,
         with_local: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let asked = initial.as_ref().map(AttachmentTarget::key);
         if let Some(asked) = &asked {
@@ -230,17 +228,17 @@ impl AppShell {
         let Some(host) = host else {
             self.window_state
                 .update(cx, |state, cx| state.leave_workspace(cx));
-            cx.notify();
+            cx.changed();
             return;
         };
         if let Some(asked) = asked {
             self.reveal(&asked, cx);
         }
         self.enter_workspace(host, window, cx);
-        cx.notify();
+        cx.changed();
     }
 
-    fn first_host(&self, except: Option<&Entity<WorkspaceStore>>, cx: &App) -> Option<HostKey> {
+    fn first_host(&self, except: Option<&Model<WorkspaceStore>>, cx: &ClientUi) -> Option<HostKey> {
         let visible = &self.machines.read(cx).view().visible;
         let left: Vec<HostKey> = self
             .links
@@ -255,14 +253,14 @@ impl AppShell {
             .cloned()
     }
 
-    fn enter_workspace(&mut self, host: HostKey, window: &mut Window, cx: &mut Context<Self>) {
+    fn enter_workspace(&mut self, host: HostKey, window: &mut Surface, cx: &mut ModelCx<Self>) {
         self.show_column(host.clone(), window, cx);
         self.window_state
             .update(cx, |state, cx| state.enter_workspace(cx));
         self.show_pending_session(&host, cx);
     }
 
-    fn reread_machines(&self, cx: &mut Context<Self>) {
+    fn reread_machines(&self, cx: &mut ModelCx<Self>) {
         let client = self.client.clone();
         self.machines
             .update(cx, |machines, _| machines.reread(client.as_ref()));
@@ -274,7 +272,7 @@ impl AppShell {
         }
     }
 
-    pub(super) fn on_saved_hosts_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_saved_hosts_changed(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let known: Vec<String> = self
             .machines
             .read(cx)
@@ -294,11 +292,11 @@ impl AppShell {
         if let Some(joined) = joined {
             self.show_joined(joined, cx);
         }
-        self.hosts.update(cx, |_, cx| cx.notify());
-        cx.notify();
+        self.hosts.update(cx, |_, cx| cx.changed());
+        cx.changed();
     }
 
-    fn show_joined(&mut self, joined: tcode_client::host::LocalGroup, cx: &mut Context<Self>) {
+    fn show_joined(&mut self, joined: tcode_client::host::LocalGroup, cx: &mut ModelCx<Self>) {
         if !joined.direct {
             self.select_scope(
                 WorkspaceScope::Group {
@@ -324,8 +322,8 @@ impl AppShell {
     fn reconcile_links(
         &mut self,
         focus: Option<HostKey>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let targets = self.linked_targets(cx);
         let gone: Vec<HostKey> = self
@@ -360,9 +358,9 @@ impl AppShell {
 
     pub(super) fn leave_refusing(
         &mut self,
-        store: &Entity<WorkspaceStore>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        store: &Model<WorkspaceStore>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> bool {
         let host = store.read(cx).host_key();
         if !store.read(cx).closed_to_devices()
@@ -374,16 +372,16 @@ impl AppShell {
             return false;
         }
         self.reconcile_links(None, window, cx);
-        self.hosts.update(cx, |_, cx| cx.notify());
-        cx.notify();
+        self.hosts.update(cx, |_, cx| cx.changed());
+        cx.changed();
         true
     }
 
     pub(super) fn ask_again(
         &mut self,
         host: &HostKey,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if self
             .machines
@@ -396,8 +394,8 @@ impl AppShell {
     pub(super) fn link_host(
         &mut self,
         target: AttachmentTarget,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> bool {
         let host = target.key();
         self.set_hidden(host.name(), false, cx);
@@ -420,22 +418,22 @@ impl AppShell {
     pub(super) fn open_host(
         &mut self,
         target: AttachmentTarget,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let host = target.key();
         if self.link_host(target, window, cx) {
             self.select_machine(Some(host.clone()), cx);
             self.show_host_section(&host, cx);
         }
-        cx.notify();
+        cx.changed();
     }
 
     pub(super) fn open_paired(
         &mut self,
         paired: tcode_client::pairing::PairedHost,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let known: Vec<String> = {
             let machines = self.machines.read(cx);
@@ -462,10 +460,10 @@ impl AppShell {
             }
             self.show_host_section(&host, cx);
         }
-        cx.notify();
+        cx.changed();
     }
 
-    fn scope_showing(&self, host: &HostKey, cx: &App) -> Option<WorkspaceScope> {
+    fn scope_showing(&self, host: &HostKey, cx: &ClientUi) -> Option<WorkspaceScope> {
         let view = self.machines.read(cx).view();
         self.with_device(cx, |device| view.showing(device, host))
     }
@@ -474,7 +472,7 @@ impl AppShell {
         &mut self,
         scope: WorkspaceScope,
         machine: Option<HostKey>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         self.arrange_workspace(
             |workspace| {
@@ -484,17 +482,17 @@ impl AppShell {
             cx,
         );
         self.sync_scope(cx);
-        cx.notify();
+        cx.changed();
     }
 
-    pub(super) fn choose_scope(&mut self, scope: WorkspaceScope, cx: &mut Context<Self>) {
+    pub(super) fn choose_scope(&mut self, scope: WorkspaceScope, cx: &mut ModelCx<Self>) {
         match scope {
             WorkspaceScope::Local => self.select_machine(Some(HostKey::Local), cx),
             scope => self.select_scope(scope, None, cx),
         }
     }
 
-    pub(super) fn select_machine(&mut self, machine: Option<HostKey>, cx: &mut Context<Self>) {
+    pub(super) fn select_machine(&mut self, machine: Option<HostKey>, cx: &mut ModelCx<Self>) {
         let view = self.machines.read(cx).view();
         let kept = view.selected.clone();
         let scope = match &machine {
@@ -504,7 +502,7 @@ impl AppShell {
         self.select_scope(scope, machine, cx);
     }
 
-    pub(super) fn reveal(&mut self, host: &HostKey, cx: &mut Context<Self>) {
+    pub(super) fn reveal(&mut self, host: &HostKey, cx: &mut ModelCx<Self>) {
         let view = self.machines.read(cx).view();
         if view.visible.contains(host) {
             return;
@@ -519,7 +517,7 @@ impl AppShell {
         }
     }
 
-    fn set_hidden(&self, host_id: &str, hidden: bool, cx: &mut App) {
+    fn set_hidden(&self, host_id: &str, hidden: bool, cx: &mut ClientUi) {
         if crate::machines::hidden(host_id, cx) != hidden {
             self.arrange_workspace(
                 |workspace| crate::workspace::set_hidden(workspace, host_id, hidden),
@@ -532,16 +530,16 @@ impl AppShell {
         &mut self,
         host_id: &str,
         hidden: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.set_hidden(host_id, hidden, cx);
         self.reconcile_links(None, window, cx);
-        self.hosts.update(cx, |_, cx| cx.notify());
-        cx.notify();
+        self.hosts.update(cx, |_, cx| cx.changed());
+        cx.changed();
     }
 
-    pub fn close_links(&mut self, cx: &mut Context<Self>) {
+    pub fn close_links(&mut self, cx: &mut ModelCx<Self>) {
         for link in &mut self.links {
             link.close(cx);
         }
@@ -553,14 +551,14 @@ impl AppShell {
             }
         }
         self.sync_hosts(cx);
-        cx.notify();
+        cx.changed();
     }
 
     pub(super) fn close_link(
         &mut self,
         host: &HostKey,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(at) = self.links.iter().position(|link| link.key() == *host) else {
             return;
@@ -575,14 +573,14 @@ impl AppShell {
         link.close(cx);
         self.close_panes_of(&link.store, window, cx);
         self.sync_hosts(cx);
-        cx.notify();
+        cx.changed();
     }
 
     pub(super) fn close_panes_of(
         &mut self,
-        store: &Entity<WorkspaceStore>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        store: &Model<WorkspaceStore>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(column) = &self.column else {
             return;
@@ -637,7 +635,7 @@ impl AppShell {
         }
     }
 
-    pub(super) fn order_links(&mut self, cx: &App) {
+    pub(super) fn order_links(&mut self, cx: &ClientUi) {
         let order: Vec<HostKey> = self
             .linked_targets(cx)
             .iter()
@@ -651,7 +649,7 @@ impl AppShell {
         });
     }
 
-    pub(super) fn show_host_section(&mut self, host: &HostKey, cx: &mut Context<Self>) {
+    pub(super) fn show_host_section(&mut self, host: &HostKey, cx: &mut ModelCx<Self>) {
         self.window_state
             .update(cx, |state, cx| state.leave_hosts(cx));
         self.reveal(host, cx);
@@ -659,7 +657,7 @@ impl AppShell {
             .update(cx, |sidebar, cx| sidebar.reveal_host(host, cx));
     }
 
-    pub(super) fn sync_hosts(&self, cx: &mut Context<Self>) {
+    pub(super) fn sync_hosts(&self, cx: &mut ModelCx<Self>) {
         let keyed = self
             .links
             .iter()
@@ -681,7 +679,7 @@ impl AppShell {
         self.sync_scope(cx);
     }
 
-    pub(super) fn sync_scope(&self, cx: &mut Context<Self>) {
+    pub(super) fn sync_scope(&self, cx: &mut ModelCx<Self>) {
         let linked: Vec<HostKey> = self.links.iter().map(Link::key).collect();
         let view = self.with_device(cx, |device| {
             let view = crate::scope::ScopeView::of(device, &linked);
@@ -709,7 +707,7 @@ impl AppShell {
     pub(super) fn start_local(
         &mut self,
         target: &AttachmentTarget,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> Result<Option<tcode_client::host::Transport>, ()> {
         let (AttachmentTarget::Local, Some(start)) = (target, &self.setup.local) else {
             return Ok(None);
@@ -724,7 +722,7 @@ impl AppShell {
                 log::error!("the local host is unavailable: {reason}");
                 self.hosts
                     .update(cx, |hosts, cx| hosts.set_local_failure(Some(reason), cx));
-                cx.notify();
+                cx.changed();
                 Err(())
             }
         }
@@ -733,14 +731,14 @@ impl AppShell {
     pub(super) fn open_target(
         &mut self,
         target: AttachmentTarget,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Option<HostKey> {
         let local = self.start_local(&target, cx).ok()?;
         self.open_link(target, local, window, cx)
     }
 
-    pub(super) fn show_pending_session(&self, host: &HostKey, cx: &mut Context<Self>) {
+    pub(super) fn show_pending_session(&self, host: &HostKey, cx: &mut ModelCx<Self>) {
         let Some(store) = self.link_of(host).map(|link| link.store.clone()) else {
             return;
         };
@@ -758,8 +756,8 @@ impl AppShell {
         &mut self,
         target: AttachmentTarget,
         local: Option<tcode_client::host::Transport>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Option<HostKey> {
         let name = match &target {
             AttachmentTarget::Local => crate::tr_s!("hosts.this_computer"),
@@ -778,7 +776,7 @@ impl AppShell {
         let host = open.target.key();
         let store = open.store.clone();
         let preview =
-            cx.new(|cx| PreviewPanel::new(store.clone(), self.window_state.clone(), window, cx));
+            cx.model(|cx| PreviewPanel::new(store.clone(), self.window_state.clone(), window, cx));
         let mut subscriptions = vec![
             cx.observe_in(&store, window, |this, store, window, cx| {
                 this.host_changed(&store, window, cx)
@@ -814,7 +812,7 @@ impl AppShell {
         #[cfg(preview_backend)]
         let preview_pump = {
             let requests = store.read(cx).remote_preview_requests();
-            let preview = preview.clone();
+            let preview = preview.downgrade();
             let store = store.downgrade();
             cx.spawn_in(window, async move |_, cx| {
                 let waiting =
@@ -876,8 +874,9 @@ impl AppShell {
             store: store.clone(),
             open: Some(open),
             preview,
-            settings_page: cx
-                .new(|cx| SettingsPage::new(store.clone(), self.window_state.clone(), window, cx)),
+            settings_page: cx.model(|cx| {
+                SettingsPage::new(store.clone(), self.window_state.clone(), window, cx)
+            }),
             stamped: false,
             connected: false,
             attention: Default::default(),
@@ -895,19 +894,19 @@ impl AppShell {
     pub(super) fn show_column(
         &mut self,
         host: HostKey,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(link) = self.link_of(&host) else {
             return;
         };
         let (store, preview) = (link.store.clone(), link.preview.clone());
         let sidebar_width = self.column.as_ref().map_or_else(
-            || Rc::new(Cell::new(px(SIDEBAR_WIDTH))),
+            || Rc::new(Cell::new(SIDEBAR_WIDTH)),
             |column| column.sidebar_width.clone(),
         );
         let thread_panel = self.new_pane(&store, &preview, window, cx);
-        let shell = cx.entity().downgrade();
+        let shell = cx.owner().downgrade();
         let drop_landing = Rc::new(Cell::new(None));
         let drop_target: crate::panes::DropTarget = Rc::new({
             let drop_landing = drop_landing.clone();
@@ -919,45 +918,33 @@ impl AppShell {
         });
         let split_handle_held = crate::panes::HandleHeld::default();
         let even_split: crate::panes::EvenSplit = Rc::new({
-            let shell = cx.entity().downgrade();
+            let shell = cx.owner().downgrade();
             move |axis, at, window, cx| {
                 if let Some(shell) = shell.upgrade() {
                     shell.update(cx, |shell, cx| shell.even_split(axis, at, window, cx));
                 }
             }
         });
-        let thread_panes = cx.new(|cx| {
-            let mut area = DockArea::new("thread-panes", None, window, cx).with_renderer(Rc::new(
-                crate::panes::ThreadPanes::new(drop_target, split_handle_held.clone(), even_split),
-            ));
-            area.set_center(DockLayout::tabs().panel(thread_panel.clone()), window, cx);
-            area
+        let thread_panes = cx.model(|_| {
+            ThreadPanes::new(
+                thread_panel.clone(),
+                drop_target,
+                split_handle_held.clone(),
+                even_split,
+            )
         });
         let sidebar_focus = cx.focus_handle();
-        let mut subscriptions = vec![cx.subscribe_in(
-            &thread_panes,
-            window,
-            |this, _, event: &DockEvent, window, cx| {
-                if let DockEvent::DragDrop { item, target } = event
-                    && let Some(thread) = crate::sidebar::thread_carried(item)
-                {
-                    this.drop_thread(thread.clone(), *target, window, cx);
-                }
-                if matches!(event, DockEvent::LayoutChanged) {
-                    cx.notify();
-                }
-            },
-        )];
+        let mut subscriptions = Vec::new();
         subscriptions.push(cx.observe(&self.sidebar, |this, _, cx| {
             if this
                 .column
                 .as_ref()
                 .is_some_and(|column| column.sidebar_overlay_visible)
             {
-                cx.notify();
+                cx.changed();
             }
         }));
-        subscriptions.push(cx.on_focus_out(&sidebar_focus, window, |_, _, _, cx| cx.notify()));
+        subscriptions.push(cx.on_focus_out(&sidebar_focus, window, |_, _, _, cx| cx.changed()));
         self.column = Some(Column {
             thread_panes,
             glides: Default::default(),
@@ -973,21 +960,21 @@ impl AppShell {
             held_split: None,
             current_pane: thread_panel,
             handed: HashMap::new(),
-            split: cx.new(|_| ResizableState::default()),
+            split: cx.model(|_| SplitState::default()),
             panel_glide: crate::motion::resize_glide::ResizeGlide::new(
                 "workspace-panels",
-                gpui::Axis::Horizontal,
+                crate::scene::Axis::Horizontal,
             ),
             sidebar_width,
             sidebar_overlay_visible: false,
             sidebar_focus,
-            sidebar_pointer_in_window: true,
+            sidebar_pointer_in_window: false,
             _subscriptions: subscriptions,
         });
         self.remember_host(cx);
     }
 
-    pub(super) fn remember_host(&self, cx: &App) {
+    pub(super) fn remember_host(&self, cx: &ClientUi) {
         let (client, Some(column)) = (&self.client, &self.column) else {
             return;
         };
@@ -1000,7 +987,7 @@ impl AppShell {
         }
     }
 
-    pub(super) fn replace_current_pane(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn replace_current_pane(&mut self, cx: &mut ModelCx<Self>) {
         let Some(column) = self.column.as_mut() else {
             return;
         };
@@ -1015,16 +1002,16 @@ impl AppShell {
 
     pub(super) fn new_pane(
         &self,
-        store: &Entity<WorkspaceStore>,
-        preview: &Entity<PreviewPanel>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<ThreadPanel> {
+        store: &Model<WorkspaceStore>,
+        preview: &Model<PreviewPanel>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Model<ThreadPanel> {
         let drawer = self.drawer_over(store, preview, None, cx);
-        let chat =
-            cx.new(|cx| ChatView::new(store.clone(), self.window_state.clone(), None, window, cx));
-        let shell = cx.entity().downgrade();
-        cx.new(|cx| {
+        let chat = cx
+            .model(|cx| ChatView::new(store.clone(), self.window_state.clone(), None, window, cx));
+        let shell = cx.owner().downgrade();
+        cx.model(|cx| {
             ThreadPanel::new(
                 chat,
                 drawer,
@@ -1039,10 +1026,10 @@ impl AppShell {
 
     pub(super) fn drawer_over(
         &self,
-        store: &Entity<WorkspaceStore>,
-        preview: &Entity<PreviewPanel>,
+        store: &Model<WorkspaceStore>,
+        preview: &Model<PreviewPanel>,
         session_id: Option<&str>,
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) -> crate::panes::Drawer {
         crate::panes::Drawer::new(
             store.clone(),
@@ -1055,15 +1042,15 @@ impl AppShell {
 
     pub(super) fn rehost(
         &self,
-        pane: &Entity<ThreadPanel>,
-        store: &Entity<WorkspaceStore>,
-        preview: &Entity<PreviewPanel>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        pane: &Model<ThreadPanel>,
+        store: &Model<WorkspaceStore>,
+        preview: &Model<PreviewPanel>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let drawer = self.drawer_over(store, preview, None, cx);
-        let chat =
-            cx.new(|cx| ChatView::new(store.clone(), self.window_state.clone(), None, window, cx));
+        let chat = cx
+            .model(|cx| ChatView::new(store.clone(), self.window_state.clone(), None, window, cx));
         pane.update(cx, |pane, cx| {
             pane.replace_chat(chat, None, cx);
             pane.set_drawer(drawer, cx);
@@ -1073,9 +1060,9 @@ impl AppShell {
 
     pub(super) fn reconcile_panes(
         &mut self,
-        store: &Entity<WorkspaceStore>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        store: &Model<WorkspaceStore>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let compact = self.compact(cx);
         if compact {
@@ -1140,7 +1127,7 @@ impl AppShell {
         self.replace_current_pane(cx);
     }
 
-    pub(super) fn pane_entered(&mut self, pane: Entity<ThreadPanel>, cx: &mut Context<Self>) {
+    pub(super) fn pane_entered(&mut self, pane: Model<ThreadPanel>, cx: &mut ModelCx<Self>) {
         if self
             .column
             .as_ref()
@@ -1149,10 +1136,10 @@ impl AppShell {
             return;
         }
         self.set_current_pane(&pane, cx);
-        cx.notify();
+        cx.changed();
     }
 
-    pub(super) fn set_current_pane(&mut self, pane: &Entity<ThreadPanel>, cx: &mut Context<Self>) {
+    pub(super) fn set_current_pane(&mut self, pane: &Model<ThreadPanel>, cx: &mut ModelCx<Self>) {
         let Some(column) = self.column.as_mut() else {
             return;
         };
@@ -1163,7 +1150,7 @@ impl AppShell {
         }
     }
 
-    pub(super) fn moved_on(&self, cx: &mut Context<Self>) {
+    pub(super) fn moved_on(&self, cx: &mut ModelCx<Self>) {
         for link in &self.links {
             link.store.update(cx, |store, _| store.selection_moved_on());
         }
@@ -1171,10 +1158,10 @@ impl AppShell {
 
     pub(super) fn bind_pane(
         &mut self,
-        pane: &Entity<ThreadPanel>,
+        pane: &Model<ThreadPanel>,
         thread: &ThreadKey,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(column) = &self.column else {
             return;
@@ -1188,7 +1175,7 @@ impl AppShell {
         store.update(cx, |store, cx| {
             if !store.is_thread_open(session_id) {
                 store.open_thread(session_id, cx);
-                cx.notify();
+                cx.changed();
             }
         });
         let left = pane.read(cx).thread(cx);
@@ -1221,8 +1208,8 @@ impl AppShell {
         &self,
         thread: &ThreadKey,
         replacing: Option<&str>,
-        cx: &App,
-    ) -> Option<Entity<ThreadPanel>> {
+        cx: &ClientUi,
+    ) -> Option<Model<ThreadPanel>> {
         let column = self.column.as_ref()?;
         let panes = column.panes(cx);
         self.pane_showing(thread, cx)
@@ -1249,8 +1236,8 @@ impl AppShell {
 
     pub(super) fn fill_empty_column(
         &mut self,
-        store: &Entity<WorkspaceStore>,
-        cx: &mut Context<Self>,
+        store: &Model<WorkspaceStore>,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(column) = &self.column else {
             return;
@@ -1268,9 +1255,9 @@ impl AppShell {
 
     pub(super) fn host_changed(
         &mut self,
-        store: &Entity<WorkspaceStore>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        store: &Model<WorkspaceStore>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if self.leave_refusing(store, window, cx) {
             return;
@@ -1282,7 +1269,7 @@ impl AppShell {
         if let Some(link) = self.links.iter_mut().find(|link| link.key() == host)
             && link.attention.update(store, cx)
         {
-            crate::attention::request(window);
+            cx.window_action(crate::session::WindowAction::Attention);
         }
         self.present_cut_off(store, window, cx);
         let connected = store.read(cx).connection_state().is_connected();
@@ -1294,15 +1281,15 @@ impl AppShell {
         }
         self.reconcile_navigation_restore(window, cx);
         self.schedule_navigation_save(cx);
-        cx.notify();
+        cx.changed();
     }
 
     pub(super) fn show_thread(
         &mut self,
-        store: &Entity<WorkspaceStore>,
+        store: &Model<WorkspaceStore>,
         shown: &ShowThread,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if self.column.is_none() {
             return;
@@ -1329,7 +1316,7 @@ impl AppShell {
             && self.open_in_new_pane(
                 thread.clone(),
                 &from,
-                &[gpui_base::Placement::Right],
+                &[crate::overlay::Placement::Right],
                 window,
                 cx,
             )
@@ -1343,11 +1330,11 @@ impl AppShell {
 
     pub(super) fn show_in_pane(
         &mut self,
-        pane: &Entity<ThreadPanel>,
+        pane: &Model<ThreadPanel>,
         thread: &ThreadKey,
         asked: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if self
             .pending_navigation_restore
@@ -1390,10 +1377,10 @@ impl AppShell {
             });
         }
         self.schedule_navigation_save(cx);
-        cx.notify();
+        cx.changed();
     }
 
-    pub(super) fn stamp_connected(&mut self, host: &HostKey, cx: &mut Context<Self>) {
+    pub(super) fn stamp_connected(&mut self, host: &HostKey, cx: &mut ModelCx<Self>) {
         let Some(link) = self.link_of_mut(host) else {
             return;
         };
@@ -1409,9 +1396,9 @@ impl AppShell {
     }
 
     pub(super) fn adopt_device_preferences(
-        store: &Entity<WorkspaceStore>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        store: &Model<WorkspaceStore>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let store = store.read(cx);
         if !store.scope().is_full() || !store.settings_hydrated() {

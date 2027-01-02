@@ -2,10 +2,10 @@ use crate::motion::STEP;
 use crate::ui_prelude::*;
 use std::rc::Rc;
 
+use crate::session::{Emits, Subscription};
+use crate::widgets::popover::PopoverState;
 use crate::widgets::tabs::{TabBar, TabItem};
 use agent::ProviderKind;
-use gpui::{EventEmitter, Subscription};
-use gpui_base::PopoverState;
 use tcode_core::control::AgentScope;
 use tcode_core::settings::Settings;
 
@@ -25,27 +25,27 @@ pub(crate) struct ModelOption {
 pub(crate) struct ModelSelected(pub ModelOption);
 
 pub(crate) struct ProviderModelPicker {
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     popover_id: &'static str,
     trigger_id: &'static str,
     selected_profile: String,
     selected: Option<(ProviderKind, String, Option<String>)>,
-    unchosen: SharedString,
-    adding: Option<SharedString>,
+    unchosen: SmolStr,
+    adding: Option<SmolStr>,
     taken: Vec<(ProviderKind, String, Option<String>)>,
     startable: bool,
     _store_subscription: Subscription,
 }
 
-impl EventEmitter<ModelSelected> for ProviderModelPicker {}
+impl Emits<ModelSelected> for ProviderModelPicker {}
 
 impl ProviderModelPicker {
     pub fn selection(
-        store: Entity<WorkspaceStore>,
+        store: Model<WorkspaceStore>,
         popover_id: &'static str,
         trigger_id: &'static str,
         selected: Option<(ProviderKind, String, Option<String>)>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         let store_subscription =
             observe_store_topics(&store, &[TopicKind::Settings, TopicKind::Providers], cx);
@@ -69,11 +69,11 @@ impl ProviderModelPicker {
     }
 
     pub fn adding(
-        store: Entity<WorkspaceStore>,
+        store: Model<WorkspaceStore>,
         popover_id: &'static str,
         trigger_id: &'static str,
-        label: impl Into<SharedString>,
-        cx: &mut Context<Self>,
+        label: impl Into<SmolStr>,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         Self {
             adding: Some(label.into()),
@@ -81,7 +81,7 @@ impl ProviderModelPicker {
         }
     }
 
-    pub fn unchosen(mut self, label: impl Into<SharedString>) -> Self {
+    pub fn unchosen(mut self, label: impl Into<SmolStr>) -> Self {
         self.unchosen = label.into();
         self
     }
@@ -94,29 +94,29 @@ impl ProviderModelPicker {
     pub fn set_taken(
         &mut self,
         taken: Vec<(ProviderKind, String, Option<String>)>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         if self.taken != taken {
             self.taken = taken;
-            cx.notify();
+            cx.changed();
         }
     }
 
     pub fn set_selected(
         &mut self,
         selected: Option<(ProviderKind, String, Option<String>)>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         if self.selected != selected {
             if let Some((provider, _, profile_id)) = &selected {
                 self.selected_profile = selection_profile_id(*provider, profile_id.as_deref());
             }
             self.selected = selected;
-            cx.notify();
+            cx.changed();
         }
     }
 
-    fn profile_options(&self, profile_id: &str, cx: &App) -> Vec<ModelOption> {
+    fn profile_options(&self, profile_id: &str, cx: &ClientUi) -> Vec<ModelOption> {
         let mut options = self.profile_offer(profile_id, cx);
         options.retain(|option| {
             !self.taken.iter().any(|(provider, model, profile_id)| {
@@ -128,7 +128,7 @@ impl ProviderModelPicker {
         options
     }
 
-    fn profile_offer(&self, profile_id: &str, cx: &App) -> Vec<ModelOption> {
+    fn profile_offer(&self, profile_id: &str, cx: &ClientUi) -> Vec<ModelOption> {
         let store = self.store.read(cx);
         let Some(profile) = store
             .enabled_profiles()
@@ -166,7 +166,7 @@ impl ProviderModelPicker {
         provider: ProviderKind,
         model: &str,
         profile_id: Option<&str>,
-        cx: &App,
+        cx: &ClientUi,
     ) -> String {
         self.profile_offer(&selection_profile_id(provider, profile_id), cx)
             .into_iter()
@@ -179,7 +179,7 @@ impl ProviderModelPicker {
             .unwrap_or_else(|| model.to_string())
     }
 
-    fn trigger(&self, cx: &Context<Self>) -> Button {
+    fn trigger(&self, cx: &ModelCx<Self>) -> Button {
         if let Some(label) = &self.adding {
             return Button::new_dbg(self.trigger_id)
                 .ghost()
@@ -201,24 +201,24 @@ impl ProviderModelPicker {
         Button::new_dbg(self.trigger_id)
             .ghost_outline_compact()
             .child(kids!(
-                h_flex()
-                    .w(px(230.))
+                hstack()
+                    .width(230.)
                     .items_center()
-                    .gap_2()
+                    .gap(8.0)
                     .text_body(false, cx),
                 ..glyph,
-                div().grow_min().child(fade_text(display)),
+                block().grow_min().child(fade_text(display)),
                 crate::muted_icon(IconName::ChevronDown, cx)
             ))
     }
 }
 
-impl Render for ProviderModelPicker {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let picker = cx.entity();
+impl Component for ProviderModelPicker {
+    fn view(&mut self, _window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
+        let picker = cx.owner();
         let popover = crate::material::overlay_popover(self.popover_id, cx);
         let popover = if self.adding.is_some() {
-            popover.anchor(gpui::Anchor::TopRight)
+            popover.anchor(crate::scene::Anchor::TopRight)
         } else {
             popover
         };
@@ -239,17 +239,17 @@ impl Render for ProviderModelPicker {
                         !picker.read(cx).profile_offer(&profile.id, cx).is_empty()
                     });
                     if profiles.is_empty() {
-                        return v_flex()
-                            .w(crate::sizing::fit_viewport(
+                        return vstack()
+                            .width(crate::sizing::fit_viewport(
                                 390.,
                                 window.viewport_size().width,
                             ))
-                            .p_1()
+                            .pad(4.0)
                             .child(crate::material::empty_row(
                                 tr!("model_picker.none_startable"),
                                 cx,
                             ))
-                            .into_any_element();
+                            .widget();
                     }
                 }
                 let current_profile = if profiles.iter().any(|p| p.id == selected_profile) {
@@ -269,8 +269,8 @@ impl Render for ProviderModelPicker {
                     window,
                     cx,
                 );
-                let popover = cx.entity();
-                let layers: Vec<(usize, AnyElement)> = profiles
+                let popover = cx.owner();
+                let layers: Vec<(usize, Widget)> = profiles
                     .iter()
                     .enumerate()
                     .filter(|(tab, _)| fade.shows(*tab))
@@ -285,28 +285,28 @@ impl Render for ProviderModelPicker {
                         (tab, list)
                     })
                     .collect();
-                let rows = fade.fill().render(layers).w_full().h(catalog);
+                let rows = fade.fill().render(layers).fill_width().height(catalog);
 
                 let mut tabs = TabBar::new("provider-model-picker-tabs")
                     .segmented()
-                    .w_full();
+                    .fill_width();
                 for (tab_index, profile) in profiles.iter().enumerate() {
                     let is_selected = profile.id == current_profile;
                     let label = store.read(cx).provider_profile_display_name(&profile.id);
                     let kind = profile.kind;
                     let profile_id = profile.id.clone();
                     let picker = picker.clone();
-                    let popover = cx.entity();
+                    let popover = cx.owner();
                     tabs = tabs.item(
                         TabItem::new(("settings-provider-tab", tab_index), label)
                             .icon(profile_glyph(store.read(cx), kind, Some(&profile.id)))
                             .selected(is_selected)
-                            .on_click(move |_, _, cx| {
+                            .on_activate(move |_, _, cx| {
                                 picker.update(cx, |picker, cx| {
                                     picker.selected_profile = profile_id.clone();
-                                    cx.notify();
+                                    cx.changed();
                                 });
-                                popover.update(cx, |_, cx| cx.notify());
+                                popover.update(cx, |_, cx| cx.changed());
                             }),
                     );
                 }
@@ -318,17 +318,17 @@ impl Render for ProviderModelPicker {
                     .and_then(account_caption);
 
                 kids!(
-                    v_flex()
-                        .w(crate::sizing::fit_viewport(
+                    vstack()
+                        .width(crate::sizing::fit_viewport(
                             390.,
                             window.viewport_size().width,
                         ))
                         .child(tabs)
                         .when_some(account, |this, account| {
                             this.child(
-                                div()
-                                    .px_2()
-                                    .py_1()
+                                block()
+                                    .pad_x(8.0)
+                                    .pad_y(4.0)
                                     .text_secondary(false, cx)
                                     .clip_min()
                                     .child(fade_text(account)),
@@ -341,14 +341,14 @@ impl Render for ProviderModelPicker {
                     kids!(
                         this,
                         crate::material::faded_hairline(cx),
-                        div()
-                            .px_2()
-                            .py_1p5()
+                        block()
+                            .pad_x(8.0)
+                            .pad_y(6.0)
                             .text_caption(cx)
                             .child(tr!("model_picker.startable_only"))
                     )
                 })
-                .into_any_element()
+                .widget()
             })
     }
 }
@@ -357,19 +357,19 @@ fn option_list(
     tab: usize,
     options: Rc<[ModelOption]>,
     unlisted: Option<String>,
-    picker: &Entity<ProviderModelPicker>,
-    popover: &Entity<PopoverState>,
-    cx: &App,
-) -> AnyElement {
+    picker: &Model<ProviderModelPicker>,
+    popover: &Model<PopoverState>,
+    cx: &ClientUi,
+) -> Widget {
     let (selected, adding) = {
         let picker = picker.read(cx);
         (picker.selected.clone(), picker.adding.is_some())
     };
     let available = options.clone();
     if available.is_empty() {
-        return div()
-            .size_full()
-            .p_1()
+        return block()
+            .fill()
+            .pad(4.0)
             .child(crate::material::empty_row(
                 match &unlisted {
                     Some(error) => tr!("model_picker.models_unlisted", error = error),
@@ -378,14 +378,14 @@ fn option_list(
                 },
                 cx,
             ))
-            .into_any_element();
+            .widget();
     }
     let key =
         |option: &ModelOption| crate::hash_key(&(option.provider, &option.id, &option.profile_id));
     let keys: Rc<[u64]> = available.iter().map(key).collect();
     let row = {
         let (selected, picker, popover) = (selected.clone(), picker.clone(), popover.clone());
-        move |index: usize, option: &ModelOption, cx: &App| {
+        move |index: usize, option: &ModelOption, cx: &ClientUi| {
             let is_selected = selected
                 .as_ref()
                 .is_some_and(|(provider, model, profile_id)| {
@@ -393,8 +393,8 @@ fn option_list(
                         && model == &option.id
                         && profile_id == &option.profile_id
                 });
-            div()
-                .pb_0p5()
+            block()
+                .pad_bottom(2.0)
                 .child(option_row(
                     index,
                     option,
@@ -404,10 +404,10 @@ fn option_list(
                     &popover,
                     cx,
                 ))
-                .into_any_element()
+                .widget()
         }
     };
-    let leaving = clone_move!(row => move |left: u64, _: &mut Window, cx: &mut App| {
+    let leaving = clone_move!(row => move |left: u64, _: &mut Surface, cx: &mut ClientUi| {
         let index = options.iter().position(|option| key(option) == left)?;
         Some(row(index, &options[index], cx))
     });
@@ -418,11 +418,11 @@ fn option_list(
     )
     .keyed(keys, STEP, leaving)
     .scrollbar()
-    .size_full()
-    .pt_1()
-    .px_1()
-    .pb(px(2.))
-    .into_any_element()
+    .fill()
+    .pad_top(4.0)
+    .pad_x(4.0)
+    .pad_bottom(2.)
+    .widget()
 }
 
 fn option_row(
@@ -430,38 +430,38 @@ fn option_row(
     option: &ModelOption,
     is_selected: bool,
     adding: bool,
-    picker: &Entity<ProviderModelPicker>,
-    popover: &Entity<PopoverState>,
-    cx: &App,
-) -> impl IntoElement {
+    picker: &Model<ProviderModelPicker>,
+    popover: &Model<PopoverState>,
+    cx: &ClientUi,
+) -> impl IntoWidget {
     let picker = picker.clone();
     let popover = popover.clone();
     let selected = option.clone();
     kids!(crate::material::accessible_clickable(
         crate::material::menu_item_frame(false, crate::material::ItemFill::Hover, cx),
         ("settings-model-option", index),
-        gpui::Role::MenuItem,
+        fuju::Role::MenuItem,
         option.name.clone(),
         cx,
     )
     .dbg(format!("settings-model-option-{index}"))
     .aria_selected(is_selected)
-    .flex_none()
-    .w_full()
+    .fixed()
+    .fill_width()
     .items_center()
     .text_body(false, cx)
-    .cursor_pointer(), profile_glyph(
+    .pointer(), profile_glyph(
         picker.read(cx).store.read(cx),
         option.provider,
         option.profile_id.as_deref(),
-    ), kids!(v_flex()
-            .grow_min(), div()
-                    .overflow_hidden()
-                    .child(fade_text(option.name.clone())), div()
-                    .overflow_hidden()
+    ), kids!(vstack()
+            .grow_min(), block()
+                    .clip()
+                    .child(fade_text(option.name.clone())), block()
+                    .clip()
                     .text_meta_mono(false, cx)
                     .child(fade_text(option.id.clone()))), if is_selected => Icon::new(IconName::Check), if adding => crate::muted_icon(IconName::Plus, cx))
-    .on_click(move |_, window, cx| {
+    .on_activate(move |_, window, cx| {
         picker.update(cx, |picker, cx| {
             picker.selected_profile = option_profile_id(&selected);
             if !adding {
@@ -475,7 +475,7 @@ fn option_row(
         });
         popover.update(cx, |state, cx| {
             if adding {
-                cx.notify();
+                cx.changed();
             } else {
                 state.dismiss(window, cx);
             }

@@ -1,7 +1,8 @@
 use super::*;
 
-#[gpui::test]
-fn the_compact_panel_page_leaves_out_the_right_panels_tabs_and_close(cx: &mut TestAppContext) {
+#[test]
+fn the_compact_panel_page_leaves_out_the_right_panels_tabs_and_close() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount(cx);
     seed_wide_diff(&shell, &host, cx);
@@ -25,10 +26,11 @@ fn the_compact_panel_page_leaves_out_the_right_panels_tabs_and_close(cx: &mut Te
     );
 }
 
-#[gpui::test]
-fn opening_the_right_panel_keeps_the_reader_at_the_message_they_were_at(cx: &mut TestAppContext) {
+#[test]
+fn opening_the_right_panel_keeps_the_reader_at_the_message_they_were_at() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
-    cx.update(crate::markdown::init);
+    cx.with_client(crate::markdown::init);
     reduce_motion(cx);
     let (mut local, cx) = mount_local_host("panel-reader", cx, None, |root, disk| {
         let mut meta = tcode_core::project::SessionMeta::new(
@@ -61,16 +63,15 @@ fn opening_the_right_panel_keeps_the_reader_at_the_message_they_were_at(cx: &mut
         });
     let timeline = bounds("chat-timeline", cx);
     for (delta, touch_phase) in [
-        (0., gpui::TouchPhase::Started),
-        (90., gpui::TouchPhase::Moved),
-        (0., gpui::TouchPhase::Ended),
+        (0., fuju::Touch::Start),
+        (90., fuju::Touch::Move),
+        (0., fuju::Touch::End),
     ] {
-        cx.simulate_event(gpui::ScrollEvent {
-            position: timeline.center(),
-            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(delta))),
-            touch_phase,
-            ..Default::default()
-        });
+        cx.wheel(
+            timeline.center(),
+            fuju::Point::new(0., -delta),
+            Some(touch_phase),
+        );
         settle(cx);
     }
     let reading = top_row(cx).expect("the timeline shows the thread");
@@ -80,17 +81,18 @@ fn opening_the_right_panel_keeps_the_reader_at_the_message_they_were_at(cx: &mut
     local.shutdown(cx);
 }
 
-#[gpui::test]
-fn the_right_panel_gives_the_keyboard_back(cx: &mut TestAppContext) {
+#[test]
+fn the_right_panel_gives_the_keyboard_back() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
     resize(cx, 1600.);
-    let press_composer = |cx: &mut VisualTestContext| {
+    let press_composer = |cx: &mut Driver| {
         let c = bounds("chat-composer", cx);
-        tap(gpui::point(c.left() + px(40.), c.top() + px(24.)), cx);
+        tap(fuju::Point::new(c.x + 40., c.y + 24.), cx);
     };
-    let press_panel = |cx: &mut VisualTestContext| {
+    let press_panel = |cx: &mut Driver| {
         click("right-panel", cx);
         assert_eq!(
             typed_reaches(&host, cx),
@@ -122,19 +124,16 @@ fn the_right_panel_gives_the_keyboard_back(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui::test]
-fn a_narrow_chat_headers_overflow_menu_opens_the_diff(cx: &mut TestAppContext) {
+#[test]
+fn a_narrow_chat_headers_overflow_menu_opens_the_diff() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_crowded_thread(cx);
     let store = store_of(&shell, cx);
     resize(cx, SIDEBAR_WIDTH + crate::chat::HEADER_OVERFLOW_MIN_WIDTH);
     settle(cx);
-    let pos = cx.debug_bounds("chat-header-scroll").unwrap().center();
-    cx.simulate_event(gpui::ScrollEvent {
-        position: pos,
-        delta: gpui::ScrollDelta::Pixels(gpui::point(px(-1000.), px(0.))),
-        ..Default::default()
-    });
+    let pos = cx.bounds("chat-header-scroll").unwrap().center();
+    cx.wheel(pos, fuju::Point::new(1000., 0.), None);
     draw(cx);
     click("header-overflow", cx);
     draw(cx);
@@ -145,8 +144,9 @@ fn a_narrow_chat_headers_overflow_menu_opens_the_diff(cx: &mut TestAppContext) {
     }));
 }
 
-#[gpui::test]
-fn diff_tab_reads_the_working_tree_again_when_chosen(cx: &mut TestAppContext) {
+#[test]
+fn diff_tab_reads_the_working_tree_again_when_chosen() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount(cx);
     open_working_tree_panel(&shell, &host, cx);
@@ -186,8 +186,9 @@ fn diff_tab_reads_the_working_tree_again_when_chosen(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui::test]
-fn working_tree_refresh_keeps_the_reading_position(cx: &mut TestAppContext) {
+#[test]
+fn working_tree_refresh_keeps_the_reading_position() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount(cx);
     open_working_tree_panel(&shell, &host, cx);
@@ -197,20 +198,16 @@ fn working_tree_refresh_keeps_the_reading_position(cx: &mut TestAppContext) {
 
     let body = bounds("diff-body", cx);
     for _ in 0..12 {
-        cx.simulate_event(gpui::ScrollEvent {
-            position: body.center(),
-            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-100.))),
-            ..Default::default()
-        });
+        cx.wheel(body.center(), fuju::Point::new(0., 100.), None);
         draw(cx);
     }
     settle(cx);
-    let selector = |line: u32| -> &'static str { format!("diff-line-new-long.rs-{line}").leak() };
+    let selector = |line: u32| format!("diff-line-new-long.rs-{line}");
     let (line, top) = (1..=100)
         .find_map(|line| {
-            cx.debug_bounds(selector(line))
-                .filter(|b| b.top() >= body.top())
-                .map(|b| (line, b.top()))
+            cx.bounds(&selector(line))
+                .filter(|b| b.y >= body.y)
+                .map(|b| (line, b.y))
         })
         .expect("a line of long.rs is on screen");
     assert!(line > 20, "the reader scrolled into the file: {line}");
@@ -232,17 +229,18 @@ fn working_tree_refresh_keeps_the_reading_position(cx: &mut TestAppContext) {
         "the new file just below the reading position has arrived"
     );
     let after = cx
-        .debug_bounds(selector(line))
+        .bounds(&selector(line))
         .expect("the line read before the refresh is still on screen");
     assert!(
-        (after.top() - top).abs() < px(1.),
+        (after.y - top).abs() < 1.,
         "it stays where it was: {top:?} then {:?}",
-        after.top()
+        after.y
     );
 }
 
-#[gpui::test]
-fn working_tree_refresh_ignores_a_superseded_read(cx: &mut TestAppContext) {
+#[test]
+fn working_tree_refresh_ignores_a_superseded_read() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount(cx);
     open_working_tree_panel(&shell, &host, cx);
@@ -273,8 +271,9 @@ fn working_tree_refresh_ignores_a_superseded_read(cx: &mut TestAppContext) {
     assert!(!bound("diff-line-new-stale.rs-1", cx));
 }
 
-#[gpui::test]
-fn a_pull_request_record_opens_its_pull_request_in_the_panel(cx: &mut TestAppContext) {
+#[test]
+fn a_pull_request_record_opens_its_pull_request_in_the_panel() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let call = |status| {
         item(

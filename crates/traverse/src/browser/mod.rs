@@ -1,6 +1,10 @@
 mod auth;
 mod machines;
 mod original;
+mod page;
+mod storage;
+pub use page::{BrowserApp, BrowserPage, PageHost};
+pub use storage::PageStorage;
 
 use std::collections::HashMap;
 use std::io;
@@ -36,7 +40,7 @@ pub struct BrowserConfig {
     pub listen: SocketAddr,
     pub host_name: String,
     pub data_dir: PathBuf,
-    pub static_bundle: Option<StaticBundle>,
+    pub app: Option<BrowserApp>,
     pub hosting: Option<HostingHandler>,
     pub hosting_events: Option<HostingEvents>,
 }
@@ -74,7 +78,7 @@ struct Shared {
     policy: tcode_client::attachment::AttachmentPolicy,
     mux: HostMux,
     auth: Mutex<AuthStore>,
-    static_bundle: Option<StaticBundle>,
+    app: Option<BrowserApp>,
     hosting: Option<HostingHandler>,
     hosting_events: Option<HostingEvents>,
     shutdown: async_channel::Receiver<()>,
@@ -145,7 +149,7 @@ pub fn serve(mux: HostMux, config: BrowserConfig) -> io::Result<BrowserServer> {
         policy: tcode_client::attachment::AttachmentPolicy::own_interface(),
         mux,
         auth: Mutex::new(auth),
-        static_bundle: config.static_bundle,
+        app: config.app,
         hosting: config.hosting,
         hosting_events: config.hosting_events,
         shutdown: shutdown_rx.clone(),
@@ -379,8 +383,8 @@ where
     } else {
         request_path
     };
-    let found = shared.static_bundle.and_then(|bundle| {
-        bundle
+    let found = shared.app.and_then(|app| {
+        app.assets
             .iter()
             .find(|(path, _)| *path == lookup)
             .map(|(_, bytes)| *bytes)
@@ -500,7 +504,14 @@ where
     let ours = tcode_protocol::BuildVersion::this_build(shared.update.lock().unwrap().clone());
     let hello = first
         .and_then(|first| serde_json::from_value::<Hello>(first).ok())
-        .filter(|hello| hello.kind == "hello");
+        .filter(|hello| {
+            hello.kind == "hello"
+                || (hello.kind == "page"
+                    && shared.app.is_some()
+                    && hello.device.is_valid()
+                    && request.headers.contains_key("origin")
+                    && same_origin(&request))
+        });
     let device = hello.as_ref().and_then(|hello| {
         shared
             .auth
@@ -518,7 +529,7 @@ where
         return Ok(());
     };
     let peer = crate::wire::peer_version(hello.protocol_version, hello.version);
-    if !ours.connects_with(&peer) {
+    if hello.kind == "hello" && !ours.connects_with(&peer) {
         let _ = ws_send_json(
             &mut websocket,
             &serde_json::json!({
@@ -550,6 +561,12 @@ where
         }
         shared.devices_changed.send_replace(());
     }
+    let _live = Live::new(shared.clone(), device);
+    if hello.kind == "page"
+        && let Some(app) = shared.app
+    {
+        return page::run(&mut websocket, shared, token, app).await;
+    }
     let changes = shared.machines.changes();
     let mut told = shared.own_machines();
     let hello_ok = {
@@ -564,23 +581,16 @@ where
         })
     };
     ws_send_json(&mut websocket, &hello_ok).await?;
-    let _live = Live::new(shared.clone(), device);
     if let Some(machine) = &hello.machine {
         return machines::relay(&mut websocket, shared, device, &token, machine).await;
     }
-    let connection = shared.mux.attach(
-        tcode_protocol::Principal::Full,
-        shared.policy.for_peer(peer.protocol_version),
-    );
-    let scope = auth::hex_hash(token.as_bytes());
+    let connection = shared.attach(&token, shared.policy.for_peer(peer.protocol_version));
     let relay = async {
         let mut unanswered_pings = 0_u8;
-        let mut following: Option<Following> = None;
         loop {
             enum Input {
                 WebSocket(Option<Result<Message, tokio_tungstenite::tungstenite::Error>>),
                 Host(Result<String, async_channel::RecvError>),
-                Hosting,
                 Machines,
                 Ping,
                 Shutdown,
@@ -588,7 +598,6 @@ where
             let input = tokio::select! {
                 message = websocket.next() => Input::WebSocket(message),
                 line = connection.from_host.recv() => Input::Host(line),
-                () = Following::changed(&mut following) => Input::Hosting,
                 Ok(()) = changes.recv() => Input::Machines,
                 _ = tokio::time::sleep(PING_INTERVAL) => Input::Ping,
                 _ = shared.shutdown.recv() => Input::Shutdown,
@@ -599,20 +608,7 @@ where
             }
             match input {
                 Input::WebSocket(Some(Ok(Message::Text(line)))) => {
-                    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&line) else {
-                        let _ = websocket.close(None).await;
-                        break;
-                    };
-                    if let Some(reply) = answer(&shared, &value, &mut following) {
-                        ws_send_json(&mut websocket, &reply).await?;
-                        continue;
-                    }
-                    if let Some(key) = value.get("key").and_then(serde_json::Value::as_str) {
-                        value["key"] = format!("{scope}:{key}").into();
-                    }
-                    let mut line = value.to_string();
-                    line.push('\n');
-                    if connection.to_host.send(line).await.is_err() {
+                    if connection.to_host.send(line.to_string()).await.is_err() {
                         break;
                     }
                 }
@@ -630,20 +626,6 @@ where
                     .await
                     .map_err(io::Error::other)?,
                 Input::Host(Err(_)) => break,
-                Input::Hosting => {
-                    let Some(follow) = following.as_mut() else {
-                        continue;
-                    };
-                    let Ok(state) = shared.hosting(HostingAction::State) else {
-                        continue;
-                    };
-                    if crate::host::same_hosting(&follow.last, &state) {
-                        continue;
-                    }
-                    follow.last = state.clone();
-                    let event = crate::host::hosting_event(None, state);
-                    ws_send_json(&mut websocket, &event).await?;
-                }
                 Input::Machines => {
                     let machines = shared.own_machines();
                     if machines != told {

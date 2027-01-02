@@ -1,5 +1,5 @@
 use crate::ui_prelude::*;
-use gpui::SharedString;
+use smol_str::SmolStr;
 use tcode_client::host::{LocalGroup, WorkspaceScope};
 use tcode_client::pairing::{HostGroup, PairedHost};
 
@@ -18,15 +18,15 @@ pub enum ChoiceKind {
 pub struct ScopeChoice {
     pub scope: WorkspaceScope,
     pub kind: ChoiceKind,
-    pub title: SharedString,
+    pub title: SmolStr,
     pub machines: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StripEntry {
     pub key: HostKey,
-    pub title: SharedString,
-    pub icon: Option<SharedString>,
+    pub title: SmolStr,
+    pub icon: Option<SmolStr>,
     pub this_machine: bool,
 }
 
@@ -117,7 +117,7 @@ impl ScopeView {
     }
 }
 
-fn title(host: &PairedHost) -> SharedString {
+fn title(host: &PairedHost) -> SmolStr {
     match host.space_name.as_deref() {
         Some(space) => tr_s!("member.connection", space = space, machine = host.title()).into(),
         None => host.title().to_owned().into(),
@@ -171,7 +171,7 @@ pub(crate) fn group_name<'a>(
 
 pub(crate) struct Group<'a> {
     pub(crate) id: &'a str,
-    pub(crate) name: SharedString,
+    pub(crate) name: SmolStr,
     pub(crate) includes_local: bool,
     pub(crate) machines: Vec<&'a PairedHost>,
 }

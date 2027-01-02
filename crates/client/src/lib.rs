@@ -810,7 +810,6 @@ impl HostLink {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn command_blocking(&self, command: Command) -> Result<CommandResponse, ProtocolError> {
         let id = self.next_id();
         match self
@@ -1053,7 +1052,6 @@ impl HostLink {
         expect_unit_shutdown(result)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn shutdown_blocking(&self) -> Result<(), ProtocolError> {
         let result = self.command_blocking(Command::ShutdownAllAndFlush);
         self.close();

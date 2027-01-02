@@ -1,14 +1,12 @@
 use crate::ui_prelude::*;
 use std::borrow::Cow;
-use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{AnyWindowHandle, WindowOptions};
 use tcode_client::host::ClientHost;
 use tcode_core::settings::ThemeMode;
 
 use crate::remote::ClientAttachment;
-use crate::shell::{AppShell, ShellSetup, TogglePalette};
+use crate::shell::{AppShell, ShellSetup};
 use crate::theme;
 use crate::window_state::WindowState;
 
@@ -23,48 +21,27 @@ pub fn flattened_theme_json() -> String {
 }
 
 pub struct ShellOptions {
-    pub window: WindowOptions,
-    pub title: SharedString,
-    pub fonts: Vec<Cow<'static, [u8]>>,
-    pub locale_fonts: Vec<(&'static str, String)>,
+    pub title: SmolStr,
     pub theme_json: Cow<'static, str>,
-    pub activate: bool,
+    pub glass: bool,
     pub system_locale: Option<String>,
-    pub lifecycle: Option<Rc<dyn gpui::Platform>>,
     pub setup: ShellSetup,
 }
 
 impl Default for ShellOptions {
     fn default() -> Self {
         Self {
-            window: WindowOptions::default(),
             title: tr!("app.name").into(),
-            #[cfg(not(any(target_vendor = "apple", target_os = "windows")))]
-            fonts: vec![Cow::Borrowed(crate::assets::DM_SANS)],
-            #[cfg(any(target_vendor = "apple", target_os = "windows"))]
-            fonts: Vec::new(),
-            locale_fonts: Vec::new(),
             theme_json: Cow::Borrowed(THEME_JSON),
-            activate: false,
+            glass: false,
             system_locale: None,
-            lifecycle: None,
             setup: ShellSetup::default(),
         }
     }
 }
 
-#[cfg(any(target_os = "android", target_os = "ios", target_family = "wasm"))]
 impl ShellOptions {
     pub fn with_bundled_monospace(mut self) -> Self {
-        self.fonts.extend([
-            Cow::Borrowed(crate::assets::LILEX_REGULAR),
-            Cow::Borrowed(crate::assets::LILEX_BOLD),
-            Cow::Borrowed(crate::assets::LILEX_ITALIC),
-            Cow::Borrowed(crate::assets::LILEX_BOLD_ITALIC),
-        ]);
-        #[cfg(target_family = "wasm")]
-        self.fonts
-            .push(Cow::Borrowed(crate::assets::TERMINAL_SYMBOLS));
         let mut file: serde_json::Value =
             serde_json::from_str(&self.theme_json).expect("the embedded theme is JSON");
         for theme in file["themes"].as_array_mut().into_iter().flatten() {
@@ -75,187 +52,173 @@ impl ShellOptions {
     }
 }
 
-pub fn init_client(cx: &mut App, host: &dyn ClientHost, options: &ShellOptions) {
-    struct Initialized;
-    impl gpui::Global for Initialized {}
-    if cx.has_global::<Initialized>() {
-        return;
-    }
-    cx.set_global(Initialized);
-    #[cfg(not(target_family = "wasm"))]
-    {
-        let client = reqwest::Client::builder()
-            .use_rustls_tls()
-            .build()
-            .expect("failed to initialize image HTTP client");
-        cx.set_http_client(std::sync::Arc::new(reqwest_client::ReqwestClient::from(
-            client,
-        )));
-    }
+pub fn init_client(cx: &mut ClientUi, host: &dyn ClientHost, options: &ShellOptions) {
+    crate::i18n::BROWSER_FONTS.set(cx.is_browser());
     crate::i18n::set_platform_system_locale(options.system_locale.as_deref());
     let preferences = host.load_preferences().unwrap_or_default();
     crate::i18n::apply_locale(crate::device::language(&preferences));
-    cx.text_system()
-        .add_fonts(options.fonts.clone())
-        .expect("failed to register bundled application fonts");
-    crate::i18n::set_locale_fonts(options.locale_fonts.clone(), cx);
     theme::init_with_json(&options.theme_json, cx);
     crate::markdown::init(cx);
     crate::image_viewer::init(cx);
     crate::add_project_dialog::init(cx);
     crate::shortcut::init(cx);
-    let palette = crate::shortcut::secondary("secondary-k", TogglePalette, None, cx);
-    cx.bind_keys([palette]);
-    #[cfg(target_os = "macos")]
-    cx.bind_keys([gpui::KeyBinding::new("cmd-q", crate::shell::Quit, None)]);
+    if cx.apple_keys() && !cx.is_browser() {
+        cx.bind_keys([crate::scene::Shortcut::new(
+            "cmd-q",
+            crate::shell::Quit,
+            None,
+        )]);
+    }
 }
 
-pub fn open_client_window<V: Render>(
-    cx: &mut App,
-    options: WindowOptions,
-    title: SharedString,
-    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
-) -> AnyWindowHandle {
-    #[cfg(target_os = "macos")]
-    let window_background = options.window_background;
-    let window = cx
-        .open_window(options, move |window, cx| {
-            window.set_window_title(&title);
-            theme::sync_system_appearance(Some(window), cx);
-            window
-                .observe_window_appearance(|window, cx| {
+#[derive(Clone, Copy)]
+pub struct ClientWindow(fuju::State<Option<Model<crate::overlay::Root>>>);
+
+impl ClientWindow {
+    pub fn mount(
+        ui: &mut fuju::Ui,
+        page: &crate::session::Page,
+        host: Rc<dyn ClientHost>,
+        local: bool,
+    ) -> Self {
+        page.update(|_, cx| {
+            cx.set_global(ClientAttachment::new(
+                host,
+                local,
+                crate::shell::request_host,
+            ));
+        });
+        let content = ui.state(None::<Model<crate::overlay::Root>>);
+        let mount = page.clone();
+        ui.compose(
+            move |rx| content.cloned(rx),
+            move |branch, content| {
+                if let Some(root) = content {
+                    branch.once(root.id(), |ui| root.mount(ui, &mount));
+                }
+            },
+        );
+        let surface = page.clone();
+        let info = ui.window().info();
+        let mut current = ui.peek(|rx| info.get(rx).preferences.colors);
+        ui.effect(
+            move |rx| info.get(rx).preferences.colors,
+            move |cx, colors| {
+                if current == colors {
+                    return;
+                }
+                current = colors;
+                surface.event(cx, |window, cx| {
                     if crate::device::DevicePreferences::theme(cx) == ThemeMode::System {
                         crate::theme::apply_theme(ThemeMode::System, window, cx);
                     }
-                })
-                .detach();
-            let view = build(window, cx);
-            cx.new(|cx| gpui_base::Root::new(view, window, cx))
-        })
-        .expect("failed to open the tcode window");
-    #[cfg(target_os = "macos")]
-    if window_background == gpui::WindowBackgroundAppearance::Transparent {
-        use crate::theme::ActiveTheme as _;
-        let _ = window.update(cx, |_, window, cx| {
-            crate::macos_backdrop::install(window, cx);
-            theme::change_mode(cx.theme().mode, Some(window), cx);
+                });
+            },
+        );
+        page.bind_commands(ui);
+
+        #[cfg(all(
+            preview_backend,
+            not(any(target_os = "windows", target_os = "android"))
+        ))]
+        page.update(|_, cx| {
+            if !cx.is_browser() {
+                crate::preview_panel::document::mount(ui, cx)
+            }
         });
+        let mut away = false;
+        let surface = page.clone();
+        ui.effect(
+            move |rx| info.get(rx).suspended,
+            move |cx, suspended| {
+                if let Some(wake) = lifecycle_wake(&mut away, suspended) {
+                    surface.event(cx, |_, cx| {
+                        if let Some(shell) = crate::shell::current_shell(cx) {
+                            shell.update(cx, |shell, _| shell.wake_connection(wake));
+                        }
+                    });
+                }
+            },
+        );
+        Self(content)
     }
-    window.into()
+
+    pub fn open<V: Component>(
+        self,
+        window: &mut Surface,
+        cx: &mut ClientUi,
+        title: &str,
+        build: impl FnOnce(&mut Surface, &mut ClientUi) -> Model<V>,
+    ) -> Model<V> {
+        window.set_title(title);
+        theme::sync_system_appearance(Some(window), cx);
+        let view = build(window, cx);
+        let root = cx.model(|cx| crate::overlay::Root::new(view.clone(), window, cx));
+        cx.request(move |_, cx| self.0.update(cx, |slot| *slot = Some(root)));
+        view
+    }
+
+    pub fn close(self, cx: &mut ClientUi) {
+        cx.request(move |_, cx| self.0.update(cx, |slot| *slot = None));
+    }
+
+    pub fn shell(
+        self,
+        window: &mut Surface,
+        cx: &mut ClientUi,
+        title: &str,
+        glass: bool,
+        mut setup: ShellSetup,
+    ) -> Model<AppShell> {
+        self.open(window, cx, title, move |window, cx| {
+            if crate::window_seam::is_mobile(cx) {
+                setup
+                    .navigation
+                    .get_or_insert(crate::NavigationStore::Device);
+            }
+            let state = cx.model(|_| WindowState::for_window(glass));
+            let shell = cx.model(|cx| AppShell::new(state, setup, window, cx));
+            crate::shell::set_back_target(&shell, cx);
+            shell
+        })
+    }
 }
 
 pub fn run_shell(
-    cx: &mut App,
+    ui: &mut fuju::Ui,
+    page: &crate::session::Page,
     host: Rc<dyn ClientHost>,
     options: ShellOptions,
-) -> (AnyWindowHandle, Entity<AppShell>) {
-    init_client(cx, host.as_ref(), &options);
-    if options.activate {
-        cx.activate(true);
-    }
-
-    let title = options.title;
-    let has_local = options.setup.local.is_some();
-    let mut setup = options.setup;
-    setup.restore_navigation |= gpui_base::is_mobile();
-    let setup = Rc::new(RefCell::new(Some(setup)));
-    let mounted: Rc<RefCell<Option<Entity<AppShell>>>> = Rc::new(RefCell::new(None));
-    cx.set_global(ClientAttachment::new(
-        host,
-        has_local,
-        crate::shell::request_host,
-    ));
-    let captured = mounted.clone();
-    let background = options.window.window_background;
-    let window = open_client_window(cx, options.window, title, move |window, cx| {
-        let window_state = cx.new(|cx| WindowState::for_window(background, window, cx));
-        let shell = cx.new(|cx| {
-            AppShell::new(
-                window_state,
-                setup.borrow_mut().take().unwrap_or_default(),
-                window,
-                cx,
-            )
-        });
-        *captured.borrow_mut() = Some(shell.clone());
-        shell
-    });
-    let shell = mounted
-        .borrow_mut()
-        .take()
-        .expect("the shell is built while the window opens");
-    crate::shell::set_back_target(window, &shell, cx);
-    if let Some(wakes) = options.lifecycle.as_deref().map(lifecycle_wakes) {
-        let shell = shell.downgrade();
-        cx.spawn(async move |cx| {
-            while let Ok(wake) = wakes.recv().await {
-                if shell
-                    .update(cx, |shell, _| shell.wake_connection(wake))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
-    let _ = window.update(cx, |_, window, _| {
-        if options.activate {
-            window.activate_window();
-        }
-    });
-    (window, shell)
+) -> Model<AppShell> {
+    page.update(|_, cx| init_client(cx, host.as_ref(), &options));
+    let target = ClientWindow::mount(ui, page, host, options.setup.local.is_some());
+    page.update(move |window, cx| {
+        target.shell(window, cx, &options.title, options.glass, options.setup)
+    })
 }
 
-fn lifecycle_wakes(
-    platform: &dyn gpui::Platform,
-) -> async_channel::Receiver<tcode_client::recovery::Wake> {
-    let (sender, receiver) = async_channel::unbounded();
-    let mut away = false;
-    platform.on_app_lifecycle(Box::new(move |phase| {
-        if let Some(wake) = lifecycle_wake(&mut away, phase) {
-            let _ = sender.try_send(wake);
-        }
-    }));
-    receiver
-}
-
-fn lifecycle_wake(
-    away: &mut bool,
-    phase: gpui::AppLifecyclePhase,
-) -> Option<tcode_client::recovery::Wake> {
+fn lifecycle_wake(away: &mut bool, suspended: bool) -> Option<tcode_client::recovery::Wake> {
     use tcode_client::recovery::Wake;
-    match phase {
-        gpui::AppLifecyclePhase::Background => {
-            (!std::mem::replace(away, true)).then_some(Wake::Park)
-        }
-        gpui::AppLifecyclePhase::Foreground | gpui::AppLifecyclePhase::Active => {
-            std::mem::take(away).then_some(Wake::Reconnect)
-        }
-        gpui::AppLifecyclePhase::Inactive | gpui::AppLifecyclePhase::Disconnected => None,
-    }
+    let changed = std::mem::replace(away, suspended) != suspended;
+    changed.then_some(if suspended {
+        Wake::Park
+    } else {
+        Wake::Reconnect
+    })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn leaving_parks_the_link_once_and_the_return_reconnects_it_once() {
-        use gpui::AppLifecyclePhase as Phase;
-        use tcode_client::recovery::Wake;
-        let mut away = false;
-        assert_eq!(lifecycle_wake(&mut away, Phase::Active), None);
-        assert_eq!(lifecycle_wake(&mut away, Phase::Inactive), None);
-        assert_eq!(
-            lifecycle_wake(&mut away, Phase::Background),
-            Some(Wake::Park)
-        );
-        assert_eq!(lifecycle_wake(&mut away, Phase::Background), None);
-        assert_eq!(
-            lifecycle_wake(&mut away, Phase::Foreground),
-            Some(Wake::Reconnect)
-        );
-        assert_eq!(lifecycle_wake(&mut away, Phase::Active), None);
+#[test]
+fn leaving_parks_the_link_once_and_the_return_reconnects_it_once() {
+    use tcode_client::recovery::Wake;
+    let mut away = false;
+    for (away_now, expected) in [
+        (false, None),
+        (false, None),
+        (true, Some(Wake::Park)),
+        (true, None),
+        (false, Some(Wake::Reconnect)),
+        (false, None),
+    ] {
+        assert_eq!(lifecycle_wake(&mut away, away_now), expected);
     }
 }

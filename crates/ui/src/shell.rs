@@ -14,16 +14,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::overlay::Notification;
+use crate::scene::{Block, Focusable as _, Pointer, PointerButton};
+use crate::session::{ModelId, Subscription, Task, WeakModel};
 use crate::widgets::tabs::{TabBar, TabItem};
 use crate::window_state::{NavigationPanel, NavigationSnapshot};
-use gpui::{
-    AnyView, AnyWindowHandle, ClipboardItem, Div, EntityId, Focusable as _, Global, HitboxBehavior,
-    MouseButton, MouseDownEvent, Subscription, Task, TouchPhase, WeakEntity, actions, canvas,
-};
-use gpui_base::{
-    NavMotion, NavOperation, NavStack, NavStackState, ResizableState, h_resizable,
-    motion::PresencePhase, motion::Transition, resizable_panel,
-};
+use fuju::Touch;
+
+use crate::motion::Curve;
+use crate::widgets::split::{Pane, Split, SplitState};
 use tcode_client::host::ClientHost;
 use tcode_core::ui::RightTab;
 use tcode_protocol::{
@@ -35,6 +33,7 @@ use crate::attachment::{Attachment, LocalTransport, same_target};
 use crate::chat::ChatView;
 use crate::device::DevicePreferences;
 use crate::palette::CommandPalette;
+use crate::panes::dock::{PanelId, ThreadPanes};
 use crate::panes::{
     CloseOtherPanes, ClosePane, FocusPane, MoveThreadToPane, OpenInNewPane, PaneLayout, Side,
     SplitDown, SplitRight, SwapPane, ThreadPanel, ZoomPane,
@@ -51,31 +50,26 @@ use crate::store::{HostKey, ShowThread, StoreChange, ThreadKey, TopicKind, Works
 use crate::toast::{RuntimeToastNotification, ToastAction, ToastId, ToastKind};
 use crate::window_caption;
 use crate::window_state::{Destination, OpenPanel, Route, WindowState};
-use gpui_base::dock::{DockArea, DockEvent, DockLayout, DockPlacement, InsertTarget, PanelId};
 
-actions!(tcode, [Quit, TogglePalette]);
+crate::actions!(tcode @copy => pub struct Quit; pub struct TogglePalette;);
 
 struct WindowDragState {
     should_move: bool,
 }
 
-impl Render for WindowDragState {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
+impl Component for WindowDragState {
+    fn view(&mut self, _: &mut Surface, _: &mut ModelCx<Self>) -> impl IntoWidget {
+        block()
     }
 }
 
-const WINDOW_DRAGGABLE: bool = cfg!(not(any(
-    target_os = "ios",
-    target_os = "android",
-    target_family = "wasm"
-)));
+const WINDOW_DRAGGABLE: bool = cfg!(not(any(target_os = "ios", target_os = "android")));
 
 pub(crate) fn open_thread(
-    store: &Entity<WorkspaceStore>,
+    store: &Model<WorkspaceStore>,
     thread_id: String,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     crate::address::open_thread(
         &tcode_core::mention::MentionRef::thread(thread_id),
@@ -85,54 +79,54 @@ pub(crate) fn open_thread(
     );
 }
 
-pub(crate) fn window_drag_area<E: gpui::InteractiveElement>(
-    id: impl Into<ElementId>,
+pub(crate) fn window_drag_area<E: crate::scene::Interactive>(
+    id: impl Into<ViewKey>,
     el: E,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) -> E {
-    if !WINDOW_DRAGGABLE {
+    if !WINDOW_DRAGGABLE || cx.is_browser() {
         return el;
     }
-    let state = window.use_keyed_state(id, cx, |_, _| WindowDragState { should_move: false });
-    el.on_mouse_down_out(window.listener_for(&state, |state, _, _, _| {
+    let state = window.local(id, cx, |_, _| WindowDragState { should_move: false });
+    el.on_press_outside(window.listener_for(&state, |state, _, _, _| {
         state.should_move = false;
     }))
-    .on_mouse_down(
-        MouseButton::Left,
-        window.listener_for(&state, |state, event: &MouseDownEvent, window, _| {
+    .on_press(
+        PointerButton::Primary,
+        window.listener_for(&state, |state, event: &Pointer, window, cx| {
             window.prevent_default();
-            if event.click_count >= 2 {
+            if event.clicks >= 2 {
                 state.should_move = false;
-                window.titlebar_double_click();
+                cx.window_action(crate::session::WindowAction::Zoom);
             } else {
                 state.should_move = true;
             }
         }),
     )
-    .on_mouse_up(
-        MouseButton::Left,
+    .on_release_pointer(
+        PointerButton::Primary,
         window.listener_for(&state, |state, _, _, _| {
             state.should_move = false;
         }),
     )
-    .on_mouse_move(window.listener_for(&state, |state, _, window, _| {
+    .on_move_pointer(window.listener_for(&state, |state, _, _, cx| {
         if state.should_move {
             state.should_move = false;
-            window.start_window_move();
+            cx.window_action(crate::session::WindowAction::Move);
         }
     }))
 }
 
 struct DestinationView {
-    shell: WeakEntity<AppShell>,
+    shell: WeakModel<AppShell>,
     destination: Destination,
 }
 
-impl Render for DestinationView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for DestinationView {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let destination = self.destination;
-        let page = cx.entity_id();
+        let page = cx.owner_id();
         self.shell
             .upgrade()
             .map(|shell| {
@@ -163,9 +157,9 @@ impl Render for DestinationView {
 }
 
 struct Column {
-    thread_panes: Entity<DockArea>,
+    thread_panes: Model<ThreadPanes>,
     glides: crate::panes::Glides,
-    window_seen: Option<(gpui::Size<Pixels>, (bool, bool))>,
+    window_seen: Option<(fuju::Size, (bool, bool))>,
     zoom: crate::panes::Zoom,
     layout_swap: crate::panes::LayoutSwap,
     thread_body: crate::motion::Scene<ThreadBody>,
@@ -173,15 +167,15 @@ struct Column {
     leads: Vec<ThreadPage>,
     leaving: Vec<ThreadPage>,
     split_handle_held: crate::panes::HandleHeld,
-    drop_landing: Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
-    held_split: Option<gpui_base::dock::NodeId>,
-    current_pane: Entity<ThreadPanel>,
-    handed: HashMap<gpui::EntityId, HandedToChat>,
-    split: Entity<ResizableState>,
+    drop_landing: Rc<Cell<Option<fuju::Rect>>>,
+    held_split: Option<crate::panes::dock::NodeId>,
+    current_pane: Model<ThreadPanel>,
+    handed: HashMap<crate::session::ModelId, HandedToChat>,
+    split: Model<SplitState>,
     panel_glide: crate::motion::resize_glide::ResizeGlide,
-    sidebar_width: Rc<Cell<Pixels>>,
+    sidebar_width: Rc<Cell<f32>>,
     sidebar_overlay_visible: bool,
-    sidebar_focus: gpui::FocusHandle,
+    sidebar_focus: crate::session::Focus,
     sidebar_pointer_in_window: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -190,17 +184,17 @@ struct Column {
 struct HandedToChat {
     edges: crate::chat::WindowEdges,
     recedes: bool,
-    close: Option<crate::motion::Shown<gpui::WeakEntity<ThreadPanel>>>,
+    close: Option<crate::motion::Shown<crate::session::WeakModel<ThreadPanel>>>,
     controls: Option<PaneControls>,
-    host: Option<SharedString>,
+    host: Option<SmolStr>,
 }
 
 struct Link {
     target: AttachmentTarget,
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     open: Option<Attachment>,
-    preview: Entity<PreviewPanel>,
-    settings_page: Entity<SettingsPage>,
+    preview: Model<PreviewPanel>,
+    settings_page: Model<SettingsPage>,
     stamped: bool,
     connected: bool,
     attention: crate::attention::ApprovalAttention,
@@ -218,7 +212,7 @@ impl Link {
         self.open.as_ref().map(Attachment::link)
     }
 
-    fn close(&mut self, cx: &mut App) {
+    fn close(&mut self, cx: &mut ClientUi) {
         crate::cut_off::withdraw(&self.key(), cx);
         if let Some(open) = self.open.take() {
             open.close(cx).close();
@@ -229,63 +223,50 @@ impl Link {
 }
 
 impl Column {
-    fn panes(&self, cx: &App) -> Vec<Entity<ThreadPanel>> {
+    fn panes(&self, cx: &ClientUi) -> Vec<Model<ThreadPanel>> {
         self.all_panes(cx)
             .into_iter()
             .filter(|pane| !pane.read(cx).is_closing())
             .collect()
     }
 
-    fn all_panes(&self, cx: &App) -> Vec<Entity<ThreadPanel>> {
-        let area = self.thread_panes.read(cx);
-        area.layout(DockPlacement::Center)
-            .map(|tree| {
-                tree.panels()
-                    .filter_map(|panel| area.panel(panel)?.view().downcast::<ThreadPanel>().ok())
-                    .collect()
-            })
-            .unwrap_or_default()
+    fn all_panes(&self, cx: &ClientUi) -> Vec<Model<ThreadPanel>> {
+        self.thread_panes.read(cx).panels()
     }
 
-    fn closed_panes(&self, cx: &App) -> Vec<Entity<ThreadPanel>> {
-        let Some(tree) = self.thread_panes.read(cx).layout(DockPlacement::Center) else {
-            return Vec::new();
-        };
+    fn closed_panes(&self, cx: &ClientUi) -> Vec<Model<ThreadPanel>> {
+        let tree = self.thread_panes.read(cx).tree();
         self.all_panes(cx)
             .into_iter()
             .filter(|pane| {
                 pane.read(cx).is_closing()
                     && tree
-                        .find_panel_node(PanelId::from(pane.entity_id()))
+                        .find_panel_node(PanelId::from(pane.id()))
                         .and_then(|group| crate::panes::parent_split(tree.root(), group))
                         .is_none_or(|split| !self.glides.gliding(split))
             })
             .collect()
     }
 
-    fn final_layout(&self, cx: &App) -> Option<gpui_base::dock::PaneTree> {
-        let mut tree = self
-            .thread_panes
-            .read(cx)
-            .layout(DockPlacement::Center)?
-            .clone();
+    fn final_layout(&self, cx: &ClientUi) -> Option<crate::panes::dock::PaneTree> {
+        let mut tree = self.thread_panes.read(cx).tree().clone();
         for pane in self.all_panes(cx) {
             if pane.read(cx).is_closing() {
-                tree.remove_panel(PanelId::from(pane.entity_id()));
+                tree.remove_panel(PanelId::from(pane.id()));
             }
         }
         Some(tree)
     }
 
-    fn page(&self) -> &Entity<ThreadPanel> {
+    fn page(&self) -> &Model<ThreadPanel> {
         &self.current_pane
     }
 
-    fn chat(&self, cx: &App) -> Entity<ChatView> {
+    fn chat(&self, cx: &ClientUi) -> Model<ChatView> {
         self.page().read(cx).chat()
     }
 
-    fn thread_page(&self, page: EntityId) -> Option<&ThreadPage> {
+    fn thread_page(&self, page: ModelId) -> Option<&ThreadPage> {
         self.leads
             .iter()
             .chain(&self.leaving)
@@ -301,9 +282,9 @@ enum ThreadBody {
 
 #[derive(Clone)]
 struct ThreadPage {
-    page: EntityId,
-    chat: Entity<ChatView>,
-    frame: Entity<crate::chat::ChatFrame>,
+    page: ModelId,
+    chat: Model<ChatView>,
+    frame: Model<crate::chat::ChatFrame>,
     thread: ThreadKey,
 }
 
@@ -328,13 +309,13 @@ impl PaneControls {
     }
 }
 
-pub(crate) fn pane_controls(window: &Window, cx: &App) -> Option<PaneControls> {
+pub(crate) fn pane_controls(window: &Surface, cx: &ClientUi) -> Option<PaneControls> {
     let shell = current_shell(cx)?;
     let shell = shell.read(cx);
     shell.pane_controls(&shell.acting_pane()?, window, cx)
 }
 
-pub(crate) fn select_current_pane(window: &mut Window, cx: &mut App) {
+pub(crate) fn select_current_pane(window: &mut Surface, cx: &mut ClientUi) {
     let Some(shell) = current_shell(cx) else {
         return;
     };
@@ -354,7 +335,7 @@ pub(crate) fn select_current_pane(window: &mut Window, cx: &mut App) {
     }
 }
 
-pub(crate) fn return_keyboard(window: &mut Window, cx: &mut App) {
+pub(crate) fn return_keyboard(window: &mut Surface, cx: &mut ClientUi) {
     if let Some(shell) = current_shell(cx) {
         shell.update(cx, |shell, cx| shell.return_keyboard(window, cx));
     }
@@ -362,7 +343,7 @@ pub(crate) fn return_keyboard(window: &mut Window, cx: &mut App) {
 
 #[derive(Clone, Copy)]
 pub(crate) enum PaneCommand {
-    Split(gpui_base::Placement),
+    Split(crate::overlay::Placement),
     Close,
     CloseOthers,
     Zoom,
@@ -370,38 +351,42 @@ pub(crate) enum PaneCommand {
     Move(Side),
 }
 
-pub(crate) fn pane_command(pane: Entity<ThreadPanel>, command: PaneCommand, cx: &mut App) {
-    let Some((window, shell)) = current_window_shell(cx) else {
+pub(crate) fn pane_command(pane: Model<ThreadPanel>, command: PaneCommand, cx: &mut ClientUi) {
+    let Some(shell) = current_shell(cx) else {
         return;
     };
-    cx.defer(move |cx| {
-        let _ = window.update(cx, |_, window, cx| {
-            shell.update(cx, |shell, cx| shell.run_on_pane(pane, command, window, cx));
-        });
+    cx.queue(move |window, cx| {
+        shell.update(cx, |shell, cx| shell.run_on_pane(pane, command, window, cx));
     });
 }
 
 pub(crate) fn drop_on_pane_of(
-    chat: &Entity<ChatView>,
-    item: &gpui_base::dock::AnyDrag,
-    window: &mut Window,
-    cx: &mut App,
+    chat: &Model<ChatView>,
+    thread: &ThreadKey,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
-    let group = current_shell(cx).and_then(|shell| {
-        let panes = shell.read(cx).column.as_ref()?.panes(cx);
-        let pane = panes.iter().find(|pane| pane.read(cx).chat() == *chat)?;
-        pane.read(cx).group()
+    let Some(shell) = current_shell(cx) else {
+        return;
+    };
+    shell.update(cx, |shell, cx| {
+        let Some(column) = shell.column.as_ref() else {
+            return;
+        };
+        let Some(pane) = column
+            .panes(cx)
+            .into_iter()
+            .find(|pane| pane.read(cx).chat() == *chat)
+        else {
+            return;
+        };
+        let (side, _) =
+            crate::panes::dock::landing(pane.read(cx).bounds(), window.mouse_position());
+        shell.drop_thread(thread.clone(), pane, side, window, cx);
     });
-    if let Some(group) = group {
-        let context = group.read(cx).context(cx);
-        let placement = context
-            .drop_indicator()
-            .and_then(|indicator| indicator.placement());
-        context.drop_item(item.clone(), placement, window, cx);
-    }
 }
 
-pub(crate) fn focus_pane_composer(window: &mut Window, cx: &mut App) {
+pub(crate) fn focus_pane_composer(window: &mut Surface, cx: &mut ClientUi) {
     let Some(shell) = current_shell(cx) else {
         return;
     };
@@ -422,7 +407,7 @@ pub(crate) fn focus_pane_composer(window: &mut Window, cx: &mut App) {
     chat.update(cx, |chat, cx| chat.focus_composer(window, cx));
 }
 
-pub(crate) fn pane_layouts(window: &Window, cx: &App) -> Vec<PaneLayout> {
+pub(crate) fn pane_layouts(window: &Surface, cx: &ClientUi) -> Vec<PaneLayout> {
     let Some(shell) = current_shell(cx) else {
         return Vec::new();
     };
@@ -433,38 +418,38 @@ pub(crate) fn pane_layouts(window: &Window, cx: &App) -> Vec<PaneLayout> {
         .collect()
 }
 
-pub(crate) fn shown_in_pane(thread: &ThreadKey, cx: &App) -> bool {
+pub(crate) fn shown_in_pane(thread: &ThreadKey, cx: &ClientUi) -> bool {
     current_shell(cx).is_some_and(|shell| {
         let shell = shell.read(cx);
         !shell.compact(cx) && shell.pane_showing(thread, cx).is_some()
     })
 }
 
-pub(crate) fn current_thread(cx: &App) -> Option<ThreadKey> {
+pub(crate) fn current_thread(cx: &ClientUi) -> Option<ThreadKey> {
     current_shell(cx)?.read(cx).page_thread(cx)
 }
 
-pub(crate) fn current_store(cx: &App) -> Option<Entity<WorkspaceStore>> {
+pub(crate) fn current_store(cx: &ClientUi) -> Option<Model<WorkspaceStore>> {
     current_shell(cx)?.read(cx).store(cx)
 }
 
-pub(crate) fn store_of_host(host: &HostKey, cx: &App) -> Option<Entity<WorkspaceStore>> {
+pub(crate) fn store_of_host(host: &HostKey, cx: &ClientUi) -> Option<Model<WorkspaceStore>> {
     Some(current_shell(cx)?.read(cx).link_of(host)?.store.clone())
 }
 
-pub(crate) fn open_stores(cx: &App) -> Vec<Entity<WorkspaceStore>> {
+pub(crate) fn open_stores(cx: &ClientUi) -> Vec<Model<WorkspaceStore>> {
     machine_directory(cx).map_or_else(Vec::new, |directory| directory.read(cx).stores())
 }
 
-pub(crate) fn machine_directory(cx: &App) -> Option<Entity<crate::machines::Directory>> {
+pub(crate) fn machine_directory(cx: &ClientUi) -> Option<Model<crate::machines::Directory>> {
     cx.try_global::<ShellBackTarget>()?.machines.upgrade()
 }
 
-pub(crate) fn several_hosts(cx: &App) -> bool {
+pub(crate) fn several_hosts(cx: &ClientUi) -> bool {
     current_shell(cx).is_some_and(|shell| shell.read(cx).links.len() > 1)
 }
 
-pub(crate) fn choose_settings_host(host: HostKey, cx: &mut App) {
+pub(crate) fn choose_settings_host(host: HostKey, cx: &mut ClientUi) {
     let Some(shell) = current_shell(cx) else {
         return;
     };
@@ -481,11 +466,11 @@ pub(crate) fn choose_settings_host(host: HostKey, cx: &mut App) {
     SettingsPage::carry_section(&from, &to, cx);
     window_state.update(cx, |state, cx| {
         state.settings_host = Some(host);
-        cx.notify();
+        cx.changed();
     });
 }
 
-pub(crate) fn open_settings_section(section: &str, cx: &mut App) {
+pub(crate) fn open_settings_section(section: &str, cx: &mut ClientUi) {
     let Some(shell) = current_shell(cx) else {
         return;
     };
@@ -496,13 +481,13 @@ pub(crate) fn open_settings_section(section: &str, cx: &mut App) {
     });
 }
 
-pub(crate) fn take_requested_group(cx: &mut App) -> Option<String> {
+pub(crate) fn take_requested_group(cx: &mut ClientUi) -> Option<String> {
     let window_state = current_shell(cx)?.read(cx).window_state.clone();
     window_state.read(cx).pending_settings_group.as_ref()?;
     window_state.update(cx, |state, _| state.pending_settings_group.take())
 }
 
-pub(crate) fn open_add_machine(cx: &mut App) {
+pub(crate) fn open_add_machine(cx: &mut ClientUi) {
     let Some(shell) = current_shell(cx) else {
         return;
     };
@@ -513,7 +498,7 @@ pub(crate) fn open_add_machine(cx: &mut App) {
 pub(crate) fn open_collaboration(
     host: HostKey,
     target: crate::collaboration_settings::PlanTarget,
-    cx: &mut App,
+    cx: &mut ClientUi,
 ) {
     let Some(shell) = current_shell(cx) else {
         return;
@@ -526,7 +511,7 @@ pub(crate) fn open_collaboration(
     });
 }
 
-pub(crate) fn open_limits(host: HostKey, cx: &mut App) {
+pub(crate) fn open_limits(host: HostKey, cx: &mut ClientUi) {
     let Some(shell) = current_shell(cx) else {
         return;
     };
@@ -534,15 +519,15 @@ pub(crate) fn open_limits(host: HostKey, cx: &mut App) {
     window_state.update(cx, |state, cx| state.open_limits_on(host, cx));
 }
 
-pub(crate) fn settings_offer_update(cx: &App) -> bool {
+pub(crate) fn settings_offer_update(cx: &ClientUi) -> bool {
     current_shell(cx).is_some_and(|shell| shell.read(cx).offers_update(cx))
 }
 
-pub(crate) fn pane_shows(thread: &ThreadKey, cx: &App) -> bool {
+pub(crate) fn pane_shows(thread: &ThreadKey, cx: &ClientUi) -> bool {
     current_shell(cx).is_some_and(|shell| shell.read(cx).pane_showing(thread, cx).is_some())
 }
 
-pub(crate) fn side_host_for(lead: &ThreadKey, cx: &App) -> Option<Entity<ChatView>> {
+pub(crate) fn side_host_for(lead: &ThreadKey, cx: &ClientUi) -> Option<Model<ChatView>> {
     let shell = current_shell(cx)?;
     let shell = shell.read(cx);
     if shell.compact(cx) {
@@ -566,10 +551,10 @@ pub(crate) fn side_host_for(lead: &ThreadKey, cx: &App) -> Option<Entity<ChatVie
 }
 
 pub(crate) fn open_agent_page(
-    store: &Entity<WorkspaceStore>,
+    store: &Model<WorkspaceStore>,
     session_id: String,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     let thread = store.read(cx).thread_key(&session_id);
     let opened = current_shell(cx).is_some_and(|shell| {
@@ -580,11 +565,11 @@ pub(crate) fn open_agent_page(
     }
 }
 
-fn drawn_beside(panes: &[Entity<ThreadPanel>], thread: &ThreadKey, cx: &App) -> bool {
+fn drawn_beside(panes: &[Model<ThreadPanel>], thread: &ThreadKey, cx: &ClientUi) -> bool {
     panes.iter().any(|pane| shows_beside(pane, thread, cx))
 }
 
-fn shows_beside(pane: &Entity<ThreadPanel>, thread: &ThreadKey, cx: &App) -> bool {
+fn shows_beside(pane: &Model<ThreadPanel>, thread: &ThreadKey, cx: &ClientUi) -> bool {
     let pane = pane.read(cx);
     pane.host(cx) == thread.host
         && pane.chat().read(cx).side_session_id() == Some(thread.session_id.as_str())
@@ -592,12 +577,12 @@ fn shows_beside(pane: &Entity<ThreadPanel>, thread: &ThreadKey, cx: &App) -> boo
 
 #[derive(Clone)]
 enum Slot {
-    Pane(Entity<ThreadPanel>),
+    Pane(Model<ThreadPanel>),
     Thread(ThreadKey),
     Waiting,
 }
 
-fn refused(store: &Entity<WorkspaceStore>, cx: &App) -> bool {
+fn refused(store: &Model<WorkspaceStore>, cx: &ClientUi) -> bool {
     matches!(
         store.read(cx).connection_state(),
         tcode_client::ConnectionState::Offline { reason } if reason.is_terminal()
@@ -611,7 +596,7 @@ pub struct ShellSetup {
     pub initial: Option<AttachmentTarget>,
     pub initial_pairing_error: Option<String>,
     pub local_settings: Option<tcode_core::settings::Settings>,
-    pub restore_navigation: bool,
+    pub navigation: Option<NavigationStore>,
     pub reopen: Option<ShellPlace>,
 }
 
@@ -620,7 +605,36 @@ pub struct ShellPlace {
     navigation: NavigationSnapshot,
 }
 
+#[derive(Clone)]
+pub enum NavigationStore {
+    Device,
+    Window {
+        saved: Option<serde_json::Value>,
+        save: Rc<dyn Fn(serde_json::Value)>,
+    },
+}
+
+impl NavigationStore {
+    fn load(&mut self, cx: &ClientUi) -> Option<NavigationSnapshot> {
+        let value = match self {
+            Self::Device => DevicePreferences::navigation(cx),
+            Self::Window { saved, .. } => saved.take(),
+        };
+        value.and_then(NavigationSnapshot::from_preferences)
+    }
+
+    fn save(&self, snapshot: NavigationSnapshot, cx: &mut ClientUi) {
+        if let Ok(value) = serde_json::to_value(snapshot) {
+            match self {
+                Self::Device => DevicePreferences::save_navigation(value, cx),
+                Self::Window { save, .. } => save(value),
+            }
+        }
+    }
+}
+
 struct NavigationPersistence {
+    store: NavigationStore,
     scheduled: Option<NavigationSnapshot>,
     task: Option<Task<()>>,
 }
@@ -633,21 +647,20 @@ struct PendingNavigationRestore {
 }
 
 pub struct AppShell {
-    window_state: Entity<WindowState>,
+    window_state: Model<WindowState>,
     setup: ShellSetup,
     client: Rc<dyn ClientHost>,
     links: Vec<Link>,
     column: Option<Column>,
-    machines: Entity<crate::machines::Directory>,
-    sidebar: Entity<SessionsSidebar>,
-    palette: Entity<CommandPalette>,
-    hosts: Entity<RemotePanel>,
-    usage_glance: Entity<crate::usage_page::UsageGlance>,
-    nav: Entity<NavStackState>,
+    machines: Model<crate::machines::Directory>,
+    sidebar: Model<SessionsSidebar>,
+    palette: Model<CommandPalette>,
+    hosts: Model<RemotePanel>,
+    usage_glance: Model<crate::usage_page::UsageGlance>,
+    pages: Vec<(Destination, Model<DestinationView>)>,
     back_swipe: Option<BackSwipe>,
     page_back: Option<PageBack>,
-    mounted: Vec<Destination>,
-    pages_changing: Rc<Cell<bool>>,
+    changing: Option<PageChange>,
     panel_shows_terminal: bool,
     navigation: Option<NavigationPersistence>,
     pending_navigation_restore: Option<PendingNavigationRestore>,
@@ -666,16 +679,28 @@ pub struct AppShell {
 }
 
 struct BackSwipe {
-    origin: gpui::Point<Pixels>,
+    origin: fuju::Point,
     progress: crate::edge_back::BackProgress,
-    sheet: Option<Entity<crate::overlay::SheetBack>>,
+    sheet: Option<Model<crate::overlay::SheetBack>>,
     last_moved_at: Instant,
     finished: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NavMotion {
+    Immediate,
+    Animated,
+}
+
+struct PageChange {
+    previous: Model<DestinationView>,
+    pop: bool,
+    since: Instant,
+}
+
 struct PageBack {
-    previous: AnyView,
-    current: AnyView,
+    previous: Model<DestinationView>,
+    current: Model<DestinationView>,
     progress: f32,
     target: Option<f32>,
 }
@@ -688,11 +713,10 @@ pub(crate) const SIDEBAR_MIN_WIDTH: f32 = 220.;
 pub const DEFAULT_WINDOW_WIDTH: f32 = 1200.;
 const SIDEBAR_HOVER_EDGE: f32 = 12.;
 impl AppShell {
-    pub(super) fn bind_shell_actions<E: InteractiveElement>(el: E, cx: &Context<Self>) -> E {
+    pub(super) fn bind_shell_actions<E: Interactive>(el: E, cx: &ModelCx<Self>) -> E {
         on_actions!(
-            el.on_action(cx.listener(Self::on_toggle_palette))
-                .on_action(cx.listener(Self::on_open_source_control))
-                .key_context("TcodeShell"),
+            el.on_action(cx.handler(Self::on_open_source_control))
+                .shortcuts("TcodeShell"),
             cx =>
                 Self::on_thread_undo,
                 Self::on_open_thread_anchor,
@@ -703,10 +727,10 @@ impl AppShell {
     }
 
     pub fn new(
-        window_state: Entity<WindowState>,
+        window_state: Model<WindowState>,
         mut setup: ShellSetup,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         let device = DevicePreferences::entity(cx);
         let preferences_failures = cx.subscribe_in(
@@ -749,12 +773,7 @@ impl AppShell {
                 returning = place.host;
                 Some(place.navigation)
             }
-            None => setup
-                .restore_navigation
-                .then(|| {
-                    DevicePreferences::navigation(cx).and_then(NavigationSnapshot::from_preferences)
-                })
-                .flatten(),
+            None => setup.navigation.as_mut().and_then(|store| store.load(cx)),
         };
         if let Some(thread) = restored
             .as_ref()
@@ -780,13 +799,18 @@ impl AppShell {
             preferences_failures,
             cx.observe(&device, |this, _, cx| this.sync_scope(cx)),
             cx.observe_in(&window_state, window, |this, _, window, cx| {
-                if this.mounted != this.window_state.read(cx).history() {
+                if this
+                    .pages
+                    .iter()
+                    .map(|(d, _)| d)
+                    .ne(this.window_state.read(cx).history())
+                {
                     this.blur_navigation(window, cx);
                 }
                 this.open_requested_settings_section(cx);
                 this.sync_nav(NavMotion::Animated, cx);
                 this.schedule_navigation_save(cx);
-                cx.notify();
+                cx.changed();
             }),
             cx.subscribe(&window_state, |this, _, event: &OpenPanel, cx| {
                 this.show_panel(event.0.id(), cx);
@@ -798,16 +822,16 @@ impl AppShell {
                 this.sync_layout(window, cx);
             }),
         ];
-        let hosts = cx.new(|cx| {
+        let hosts = cx.model(|cx| {
             let mut panel = RemotePanel::new(window_state.clone(), window, cx);
             panel.set_pairing_error(setup.initial_pairing_error.clone());
             panel
         });
-        let sidebar = cx.new(|cx| SessionsSidebar::new(Vec::new(), window_state.clone(), cx));
-        let palette = cx.new(|cx| CommandPalette::new(window_state.clone(), window, cx));
-        let machines = cx.new(|_| crate::machines::Directory::read(client.as_ref()));
+        let sidebar = cx.model(|cx| SessionsSidebar::new(Vec::new(), window_state.clone(), cx));
+        let palette = cx.model(|cx| CommandPalette::new(window_state.clone(), window, cx));
+        let machines = cx.model(|_| crate::machines::Directory::read(client.as_ref()));
         let usage_glance =
-            cx.new(|cx| crate::usage_page::UsageGlance::new(window_state.clone(), cx));
+            cx.model(|cx| crate::usage_page::UsageGlance::new(window_state.clone(), cx));
         let mut shell = Self {
             window_state,
             client,
@@ -818,13 +842,13 @@ impl AppShell {
             palette,
             hosts,
             usage_glance,
-            nav: cx.new(|_| NavStackState::new()),
+            pages: Vec::new(),
             back_swipe: None,
             page_back: None,
-            pages_changing: Rc::default(),
-            mounted: Vec::new(),
+            changing: None,
             panel_shows_terminal: false,
-            navigation: setup.restore_navigation.then_some(NavigationPersistence {
+            navigation: setup.navigation.take().map(|store| NavigationPersistence {
+                store,
                 scheduled: None,
                 task: None,
             }),
@@ -896,23 +920,23 @@ impl AppShell {
         shell
     }
 
-    pub fn window_state(&self) -> Entity<WindowState> {
+    pub fn window_state(&self) -> Model<WindowState> {
         self.window_state.clone()
     }
 
-    pub fn store(&self, cx: &App) -> Option<Entity<WorkspaceStore>> {
+    pub fn store(&self, cx: &ClientUi) -> Option<Model<WorkspaceStore>> {
         Some(self.current_link(cx)?.store.clone())
     }
 
-    pub fn local_store(&self) -> Option<Entity<WorkspaceStore>> {
+    pub fn local_store(&self) -> Option<Model<WorkspaceStore>> {
         Some(self.link_of(&HostKey::Local)?.store.clone())
     }
 
-    pub fn link(&self, cx: &App) -> Option<tcode_client::HostLink> {
+    pub fn link(&self, cx: &ClientUi) -> Option<tcode_client::HostLink> {
         self.current_link(cx)?.link()
     }
 
-    pub fn current_place(&self, cx: &App) -> ShellPlace {
+    pub fn current_place(&self, cx: &ClientUi) -> ShellPlace {
         ShellPlace {
             host: self.current_link(cx).map(Link::key),
             navigation: self.navigation_snapshot(cx),
@@ -923,7 +947,7 @@ impl AppShell {
         self.links.iter().find(|link| link.key() == *host)
     }
 
-    fn visible_links(&self, cx: &App) -> Vec<&Link> {
+    fn visible_links(&self, cx: &ClientUi) -> Vec<&Link> {
         let visible = &self.machines.read(cx).view().visible;
         self.links
             .iter()
@@ -935,11 +959,11 @@ impl AppShell {
         self.links.iter_mut().find(|link| link.key() == *host)
     }
 
-    fn current_link(&self, cx: &App) -> Option<&Link> {
+    fn current_link(&self, cx: &ClientUi) -> Option<&Link> {
         self.link_of(&self.column.as_ref()?.current_pane.read(cx).host(cx))
     }
 
-    fn offers_update(&self, cx: &App) -> bool {
+    fn offers_update(&self, cx: &ClientUi) -> bool {
         self.current_link(cx).is_some_and(|link| {
             crate::settings_page::about::update_offered(link.store.read(cx), cx)
         })
@@ -947,11 +971,11 @@ impl AppShell {
 
     fn usage_page(
         &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<Entity<crate::usage_page::UsagePage>> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Option<Model<crate::usage_page::UsagePage>> {
         let current = self.current_link(cx)?;
-        let page = window.use_keyed_state("usage-page", cx, |_, cx| {
+        let page = window.local("usage-page", cx, |_, cx| {
             crate::usage_page::UsagePage::new(self.window_state.clone(), cx)
         });
         let hosts = self.links.iter().map(|link| link.store.clone()).collect();
@@ -967,7 +991,7 @@ impl AppShell {
         Some(page)
     }
 
-    fn settings_link(&self, cx: &App) -> Option<&Link> {
+    fn settings_link(&self, cx: &ClientUi) -> Option<&Link> {
         self.window_state
             .read(cx)
             .settings_host
@@ -978,33 +1002,24 @@ impl AppShell {
 }
 
 struct ShellBackTarget {
-    window: AnyWindowHandle,
-    shell: WeakEntity<AppShell>,
-    machines: WeakEntity<crate::machines::Directory>,
+    shell: WeakModel<AppShell>,
+    machines: WeakModel<crate::machines::Directory>,
 }
 
-impl Global for ShellBackTarget {}
-
-pub(crate) fn set_back_target(window: AnyWindowHandle, shell: &Entity<AppShell>, cx: &mut App) {
+pub(crate) fn set_back_target(shell: &Model<AppShell>, cx: &mut ClientUi) {
     let machines = shell.read(cx).machines.downgrade();
     cx.set_global(ShellBackTarget {
-        window,
         shell: shell.downgrade(),
         machines,
     });
 }
 
-fn current_shell(cx: &App) -> Option<Entity<AppShell>> {
+pub(crate) fn current_shell(cx: &ClientUi) -> Option<Model<AppShell>> {
     cx.try_global::<ShellBackTarget>()?.shell.upgrade()
 }
 
-pub(crate) fn current_window_shell(cx: &App) -> Option<(AnyWindowHandle, Entity<AppShell>)> {
-    let target = cx.try_global::<ShellBackTarget>()?;
-    Some((target.window, target.shell.upgrade()?))
-}
-
 impl AppShell {
-    pub(crate) fn capture_chat(&self, cx: &App) -> Option<Entity<ChatView>> {
+    pub(crate) fn capture_chat(&self, cx: &ClientUi) -> Option<Model<ChatView>> {
         let column = self.column.as_ref()?;
         let store = column.page().read(cx).store().read(cx);
         let state = self.window_state.read(cx);
@@ -1020,12 +1035,12 @@ impl AppShell {
         (on_screen
             && !state.palette_mounted()
             && self.pending_navigation_restore.is_none()
-            && !gpui_base::GlobalState::is_in_deferred_context(cx))
+            && !cx.has_open_popup())
         .then(|| column.chat(cx))
     }
 }
 
-pub(crate) fn navigate_thread(action: &crate::shortcut::NavigateThread, cx: &mut App) {
+pub(crate) fn navigate_thread(action: &crate::shortcut::NavigateThread, cx: &mut ClientUi) {
     let Some(shell) = current_shell(cx) else {
         return;
     };
@@ -1043,38 +1058,49 @@ pub(crate) fn navigate_thread(action: &crate::shortcut::NavigateThread, cx: &mut
     });
 }
 
-pub(crate) fn init_pane_actions(cx: &mut App) {
+pub(crate) fn init_actions(cx: &mut ClientUi) {
     fn act(
-        cx: &mut App,
-        command: impl FnOnce(&mut AppShell, &mut Window, &mut Context<AppShell>) + 'static,
+        cx: &mut ClientUi,
+        command: impl FnOnce(&mut AppShell, &mut Surface, &mut ModelCx<AppShell>) + 'static,
     ) {
-        let Some((window, shell)) = current_window_shell(cx) else {
+        let Some(shell) = current_shell(cx) else {
             return;
         };
-        cx.defer(move |cx| {
-            let _ = window.update(cx, |_, window, cx| {
-                shell.update(cx, |shell, cx| command(shell, window, cx));
-            });
+        cx.queue(move |window, cx| {
+            shell.update(cx, |shell, cx| command(shell, window, cx));
         });
     }
-    fn act_on_pane(cx: &mut App, command: PaneCommand) {
+    fn act_on_pane(cx: &mut ClientUi, command: PaneCommand) {
         act(cx, move |shell, window, cx| {
             if let Some(pane) = shell.acting_pane() {
                 shell.run_on_pane(pane, command, window, cx);
             }
         });
     }
+    cx.on_action(|_: &TogglePalette, cx| {
+        act(cx, |shell, window, cx| {
+            if !cx.has_open_popup() && !crate::overlay::dialog_open(window, cx) {
+                shell.toggle_palette(cx);
+            }
+        });
+    });
     cx.on_action(|_: &SplitRight, cx| {
-        act_on_pane(cx, PaneCommand::Split(gpui_base::Placement::Right))
+        act_on_pane(cx, PaneCommand::Split(crate::overlay::Placement::Right))
     });
     cx.on_action(|_: &SplitDown, cx| {
-        act_on_pane(cx, PaneCommand::Split(gpui_base::Placement::Bottom))
+        act_on_pane(cx, PaneCommand::Split(crate::overlay::Placement::Bottom))
     });
     cx.on_action(|action: &OpenInNewPane, cx| {
         let thread = action.0.clone();
         act(cx, move |shell, window, cx| {
             if let Some(from) = shell.acting_pane() {
-                shell.open_in_new_pane(thread, &from, &[gpui_base::Placement::Right], window, cx);
+                shell.open_in_new_pane(
+                    thread,
+                    &from,
+                    &[crate::overlay::Placement::Right],
+                    window,
+                    cx,
+                );
             }
         })
     });
@@ -1097,19 +1123,17 @@ pub(crate) fn init_pane_actions(cx: &mut App) {
     });
 }
 
-pub(crate) fn undo_thread_action(action: &crate::sidebar::ThreadUndo, cx: &mut App) {
-    let Some((window, shell)) = current_window_shell(cx) else {
+pub(crate) fn undo_thread_action(action: &crate::sidebar::ThreadUndo, cx: &mut ClientUi) {
+    let Some(shell) = current_shell(cx) else {
         return;
     };
     let action = action.clone();
-    cx.defer(move |cx| {
-        let _ = window.update(cx, |_, window, cx| {
-            shell.update(cx, |shell, cx| shell.on_thread_undo(&action, window, cx));
-        });
+    cx.queue(move |window, cx| {
+        shell.update(cx, |shell, cx| shell.on_thread_undo(&action, window, cx));
     });
 }
 
-pub(crate) fn request_host(request: HostRequest, window: &mut Window, cx: &mut App) {
+pub(crate) fn request_host(request: HostRequest, window: &mut Surface, cx: &mut ClientUi) {
     let Some(shell) = current_shell(cx) else {
         return;
     };
@@ -1129,63 +1153,46 @@ pub(crate) fn request_host(request: HostRequest, window: &mut Window, cx: &mut A
     });
 }
 
-pub fn handle_back(cx: &mut App) -> bool {
-    let Some(target) = cx.try_global::<ShellBackTarget>() else {
-        return false;
-    };
-    let (window, shell) = (target.window, target.shell.clone());
-    window
-        .update(cx, |_, window, cx| {
-            shell
-                .update(cx, |shell, cx| shell.back(window, cx))
-                .unwrap_or(false)
-        })
-        .unwrap_or(false)
+pub fn handle_back(window: &mut Surface, cx: &mut ClientUi) -> bool {
+    current_shell(cx).is_some_and(|shell| shell.update(cx, |shell, cx| shell.back(window, cx)))
 }
 
-pub fn can_swipe_back(cx: &mut App) -> bool {
-    let Some((window, shell)) = current_window_shell(cx) else {
+pub fn can_swipe_back(window: &mut Surface, cx: &mut ClientUi) -> bool {
+    let Some(shell) = current_shell(cx) else {
         return false;
     };
-    window
-        .update(cx, |_, window, cx| {
-            crate::overlay::active_sheet(window, cx).is_some() || {
-                let shell = shell.read(cx);
-                !crate::overlay::dialog_open(window, cx)
-                    && shell.compact(cx)
-                    && !shell.window_state.read(cx).palette_mounted()
-                    && !gpui_base::GlobalState::is_in_deferred_context(cx)
-                    && shell.nav.read(cx).depth() > 1
-            }
-        })
-        .unwrap_or(false)
+    let shell = shell.read(cx);
+    crate::overlay::active_sheet(window, cx).is_some()
+        || (!crate::overlay::dialog_open(window, cx)
+            && shell.compact(cx)
+            && !shell.window_state.read(cx).palette_mounted()
+            && !cx.has_open_popup()
+            && shell.pages.len() > 1)
 }
 
-pub fn update_edge_back(phase: TouchPhase, travel: f32, velocity: f32, cx: &mut App) {
-    let Some((window, shell)) = current_window_shell(cx) else {
-        return;
-    };
-    let _ = window.update(cx, |_, window, cx| {
+pub fn update_edge_back(
+    phase: Touch,
+    travel: f32,
+    velocity: f32,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) {
+    if let Some(shell) = current_shell(cx) {
         shell.update(cx, |shell, cx| {
-            if phase == TouchPhase::Started {
-                shell.begin_edge_back(
-                    gpui::point(px(0.), px(0.)),
-                    window.viewport_size().width,
-                    window,
-                    cx,
-                );
+            if phase == Touch::Start {
+                shell.begin_edge_back(fuju::Point::ZERO, window.viewport_size().width, window, cx);
             }
             if let Some(swipe) = &mut shell.back_swipe {
-                swipe.progress.travel = px(travel);
+                swipe.progress.travel = travel;
                 swipe.progress.velocity = velocity;
             }
             shell.move_edge_back(phase, window, cx);
         });
-    });
+    }
 }
 
-impl Render for AppShell {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for AppShell {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         self.sync_layout(window, cx);
         self.glide_panes(window, cx);
         self.swap_layout(window, cx);
@@ -1198,7 +1205,7 @@ impl Render for AppShell {
                 .read(cx)
                 .shell_window_title_for(session_id.as_deref(), cx);
             if title != self.window_title {
-                window.set_window_title(&title);
+                window.set_title(&title);
                 self.window_title = title;
             }
         }
@@ -1231,21 +1238,23 @@ impl Render for AppShell {
         };
         let body = reflow.render(body);
         let body = if crate::window_seam::is_mobile(cx) && !cfg!(target_os = "ios") {
-            self.swipe_back_stack(body, cx).into_any_element()
+            Self::swipe_back_stack(block().fill().child(body)).widget()
         } else {
             body
         };
-        let dismissal = self
-            .current_link(cx)
-            .map(|_| self.palette.read(cx).outside_dismissal.clone());
-        kids!(div()
-            .size_full()
-            .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                if crate::window_seam::is_mobile(cx) && !window.default_prevented() {
+        let back = palette_open
+            || self.pages.len() > 1
+            || crate::window_seam::keyboard_covers_window(window)
+            || crate::overlay::dialog_open(window, cx);
+        kids!(block()
+            .fill()
+            .on_back(back,|window,cx|{handle_back(window,cx);})
+            .on_press(PointerButton::Primary, |_, window, cx| {
+                if crate::window_seam::is_mobile(cx) && !window.prevent {
                     window.blur(cx);
                 }
             })
-            .font_family(cx.theme().font_family.clone()), crate::scroll::gesture_recorder(), if !cfg!(any(target_os = "ios", target_os = "android")) => crate::scroll::MiddleAutoscroll, ..dismissal.map(|dismissal| dismissal.release_listener().into_any_element()), body, ..self.links
+            .font_family(cx.theme().font_family.clone()), if !cfg!(any(target_os = "ios", target_os = "android")) => crate::scroll::MiddleAutoscroll, body, ..self.links
                     .iter()
                     .filter_map(|link| link.preview.read(cx).native_fade(cx)))
     }

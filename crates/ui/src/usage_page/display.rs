@@ -2,9 +2,9 @@ use super::*;
 use tcode_core::usage::UsageWindowKind;
 
 impl UsagePage {
-    pub(super) fn display_settings(&self, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn display_settings(&self, cx: &mut ModelCx<Self>) -> crate::scene::Block {
         kids!(
-            v_flex().w_full().gap(crate::material::section_gap(cx)),
+            vstack().fill_width().gap(crate::material::section_gap(cx)),
             settings_rows::settings_group(
                 tr!("usage.show.section"),
                 vec![self.usage_show_row(cx)],
@@ -37,11 +37,11 @@ impl UsagePage {
         )
     }
 
-    fn flip_row(&self, id: &'static str, cx: &App) -> settings_rows::FlipRow {
+    fn flip_row(&self, id: &'static str, cx: &ClientUi) -> settings_rows::FlipRow {
         settings_rows::flip_row(&self.motion, id, self.window_state.read(cx).compact)
     }
 
-    fn usage_show_row(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn usage_show_row(&self, cx: &mut ModelCx<Self>) -> Widget {
         let remaining = DevicePreferences::usage_shows_remaining(cx);
         let option =
             |value: bool, id: &'static str, label: String, description: String| SelectRowOption {
@@ -92,9 +92,9 @@ impl UsagePage {
         kind: UsageWindowKind,
         choices: &[u32],
         overridden: bool,
-        set: fn(Option<u32>, &mut App),
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        set: fn(Option<u32>, &mut ClientUi),
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let label = |hours: u32| match hours {
             0 => tr_s!("usage.spend_by.at_reset"),
             hours => tr_s!("usage.spend_by.hours_before", hours = hours),

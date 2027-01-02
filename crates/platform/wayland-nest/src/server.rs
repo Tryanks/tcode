@@ -12,7 +12,7 @@ use std::time::Instant;
 use calloop::channel::{self, Channel, Sender};
 use calloop::generic::Generic;
 use calloop::{EventLoop, Interest, LoopHandle, Mode, PostAction};
-use smithay::backend::input::{ButtonState, KeyState};
+use smithay::backend::input::{Axis, AxisSource, ButtonState, KeyState};
 use smithay::input::keyboard::{FilterResult, KeyboardHandle, Keycode, XkbConfig};
 use smithay::input::pointer::{
     AxisFrame, ButtonEvent, CursorImageStatus, MotionEvent, PointerHandle,
@@ -52,7 +52,7 @@ use smithay::{
 
 use crate::compose::Canvas;
 use crate::host::{Host, HostPtr};
-use crate::{Event, Placement, ViewId};
+use crate::{Event, Placement, Pointer, ViewId};
 
 mod text_input;
 
@@ -73,6 +73,7 @@ pub struct Nest {
 }
 
 enum Command {
+    Pointer(ViewId, Pointer),
     Attach {
         view: ViewId,
         surface: HostPtr,
@@ -194,6 +195,10 @@ impl Nest {
         let (done, wait) = std::sync::mpsc::channel();
         self.send(Command::LeaveHost { done });
         let _ = wait.recv();
+    }
+
+    pub fn pointer(&self, view: ViewId, pointer: Pointer) {
+        self.send(Command::Pointer(view, pointer));
     }
 
     pub fn key(&self, code: u32, pressed: bool) {
@@ -376,7 +381,7 @@ pub(crate) struct State {
     seat_state: SeatState<State>,
     data_device: DataDeviceState,
     _outputs: OutputManagerState,
-    _output: Output,
+    output: Output,
     seat: Seat<State>,
     pointer: PointerHandle<State>,
     keyboard: KeyboardHandle<State>,
@@ -455,7 +460,7 @@ impl State {
             seat_state,
             data_device,
             _outputs: outputs,
-            _output: output,
+            output,
             seat,
             pointer,
             keyboard,
@@ -492,6 +497,15 @@ impl State {
             }
             Command::Place { view, placement } => {
                 if let Some(placement) = placement {
+                    let scale = placement.scale.max(1);
+                    if self.output.current_scale().integer_scale() != scale {
+                        self.output.change_current_state(
+                            None,
+                            None,
+                            Some(Scale::Integer(scale)),
+                            None,
+                        );
+                    }
                     self.resize(
                         view,
                         Size::from((
@@ -521,6 +535,7 @@ impl State {
                 }
                 let _ = done.send(());
             }
+            Command::Pointer(view, pointer) => self.pointer(view, pointer),
             Command::Key { code, pressed } => self.key(code, pressed),
             Command::Type(c) => self.type_char(c),
             Command::Focus(view) => {
@@ -585,11 +600,13 @@ impl State {
     }
 
     fn on_commit(&mut self, surface: &WlSurface) {
-        let (buffer, callbacks) = compositor::with_states(surface, |states| {
+        self.output.enter(surface);
+        let (buffer, scale, callbacks) = compositor::with_states(surface, |states| {
             let mut attributes = states.cached_state.get::<SurfaceAttributes>();
             let current = attributes.current();
             (
                 current.buffer.take(),
+                current.buffer_scale.max(1),
                 std::mem::take(&mut current.frame_callbacks),
             )
         });
@@ -600,8 +617,8 @@ impl State {
                         let contents = Contents {
                             surface: surface.clone(),
                             buffer,
-                            width,
-                            height,
+                            width: width / scale,
+                            height: height / scale,
                         };
                         if let Some(old) = self.contents.insert(surface.id(), contents)
                             && self.contents[&surface.id()].buffer != old.buffer
@@ -945,7 +962,8 @@ impl State {
             origin,
             |_, states, parent| TraversalAction::DoChildren(*parent + subsurface_offset(states)),
             |surface, states, parent| {
-                let location = *parent + subsurface_offset(states);
+                let location = (*parent + subsurface_offset(states))
+                    .to_physical(self.output.current_scale().integer_scale());
                 let Some(contents) = self.contents.get(&surface.id()) else {
                     return;
                 };
@@ -1005,7 +1023,36 @@ impl State {
         ))
     }
 
-    pub(crate) fn pointer_motion(&mut self, id: ViewId, x: f64, y: f64) {
+    fn pointer(&mut self, id: ViewId, pointer: Pointer) {
+        let mut scroll = None;
+        match pointer {
+            Pointer::Move { x, y } => self.pointer_motion(id, x, y),
+            Pointer::Button { button, pressed } => self.pointer_button(button, pressed),
+            Pointer::Leave => return self.pointer_leave(),
+            Pointer::Scroll { x, y, wheel } => {
+                let mut frame = AxisFrame::new(self.time()).source(if wheel {
+                    AxisSource::Wheel
+                } else {
+                    AxisSource::Continuous
+                });
+                for (axis, amount) in [(Axis::Horizontal, x), (Axis::Vertical, y)] {
+                    if amount != 0. {
+                        frame = if wheel {
+                            frame
+                                .value(axis, amount * 15.)
+                                .v120(axis, (amount * 120.).round() as i32)
+                        } else {
+                            frame.value(axis, amount)
+                        };
+                    }
+                }
+                scroll = Some(frame);
+            }
+        }
+        self.pointer_frame(scroll);
+    }
+
+    fn pointer_motion(&mut self, id: ViewId, x: f64, y: f64) {
         let location = Point::from((x, y));
         let focus = self.surface_under(id, location);
         let event = MotionEvent {
@@ -1016,7 +1063,7 @@ impl State {
         self.pointer.clone().motion(self, focus, &event);
     }
 
-    pub(crate) fn pointer_leave(&mut self) {
+    fn pointer_leave(&mut self) {
         let pointer = self.pointer.clone();
         let event = MotionEvent {
             location: pointer.current_location(),
@@ -1027,7 +1074,7 @@ impl State {
         pointer.frame(self);
     }
 
-    pub(crate) fn pointer_button(&mut self, button: u32, pressed: bool) {
+    fn pointer_button(&mut self, button: u32, pressed: bool) {
         let event = ButtonEvent {
             serial: SERIAL_COUNTER.next_serial(),
             time: self.time(),
@@ -1041,7 +1088,7 @@ impl State {
         self.pointer.clone().button(self, &event);
     }
 
-    pub(crate) fn pointer_frame(&mut self, scroll: Option<AxisFrame>) {
+    fn pointer_frame(&mut self, scroll: Option<AxisFrame>) {
         let pointer = self.pointer.clone();
         if let Some(scroll) = scroll {
             pointer.axis(self, scroll);

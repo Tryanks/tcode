@@ -1,7 +1,8 @@
 use super::*;
 
-#[gpui::test]
-fn dropping_threads_into_a_composer_preserves_the_draft_and_edits_inline(cx: &mut TestAppContext) {
+#[test]
+fn dropping_threads_into_a_composer_preserves_the_draft_and_edits_inline() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     for draft in [false, true] {
         let (shell, host, cx) = mount_panes(cx);
@@ -44,39 +45,35 @@ fn dropping_threads_into_a_composer_preserves_the_draft_and_edits_inline(cx: &mu
             settle(cx);
         }
         click("composer-card", cx);
-        cx.simulate_input("see after");
+        cx.type_text("see after");
         settle(cx);
         let card = bounds("composer-card", cx);
-        let start = gpui::point(card.left() + px(16.), card.top() + px(24.));
+        let start = fuju::Point::new(card.x + 16., card.y + 24.);
         drag_row("sidebar-thread-thread-2", start, cx);
         assert!(bound("drag-ghost-thread-thread-2", cx));
         assert!(!bound("pane-drop-indicator", cx));
-        cx.simulate_mouse_up(start, MouseButton::Left, Default::default());
+        cx.release(start, PointerButton::Primary, Default::default());
         settle(cx);
-        assert!(card.contains(&bounds("composer-mention", cx).center()));
+        assert!(card.contains(bounds("composer-mention", cx).center()));
         keys("backspace backspace", cx);
         settle(cx);
         assert!(!bound("composer-mention", cx));
         keys("right right right right", cx);
-        let foot = gpui::point(card.center().x, card.bottom() - px(2.));
+        let foot = fuju::Point::new(card.center().x, card.bottom() - 2.);
         let pinned = bounds("sidebar-thread-pinned", cx).center();
-        cx.simulate_mouse_down(pinned, MouseButton::Left, Default::default());
+        cx.press(pinned, PointerButton::Primary, Default::default());
         draw(cx);
-        cx.simulate_mouse_move(
-            pinned + gpui::point(px(20.), px(0.)),
-            Some(MouseButton::Left),
-            Default::default(),
-        );
+        cx.move_to(pinned + fuju::Point::new(20., 0.), Default::default());
         draw(cx);
         assert!(bound("drag-ghost-thread-pinned", cx));
         assert!(
             !bound("pane-drop-indicator", cx),
             "the last drop cleared the dock preview"
         );
-        cx.simulate_mouse_move(foot, Some(MouseButton::Left), Default::default());
+        cx.move_to(foot, Default::default());
         settle(cx);
         assert!(!bound("pane-drop-indicator", cx));
-        cx.simulate_mouse_up(foot, MouseButton::Left, Default::default());
+        cx.release(foot, PointerButton::Primary, Default::default());
         settle(cx);
         assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into())]);
         assert!(!sent(&host).iter().any(|payload| matches!(
@@ -90,7 +87,7 @@ fn dropping_threads_into_a_composer_preserves_the_draft_and_edits_inline(cx: &mu
                     | Command::UnsettleSession { .. }
             )
         )));
-        cx.simulate_input("more ");
+        cx.type_text("more ");
         settle(cx);
         click_settle("composer-mention", cx);
         assert!(bound("tcode-popup-menu", cx));
@@ -107,8 +104,9 @@ fn dropping_threads_into_a_composer_preserves_the_draft_and_edits_inline(cx: &mu
     }
 }
 
-#[gpui::test]
-fn a_thread_dropped_on_an_agents_composer_is_mentioned_to_the_agent(cx: &mut TestAppContext) {
+#[test]
+fn a_thread_dropped_on_an_agents_composer_is_mentioned_to_the_agent() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     for width in [2000., 1000.] {
         let (shell, host, cx) = mount_lead_with_agent(cx);
@@ -123,10 +121,10 @@ fn a_thread_dropped_on_an_agents_composer_is_mentioned_to_the_agent(cx: &mut Tes
         resize(cx, width);
         settle(cx);
         let agent = bounds("chat-side-header", cx).center().x;
-        let to = gpui::point(agent, bounds("composer-card", cx).center().y);
+        let to = fuju::Point::new(agent, bounds("composer-card", cx).center().y);
         drag_row("sidebar-thread-thread-2", to, cx);
         assert!(!bound("pane-drop-indicator", cx));
-        cx.simulate_mouse_up(to, MouseButton::Left, Default::default());
+        cx.release(to, PointerButton::Primary, Default::default());
         settle(cx);
         assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into())]);
         keys("enter", cx);
@@ -140,8 +138,9 @@ fn a_thread_dropped_on_an_agents_composer_is_mentioned_to_the_agent(cx: &mut Tes
     }
 }
 
-#[gpui::test]
-fn a_zoomed_composer_accepts_thread_mentions(cx: &mut TestAppContext) {
+#[test]
+fn a_zoomed_composer_accepts_thread_mentions() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     serve_mention_composer(&host, "thread-1", false);
@@ -152,21 +151,22 @@ fn a_zoomed_composer_accepts_thread_mentions(cx: &mut TestAppContext) {
     assert!(bound("zoomed-pane", cx));
     let to = bounds("composer-card", cx).center();
     drag_row("sidebar-thread-thread-2", to, cx);
-    cx.simulate_mouse_up(to, MouseButton::Left, Default::default());
+    cx.release(to, PointerButton::Primary, Default::default());
     settle(cx);
     assert!(bound("composer-mention", cx));
     assert!(bound("zoomed-pane", cx));
     assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into()), None]);
 }
 
-#[gpui::test]
-fn a_thread_dropped_on_a_pane_opens_beside_or_replaces_it(cx: &mut TestAppContext) {
+#[test]
+fn a_thread_dropped_on_a_pane_opens_beside_or_replaces_it() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     for beside in [true, false] {
         let (shell, host, cx) = mount_panes(cx);
         let pane = only_pane(&shell, cx);
         let to = if beside {
-            gpui::point(pane.right() - px(40.), pane.center().y)
+            fuju::Point::new(pane.right() - 40., pane.center().y)
         } else {
             pane.center()
         };
@@ -175,11 +175,11 @@ fn a_thread_dropped_on_a_pane_opens_beside_or_replaces_it(cx: &mut TestAppContex
         let card = bounds("composer-card", cx);
         drag_row("sidebar-thread-thread-2", card.center(), cx);
         assert!(!bound("pane-drop-indicator", cx));
-        cx.simulate_mouse_move(to, Some(MouseButton::Left), Default::default());
+        cx.move_to(to, Default::default());
         settle(cx);
         assert!(bound("pane-drop-indicator", cx));
 
-        cx.simulate_mouse_up(to, MouseButton::Left, gpui::Modifiers::default());
+        cx.release(to, PointerButton::Primary, fuju::Modifiers::default());
         draw(cx);
         serve_thread(&host, "thread-2");
         await_restore_update(&shell, cx, |store, cx| {
@@ -202,11 +202,12 @@ fn a_thread_dropped_on_a_pane_opens_beside_or_replaces_it(cx: &mut TestAppContex
     }
 }
 
-#[gpui::test]
-fn a_subagent_card_opens_its_thread_beside_its_lead(cx: &mut TestAppContext) {
+#[test]
+fn a_subagent_card_opens_its_thread_beside_its_lead() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = locale();
     let (shell, host, cx) = mount_panes(cx);
-    cx.simulate_keystrokes("secondary-2");
+    cx.keys("secondary-2");
     serve_and_load(&shell, &host, "thread-2", cx);
     let (topic, ServerEvent::IndexSnapshot(mut index)) = panes_index(&[]) else {
         unreachable!("panes_index sends a snapshot");
@@ -218,8 +219,8 @@ fn a_subagent_card_opens_its_thread_beside_its_lead(cx: &mut TestAppContext) {
     mirror.native_subagent = Some("spawn-1".into());
     index.sessions.push(mirror);
     host.send1(topic, ServerEvent::IndexSnapshot(index));
+    cx.keys("secondary-1");
     serve_spawning(&host, "thread-1", &["spawn-1"]);
-    cx.simulate_keystrokes("secondary-1");
     await_restore_update(&shell, cx, |store, cx| {
         store.thread_meta("mirror").is_some() && !store.chat_loading_for(Some("thread-1"), cx)
     });
@@ -245,7 +246,7 @@ fn a_subagent_card_opens_its_thread_beside_its_lead(cx: &mut TestAppContext) {
     });
     assert!(bound("composer-subagent", cx));
     sent(&host);
-    cx.simulate_keystrokes("x enter");
+    cx.keys("x enter");
     draw(cx);
     assert!(
         sent(&host)
@@ -280,8 +281,9 @@ fn a_subagent_card_opens_its_thread_beside_its_lead(cx: &mut TestAppContext) {
     }
 }
 
-#[gpui::test]
-fn an_agent_of_an_agent_goes_back_to_it_beside_the_lead(cx: &mut TestAppContext) {
+#[test]
+fn an_agent_of_an_agent_goes_back_to_it_beside_the_lead() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let (_, ServerEvent::IndexSnapshot(mut index)) = lead_with_agent_index("thread-1") else {
@@ -351,8 +353,9 @@ fn an_agent_of_an_agent_goes_back_to_it_beside_the_lead(cx: &mut TestAppContext)
     });
 }
 
-#[gpui::test]
-fn an_agent_in_a_compact_window_takes_its_leads_place(cx: &mut TestAppContext) {
+#[test]
+fn an_agent_in_a_compact_window_takes_its_leads_place() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_lead_with_agent(cx);
     as_mobile(cx);
@@ -407,8 +410,9 @@ fn an_agent_in_a_compact_window_takes_its_leads_place(cx: &mut TestAppContext) {
     assert!(bound("agent-row-agent-1", cx), "the agent's row");
 }
 
-#[gpui::test]
-fn a_layout_fills_its_panes_from_the_focused_one(cx: &mut TestAppContext) {
+#[test]
+fn a_layout_fills_its_panes_from_the_focused_one() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     choose_from_palette(&shell, &PaneLayout::Columns.label(), cx);
@@ -446,8 +450,9 @@ fn a_layout_fills_its_panes_from_the_focused_one(cx: &mut TestAppContext) {
     assert_eq!(pane_threads(&shell, cx), [Some("thread-2".into()), None]);
 }
 
-#[gpui::test]
-fn a_pane_menu_row_hands_the_keyboard_to_the_composer(cx: &mut TestAppContext) {
+#[test]
+fn a_pane_menu_row_hands_the_keyboard_to_the_composer() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     open_beside_from_list(&shell, &host, "sidebar-thread-thread-2", "thread-2", cx);
@@ -468,8 +473,9 @@ fn a_pane_menu_row_hands_the_keyboard_to_the_composer(cx: &mut TestAppContext) {
     assert_eq!(typed_reaches(&host, cx), [thread], "the caret is back");
 }
 
-#[gpui::test]
-fn spreading_agents_leaves_settled_ones_and_a_runs_agents_out(cx: &mut TestAppContext) {
+#[test]
+fn spreading_agents_leaves_settled_ones_and_a_runs_agents_out() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let (_, ServerEvent::IndexSnapshot(mut index)) = panes_index(&[]) else {
@@ -506,8 +512,9 @@ fn spreading_agents_leaves_settled_ones_and_a_runs_agents_out(cx: &mut TestAppCo
     );
 }
 
-#[gpui::test]
-fn tabbing_in_a_zoomed_pane_never_reaches_the_panes_it_covers(cx: &mut TestAppContext) {
+#[test]
+fn tabbing_in_a_zoomed_pane_never_reaches_the_panes_it_covers() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, _host, cx) = mount_panes(cx);
     keys("secondary-d", cx);
@@ -548,8 +555,9 @@ fn tabbing_in_a_zoomed_pane_never_reaches_the_panes_it_covers(cx: &mut TestAppCo
     );
 }
 
-#[gpui::test]
-fn splitting_a_thread_shows_and_drops_its_draft(cx: &mut TestAppContext) {
+#[test]
+fn splitting_a_thread_shows_and_drops_its_draft() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
@@ -562,7 +570,7 @@ fn splitting_a_thread_shows_and_drops_its_draft(cx: &mut TestAppContext) {
     draw(cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
     ack_draft(&host, "draft-dropped");
-    cx.run_until_parked();
+    cx.flush();
     draw(cx);
     assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into()), None]);
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
@@ -593,8 +601,9 @@ fn splitting_a_thread_shows_and_drops_its_draft(cx: &mut TestAppContext) {
     assert_eq!(page_id(&shell, cx), Some("thread-1".into()));
 }
 
-#[gpui::test]
-fn splitting_a_draft_leaves_the_new_pane_waiting_and_closes(cx: &mut TestAppContext) {
+#[test]
+fn splitting_a_draft_leaves_the_new_pane_waiting_and_closes() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     serve_status(&host, "thread-1", true);
@@ -605,14 +614,14 @@ fn splitting_a_draft_leaves_the_new_pane_waiting_and_closes(cx: &mut TestAppCont
     draw(cx);
     let _ = sent(&host);
 
-    let split = |cx: &mut VisualTestContext| {
+    let split = |cx: &mut Driver| {
         keys("secondary-d", cx);
         settle(cx);
         assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into()), None]);
         assert_eq!(keyboard_pane(&shell, cx), Some(1));
         assert!(bound("waiting-pane", cx));
     };
-    let closed = |cx: &mut VisualTestContext, how: &str| {
+    let closed = |cx: &mut Driver, how: &str| {
         settle(cx);
         assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into())], "{how}");
     };
@@ -646,8 +655,9 @@ fn splitting_a_draft_leaves_the_new_pane_waiting_and_closes(cx: &mut TestAppCont
     });
 }
 
-#[gpui::test]
-fn closing_other_panes_leaves_the_focused_one(cx: &mut TestAppContext) {
+#[test]
+fn closing_other_panes_leaves_the_focused_one() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     open_beside_from_list(&shell, &host, "sidebar-thread-thread-2", "thread-2", cx);
@@ -679,20 +689,21 @@ fn closing_other_panes_leaves_the_focused_one(cx: &mut TestAppContext) {
     assert!(bound("sidebar-thread-thread-1", cx));
 }
 
-#[gpui::test]
-fn a_click_on_a_loading_or_catching_up_pane_gives_it_the_keyboard(cx: &mut TestAppContext) {
+#[test]
+fn a_click_on_a_loading_or_catching_up_pane_gives_it_the_keyboard() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     for catching_up in [true, false] {
         let (shell, host, cx) = mount_panes(cx);
         let store = store_of(&shell, cx);
-        let click_at = |at: gpui::Point<Pixels>, modifiers, cx: &mut VisualTestContext| {
-            cx.simulate_mouse_move(at, None, modifiers);
+        let click_at = |at: fuju::Point, modifiers, cx: &mut Driver| {
+            cx.move_to(at, modifiers);
             draw(cx);
-            cx.simulate_click(at, modifiers);
+            cx.click_at(at, modifiers);
             settle(cx);
         };
-        let row = |id: &'static str, cx: &mut VisualTestContext| bounds(id, cx).center();
-        let alt = gpui::Modifiers {
+        let row = |id: &'static str, cx: &mut Driver| bounds(id, cx).center();
+        let alt = fuju::Modifiers {
             alt: true,
             ..Default::default()
         };
@@ -730,8 +741,9 @@ fn a_click_on_a_loading_or_catching_up_pane_gives_it_the_keyboard(cx: &mut TestA
 }
 
 #[cfg(not(target_os = "windows"))]
-#[gpui::test]
-fn each_pane_has_a_drawer_of_its_own(cx: &mut TestAppContext) {
+#[test]
+fn each_pane_has_a_drawer_of_its_own() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
@@ -758,15 +770,12 @@ fn each_pane_has_a_drawer_of_its_own(cx: &mut TestAppContext) {
     );
     settle(cx);
     let panes = pane_bounds(&shell, cx);
-    let inside = |pane: gpui::Bounds<Pixels>, b: gpui::Bounds<Pixels>| {
-        pane.left() <= b.left()
-            && b.right() <= pane.right()
-            && pane.top() <= b.top()
-            && b.bottom() <= pane.bottom()
+    let inside = |pane: fuju::Rect, b: fuju::Rect| {
+        pane.x <= b.x && b.right() <= pane.right() && pane.y <= b.y && b.bottom() <= pane.bottom()
     };
 
     let agents = bounds("agents-panel", cx);
-    assert!(panes[1].contains(&agents.center()));
+    assert!(panes[1].contains(agents.center()));
     tap_settle(agents.center(), cx);
     assert_eq!(panel_of(&store, "thread-2", cx), Some(RightTab::Agents));
     assert_eq!(panel_of(&store, "thread-1", cx), None);
@@ -780,12 +789,12 @@ fn each_pane_has_a_drawer_of_its_own(cx: &mut TestAppContext) {
     assert_eq!(keyboard_pane(&shell, cx), Some(0), "still where it was");
 
     let right_diff = bounds("diff-panel", cx);
-    assert!(panes[1].contains(&right_diff.center()));
-    let left_diff = gpui::point(
+    assert!(panes[1].contains(right_diff.center()));
+    let left_diff = fuju::Point::new(
         panes[0].right() - (panes[1].right() - right_diff.center().x),
         right_diff.center().y,
     );
-    cx.simulate_mouse_move(left_diff, None, Default::default());
+    cx.move_to(left_diff, Default::default());
     draw(cx);
     tap_settle(left_diff, cx);
     draw_until(cx, &host, "diff-line-new-left.rs-1", None);
@@ -794,8 +803,8 @@ fn each_pane_has_a_drawer_of_its_own(cx: &mut TestAppContext) {
     assert_eq!(panel_of(&store, "thread-2", cx), None);
 
     let plan = bounds("plan-panel", cx);
-    assert!(panes[1].contains(&plan.center()));
-    cx.simulate_mouse_move(plan.center(), None, Default::default());
+    assert!(panes[1].contains(plan.center()));
+    cx.move_to(plan.center(), Default::default());
     draw(cx);
     tap_settle(plan.center(), cx);
     assert_eq!(panel_of(&store, "thread-1", cx), Some(RightTab::Diff));
@@ -818,36 +827,38 @@ fn each_pane_has_a_drawer_of_its_own(cx: &mut TestAppContext) {
     assert!(inside(panes[0], step), "{step:?} in {panes:?}");
 }
 
-#[gpui::test]
-fn a_width_dragged_in_one_drawer_is_every_drawers(cx: &mut TestAppContext) {
+#[test]
+fn a_width_dragged_in_one_drawer_is_every_drawers() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
     side_by_side(&shell, || serve_thread(&host, "thread-2"), cx);
     resize(cx, 2600.);
     settle(cx);
-    let open = |thread: &str, cx: &mut VisualTestContext| {
+    let open = |thread: &str, cx: &mut Driver| {
         toggle_panel(&store, thread, RightTab::Plan, cx);
         bounds("right-panel", cx)
     };
     let first = open("thread-1", cx);
-    let from = gpui::point(first.left(), px(400.));
-    drag_point(from, from + gpui::point(px(60.), px(0.)), true, cx);
+    let from = fuju::Point::new(first.x, 400.);
+    drag_point(from, from + fuju::Point::new(60., 0.), true, cx);
     settle(cx);
-    let chosen = bounds("right-panel", cx).size.width;
-    assert!(chosen < first.size.width, "the edge shrinks the panel");
+    let chosen = bounds("right-panel", cx).width;
+    assert!(chosen < first.width, "the edge shrinks the panel");
 
     store.update(cx, |s, cx| s.close_right_panel_for(Some("thread-1"), cx));
     settle(cx);
     assert_eq!(
-        open("thread-2", cx).size.width,
+        open("thread-2", cx).width,
         chosen,
         "the other pane's drawer"
     );
 }
 
-#[gpui::test]
-fn a_changed_file_opens_the_diff_of_the_thread_of_its_own_pane(cx: &mut TestAppContext) {
+#[test]
+fn a_changed_file_opens_the_diff_of_the_thread_of_its_own_pane() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
@@ -862,8 +873,8 @@ fn a_changed_file_opens_the_diff_of_the_thread_of_its_own_pane(cx: &mut TestAppC
     );
     settle(cx);
     let row = bounds("changed-file-row-file-src/lib.rs", cx);
-    assert!(pane_bounds(&shell, cx)[1].contains(&row.center()));
-    cx.simulate_mouse_move(row.center(), None, Default::default());
+    assert!(pane_bounds(&shell, cx)[1].contains(row.center()));
+    cx.move_to(row.center(), Default::default());
     draw(cx);
     click_point(row.center(), cx);
     store.read_with(cx, |s, cx| {
@@ -880,8 +891,9 @@ fn a_changed_file_opens_the_diff_of_the_thread_of_its_own_pane(cx: &mut TestAppC
     );
 }
 
-#[gpui::test]
-fn the_way_back_to_a_lead_stays_in_its_own_pane(cx: &mut TestAppContext) {
+#[test]
+fn the_way_back_to_a_lead_stays_in_its_own_pane() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
@@ -919,13 +931,14 @@ fn the_way_back_to_a_lead_stays_in_its_own_pane(cx: &mut TestAppContext) {
     assert_eq!(keyboard_pane(&shell, cx), Some(1));
 }
 
-#[gpui::test]
-fn swapping_and_moving_panes_updates_order_and_focus(cx: &mut TestAppContext) {
+#[test]
+fn swapping_and_moving_panes_updates_order_and_focus() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     open_beside_from_list(&shell, &host, "sidebar-thread-thread-2", "thread-2", cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(1));
-    cx.simulate_input("half a thought");
+    cx.type_text("half a thought");
     draw(cx);
 
     keys("secondary-alt-shift-left", cx);
@@ -950,7 +963,7 @@ fn swapping_and_moving_panes_updates_order_and_focus(cx: &mut TestAppContext) {
     keys("secondary-alt-right", cx);
     draw(cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(1));
-    let mac = cx.update(|_, cx| cx.platform_info().is_mac());
+    let mac = cx.update(|_, cx| cx.apple_keys());
     keys(if mac { "cmd-ctrl-left" } else { "alt-left" }, cx);
     settle(cx);
     assert_eq!(
@@ -964,8 +977,9 @@ fn swapping_and_moving_panes_updates_order_and_focus(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui::test]
-fn pane_keys_in_a_terminal_leave_the_panes_alone(cx: &mut TestAppContext) {
+#[test]
+fn pane_keys_in_a_terminal_leave_the_panes_alone() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, _host, cx) = mount_panes(cx);
     store_of(&shell, cx).update(cx, |s, cx| {
@@ -983,14 +997,7 @@ fn pane_keys_in_a_terminal_leave_the_panes_alone(cx: &mut TestAppContext) {
     });
     cx.update(|w, cx| w.focus(&terminal, cx));
     draw(cx);
-    cx.update(|w, _| {
-        assert!(
-            w.context_stack()
-                .iter()
-                .any(|c| c.contains(crate::terminal_drawer::CONTEXT)),
-            "the terminal has the keyboard"
-        )
-    });
+    cx.update(|w, _| assert!(terminal.is_focused(w), "the terminal has the keyboard"));
 
     keys("secondary-alt-2 secondary-d", cx);
     settle(cx);
@@ -998,8 +1005,9 @@ fn pane_keys_in_a_terminal_leave_the_panes_alone(cx: &mut TestAppContext) {
     cx.update(|w, _| assert!(terminal.is_focused(w)));
 }
 
-#[gpui::test]
-fn a_split_without_room_is_refused(cx: &mut TestAppContext) {
+#[test]
+fn a_split_without_room_is_refused() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     resize(cx, 1200.);
@@ -1022,11 +1030,11 @@ fn a_split_without_room_is_refused(cx: &mut TestAppContext) {
     let pane = only_pane(&shell, cx);
     drag_row("sidebar-thread-thread-2", pane.center(), cx);
     assert!(bound("pane-drop-indicator", cx));
-    let edge = gpui::point(pane.right() - px(20.), pane.center().y);
-    cx.simulate_mouse_move(edge, Some(MouseButton::Left), Default::default());
+    let edge = fuju::Point::new(pane.right() - 20., pane.center().y);
+    cx.move_to(edge, Default::default());
     settle(cx);
     assert!(!bound("pane-drop-indicator", cx));
-    cx.simulate_mouse_up(edge, MouseButton::Left, Default::default());
+    cx.release(edge, PointerButton::Primary, Default::default());
     draw(cx);
     assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into())]);
     let _ = sent(&host);
@@ -1045,8 +1053,9 @@ fn a_split_without_room_is_refused(cx: &mut TestAppContext) {
     assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into()), None]);
 }
 
-#[gpui::test]
-fn an_archived_agent_or_background_thread_closes_its_pane(cx: &mut TestAppContext) {
+#[test]
+fn an_archived_agent_or_background_thread_closes_its_pane() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     {
         let (shell, host, cx) = mount_panes(cx);
@@ -1108,8 +1117,9 @@ fn an_archived_agent_or_background_thread_closes_its_pane(cx: &mut TestAppContex
     assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into())]);
 }
 
-#[gpui::test]
-fn closing_a_pane_focuses_its_neighbours_thread(cx: &mut TestAppContext) {
+#[test]
+fn closing_a_pane_focuses_its_neighbours_thread() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     assert!(!bound("pane-close", cx), "a lone pane");
@@ -1167,8 +1177,9 @@ fn closing_a_pane_focuses_its_neighbours_thread(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui::test]
-fn a_press_anywhere_in_a_pane_makes_it_current(cx: &mut TestAppContext) {
+#[test]
+fn a_press_anywhere_in_a_pane_makes_it_current() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_lead_with_agent(cx);
     let (_, ServerEvent::IndexSnapshot(mut index)) = lead_with_agent_index("thread-1") else {
@@ -1184,7 +1195,7 @@ fn a_press_anywhere_in_a_pane_makes_it_current(cx: &mut TestAppContext) {
     open_beside_from_list(&shell, &host, "sidebar-thread-thread-2", "thread-2", cx);
     let store = store_of(&shell, cx);
     let panes = pane_bounds(&shell, cx);
-    let current = |left: bool, what: &str, cx: &mut VisualTestContext| {
+    let current = |left: bool, what: &str, cx: &mut Driver| {
         let thread = if left { "thread-1" } else { "thread-2" };
         assert_eq!(
             shell
@@ -1196,14 +1207,14 @@ fn a_press_anywhere_in_a_pane_makes_it_current(cx: &mut TestAppContext) {
     };
     current(false, "the pane it opened in", cx);
 
-    cx.simulate_click(panes[0].center(), Default::default());
+    cx.click_at(panes[0].center(), Default::default());
     draw(cx);
     current(true, "the left timeline", cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
 
     let toggle = bounds("toggle-sidebar", cx);
     assert!(
-        panes[1].contains(&toggle.center()),
+        panes[1].contains(toggle.center()),
         "{toggle:?} in {panes:?}"
     );
     press_only(toggle.center(), cx);
@@ -1272,12 +1283,14 @@ fn a_press_anywhere_in_a_pane_makes_it_current(cx: &mut TestAppContext) {
     current(true, "the pane zoomed", cx);
 }
 
-#[gpui::test]
-fn a_restored_thread_takes_the_keyboard_once_loaded(cx: &mut TestAppContext) {
+#[test]
+fn a_restored_thread_takes_the_keyboard_once_loaded() {
+    let cx = &mut crate::test_frames::Driver::new();
+    cx.set_active(false);
     let _g = locale();
     let (shell, host, _, cx) =
         mount_restored_at_width(cx, &["hosts", "threads", "thread"], true, 1024., "plan");
-    assert!(!cx.update(|w, _| w.is_window_active()));
+    assert!(!cx.update(|w, _| w.is_active()));
     assert!(bound("baseline-loading", cx));
     restore_index(&shell, &host, true, cx);
     restore_status(&shell, &host, cx);
@@ -1291,18 +1304,19 @@ fn a_restored_thread_takes_the_keyboard_once_loaded(cx: &mut TestAppContext) {
     ]);
     await_restore_update(&shell, cx, |store, _| store.baseline_ready());
     draw(cx);
-    assert!(!cx.update(|w, _| w.is_window_active()));
+    assert!(!cx.update(|w, _| w.is_active()));
     assert_eq!(typed_reaches(&host, cx), ["thread-a"]);
 }
 
-#[gpui::test]
-fn an_unasked_thread_takes_only_a_keyboard_nothing_holds(cx: &mut TestAppContext) {
+#[test]
+fn an_unasked_thread_takes_only_a_keyboard_nothing_holds() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
-    serve_thread(&host, "thread-2");
     cx.update(|w, cx| w.blur(cx));
     store.update(cx, |s, cx| s.put_back_thread("thread-2".into(), cx));
+    serve_thread(&host, "thread-2");
     await_loaded(&shell, "thread-2", cx);
     draw(cx);
     assert_eq!(typed_reaches(&host, cx), ["thread-2"], "nothing held it");
@@ -1311,7 +1325,7 @@ fn an_unasked_thread_takes_only_a_keyboard_nothing_holds(cx: &mut TestAppContext
     state.update(cx, |s, cx| s.open_palette(cx));
     settle(cx);
     let palette = shell.read_with(cx, |s, cx| s.palette.focus_handle(cx));
-    let query_held = |cx: &mut VisualTestContext| {
+    let query_held = |cx: &mut Driver| {
         cx.update(|w, cx| palette.contains_focused(w, cx) && !palette.is_focused(w))
     };
     assert!(query_held(cx));
@@ -1331,8 +1345,30 @@ fn an_unasked_thread_takes_only_a_keyboard_nothing_holds(cx: &mut TestAppContext
     assert_eq!(keyboard_pane(&shell, cx), None);
 }
 
-#[gpui::test]
-fn closing_the_palette_or_a_dialog_returns_the_keyboard(cx: &mut TestAppContext) {
+#[test]
+fn search_opens_before_the_first_click_and_leaves_an_open_dialog_in_charge() {
+    let cx = &mut crate::test_frames::Driver::new();
+    let _g = locale();
+    let (shell, _host, cx) = mount(cx);
+    let state = shell.read_with(cx, |s, _| s.window_state());
+    settle(cx);
+    cx.keys("secondary-k");
+    settle(cx);
+    assert!(state.read_with(cx, |state, _| state.palette_open));
+    cx.keys("escape");
+    settle(cx);
+    assert!(!state.read_with(cx, |state, _| state.palette_open));
+    cx.update(|window, cx| window.open_dialog(cx, |dialog, _, _| dialog));
+    settle(cx);
+    cx.keys("secondary-k");
+    settle(cx);
+    assert!(!state.read_with(cx, |state, _| state.palette_open));
+    assert!(cx.update(|window, cx| crate::overlay::dialog_open(window, cx)));
+}
+
+#[test]
+fn closing_the_palette_or_a_dialog_returns_the_keyboard() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let state = shell.read_with(cx, |s, _| s.window_state());
@@ -1352,8 +1388,9 @@ fn closing_the_palette_or_a_dialog_returns_the_keyboard(cx: &mut TestAppContext)
     assert_eq!(typed_reaches(&host, cx), ["thread-1"], "the dialog closed");
 }
 
-#[gpui::test]
-fn a_shown_thread_lands_by_the_placement_order(cx: &mut TestAppContext) {
+#[test]
+fn a_shown_thread_lands_by_the_placement_order() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     let store = store_of(&shell, cx);
@@ -1399,8 +1436,9 @@ fn a_shown_thread_lands_by_the_placement_order(cx: &mut TestAppContext) {
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
 }
 
-#[gpui::test]
-fn choosing_an_agent_shown_beside_its_lead_selects_its_card(cx: &mut TestAppContext) {
+#[test]
+fn choosing_an_agent_shown_beside_its_lead_selects_its_card() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_lead_with_agent(cx);
     let store = store_of(&shell, cx);
@@ -1421,8 +1459,9 @@ fn choosing_an_agent_shown_beside_its_lead_selects_its_card(cx: &mut TestAppCont
     );
 }
 
-#[gpui::test]
-fn dropped_files_from_client_host_route_to_the_pane_under_the_pointer(cx: &mut TestAppContext) {
+#[test]
+fn dropped_files_from_client_host_route_to_the_pane_under_the_pointer() {
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_client::host::{DroppedFiles, PickedEntry, PickedFile};
     use tcode_protocol::Query;
 
@@ -1453,17 +1492,16 @@ fn dropped_files_from_client_host_route_to_the_pane_under_the_pointer(cx: &mut T
             .collect()
     };
     let _ = drain_uploads(&host);
-    let drop_to =
-        |pt: gpui::Point<Pixels>, entries: Vec<PickedEntry>, cx: &mut VisualTestContext| {
-            drop_tx
-                .try_send(DroppedFiles {
-                    position: Some((f32::from(pt.x), f32::from(pt.y))),
-                    entries,
-                })
-                .unwrap();
-            cx.run_until_parked();
-            draw(cx);
-        };
+    let drop_to = |pt: fuju::Point, entries: Vec<PickedEntry>, cx: &mut Driver| {
+        drop_tx
+            .try_send(DroppedFiles {
+                position: Some((pt.x, pt.y)),
+                entries,
+            })
+            .unwrap();
+        cx.flush();
+        draw(cx);
+    };
     let txt = |name: &str, bytes: &[u8]| {
         PickedEntry::Bytes(PickedFile {
             name: name.into(),

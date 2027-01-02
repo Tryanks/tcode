@@ -1,8 +1,9 @@
 use crate::ui_prelude::*;
 use std::collections::{HashMap, HashSet};
 
+use crate::scene::Focusable as _;
+use crate::session::{Emits, Subscription};
 use agent::ProviderKind;
-use gpui::{ClipboardItem, EventEmitter, Focusable as _, Subscription, rgb};
 use tcode_core::provider_status::{AuthStatus, ProviderProbeDiagnostic, ProviderStatusKind};
 use tcode_core::settings::{ProfileSettingsPatch, ResolvedProfile, Settings};
 use tcode_protocol::HarnessDescription;
@@ -156,15 +157,15 @@ impl Field {
 }
 
 pub(crate) struct HarnessDialog {
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     harness: HarnessId,
     page: Page,
     embedded: bool,
     narrow: bool,
-    fields: HashMap<Field, (Entity<InputState>, Subscription)>,
+    fields: HashMap<Field, (Model<InputState>, Subscription)>,
     sent: HashMap<Field, String>,
-    harness_env: Option<Entity<EnvEditor>>,
-    profile_env: Option<Entity<EnvEditor>>,
+    harness_env: Option<Model<EnvEditor>>,
+    profile_env: Option<Model<EnvEditor>>,
     models_open: bool,
     slug_error: Option<String>,
     email_revealed: HashSet<String>,
@@ -175,20 +176,20 @@ pub(crate) struct HarnessDialog {
     copied: crate::widgets::copy::CopiedMark,
     motion: crate::motion::owned::Owned,
     native_mcp: Option<Result<Vec<agent::NativeMcpServer>, String>>,
-    native_mcp_read: Option<gpui::Task<()>>,
+    native_mcp_read: Option<crate::session::Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
-impl EventEmitter<ManagePlugins> for HarnessDialog {}
-impl EventEmitter<gpui::DismissEvent> for HarnessDialog {}
+impl Emits<ManagePlugins> for HarnessDialog {}
+impl Emits<crate::scene::Dismiss> for HarnessDialog {}
 
 impl HarnessDialog {
     pub(crate) fn new(
-        store: Entity<WorkspaceStore>,
+        store: Model<WorkspaceStore>,
         harness: HarnessId,
         embedded: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         let subscriptions = vec![cx.subscribe_in(
             &store,
@@ -226,7 +227,7 @@ impl HarnessDialog {
         dialog
     }
 
-    fn read_native_mcp(&mut self, cx: &mut Context<Self>) {
+    fn read_native_mcp(&mut self, cx: &mut ModelCx<Self>) {
         let store = self.store.read(cx);
         if describe(store, &self.harness).is_none_or(|description| !description.native_mcp_config)
             || !store.scope().is_full()
@@ -241,7 +242,7 @@ impl HarnessDialog {
             let servers = read.await;
             let _ = this.update(cx, |this, cx| {
                 this.native_mcp = Some(servers);
-                cx.notify();
+                cx.changed();
             });
         }));
     }
@@ -265,7 +266,7 @@ impl HarnessDialog {
         }
     }
 
-    pub(crate) fn flush(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn flush(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let typed: Vec<(Field, String)> = self
             .fields
             .iter()
@@ -287,7 +288,7 @@ impl HarnessDialog {
         }
     }
 
-    fn navigate(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+    fn navigate(&mut self, page: Page, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if self.page == page {
             return;
         }
@@ -310,17 +311,17 @@ impl HarnessDialog {
         }
         self.page = page;
         window.focus(&cx.focus_handle(), cx);
-        cx.notify();
+        cx.changed();
     }
 
-    fn presets(&self, cx: &App) -> Vec<tcode_protocol::EndpointPresetDescription> {
+    fn presets(&self, cx: &ClientUi) -> Vec<tcode_protocol::EndpointPresetDescription> {
         describe(self.store.read(cx), &self.harness)
             .and_then(|description| description.endpoint)
             .map(|endpoint| endpoint.presets)
             .unwrap_or_default()
     }
 
-    fn follow_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn follow_host(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if let Page::Profile(id) = &self.page
             && self.store.read(cx).provider_profile_settings(id) == Default::default()
             && !harness_profiles(self.store.read(cx), &self.harness)
@@ -338,7 +339,7 @@ impl HarnessDialog {
         for field in answered {
             self.sent.remove(&field);
         }
-        let fields: Vec<(Field, Entity<InputState>)> = self
+        let fields: Vec<(Field, Model<InputState>)> = self
             .fields
             .iter()
             .filter(|(field, _)| field.follows_host())
@@ -371,10 +372,10 @@ impl HarnessDialog {
                 editor.update(cx, |editor, cx| editor.seed(&env, stored, window, cx));
             }
         }
-        cx.notify();
+        cx.changed();
     }
 
-    fn host_value(&self, field: Field, cx: &App) -> String {
+    fn host_value(&self, field: Field, cx: &ClientUi) -> String {
         let store = self.store.read(cx);
         let profile = self.shown_profile();
         let path = |path: Option<std::path::PathBuf>| {
@@ -438,15 +439,15 @@ impl HarnessDialog {
     fn input(
         &mut self,
         field: Field,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<InputState> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Model<InputState> {
         if let Some((input, _)) = self.fields.get(&field) {
             return input.clone();
         }
         let value = self.host_value(field, cx);
         let masked = matches!(field, Field::ApiKey | Field::AddKey);
-        let input = cx.new(|cx| {
+        let input = cx.model(|cx| {
             let mut input = InputState::new(window, cx).masked(masked);
             input.set_value(value, window, cx);
             input
@@ -474,14 +475,20 @@ impl HarnessDialog {
         input
     }
 
-    fn update_profile(&self, profile_id: String, patch: ProfileSettingsPatch, cx: &mut App) {
+    fn update_profile(&self, profile_id: String, patch: ProfileSettingsPatch, cx: &mut ClientUi) {
         self.store.update(cx, |store, _| {
             store.update_profile_settings(profile_id, patch);
             store.reload_provider();
         });
     }
 
-    fn commit(&mut self, field: Field, value: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn commit(
+        &mut self,
+        field: Field,
+        value: String,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) {
         if !field.follows_host() && field != Field::ApiKey {
             return;
         }
@@ -603,26 +610,26 @@ impl HarnessDialog {
         }
     }
 
-    fn stored_secrets(&self, id: &str, cx: &App) -> HashSet<String> {
+    fn stored_secrets(&self, id: &str, cx: &ClientUi) -> HashSet<String> {
         self.store.read(cx).provider_profile_stored_secret_names(id)
     }
 
-    fn secrets_unreadable(&self, cx: &App) -> Option<AnyElement> {
+    fn secrets_unreadable(&self, cx: &ClientUi) -> Option<Widget> {
         let error = self
             .store
             .read(cx)
             .provider_secrets_unreadable()?
             .to_owned();
         Some(
-            div()
+            block()
                 .dbg("harness-secrets-unreadable")
                 .text_secondary(false, cx)
                 .child(tr!("providers.env.secrets_unreadable", error = error))
-                .into_any_element(),
+                .widget(),
         )
     }
 
-    fn harness_env_value(&self, cx: &App) -> Vec<EnvVar> {
+    fn harness_env_value(&self, cx: &ClientUi) -> Vec<EnvVar> {
         let store = self.store.read(cx);
         match &self.harness {
             HarnessId::Acp(id) => store
@@ -640,7 +647,7 @@ impl HarnessDialog {
         }
     }
 
-    fn harness_env_secret_id(&self, cx: &App) -> String {
+    fn harness_env_secret_id(&self, cx: &ClientUi) -> String {
         match &self.harness {
             HarnessId::Acp(id) => Settings::acp_secret_id(id),
             HarnessId::Native(kind) if self.lists_accounts(cx) => {
@@ -650,7 +657,7 @@ impl HarnessDialog {
         }
     }
 
-    fn profile_env_value(&self, cx: &App) -> Vec<EnvVar> {
+    fn profile_env_value(&self, cx: &ClientUi) -> Vec<EnvVar> {
         let store = self.store.read(cx);
         let endpoint_names = describe(store, &self.harness)
             .map(|description| endpoint_names(&description))
@@ -663,21 +670,21 @@ impl HarnessDialog {
             .collect()
     }
 
-    fn lists_accounts(&self, cx: &App) -> bool {
+    fn lists_accounts(&self, cx: &ClientUi) -> bool {
         let store = self.store.read(cx);
         describe(store, &self.harness).is_some_and(|description| {
             lists_accounts(&description, harness_profiles(store, &self.harness).len())
         })
     }
 
-    fn is_endpoint_profile(&self, cx: &App) -> bool {
+    fn is_endpoint_profile(&self, cx: &ClientUi) -> bool {
         let id = self.shown_profile();
         harness_profiles(self.store.read(cx), &self.harness)
             .iter()
             .any(|profile| profile.id == id && profile.is_endpoint_profile())
     }
 
-    fn harness_env(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<EnvEditor> {
+    fn harness_env(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> Model<EnvEditor> {
         if let Some(editor) = &self.harness_env {
             return editor.clone();
         }
@@ -711,12 +718,12 @@ impl HarnessDialog {
             });
         });
         let key = format!("{}-env", self.harness.key());
-        let editor = cx.new(|cx| EnvEditor::new(key, &env, stored, commit, window, cx));
+        let editor = cx.model(|cx| EnvEditor::new(key, &env, stored, commit, window, cx));
         self.harness_env = Some(editor.clone());
         editor
     }
 
-    fn profile_env(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<EnvEditor> {
+    fn profile_env(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> Model<EnvEditor> {
         if let Some(editor) = &self.profile_env {
             return editor.clone();
         }
@@ -750,12 +757,12 @@ impl HarnessDialog {
             });
         });
         let key = format!("{}-{profile}-env", self.harness.key());
-        let editor = cx.new(|cx| EnvEditor::new(key, &env, stored, commit, window, cx));
+        let editor = cx.model(|cx| EnvEditor::new(key, &env, stored, commit, window, cx));
         self.profile_env = Some(editor.clone());
         editor
     }
 
-    fn recheck(&self, cx: &mut App) {
+    fn recheck(&self, cx: &mut ClientUi) {
         self.store.update(cx, |store, _| {
             store.refresh_provider_status();
             store.check_provider_versions();
@@ -767,7 +774,7 @@ impl HarnessDialog {
         });
     }
 
-    fn add_custom_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn add_custom_model(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some((input, _)) = self.fields.get(&Field::CustomModel) else {
             return;
         };
@@ -787,10 +794,10 @@ impl HarnessDialog {
             }
             Err(error) => self.slug_error = Some(slug_error_message(&error)),
         }
-        cx.notify();
+        cx.changed();
     }
 
-    fn seed_preset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn seed_preset(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let preset = self
             .preset
             .and_then(|index| self.presets(cx).get(index).cloned());
@@ -816,12 +823,12 @@ impl HarnessDialog {
 }
 
 pub(crate) fn open(
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     harness: HarnessId,
-    window: &mut Window,
-    cx: &mut App,
-) -> Entity<HarnessDialog> {
-    let dialog = cx.new(|cx| HarnessDialog::new(store, harness, false, window, cx));
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Model<HarnessDialog> {
+    let dialog = cx.model(|cx| HarnessDialog::new(store, harness, false, window, cx));
     window.open_entity_dialog(cx, dialog.clone(), |builder, dialog, _, cx| {
         let title = dialog.update(cx, |dialog, cx| dialog.render_title(cx));
         builder
@@ -837,17 +844,17 @@ impl HarnessDialog {
         self.narrow
     }
 
-    pub(crate) fn render_title(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_title(&mut self, cx: &mut ModelCx<Self>) -> Widget {
         let store = self.store.read(cx);
         let description = describe(store, &self.harness);
         let name = harness_name(store, &self.harness);
-        let back = |label: String, cx: &mut Context<Self>| {
+        let back = |label: String, cx: &mut ModelCx<Self>| {
             Button::new_dbg("harness-back")
                 .ghost_xs()
                 .icon(IconName::ChevronLeft)
                 .label(label)
-                .on_click(
-                    cx.listener(|this, _, window, cx| this.navigate(Page::Overview, window, cx)),
+                .on_activate(
+                    cx.handler(|this, _, window, cx| this.navigate(Page::Overview, window, cx)),
                 )
         };
         let page_title = match &self.page {
@@ -858,11 +865,11 @@ impl HarnessDialog {
         };
         if let Some(title) = page_title {
             let endpoint = matches!(self.page, Page::Profile(_)) && self.is_endpoint_profile(cx);
-            return kids!(v_flex()
-                .min_w_0()
-                .gap_1()
-                .items_start(), crate::typography::secondary(back(name, cx), false, cx), kids!(h_flex()
-                        .gap_2()
+            return kids!(vstack()
+                .min_width(0.0)
+                .gap(4.0)
+                .items_start(), crate::typography::secondary(back(name, cx), false, cx), kids!(hstack()
+                        .gap(8.0)
                         .items_center()
                         .when_some(
                             match &self.page {
@@ -875,7 +882,7 @@ impl HarnessDialog {
                             },
                             |row, glyph| row.child(glyph),
                         ), crate::typography::title(fade_text(title), cx), if endpoint => endpoint_chip(cx)))
-                .into_any_element();
+                .widget();
         }
         self.render_header(description.as_ref(), name, cx)
     }
@@ -884,8 +891,8 @@ impl HarnessDialog {
         &self,
         description: Option<&HarnessDescription>,
         name: String,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let store = self.store.read(cx);
         let snapshot = store.provider_profile_snapshot(self.builtin_id());
         let version = match &self.harness {
@@ -911,13 +918,13 @@ impl HarnessDialog {
                 .and_then(|snapshot| snapshot.binary.clone()),
         };
         let glyph = crate::provider_card::provider_glyph(self.kind());
-        kids!(h_flex()
+        kids!(hstack()
             .full_min()
-            .gap_3()
-            .items_center(), div().flex_none().text_body(false, cx).child(glyph), kids!(v_flex()
+            .gap(12.0)
+            .items_center(), block().fixed().text_body(false, cx).child(glyph), kids!(vstack()
                     .grow_min()
-                    .gap_0p5(), kids!(h_flex()
-                            .gap_2()
+                    .gap(2.0), kids!(hstack()
+                            .gap(8.0)
                             .items_center(), crate::typography::title(fade_text(name), cx), ..version.map(|version| {
                                 crate::typography::meta_mono(
                                     format!("v{}", version.trim_start_matches('v')),
@@ -925,7 +932,7 @@ impl HarnessDialog {
                                     cx,
                                 )
                             }), if matches!(self.harness, HarnessId::Acp(_)) => crate::material::chip("ACP", cx)), ..second.map(|second| {
-                        div()
+                        block()
                             .clip_min()
                             .text_meta_mono(false, cx)
                             .child(fade_text(second))
@@ -934,76 +941,70 @@ impl HarnessDialog {
                     .loading(checking)
                     .icon(Icon::empty().path("icons/rotate-ccw.svg"))
                     .tooltip(t!("recheck"))
-                    .on_click(cx.listener(|this, _, _, cx| this.recheck(cx))))
-            .into_any_element()
+                    .on_activate(cx.handler(|this, _, _, cx| this.recheck(cx))))
+            .widget()
     }
 
-    fn group(&self, caption: Option<String>, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
-        v_flex()
-            .w_full()
+    fn group(&self, caption: Option<String>, rows: Vec<Widget>, cx: &ClientUi) -> Widget {
+        vstack()
+            .fill_width()
             .when_some(caption, |group, caption| {
                 group.child(crate::material::group_caption(caption, cx))
             })
             .child(crate::material::grouped(rows, cx))
-            .into_any_element()
+            .widget()
     }
 
     fn row(
         &self,
-        title: impl Into<SharedString>,
+        title: impl Into<SmolStr>,
         description: Option<String>,
-        control: Option<AnyElement>,
-        cx: &App,
-    ) -> AnyElement {
+        control: Option<Widget>,
+        cx: &ClientUi,
+    ) -> Widget {
         let compact = self.compact();
         kids!(
             crate::settings_rows::row_frame(compact, cx),
-            row_labels(
-                title,
-                description.map(SharedString::from),
-                None,
-                compact,
-                cx,
-            ),
+            row_labels(title, description.map(SmolStr::from), None, compact, cx,),
             ..control.map(|control| {
                 if compact {
-                    div().w_full().child(control)
+                    block().fill_width().child(control)
                 } else {
-                    div().flex_none().w(px(FIELD_WIDTH)).child(control)
+                    block().fixed().width(FIELD_WIDTH).child(control)
                 }
             })
         )
-        .into_any_element()
+        .widget()
     }
 
     fn field_row(
         &mut self,
         field: Field,
-        title: impl Into<SharedString>,
+        title: impl Into<SmolStr>,
         description: Option<String>,
         placeholder: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let input = self.input(field, window, cx);
         let selector = format!("harness-field-{field:?}");
-        let control = div()
-            .w_full()
+        let control = block()
+            .fill_width()
             .dbg(selector)
             .child(
                 Input::new(&input).when_some(placeholder, |input, placeholder| {
                     input.placeholder(placeholder)
                 }),
             )
-            .into_any_element();
+            .widget();
         self.row(title, description, Some(control), cx)
     }
 }
 
-impl Render for HarnessDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for HarnessDialog {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         const STACKED_BELOW: f32 = 640.;
-        self.narrow = self.embedded || window.viewport_size().width < px(STACKED_BELOW);
+        self.narrow = self.embedded || window.viewport_size().width < STACKED_BELOW;
         let page = self.page.clone();
         let pages = crate::motion::CrossFade::new("harness-page", page.index(), 4, window, cx);
         let mut layers = Vec::new();
@@ -1023,27 +1024,27 @@ impl Render for HarnessDialog {
         }
         let title = self.embedded.then(|| self.render_title(cx));
         let body = kids!(
-            v_flex()
-                .w_full()
+            vstack()
+                .fill_width()
                 .dbg("harness-dialog-form")
                 .gap(crate::material::section_gap(cx)),
             ..title,
-            pages.render(layers).w_full()
+            pages.render(layers).fill_width()
         );
         if self.embedded {
-            return div()
-                .w_full()
-                .track_focus(&cx.focus_handle())
+            return block()
+                .fill_width()
+                .focus_target(&cx.focus_handle())
                 .child(body)
-                .into_any_element();
+                .widget();
         }
-        div()
+        block()
             .id_dbg("harness-dialog-body")
-            .track_focus(&cx.focus_handle())
-            .size_full()
+            .focus_target(&cx.focus_handle())
+            .fill()
             .overflow_y_scroll_area()
             .child(body)
-            .into_any_element()
+            .widget()
     }
 }
 
@@ -1073,10 +1074,10 @@ fn delete_confirmation(
 }
 
 pub(crate) fn set_harness_enabled(
-    store: &Entity<WorkspaceStore>,
+    store: &Model<WorkspaceStore>,
     harness: &HarnessId,
     enabled: bool,
-    cx: &mut App,
+    cx: &mut ClientUi,
 ) {
     store.update(cx, |store, _| match harness {
         HarnessId::Native(kind) => {
@@ -1093,7 +1094,7 @@ pub(crate) fn set_harness_enabled(
     });
 }
 
-fn endpoint_chip(cx: &App) -> impl IntoElement {
+fn endpoint_chip(cx: &ClientUi) -> impl IntoWidget {
     crate::material::status_chip(
         crate::material::StatusTone::Info,
         t!("endpoint_profile"),

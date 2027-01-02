@@ -6,7 +6,7 @@ use tcode_core::notice::CallbackEvent;
 
 pub(in crate::chat) enum FullOutput {
     Loading { _request: Task<()> },
-    Loaded(SharedString),
+    Loaded(SmolStr),
     Failed(String),
 }
 
@@ -16,8 +16,8 @@ pub(in crate::chat) enum WithheldLoad {
 }
 
 pub(in crate::chat) struct RenderedRow {
-    pub(in crate::chat) content: AnyElement,
-    pub(in crate::chat) trailer: Option<gpui::Div>,
+    pub(in crate::chat) content: Widget,
+    pub(in crate::chat) trailer: Option<crate::scene::Block>,
     pub(in crate::chat) hollow: bool,
 }
 
@@ -30,7 +30,7 @@ pub(in crate::chat) struct ActivityRow {
 }
 
 impl TimelineView {
-    pub(super) fn model_name(&self, model: &str, cx: &App) -> String {
+    pub(super) fn model_name(&self, model: &str, cx: &ClientUi) -> String {
         self.session_id
             .as_deref()
             .and_then(|session_id| {
@@ -44,12 +44,12 @@ impl TimelineView {
     pub(in crate::chat) fn render_row(
         &mut self,
         args: RowRenderArgs<'_>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> RenderedRow {
         let (row, turn, cwd, own, entries, trailer_gap, pinned) = args;
         let index = row.turn;
-        let mut column = v_flex().w_full().gap(px(SEGMENT_GAP));
+        let mut column = vstack().fill_width().gap(SEGMENT_GAP);
 
         let segmented = segment_entries(own, turn.running);
         let segments = &segmented.flow;
@@ -209,20 +209,20 @@ impl TimelineView {
                             actions,
                             fork,
                             quote: self.quotable(cx).then(|| components::assistant::QuoteMenu {
-                                timeline: cx.weak_entity(),
+                                timeline: cx.weak(),
                                 ask: self.asks_side_questions(cx),
                             }),
                             copied,
                             hover: self.hover.clone(),
                             motion: self.motion.clone(),
                         },
-                        cx.listener(move |this, _, _, cx| {
+                        cx.handler(move |this, _, _, cx| {
                             let text = crate::address::absolute_text(
                                 &copy_text,
                                 Some(&this.workspace_store),
                                 cx,
                             );
-                            cx.write_to_clipboard(ClipboardItem::new_string(text));
+                            cx.copy_text(text);
                             this.mark_copied(mark.clone(), cx);
                         }),
                         cx,
@@ -290,7 +290,7 @@ impl TimelineView {
                 }
                 Segment::Warnings(warnings) => {
                     let tint = cx.theme().warning_foreground;
-                    let lines: Vec<AnyElement> = warnings
+                    let lines: Vec<Widget> = warnings
                         .iter()
                         .filter_map(|entry| match &entry.content {
                             EntryContent::Warning { message } => {
@@ -307,7 +307,7 @@ impl TimelineView {
                             _ => None,
                         })
                         .collect();
-                    column = column.child(v_flex().w_full().gap_1().children(lines));
+                    column = column.child(vstack().fill_width().gap(4.0).children(lines));
                 }
                 Segment::Error(entry) => {
                     let harness = self
@@ -346,7 +346,7 @@ impl TimelineView {
                                             .workspace_store
                                             .read(cx)
                                             .host_moment_here_secs(resets_at),
-                                        on_cancel: Box::new(cx.listener(move |this, _, _, cx| {
+                                        on_cancel: Box::new(cx.handler(move |this, _, _, cx| {
                                             let Some(session_id) = this.session_id.clone() else {
                                                 return;
                                             };
@@ -358,25 +358,19 @@ impl TimelineView {
                                 }
                                 LimitResumeAction::Schedule => {
                                     Some(components::error_card::LimitResume::Offer {
-                                        on_schedule: Box::new(cx.listener(
-                                            move |this, _, _, cx| {
-                                                let Some(session_id) = this.session_id.clone()
-                                                else {
-                                                    return;
-                                                };
-                                                this.workspace_store.update(cx, |store, _| {
-                                                    store.schedule_turn_for(
-                                                        session_id,
-                                                        tcode_core::session::RESUME_PROMPT
-                                                            .to_string(),
-                                                        vec![],
-                                                        tcode_protocol::TurnDue::AtUnixSecs(
-                                                            resets_at,
-                                                        ),
-                                                    )
-                                                });
-                                            },
-                                        )),
+                                        on_schedule: Box::new(cx.handler(move |this, _, _, cx| {
+                                            let Some(session_id) = this.session_id.clone() else {
+                                                return;
+                                            };
+                                            this.workspace_store.update(cx, |store, _| {
+                                                store.schedule_turn_for(
+                                                    session_id,
+                                                    tcode_core::session::RESUME_PROMPT.to_string(),
+                                                    vec![],
+                                                    tcode_protocol::TurnDue::AtUnixSecs(resets_at),
+                                                )
+                                            });
+                                        })),
                                     })
                                 }
                                 LimitResumeAction::None => None,
@@ -421,7 +415,7 @@ impl TimelineView {
                                 retry_at: retry.retry_at.map(|at| {
                                     self.workspace_store.read(cx).host_moment_here_secs(at)
                                 }),
-                                on_retry: Box::new(cx.listener(move |this, _, _, cx| {
+                                on_retry: Box::new(cx.handler(move |this, _, _, cx| {
                                     let Some(session_id) = this.session_id.clone() else {
                                         return;
                                     };
@@ -429,7 +423,7 @@ impl TimelineView {
                                         store.retry_turn_for(session_id, turn_id.clone())
                                     });
                                 })),
-                                on_cancel: Box::new(cx.listener(move |this, _, _, cx| {
+                                on_cancel: Box::new(cx.handler(move |this, _, _, cx| {
                                     let Some(session_id) = this.session_id.clone() else {
                                         return;
                                     };
@@ -449,8 +443,8 @@ impl TimelineView {
                         &message,
                         copied,
                         resume,
-                        cx.listener(move |this, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                        cx.handler(move |this, _, _, cx| {
+                            cx.copy_text(copy_text.clone());
                             this.mark_copied(mark.clone(), cx);
                         }),
                         &self.motion,
@@ -459,7 +453,7 @@ impl TimelineView {
                 }
             }
         }
-        let content = column.into_any_element();
+        let content = column.widget();
 
         if !row.last_in_turn {
             return RenderedRow {
@@ -468,20 +462,21 @@ impl TimelineView {
                 hollow,
             };
         }
-        let mut column = v_flex().w_full().gap(px(SEGMENT_GAP));
+        let mut column = vstack().fill_width().gap(SEGMENT_GAP);
         let mut trailing = false;
         let number = self
             .workspace_store
             .read(cx)
             .absolute_turn_for(self.session_id.as_deref(), index);
         let motion = self.motion.scope(format!("turn-{number}"));
-        let gap_above = (!segments.is_empty() && !hollow).then(|| px(SEGMENT_GAP) * trailer_gap);
+        let gap_above = (!segments.is_empty() && !hollow).then_some(SEGMENT_GAP * trailer_gap);
 
-        let (changes, completeness) = self.workspace_store.read(cx).chat_turn_changes_for(
-            self.session_id.as_deref(),
-            index,
-            cx,
-        );
+        let (changes, completeness) = turn
+            .changes
+            .as_ref()
+            .map_or((&[][..], agent::ChangeCompleteness::Partial), |set| {
+                (set.changes.as_slice(), set.completeness)
+            });
         let changes_fold = motion
             .shown(
                 "changed-files-fold",
@@ -495,36 +490,34 @@ impl TimelineView {
             let show_all = self.expanded.contains(&more_key);
             let toggle_more_key = more_key;
             let handlers = components::changed_files::ChangedFilesHandlers {
-                view_diff: Box::new(cx.listener(move |this, _, _, cx| {
+                view_diff: Box::new(cx.handler(move |this, _, _, cx| {
                     this.open_diff(index, None, cx);
                 })),
-                toggle_more: Box::new(cx.listener(move |this, _, _, cx| {
+                toggle_more: Box::new(cx.handler(move |this, _, _, cx| {
                     this.toggle_expanded(index, &toggle_more_key, cx);
                 })),
                 open_files: changes
                     .iter()
                     .map(|change| {
                         let path = change.path.clone();
-                        Box::new(cx.listener(move |this, _, _, cx| {
+                        Box::new(cx.handler(move |this, _, _, cx| {
                             this.open_diff(index, Some(path.clone()), cx);
                         })) as components::changed_files::ClickHandler
                     })
                     .collect(),
             };
-            fold.fold(
-                div()
-                    .pb(px(SEGMENT_GAP))
-                    .child(components::changed_files::changed_files(
-                        index,
-                        cwd,
-                        &changes,
-                        completeness,
-                        show_all,
-                        handlers,
-                        &motion,
-                        cx,
-                    )),
-            )
+            fold.fold(block().pad_bottom(SEGMENT_GAP).child(
+                components::changed_files::changed_files(
+                    index,
+                    cwd,
+                    changes,
+                    completeness,
+                    show_all,
+                    handlers,
+                    &motion,
+                    cx,
+                ),
+            ))
         });
         trailing |= changes.is_some();
 
@@ -565,16 +558,13 @@ impl TimelineView {
             let turn = turn.clone();
             trailing = true;
             let status_key = ss!("turn-status-{number}");
-            self.shared.arrive(
-                &status_key,
-                &SharedString::from(row.identity.to_string()),
-                cx,
-            );
+            self.shared
+                .arrive(&status_key, &SmolStr::from(row.identity.to_string()), cx);
             let indicator_motion = motion.clone();
             let (store, session_id) = (self.workspace_store.clone(), self.session_id.clone());
             let touch = self.window_state.read(cx).compact;
             let stop_motion = self.motion.clone();
-            let stop_background = move |window: &mut Window, cx: &mut App| {
+            let stop_background = move |window: &mut Surface, cx: &mut ClientUi| {
                 last.then(|| {
                     crate::chat::background::stop_all(
                         &store,
@@ -604,7 +594,7 @@ impl TimelineView {
                             _ => (activity.header.label(activity.status), false),
                         };
                         let entry_id = entry.id.clone();
-                        let on_click = Rc::new(cx.listener(move |this, _, _, cx| {
+                        let on_click = Rc::new(cx.handler(move |this, _, _, cx| {
                             this.locate(&entry_id, cx);
                         }));
                         components::indicator::RunningActivityRow {
@@ -633,7 +623,7 @@ impl TimelineView {
                     cx,
                     move |running, window, cx| {
                         if *running {
-                            return div()
+                            return block()
                                 .id(("working-status", index))
                                 .child(components::indicator::turn_working_indicator(
                                     number,
@@ -645,15 +635,13 @@ impl TimelineView {
                                     &indicator_motion,
                                     cx,
                                 ))
-                                .into_any_element();
+                                .widget();
                         }
                         let actions = ending.as_ref().map(|(actions, text)| {
                             let copied = text.clone();
                             let mark = format!("assistant:{}", actions.id);
-                            let on_copy = cx.listener(move |this, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                    copied.to_string(),
-                                ));
+                            let on_copy = cx.handler(move |this, _, _, cx| {
+                                cx.copy_text(copied.to_string());
                                 this.mark_copied(mark.clone(), cx);
                             });
                             actions.render(&hover, &indicator_motion, text, on_copy, window, cx)
@@ -667,15 +655,15 @@ impl TimelineView {
                             window,
                             cx,
                         )
-                        .into_any_element()
+                        .widget()
                     },
                 ),
             );
             status = Some(
-                v_flex()
+                vstack()
                     .id(("turn-status", index))
-                    .w_full()
-                    .when_some(status_gap, |status, gap| status.pt(gap))
+                    .fill_width()
+                    .when_some(status_gap, |status, gap| status.pad_top(gap))
                     .when_some(on_hover, |status, on_hover| status.on_hover(on_hover))
                     .child(footer),
             );
@@ -686,10 +674,10 @@ impl TimelineView {
         let pending: Vec<_> = segment_entries(entries, turn.running)
             .pending_steers
             .into_iter()
-            .map(|entry| (SharedString::from(entry.id.clone()), entry.id.clone()))
+            .map(|entry| (SmolStr::from(entry.id.clone()), entry.id.clone()))
             .collect();
         trailing |= !pending.is_empty();
-        let gap = px(SEGMENT_GAP);
+        let gap = SEGMENT_GAP;
         let steers = crate::motion::keyed::keyed_owned(
             &motion,
             "pending-steers",
@@ -729,22 +717,22 @@ impl TimelineView {
                     self.shared = shared;
                     message
                 };
-                div().w_full().pt(gap).child(message).into_any_element()
+                block().fill_width().pad_top(gap).child(message).widget()
             },
         );
         column = column.child(kids!(
-            v_flex().w_full(),
+            vstack().fill_width(),
             ..status,
-            steers.render(v_flex().w_full())
+            steers.render(vstack().fill_width())
         ));
 
         RenderedRow {
             content,
             trailer: trailing.then(|| {
                 kids!(
-                    v_flex()
-                        .w_full()
-                        .when_some(lead_gap, |trailer, gap| trailer.pt(gap)),
+                    vstack()
+                        .fill_width()
+                        .when_some(lead_gap, |trailer, gap| trailer.pad_top(gap)),
                     ..changes,
                     column
                 )
@@ -756,12 +744,12 @@ impl TimelineView {
     pub(in crate::chat) fn on_copy_whole_output(
         &mut self,
         action: &super::super::CopyWholeOutput,
-        _: &mut Window,
-        cx: &mut Context<Self>,
+        _: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         match self.full_outputs.get(&action.item_id) {
             Some(FullOutput::Loaded(output)) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(output.to_string()));
+                cx.copy_text(output.to_string());
             }
             Some(FullOutput::Loading { .. }) => {
                 self.copy_when_loaded = Some(action.item_id.clone());
@@ -776,8 +764,8 @@ impl TimelineView {
     pub(in crate::chat) fn on_save_whole_output(
         &mut self,
         action: &super::super::SaveWholeOutput,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(session_id) = self.session_key.clone() else {
             return;
@@ -788,7 +776,7 @@ impl TimelineView {
         window
             .spawn(cx, async move |cx| {
                 let output = output.await;
-                let _ = cx.update(|window, cx| match output {
+                let _ = cx.with_surface(|window, cx| match output {
                     Ok(output) => {
                         crate::save_file::save_text(tools::window::OUTPUT_FILE, &output, window, cx)
                     }
@@ -808,8 +796,8 @@ impl TimelineView {
     pub(in crate::chat) fn on_open_rewind(
         &mut self,
         action: &OpenRewind,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let OpenRewind { key, turn, steer } = action.clone();
         self.open_rewind(key, turn, steer, window, cx);
@@ -818,8 +806,8 @@ impl TimelineView {
     pub(in crate::chat) fn on_fork_through_turn(
         &mut self,
         action: &ForkThroughTurn,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let quote = Some(self.selection.read(cx).selected_text(cx))
             .filter(|selected| !selected.trim().is_empty());
@@ -830,8 +818,8 @@ impl TimelineView {
         &mut self,
         turn: usize,
         quote: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(session_id) = self.session_id.clone() else {
             return;
@@ -864,14 +852,14 @@ impl TimelineView {
     fn turn_fork(
         &self,
         turn: usize,
-        cx: &Context<Self>,
+        cx: &ModelCx<Self>,
     ) -> Option<components::assistant::TurnFork> {
         let target = self.workspace_store.read(cx).chat_fork_target_for(
             self.session_id.as_deref(),
             turn,
             cx,
         )?;
-        let this = cx.entity().downgrade();
+        let this = cx.owner().downgrade();
         Some(components::assistant::TurnFork {
             turn,
             blocked: target.blocked,
@@ -887,8 +875,8 @@ impl TimelineView {
         &self,
         turn: usize,
         entry: &TimelineEntry,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let EntryContent::Rewound(rewound) = &entry.content else {
             unreachable!("a rewind segment holds a rewind entry");
         };
@@ -912,7 +900,7 @@ impl TimelineView {
             .and_then(|status| status.rewind.as_ref())
             .filter(|_| !store.view_only());
         let checkpoint = rewound.checkpoint_id.clone();
-        let this = cx.entity().downgrade();
+        let this = cx.owner().downgrade();
         let undo = rewound
             .undo_token
             .as_ref()
@@ -985,25 +973,25 @@ impl TimelineView {
     fn compose_rewind(
         &self,
         menu: &components::bubble::RewindMenu,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         if menu.in_progress {
             return components::bubble::rewind_in_progress(&menu.key, cx);
         }
         let compact = self.window_state.read(cx).compact;
         let (key, turn, steer) = (menu.key.clone(), menu.turn, menu.steer.clone());
         components::bubble::rewind_button(menu, compact, &self.motion, cx)
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_activate(cx.handler(move |this, _, window, cx| {
                 this.open_rewind(key.clone(), turn, steer.clone(), window, cx);
             }))
-            .into_any_element()
+            .widget()
     }
 
     pub(in crate::chat) fn open_diff(
         &mut self,
         turn: usize,
         path: Option<String>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(session_id) = self.session_id.clone() else {
             return;
@@ -1021,7 +1009,7 @@ impl TimelineView {
         }
     }
 
-    pub(in crate::chat) fn can_show_terminal(&self, terminal: u64, cx: &App) -> bool {
+    pub(in crate::chat) fn can_show_terminal(&self, terminal: u64, cx: &ClientUi) -> bool {
         let store = self.workspace_store.read(cx);
         let session_id = self.session_id.as_deref();
         store.offers_terminal(session_id, terminal, cx)
@@ -1031,9 +1019,9 @@ impl TimelineView {
     pub(in crate::chat) fn show_terminal(
         &mut self,
         terminal: u64,
-        origin: Option<SharedString>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        origin: Option<SmolStr>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(session_id) = self.session_id.clone() else {
             return;
@@ -1060,11 +1048,11 @@ impl TimelineView {
     pub(in crate::chat) fn terminal_link(
         &self,
         terminal: u64,
-        origin: Option<SharedString>,
-        cx: &mut Context<Self>,
+        origin: Option<SmolStr>,
+        cx: &mut ModelCx<Self>,
     ) -> Option<components::changed_files::ClickHandler> {
         self.can_show_terminal(terminal, cx).then(|| {
-            Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            Box::new(cx.handler(move |this, _: &Activation, window, cx| {
                 this.show_terminal(terminal, origin.clone(), window, cx)
             })) as components::changed_files::ClickHandler
         })
@@ -1073,8 +1061,8 @@ impl TimelineView {
     pub(in crate::chat) fn on_open_file_diff(
         &mut self,
         action: &OpenFileDiff,
-        _: &mut Window,
-        cx: &mut Context<Self>,
+        _: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let OpenFileDiff { turn, path } = action.clone();
         self.open_diff(turn, Some(path), cx);
@@ -1083,9 +1071,9 @@ impl TimelineView {
     pub(super) fn compose_user(
         &self,
         args: components::bubble::UserMessageArgs<'_>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let (turn, entry_id, visible, cwd, attachments, steering, pinned) = args;
         if self
             .workspace_store
@@ -1144,7 +1132,7 @@ impl TimelineView {
         let images = self.image_openers(attachments, cx);
         let steer = steering.map(|steering| {
             let key = ss!("steer-{entry_id}");
-            let site = SharedString::new_static(match steering {
+            let site = SmolStr::new_static(match steering {
                 SteeringStatus::Pending => "trailer",
                 SteeringStatus::Accepted => "flow",
             });
@@ -1178,21 +1166,21 @@ impl TimelineView {
                 motion: self.motion.clone(),
             },
             components::bubble::BubbleHandlers {
-                copy: Box::new(cx.listener(move |this, _, _, cx| {
+                copy: Box::new(cx.handler(move |this, _, _, cx| {
                     let text =
                         crate::address::absolute_text(&copy_text, Some(&this.workspace_store), cx);
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    cx.copy_text(text);
                     this.mark_copied(mark.clone(), cx);
                 })),
                 images,
-                toggle_expanded: Rc::new(cx.listener({
+                toggle_expanded: Rc::new(cx.handler({
                     let entry_id = entry_id.to_owned();
                     move |this, _, _, cx| {
                         if !this.expanded.remove(&expanded_key) {
                             this.expanded.insert(expanded_key.clone());
                         }
                         this.remeasure_activity(turn, &entry_id, cx);
-                        cx.notify();
+                        cx.changed();
                     }
                 })),
             },
@@ -1200,7 +1188,7 @@ impl TimelineView {
             cx,
         );
         let bubble = match steer {
-            Some((key, _)) => self.shared.element(key, bubble).into_any_element(),
+            Some((key, _)) => self.shared.element(key, bubble).widget(),
             None => bubble,
         };
 
@@ -1214,16 +1202,16 @@ impl TimelineView {
             });
         if let Some(author) = byline {
             kids!(
-                v_flex().w_full().items_end().gap(px(2.)),
-                div()
-                    .max_w_3_4()
-                    .px(cx.theme().tokens.spacing.md)
+                vstack().fill_width().items_end().gap(2.),
+                block()
+                    .max_width(crate::scene::fraction(0.75))
+                    .pad_x(cx.theme().tokens.spacing.md)
                     .text_secondary(false, cx)
-                    .overflow_hidden()
+                    .clip()
                     .child(fade_text(author)),
                 bubble
             )
-            .into_any_element()
+            .widget()
         } else {
             bubble
         }
@@ -1232,8 +1220,8 @@ impl TimelineView {
     pub(in crate::chat) fn compose_visualize(
         &mut self,
         entry: &TimelineEntry,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         use components::visualize::{FileRead, Shown};
         let Some(visualization) = tools::visualize::card(entry) else {
             unreachable!();
@@ -1261,7 +1249,7 @@ impl TimelineView {
     }
 
     pub(super) fn visual_width(&self) -> Option<f32> {
-        let body = f32::from(self.layout.width);
+        let body = self.layout.width;
         (body > 0.0).then(|| {
             (body - 2. * crate::material::CHAT_CONTENT_MIN_PADDING)
                 .min(crate::material::CHAT_CONTENT_MAX_WIDTH)
@@ -1273,8 +1261,8 @@ impl TimelineView {
         turn: usize,
         entry: &TimelineEntry,
         cwd: &Path,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let EntryContent::Item(ItemContent::Plan { markdown: text }) = &entry.content else {
             unreachable!();
         };
@@ -1330,16 +1318,16 @@ impl TimelineView {
                     }),
                 motion: self.motion.clone(),
             },
-            cx.listener(move |this, _, _, cx| this.toggle_expanded(turn, &toggle_key, cx)),
-            cx.listener(move |this, _, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(copy_text.to_string()));
+            cx.handler(move |this, _, _, cx| this.toggle_expanded(turn, &toggle_key, cx)),
+            cx.handler(move |this, _, _, cx| {
+                cx.copy_text(copy_text.to_string());
                 this.mark_copied(copy_key.clone(), cx);
             }),
             cx,
         )
     }
 
-    pub(in crate::chat) fn sync_deciding_plan(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::chat) fn sync_deciding_plan(&mut self, cx: &mut ModelCx<Self>) {
         let deciding = self
             .workspace_store
             .read(cx)
@@ -1362,12 +1350,12 @@ impl TimelineView {
                 .markdown_row(id, cx)
                 .filter(|row| *row < self.rows.len())
             {
-                self.list_state.remeasure_items(row..row + 1);
+                self.list_state.remeasure_rows(row..row + 1);
             }
         }
     }
 
-    fn pending_plan_request(&self, item_id: &str, cx: &App) -> Option<agent::ApprovalRequest> {
+    fn pending_plan_request(&self, item_id: &str, cx: &ClientUi) -> Option<agent::ApprovalRequest> {
         self.workspace_store
             .read(cx)
             .session_status_for(self.session_id.as_deref(), cx)?
@@ -1384,8 +1372,8 @@ impl TimelineView {
         turn: usize,
         key: &str,
         callback: &OrchestrateCallback,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Option<components::callback_card::CallbackRequest> {
         use components::callback_card::{CallbackRequest, QuestionForm};
         let request_id = callback.request_id()?.to_owned();
@@ -1506,7 +1494,7 @@ impl TimelineView {
                     online && !store.user_input_delivery_pending_for(&child_id, &request_id);
                 let (index, selections, input) =
                     self.callback_draft(turn, key, &answering, &child_id, &pending, window, cx);
-                let act = cx.listener({
+                let act = cx.handler({
                     let key = key.to_owned();
                     let answering = answering.clone();
                     move |this, action: &components::callback_card::QuestionAction, window, cx| {
@@ -1538,12 +1526,12 @@ impl TimelineView {
         &self,
         turn: usize,
         key: &str,
-        answering: &Entity<WorkspaceStore>,
+        answering: &Model<WorkspaceStore>,
         child_id: &str,
         pending: &tcode_core::session::PendingUserInput,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> (usize, HashMap<String, Vec<String>>, Entity<TextareaState>) {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> (usize, HashMap<String, Vec<String>>, Model<TextareaState>) {
         let mut drafts = self.callback_drafts.borrow_mut();
         if let Some(draft) = drafts
             .get(key)
@@ -1552,9 +1540,9 @@ impl TimelineView {
             return (draft.index, draft.selections.clone(), draft.input.clone());
         }
         let prefill = crate::composer::model::question_prefill(&pending.questions, 0).to_owned();
-        let input = cx.new(|cx| {
+        let input = cx.model(|cx| {
             TextareaState::new(window, cx)
-                .input_action(gpui::TextInputAction::Enter)
+                .input_action(fuju::ReturnKey::Newline)
                 .auto_grow(1, 6)
                 .submit_on_enter(true)
                 .default_value(prefill)
@@ -1577,7 +1565,7 @@ impl TimelineView {
                 ),
                 InputEvent::Change => {
                     this.remeasure_turn(turn);
-                    cx.notify();
+                    cx.changed();
                 }
                 _ => {}
             }
@@ -1602,12 +1590,12 @@ impl TimelineView {
         &mut self,
         turn: usize,
         key: &str,
-        answering: &Entity<WorkspaceStore>,
+        answering: &Model<WorkspaceStore>,
         child_id: &str,
         pending: &tcode_core::session::PendingUserInput,
         action: &components::callback_card::QuestionAction,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         use crate::composer::model::{
             UserInputStep, record_typed_user_input, submit_typed_user_input,
@@ -1682,10 +1670,10 @@ impl TimelineView {
             });
         }
         self.remeasure_turn(turn);
-        cx.notify();
+        cx.changed();
     }
 
-    pub(in crate::chat) fn sync_callback_requests(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::chat) fn sync_callback_requests(&mut self, cx: &mut ModelCx<Self>) {
         let store = self.workspace_store.read(cx);
         let status = store.session_status_for(self.session_id.as_deref(), cx);
         let live: Vec<(String, String)> = status
@@ -1749,9 +1737,9 @@ impl TimelineView {
     fn compose_work_log(
         &mut self,
         args: components::work_log::WorkLogArgs<'_>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let (index, part, turn, cwd, activities, is_last) = args;
         let segment_id = activities[0].id.as_str();
         let section_key = work_log_key(segment_id);
@@ -1769,7 +1757,7 @@ impl TimelineView {
         match part {
             RowPart::WorkLogActivity => {
                 let rows = self.compose_work_log_rows(activities, cwd, None, false, window, cx);
-                return components::work_log::work_log_body(rows).into_any_element();
+                return components::work_log::work_log_body(rows).widget();
             }
             RowPart::WorkLogLive => {
                 return self.compose_live_window(
@@ -1797,7 +1785,7 @@ impl TimelineView {
         };
         let header_running = live || running_in_folded > 0;
 
-        let mut flow = v_flex().w_full().gap_1();
+        let mut flow = vstack().fill_width().gap(4.0);
         if !folded.is_empty() {
             let segment_counts = work_log_counts(folded);
             let mut capsule_label = work_log_capsule_label(&segment_counts, folded.len());
@@ -1839,7 +1827,7 @@ impl TimelineView {
                     hover: self.hover.clone(),
                     motion: self.motion.clone(),
                 },
-                cx.listener(move |this, _, _, cx| {
+                cx.handler(move |this, _, _, cx| {
                     this.toggle_expanded(index, &toggle_section_key, cx);
                 }),
                 cx,
@@ -1861,7 +1849,7 @@ impl TimelineView {
             ));
         }
 
-        flow.into_any_element()
+        flow.widget()
     }
 
     fn compose_work_log_rows(
@@ -1870,9 +1858,9 @@ impl TimelineView {
         cwd: &Path,
         live_reasoning_id: Option<&str>,
         auto_expand: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Vec<Widget> {
         let mut rows = Vec::new();
         let windows = tools::run::windows(activities);
         let newer = self.successors(
@@ -1903,9 +1891,9 @@ impl TimelineView {
         cwd: &Path,
         live_reasoning_id: Option<&str>,
         auto_expand: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let windows = tools::run::windows(visible);
         let newer = self.successors(visible, &windows, cwd, (live_reasoning_id, auto_expand), cx);
         let items = windows.into_iter().zip(newer).map(|(range, newer)| {
@@ -1913,9 +1901,9 @@ impl TimelineView {
                 .iter()
                 .map(|entry| entry.id.clone())
                 .collect();
-            (SharedString::from(ids[0].clone()), (ids, newer))
+            (SmolStr::from(ids[0].clone()), (ids, newer))
         });
-        let gap = gpui::rems(0.25).to_pixels(window.rem_size());
+        let gap = crate::scene::em(0.25);
         crate::motion::keyed::keyed_owned(
             &self.motion.clone(),
             format!("live-window-{index}-{segment_id}"),
@@ -1939,15 +1927,15 @@ impl TimelineView {
                     window,
                     cx,
                 );
-                v_flex()
-                    .w_full()
-                    .gap_1()
-                    .pb(gap)
+                vstack()
+                    .fill_width()
+                    .gap(4.0)
+                    .pad_bottom(gap)
                     .children(rows)
-                    .into_any_element()
+                    .widget()
             },
         )
-        .render(v_flex().w_full().mb(-gap))
+        .render(vstack().fill_width().margin_bottom(-gap))
     }
 
     fn compose_activity_window(
@@ -1956,9 +1944,9 @@ impl TimelineView {
         newer: usize,
         cwd: &Path,
         (live_reasoning_id, auto_expand): (Option<&str>, bool),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Vec<Widget> {
         let entry = activities[0];
         if let Some(kind) = tools::run::kind(entry) {
             return vec![self.compose_action_run(
@@ -1996,9 +1984,9 @@ impl TimelineView {
         &self,
         entry: &TimelineEntry,
         site: &'static str,
-        row: AnyElement,
-        cx: &App,
-    ) -> AnyElement {
+        row: Widget,
+        cx: &ClientUi,
+    ) -> Widget {
         if !matches!(
             entry.content,
             EntryContent::Item(ItemContent::ToolCall { .. })
@@ -2006,9 +1994,8 @@ impl TimelineView {
             return row;
         }
         let key = ss!("activity-{}", entry.id);
-        self.shared
-            .arrive(&key, &SharedString::new_static(site), cx);
-        self.shared.element(key, row).into_any_element()
+        self.shared.arrive(&key, &SmolStr::new_static(site), cx);
+        self.shared.element(key, row).widget()
     }
 
     fn compose_changed_files(
@@ -2017,9 +2004,9 @@ impl TimelineView {
         cwd: &Path,
         edit: &tools::diff::Edit,
         recency: AutoActivityRecency,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let key = format!("activity-{}", entry.id);
         let turn = entry.turn;
         let expanded = self.auto_activity_expanded((turn, &entry.id), &key, false, recency, cx);
@@ -2028,7 +2015,7 @@ impl TimelineView {
                 let files = self.compose_edit_rows(entry, cwd, edit, false, recency, window, cx);
                 tools::window::Detail::Fold(
                     shown,
-                    v_flex().w_full().gap_1().children(files).into_any_element(),
+                    vstack().fill_width().gap(4.0).children(files).widget(),
                     self.activity_body_key(entry, edit.status),
                 )
             }
@@ -2050,7 +2037,7 @@ impl TimelineView {
                 motion: self.motion.clone(),
             },
             detail,
-            cx.listener(move |this, _, _, cx| {
+            cx.handler(move |this, _, _, cx| {
                 this.toggle_activity_expanded((turn, &entry_id), &key, expanded, cx);
             }),
             cx,
@@ -2065,9 +2052,9 @@ impl TimelineView {
         edit: &tools::diff::Edit,
         auto_expand: bool,
         recency: AutoActivityRecency,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Vec<Widget> {
         let turn = entry.turn;
         let mut rows = Vec::new();
         for (file_index, file) in edit.files.iter().enumerate() {
@@ -2135,7 +2122,7 @@ impl TimelineView {
                     motion: self.motion.clone(),
                 },
                 detail,
-                cx.listener(move |this, _, _, cx| {
+                cx.handler(move |this, _, _, cx| {
                     this.toggle_activity_expanded((turn, &entry_id), &toggle_key, expanded, cx);
                 }),
                 cx,
@@ -2148,7 +2135,7 @@ impl TimelineView {
         &self,
         entry: &TimelineEntry,
         status: agent::ItemStatus,
-        cx: &App,
+        cx: &ClientUi,
     ) -> bool {
         entry.background
             && (status == agent::ItemStatus::InProgress
@@ -2168,9 +2155,9 @@ impl TimelineView {
         &mut self,
         (entry, cwd): (&TimelineEntry, &Path),
         row: ActivityRow,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let key = format!("activity-{}", entry.id);
         let turn = entry.turn;
         let auto_enabled = self.command_opens_by_itself(entry, row.auto_expand, cx);
@@ -2235,7 +2222,7 @@ impl TimelineView {
         };
         let click_key = key;
         let entry_id = entry.id.clone();
-        let on_click = cx.listener(move |this, _, _, cx| {
+        let on_click = cx.handler(move |this, _, _, cx| {
             this.toggle_activity_expanded((turn, &entry_id), &click_key, expanded, cx);
         });
         let tool = tools::window::tool_window(
@@ -2268,11 +2255,11 @@ impl TimelineView {
     fn ringed_when_located(
         &self,
         item_id: &str,
-        radius: gpui::Pixels,
-        element: AnyElement,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        radius: f32,
+        element: Widget,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let located = self
             .motion
             .shown(
@@ -2284,20 +2271,20 @@ impl TimelineView {
             .map(|shown| shown.progress());
         match located {
             Some(progress) => kids!(
-                div().relative().w_full(),
+                block().fill_width(),
                 element,
-                div()
+                block()
                     .fill_abs()
-                    .rounded(radius)
-                    .border_2()
+                    .round(radius)
+                    .border(2.)
                     .border_color(cx.theme().primary.opacity(progress))
             )
-            .into_any_element(),
+            .widget(),
             None => element,
         }
     }
 
-    fn moves_to_background(&self, cx: &App) -> bool {
+    fn moves_to_background(&self, cx: &ClientUi) -> bool {
         let store = self.workspace_store.read(cx);
         !store.view_only()
             && store
@@ -2309,32 +2296,32 @@ impl TimelineView {
                 })
     }
 
-    fn background_link(&self, item_id: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn background_link(&self, item_id: &str, cx: &mut ModelCx<Self>) -> Widget {
         let item = item_id.to_owned();
         let chat = self.chat.clone();
         kids!(
-            h_flex()
+            hstack()
                 .id_dbg(ss!("background-link-{item_id}"))
-                .flex_none()
-                .gap_0p5()
+                .fixed()
+                .gap(2.0)
                 .items_center()
-                .whitespace_nowrap()
-                .cursor_pointer()
+                .single_line()
+                .pointer()
                 .text_secondary(false, cx)
                 .muted_fg(cx)
                 .hover(|link| link.fg(cx)),
             Icon::new(IconName::Layers).xsmall(),
             fade_text(tr!("background.in_list"))
         )
-        .on_click(move |_, _, cx| {
+        .on_activate(move |_, _, cx| {
             cx.stop_propagation();
             let item = item.clone();
             let _ = chat.update(cx, |chat, cx| chat.reveal_background(item, cx));
         })
-        .into_any_element()
+        .widget()
     }
 
-    fn move_to_background(&self, item_id: &str) -> AnyElement {
+    fn move_to_background(&self, item_id: &str) -> Widget {
         let item = item_id.to_owned();
         let store = self.workspace_store.clone();
         let session_id = self.session_id.clone();
@@ -2343,7 +2330,7 @@ impl TimelineView {
             .ghost_xs()
             .focusable(false)
             .label(tr!("background.move"))
-            .on_click(move |_, _, cx| {
+            .on_activate(move |_, _, cx| {
                 cx.stop_propagation();
                 if let Some(session_id) = session_id.clone() {
                     store.update(cx, |store, _| {
@@ -2351,7 +2338,7 @@ impl TimelineView {
                     });
                 }
             })
-            .into_any_element()
+            .widget()
     }
 
     fn activity_body_key(&self, entry: &TimelineEntry, status: agent::ItemStatus) -> u64 {
@@ -2377,8 +2364,8 @@ impl TimelineView {
         entry: &TimelineEntry,
         cwd: &Path,
         images_inline: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let EntryContent::Item(item) = &entry.content else {
             return crate::empty();
         };
@@ -2415,12 +2402,12 @@ impl TimelineView {
                 };
                 view.body(&call, &mut ctx)
             }
-            ItemContent::Reasoning { text } => div()
-                .w_full()
+            ItemContent::Reasoning { text } => block()
+                .fill_width()
                 .text_secondary(false, cx)
                 .whitespace_normal()
                 .child(text.clone())
-                .into_any_element(),
+                .widget(),
             _ => crate::empty(),
         }
     }
@@ -2429,7 +2416,7 @@ impl TimelineView {
         &mut self,
         item_id: &str,
         turn: usize,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> Option<tools::ElidedOutput> {
         use tools::ElidedOutput;
         let full_bytes = self.workspace_store.read(cx).with_timeline_for(
@@ -2439,7 +2426,7 @@ impl TimelineView {
         )??;
         let load = || -> tools::ClickHandler {
             let item_id = item_id.to_owned();
-            Box::new(cx.listener(move |this, _, _, cx| {
+            Box::new(cx.handler(move |this, _, _, cx| {
                 this.load_full_output(item_id.clone(), turn, cx);
             }))
         };
@@ -2461,26 +2448,26 @@ impl TimelineView {
         &mut self,
         row: u64,
         turn: usize,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> components::notices::WithheldRead {
         use components::notices::WithheldRead;
         let load = || -> components::changed_files::ClickHandler {
-            Box::new(cx.listener(move |this, _, _, cx| this.load_withheld(row, turn, cx)))
+            Box::new(cx.handler(move |this, _, _, cx| this.load_withheld(row, turn, cx)))
         };
         match self.withheld_loads.get(&row) {
             None => WithheldRead::Offered(load()),
             Some(WithheldLoad::Loading { .. }) => {
-                WithheldRead::Loading(Box::new(cx.listener(move |this, _, _, cx| {
+                WithheldRead::Loading(Box::new(cx.handler(move |this, _, _, cx| {
                     this.withheld_loads.remove(&row);
                     this.remeasure_turn(turn);
-                    cx.notify();
+                    cx.changed();
                 })))
             }
             Some(WithheldLoad::Failed(error)) => WithheldRead::Failed(error.clone(), load()),
         }
     }
 
-    fn load_withheld(&mut self, row: u64, turn: usize, cx: &mut Context<Self>) {
+    fn load_withheld(&mut self, row: u64, turn: usize, cx: &mut ModelCx<Self>) {
         let Some(session_id) = self.session_key.clone() else {
             return;
         };
@@ -2505,16 +2492,16 @@ impl TimelineView {
                     }
                 }
                 this.remeasure_turn(turn);
-                cx.notify();
+                cx.changed();
             });
         });
         self.withheld_loads
             .insert(row, WithheldLoad::Loading { _request: task });
         self.remeasure_turn(turn);
-        cx.notify();
+        cx.changed();
     }
 
-    fn load_full_output(&mut self, item_id: String, turn: usize, cx: &mut Context<Self>) {
+    fn load_full_output(&mut self, item_id: String, turn: usize, cx: &mut ModelCx<Self>) {
         let Some(session_id) = self.session_key.clone() else {
             return;
         };
@@ -2532,7 +2519,7 @@ impl TimelineView {
                     Ok(output) => {
                         if this.copy_when_loaded.as_deref() == Some(id.as_str()) {
                             this.copy_when_loaded = None;
-                            cx.write_to_clipboard(ClipboardItem::new_string(output.clone()));
+                            cx.copy_text(output.clone());
                         }
                         FullOutput::Loaded(output.into())
                     }
@@ -2540,19 +2527,19 @@ impl TimelineView {
                 };
                 this.remeasure_activity(turn, &id, cx);
                 this.full_outputs.insert(id, output);
-                cx.notify();
+                cx.changed();
             });
         });
         self.remeasure_activity(turn, &item_id, cx);
         self.full_outputs
             .insert(item_id, FullOutput::Loading { _request: task });
-        cx.notify();
+        cx.changed();
     }
 
     pub(in crate::chat) fn apply_command_panel_changes(
         &mut self,
         changes: tools::shell::PanelChanges,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         if !changes.unmounted.is_empty() {
             self.live_outputs
@@ -2569,18 +2556,18 @@ impl TimelineView {
         for (turn, id) in &changes.resized {
             self.remeasure_activity(*turn, id, cx);
         }
-        cx.notify();
+        cx.changed();
     }
 
-    fn mark_copied(&mut self, key: String, cx: &mut Context<Self>) {
+    fn mark_copied(&mut self, key: String, cx: &mut ModelCx<Self>) {
         self.copied.mark(key, |this| &mut this.copied, cx);
     }
 
     pub(in crate::chat) fn on_link_url(
         &mut self,
         action: &crate::pull_requests::LinkUrl,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(session_id) = self.session_id.clone() else {
             return;
@@ -2596,7 +2583,7 @@ impl TimelineView {
         });
         cx.spawn_in(window, async move |_, cx| {
             let result = task.await;
-            _ = cx.update(|window, cx| {
+            _ = cx.with_surface(|window, cx| {
                 window.push_notification(
                     match result {
                         Ok(tcode_protocol::CommandResponse::PullRequestLinked {
@@ -2643,7 +2630,12 @@ fn goes_on(entry: &TimelineEntry, live_reasoning_id: Option<&str>) -> bool {
 }
 
 impl TimelineView {
-    fn command_opens_by_itself(&self, entry: &TimelineEntry, auto_expand: bool, cx: &App) -> bool {
+    fn command_opens_by_itself(
+        &self,
+        entry: &TimelineEntry,
+        auto_expand: bool,
+        cx: &ClientUi,
+    ) -> bool {
         auto_expand
             && matches!(
                 &entry.content,
@@ -2658,7 +2650,7 @@ impl TimelineView {
         windows: &[std::ops::Range<usize>],
         cwd: &Path,
         (live_reasoning_id, auto_expand): (Option<&str>, bool),
-        cx: &App,
+        cx: &ClientUi,
     ) -> Vec<usize> {
         let mut after = 0;
         let mut counts = vec![0; windows.len()];

@@ -1,8 +1,7 @@
 use crate::ui_prelude::*;
 use std::rc::Rc;
 
-use gpui::{Global, Task};
-use gpui_base::StyledExt as _;
+use crate::session::Task;
 use tcode_protocol::{
     DeviceAccess, GroupAccess, GroupAction, GroupChoice, GroupInfo, GroupMachineInfo, HostedDevice,
     HostingAction, HostingState, MachineRoles,
@@ -37,26 +36,24 @@ const CHOICE_WIDTH: f32 = 280.;
 #[derive(Default)]
 struct Chosen(Option<String>);
 
-impl Global for Chosen {}
-
-pub(crate) fn choose(group: String, cx: &mut App) {
+pub(crate) fn choose(group: String, cx: &mut ClientUi) {
     cx.set_global(Chosen(Some(group)));
 }
 
 pub(crate) struct GroupSection {
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     resolve: Resolve,
     observer: SpacesObserver,
-    updates: Entity<MachineUpdates>,
+    updates: Model<MachineUpdates>,
     ticker: Option<Task<()>>,
     editing: bool,
     motion: crate::motion::owned::Owned,
-    _subscriptions: [gpui::Subscription; 2],
+    _subscriptions: [crate::session::Subscription; 2],
 }
 
 #[derive(Clone)]
 struct Page {
-    spaces: Entity<Spaces>,
+    spaces: Model<Spaces>,
     group: GroupInfo,
     roles: Option<MachineRoles>,
     speaks_groups: bool,
@@ -68,7 +65,7 @@ impl Page {
         self.group.access.unwrap_or_default()
     }
 
-    fn act(&self, action: GroupAction, window: &mut Window, cx: &mut App) {
+    fn act(&self, action: GroupAction, window: &mut Surface, cx: &mut ClientUi) {
         act_in(&self.spaces, &self.group.id, action, window, cx);
     }
 }
@@ -78,15 +75,15 @@ struct MachineRow {
     machine: GroupMachineInfo,
     marked_this: bool,
     shown_here: Option<bool>,
-    line: Option<SharedString>,
+    line: Option<SmolStr>,
     update: Option<(String, bool)>,
 }
 
 #[derive(Clone, PartialEq)]
 struct DeviceRow {
     id: String,
-    label: SharedString,
-    brought_by: Option<SharedString>,
+    label: SmolStr,
+    brought_by: Option<SmolStr>,
     declined: bool,
 }
 
@@ -127,16 +124,16 @@ fn device_rows(group: &GroupInfo) -> Vec<DeviceRow> {
 
 impl GroupSection {
     pub(crate) fn new(
-        store: Entity<WorkspaceStore>,
+        store: Model<WorkspaceStore>,
         resolve: Resolve,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         let updates = MachineUpdates::shared(cx);
         cx.default_global::<Chosen>();
         Self {
             _subscriptions: [
-                cx.observe(&updates, |_, _, cx| cx.notify()),
-                cx.observe_global::<Chosen>(|_, cx| cx.notify()),
+                cx.observe(&updates, |_, _, cx| cx.changed()),
+                cx.observe_global::<Chosen>(|_, cx| cx.changed()),
             ],
             store,
             resolve,
@@ -148,7 +145,7 @@ impl GroupSection {
         }
     }
 
-    fn page(&self, cx: &mut App) -> Option<Page> {
+    fn page(&self, cx: &mut ClientUi) -> Option<Page> {
         let spaces = (self.resolve)(&self.store, cx)?;
         let model = spaces.read(cx);
         let chosen = cx.global::<Chosen>().0.as_deref();
@@ -167,7 +164,12 @@ impl GroupSection {
         })
     }
 
-    fn offer(&self, machine: &GroupMachineInfo, latest: Option<&str>, cx: &App) -> Option<Offer> {
+    fn offer(
+        &self,
+        machine: &GroupMachineInfo,
+        latest: Option<&str>,
+        cx: &ClientUi,
+    ) -> Option<Offer> {
         if machine.this_machine && self.store.read(cx).is_own() {
             return None;
         }
@@ -175,7 +177,7 @@ impl GroupSection {
         offer(machine.version.as_ref()?, accepts, latest?)
     }
 
-    fn row(&self, machine: &GroupMachineInfo, cx: &App) -> MachineRow {
+    fn row(&self, machine: &GroupMachineInfo, cx: &ClientUi) -> MachineRow {
         let marked_this = if self.store.read(cx).is_own() {
             machine.this_machine
         } else {
@@ -213,7 +215,7 @@ impl GroupSection {
         }
     }
 
-    fn machine_of(&self, id: &str, cx: &mut App) -> Option<(Page, GroupMachineInfo)> {
+    fn machine_of(&self, id: &str, cx: &mut ClientUi) -> Option<(Page, GroupMachineInfo)> {
         let page = self.page(cx)?;
         let machine = page
             .group
@@ -224,7 +226,7 @@ impl GroupSection {
         Some((page, machine))
     }
 
-    fn on_label(&mut self, action: &SetMachineLabel, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_label(&mut self, action: &SetMachineLabel, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if let Some((page, machine)) = self.machine_of(&action.0, cx) {
             open_label(
                 page.spaces,
@@ -238,13 +240,13 @@ impl GroupSection {
         }
     }
 
-    fn on_icon(&mut self, action: &SetMachineIcon, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_icon(&mut self, action: &SetMachineIcon, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if let Some((page, machine)) = self.machine_of(&action.0, cx) {
             open_icon(page.spaces, vec![page.group.id], &machine, window, cx);
         }
     }
 
-    fn on_remove(&mut self, action: &RemoveMachine, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_remove(&mut self, action: &RemoveMachine, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if let Some((page, machine)) = self.machine_of(&action.0, cx) {
             let modern = page.roles.is_some();
             open_remove_machine(page.spaces, &machine, &page.group, modern, window, cx);
@@ -256,12 +258,12 @@ impl GroupSection {
         machine: &GroupMachineInfo,
         version: String,
         now: bool,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let store = self.store.downgrade();
         let id = (!machine.this_machine).then(|| machine.id.clone());
         let ask = Rc::new(
-            move |request: tcode_protocol::UpdateRequest, cx: &mut gpui::AsyncApp| {
+            move |request: tcode_protocol::UpdateRequest, cx: &mut crate::session::AsyncUi| {
                 let asked = store.update(cx, |store, cx| {
                     store.update_machine(id.as_deref(), request, cx)
                 });
@@ -276,11 +278,11 @@ impl GroupSection {
 
     fn bar(
         &self,
-        spaces: &Entity<Spaces>,
+        spaces: &Model<Spaces>,
         own: bool,
         compact: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let selected = self.page(cx).map(|page| page.group.id);
         let chips: Vec<_> = spaces
             .read(cx)
@@ -291,29 +293,29 @@ impl GroupSection {
                 let id = group.id.clone();
                 let chosen = selected.as_ref() == Some(&id);
                 group_chip(ss!("group-chip-{id}"), group.name.clone().into(), chosen)
-                    .on_click(move |_, _, cx| choose(id.clone(), cx))
+                    .on_activate(move |_, _, cx| choose(id.clone(), cx))
             })
             .collect();
         if chips.is_empty() && !own {
-            return flat_note(t!("none"), false, cx).into_any_element();
+            return flat_note(t!("none"), false, cx).widget();
         }
         kids!(
-            h_flex().w_full().flex_wrap().gap_2().items_center(),
+            hstack().fill_width().flex_wrap().gap(8.0).items_center(),
             ..chips,
-            div().flex_1(),
+            block().grow(),
             if own => outlined_action(Button::new_dbg("group-create"), compact, cx)
                 .label(t!("create.action"))
-                .on_click(clone_move!(spaces => move |_, window, cx| {
+                .on_activate(clone_move!(spaces => move |_, window, cx| {
                     open_create(spaces.clone(), window, cx)
                 })),
             if own => outlined_action(Button::new_dbg("group-join"), compact, cx)
                 .label(t!("join.action"))
-                .on_click(|_, _, cx| crate::shell::open_add_machine(cx))
+                .on_activate(|_, _, cx| crate::shell::open_add_machine(cx))
         )
-        .into_any_element()
+        .widget()
     }
 
-    fn heading(&self, page: &Page, compact: bool, cx: &App) -> AnyElement {
+    fn heading(&self, page: &Page, compact: bool, cx: &ClientUi) -> Widget {
         let machines = crate::i18n::counted(
             "group.summary.machine_one",
             "group.summary.machines",
@@ -326,37 +328,37 @@ impl GroupSection {
         );
         let rename = page.clone();
         kids!(
-            h_flex()
-                .w_full()
-                .gap_1()
+            hstack()
+                .fill_width()
+                .gap(4.0)
                 .items_center()
                 .dbg("group-detail"),
-            div()
-                .min_w_0()
+            block()
+                .min_width(0.0)
                 .text_body(compact, cx)
                 .font_semibold()
                 .child(fade_text(page.group.name.clone())),
-            div()
-                .flex_none()
+            block()
+                .fixed()
                 .text_body(compact, cx)
-                .text_color(cx.theme().muted_foreground)
+                .ink(cx.theme().muted_foreground)
                 .child(format!("· {machines} · {devices}")),
             if page.speaks_groups => quiet_action(
                 Button::new_dbg("group-rename").label(tr!("machines.label.rename")),
                 compact, cx
             )
-            .on_click(move |_, window, cx| open_rename(&rename, window, cx))
+            .on_activate(move |_, window, cx| open_rename(&rename, window, cx))
         )
-        .into_any_element()
+        .widget()
     }
 
     fn invitation(
         &mut self,
         page: &Page,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let id = page.group.id.clone();
         let live = page.spaces.read(cx).group_invitation(&id, cx);
         super::sync_countdown(&mut self.ticker, live.is_some(), cx);
@@ -377,7 +379,7 @@ impl GroupSection {
                     cx,
                 );
                 let revoke = match reached {
-                    Some(spaces) => revoke.on_click(clone_move!(id => move |_, window, cx| {
+                    Some(spaces) => revoke.on_activate(clone_move!(id => move |_, window, cx| {
                         act_in(&spaces, &id, GroupAction::RevokeInvitation, window, cx)
                     })),
                     None => revoke.unavailable(ts!("invitation.issuer_away", name = title)),
@@ -404,7 +406,7 @@ impl GroupSection {
                     outlined_action(Button::new_dbg("group-invitation-create"), compact, cx)
                         .label(t!("invitation.create"));
                 let spaces = issuer(page, cx);
-                let create = create.on_click(move |_, window, cx| {
+                let create = create.on_activate(move |_, window, cx| {
                     act_in(&spaces, &id, GroupAction::NewInvitation, window, cx)
                 });
                 access::no_invitation_row(create, compact, cx)
@@ -416,16 +418,10 @@ impl GroupSection {
             live.into_iter().chain(none).collect(),
             cx,
         )
-        .into_any_element()
+        .widget()
     }
 
-    fn choice(
-        &self,
-        page: &Page,
-        machine: &str,
-        compact: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn choice(&self, page: &Page, machine: &str, compact: bool, cx: &mut ModelCx<Self>) -> Widget {
         let access = page.access();
         let default = page.roles.unwrap_or_default();
         let label = match access.choice {
@@ -434,16 +430,16 @@ impl GroupSection {
             GroupChoice::Custom => ts!("choice.custom"),
         };
         let editing = self.editing;
-        let section = cx.entity().downgrade();
+        let section = cx.owner().downgrade();
         let opened = section.clone();
-        let title = SharedString::from(ts!(
+        let title = SmolStr::from(ts!(
             "choice.title",
             machine = machine,
             group = page.group.name.clone()
         ));
         let page = page.clone();
         crate::material::overlay_popover("group-choice-popover", cx)
-            .anchor(gpui::Anchor::TopRight)
+            .anchor(crate::scene::Anchor::TopRight)
             .bottom_sheet_if(compact, title.clone())
             .trigger(
                 outlined_action(Button::new_dbg("group-choice"), compact, cx)
@@ -455,12 +451,12 @@ impl GroupSection {
                 if *open {
                     let _ = opened.update(cx, |section, cx| {
                         section.editing = false;
-                        cx.notify();
+                        cx.changed();
                     });
                 }
             })
             .content(move |_, window, cx| {
-                let popover = cx.entity().downgrade();
+                let popover = cx.owner().downgrade();
                 if editing {
                     let set: SetRoles = Rc::new(move |roles, window, cx| {
                         page.act(
@@ -479,24 +475,24 @@ impl GroupSection {
                     let rows =
                         access::access_rows("group-access", roles, Some(&set), compact, window, cx);
                     return kids!(
-                        v_flex()
+                        vstack()
                             .dbg("group-custom-block")
-                            .p(cx.theme().tokens.spacing.md)
-                            .when(!compact, |block| block.w(px(BLOCK_WIDTH))),
-                        if !compact => div()
-                            .pb_1()
+                            .pad(cx.theme().tokens.spacing.md)
+                            .when(!compact, |block| block.width(BLOCK_WIDTH)),
+                        if !compact => block()
+                            .pad_bottom(4.0)
                             .text_body(false, cx)
                             .font_semibold()
                             .child(fade_text(title.clone())),
                         rows
                     )
-                    .into_any_element();
+                    .widget();
                 }
                 let item = |choice: GroupChoice,
                             id: &'static str,
-                            label: SharedString,
-                            values: Option<SharedString>,
-                            cx: &App| {
+                            label: SmolStr,
+                            values: Option<SmolStr>,
+                            cx: &ClientUi| {
                     let (page, popover, section) = (page.clone(), popover.clone(), section.clone());
                     kids!(
                         crate::material::accessible_clickable(
@@ -506,16 +502,16 @@ impl GroupSection {
                                 cx,
                             ),
                             id,
-                            gpui::Role::MenuItem,
+                            fuju::Role::MenuItem,
                             label.clone(),
                             cx,
                         )
                         .dbg(id)
                         .aria_selected(access.choice == choice)
-                        .w_full()
+                        .fill_width()
                         .items_center()
-                        .cursor_pointer()
-                        .on_click(move |_, window, cx| {
+                        .pointer()
+                        .on_activate(move |_, window, cx| {
                             if access.choice != choice {
                                 let custom = match choice {
                                     GroupChoice::Custom => Some(default.towards(GroupAccess {
@@ -532,29 +528,29 @@ impl GroupSection {
                             }
                             if choice == GroupChoice::Custom {
                                 if let Some(popover) = popover.upgrade() {
-                                    let focus = gpui::Focusable::focus_handle(popover.read(cx), cx);
+                                    let focus = crate::scene::Focusable::focus_handle(popover.read(cx), cx);
                                     window.focus(&focus, cx);
                                 }
                                 let _ = section.update(cx, |section, cx| {
                                     section.editing = true;
-                                    cx.notify();
+                                    cx.changed();
                                 });
                             } else {
                                 let _ = popover.update(cx, |state, cx| state.dismiss(window, cx));
                             }
                         }),
-                        div()
-                            .flex_none()
-                            .w(px(16.))
+                        block()
+                            .fixed()
+                            .width(16.)
                             .child_if(access.choice == choice, || Icon::new(IconName::Check)),
                         kids!(
-                            v_flex().grow_min().gap_0p5(),
-                            div().text_body(compact, cx).font_medium().child(label),
+                            vstack().grow_min().gap(2.0),
+                            block().text_body(compact, cx).font_medium().child(label),
                             ..values
                                 .map(|values| crate::typography::secondary(values, compact, cx))
                         ),
-                        if choice == GroupChoice::Custom && access.custom.is_some() => div()
-                            .flex_none()
+                        if choice == GroupChoice::Custom && access.custom.is_some() => block()
+                            .fixed()
                             .text_secondary(compact, cx)
                             .child(t!("choice.edit"))
                     )
@@ -571,12 +567,12 @@ impl GroupSection {
                     t!("choice.customize")
                 };
                 kids!(
-                    v_flex()
+                    vstack()
                         .id("group-choices")
-                        .role(gpui::Role::Menu)
-                        .p_1()
-                        .gap_0p5()
-                        .when(!compact, |menu| menu.min_w(px(CHOICE_WIDTH))),
+                        .role(fuju::Role::Menu)
+                        .pad(4.0)
+                        .gap(2.0)
+                        .when(!compact, |menu| menu.min_width(CHOICE_WIDTH)),
                     item(
                         GroupChoice::Follow,
                         "group-choice-follow",
@@ -591,7 +587,7 @@ impl GroupSection {
                         None,
                         cx,
                     ),
-                    div().h(px(1.)).my_1().bg(cx.theme().border),
+                    block().height(1.).margin_y(4.0).background(cx.theme().border),
                     item(
                         GroupChoice::Custom,
                         "group-choice-custom",
@@ -600,9 +596,9 @@ impl GroupSection {
                         cx,
                     )
                 )
-                .into_any_element()
+                .widget()
             })
-            .into_any_element()
+            .widget()
     }
 
     fn machine_row(
@@ -610,8 +606,8 @@ impl GroupSection {
         page: &Page,
         row: &MachineRow,
         compact: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let machine = &row.machine;
         let id = machine.id.as_str();
         let chooses = page.own && page.speaks_groups && machine.this_machine;
@@ -625,7 +621,7 @@ impl GroupSection {
             Some(roles) => (!closed).then(|| access::roles_words(roles)),
             None => access::machine_words(machine),
         };
-        let tag = |name: &str, label: SharedString, cx: &App| {
+        let tag = |name: &str, label: SmolStr, cx: &ClientUi| {
             tag(label, cx).dbg(format!("group-machine-{name}-{id}"))
         };
         let face = access::machine_face(machine, row.marked_this);
@@ -638,14 +634,14 @@ impl GroupSection {
             .chain(row.line.clone())
             .map(|line| crate::typography::secondary(line, compact, cx));
         let identity = kids!(
-            h_flex().w_full().grow_min().gap(px(10.)).items_center(),
+            hstack().fill_width().grow_min().gap(10.).items_center(),
             access::machine_square(&face, compact, cx),
             kids!(
-                v_flex().grow_min(),
+                vstack().grow_min(),
                 kids!(
-                    h_flex().w_full().gap_1().flex_wrap().items_center(),
-                    div()
-                        .min_w_0()
+                    hstack().fill_width().gap(4.0).flex_wrap().items_center(),
+                    block()
+                        .min_width(0.0)
                         .text_body(compact, cx)
                         .font_medium()
                         .child(fade_text(machine.title().to_owned())),
@@ -669,7 +665,7 @@ impl GroupSection {
                 cx,
             )
             .label(label)
-            .on_click(cx.listener(move |section, _, _, cx| {
+            .on_activate(cx.handler(move |section, _, _, cx| {
                 section.update_machine(&machine, version.clone(), now, cx)
             }))
         });
@@ -677,38 +673,33 @@ impl GroupSection {
             self.choice(page, machine.title(), compact, cx)
         } else {
             kids!(
-                h_flex().flex_none().gap(px(10.)).items_center(),
+                hstack().fixed().gap(10.).items_center(),
                 ..row.shown_here.map(|shown| show_here(&machine.id, shown)),
                 machine_menu(page, row, compact)
             )
-            .into_any_element()
+            .widget()
         };
         kids!(
-            flat_row(h_flex().items_center(), compact, cx).dbg(format!("group-machine-{id}")),
+            flat_row(hstack().items_center(), compact, cx).dbg(format!("group-machine-{id}")),
             identity,
             ..update,
             controls
         )
-        .into_any_element()
+        .widget()
     }
 
     fn machines(
         &self,
         page: &Page,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let rows: Vec<_> = page
             .group
             .machines
             .iter()
-            .map(|machine| {
-                (
-                    SharedString::from(machine.id.clone()),
-                    self.row(machine, cx),
-                )
-            })
+            .map(|machine| (SmolStr::from(machine.id.clone()), self.row(machine, cx)))
             .collect();
         let offered: Vec<_> = rows
             .iter()
@@ -732,37 +723,37 @@ impl GroupSection {
             cx,
             |_, row, _, cx| self.machine_row(page, row, compact, cx),
         )
-        .render(v_flex().w_full());
+        .render(vstack().fill_width());
         let actions = if switched {
             vec![
-                div()
-                    .flex_none()
-                    .pr(px(MENU_WIDTH + 10.))
+                block()
+                    .fixed()
+                    .pad_right(MENU_WIDTH + 10.)
                     .child(t!("machines.show_here"))
-                    .into_any_element(),
+                    .widget(),
             ]
         } else {
             Vec::new()
         };
         let rows = offered.into_iter().chain([rows]).collect();
-        flat_section(t!("machines.section"), actions, rows, cx).into_any_element()
+        flat_section(t!("machines.section"), actions, rows, cx).widget()
     }
 
     fn update_all_row(
         &self,
         offered: Vec<(GroupMachineInfo, String)>,
         compact: bool,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         let title = offered
             .first()
             .map(|(_, version)| super::updates::title(offered.len(), version));
         kids!(
-            flat_row(h_flex().items_center(), compact, cx).dbg("group-updates"),
-            div().grow_min().text_body(compact, cx).children(title),
+            flat_row(hstack().items_center(), compact, cx).dbg("group-updates"),
+            block().grow_min().text_body(compact, cx).children(title),
             outlined_action(Button::new_dbg("group-update-all"), compact, cx)
                 .label(tr!("hosts.updates.all"))
-                .on_click(cx.listener(move |section, _, _, cx| {
+                .on_activate(cx.handler(move |section, _, _, cx| {
                     for (machine, version) in &offered {
                         section.update_machine(machine, version.clone(), false, cx);
                     }
@@ -774,9 +765,9 @@ impl GroupSection {
         &self,
         page: &Page,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Option<Widget> {
         let devices = device_rows(&page.group);
         let shown = crate::motion::shown(
             ss!("group-devices-{}", page.group.id),
@@ -787,7 +778,7 @@ impl GroupSection {
         let rows = shown
             .value
             .iter()
-            .map(|device| (SharedString::from(device.id.clone()), device.clone()));
+            .map(|device| (SmolStr::from(device.id.clone()), device.clone()));
         let rows = crate::motion::keyed(
             ss!("group-device-rows-{}", page.group.id),
             rows,
@@ -801,14 +792,14 @@ impl GroupSection {
                     .map(|by| ts!("devices.brought", machine = by).into());
                 let (admit, remove, removed) = (page.clone(), page.clone(), device.clone());
                 kids!(
-                    flat_row(h_flex().items_center(), compact, cx)
+                    flat_row(hstack().items_center(), compact, cx)
                         .dbg(format!("group-device-{id}")),
                     flat_labels(device.label.clone(), brought, compact, cx),
                     kids!(
-                        h_flex().flex_none().gap_2().items_center(),
+                        hstack().fixed().gap(8.0).items_center(),
                         if device.declined => outlined_action(Button::new_dbg(ss!("group-admit-{id}")), compact, cx)
                             .label(t!("devices.admit"))
-                            .on_click(clone_move!(id => move |_, window, cx| {
+                            .on_activate(clone_move!(id => move |_, window, cx| {
                                 admit.act(GroupAction::Admit(id.clone()), window, cx);
                             })),
                         quiet_action(
@@ -816,26 +807,29 @@ impl GroupSection {
                                 .label(t!("remove_device.action")),
                             compact, cx
                         )
-                            .on_click(move |_, window, cx| {
+                            .on_activate(move |_, window, cx| {
                                 confirm_device_removal(&remove, &removed, window, cx)
                             })
                     )
                 )
             },
         )
-        .render(v_flex().w_full());
-        Some(shown.fold(
-            flat_section(t!("devices.section"), Vec::new(), vec![rows], cx).pt(section_gap(cx)),
-        ))
+        .render(vstack().fill_width());
+        Some(
+            shown.fold(
+                flat_section(t!("devices.section"), Vec::new(), vec![rows], cx)
+                    .pad_top(section_gap(cx)),
+            ),
+        )
     }
 
-    fn leave(&self, page: &Page, compact: bool, cx: &App) -> AnyElement {
-        let label = SharedString::from(ts!("leave", name = page.group.name.clone()));
+    fn leave(&self, page: &Page, compact: bool, cx: &ClientUi) -> Widget {
+        let label = SmolStr::from(ts!("leave", name = page.group.name.clone()));
         let page = page.clone();
         let leave = outlined_action(Button::new_dbg("group-leave"), compact, cx)
-            .text_color(cx.theme().danger_foreground)
+            .ink(cx.theme().danger_foreground)
             .label(label)
-            .on_click(move |_, window, cx| {
+            .on_activate(move |_, window, cx| {
                 let leaving = page.clone();
                 super::confirm_destructive(
                     ts!("leave_title", name = page.group.name.clone()),
@@ -846,24 +840,24 @@ impl GroupSection {
                     cx,
                 );
             });
-        flat_row(h_flex().items_center().justify_end(), compact, cx)
+        flat_row(hstack().items_center().justify_end(), compact, cx)
             .child(leave)
-            .into_any_element()
+            .widget()
     }
 
     fn detail(
         &mut self,
         page: &Page,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         let gap = section_gap(cx);
         let heading = self.heading(page, compact, cx);
         let invitation = if page.speaks_groups {
             Some(
-                div()
-                    .pt(gap)
+                block()
+                    .pad_top(gap)
                     .child(self.invitation(page, compact, window, cx)),
             )
         } else {
@@ -873,18 +867,18 @@ impl GroupSection {
         let machines = self.machines(page, compact, window, cx);
         let devices = self.devices(page, compact, window, cx);
         kids!(
-            v_flex().w_full().pt(gap),
+            vstack().fill_width().pad_top(gap),
             heading,
             ..invitation,
-            div().pt(gap).child(machines),
+            block().pad_top(gap).child(machines),
             ..devices,
-            if page.own => div().pt(gap).child(self.leave(page, compact, cx))
+            if page.own => block().pad_top(gap).child(self.leave(page, compact, cx))
         )
     }
 }
 
-impl gpui::Render for GroupSection {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl crate::scene::Component for GroupSection {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let compact = crate::window_seam::window_is_compact(window, cx);
         if let Some(group) = crate::shell::take_requested_group(cx) {
             choose(group, cx);
@@ -892,7 +886,7 @@ impl gpui::Render for GroupSection {
         let spaces = (self.resolve)(&self.store, cx);
         self.observer.watch(spaces.as_ref(), cx);
         let section = on_actions!(
-            v_flex().w_full().dbg("group-section"),
+            vstack().fill_width().dbg("group-section"),
             cx => Self::on_label, Self::on_icon, Self::on_remove
         );
         let Some(spaces) = spaces else {
@@ -914,7 +908,7 @@ impl gpui::Render for GroupSection {
     }
 }
 
-fn spaces_on(page: &Page, machine: &GroupMachineInfo, cx: &mut App) -> Option<Entity<Spaces>> {
+fn spaces_on(page: &Page, machine: &GroupMachineInfo, cx: &mut ClientUi) -> Option<Model<Spaces>> {
     if machine.this_machine {
         return Some(page.spaces.clone());
     }
@@ -923,7 +917,7 @@ fn spaces_on(page: &Page, machine: &GroupMachineInfo, cx: &mut App) -> Option<En
     super::spaces::for_store(&store, cx)
 }
 
-fn issuer(page: &Page, cx: &mut App) -> Entity<Spaces> {
+fn issuer(page: &Page, cx: &mut ClientUi) -> Model<Spaces> {
     let accepts = page
         .roles
         .is_some_and(|roles| !roles.towards(page.access()).invisible);
@@ -942,13 +936,13 @@ fn issuer(page: &Page, cx: &mut App) -> Entity<Spaces> {
         .unwrap_or_else(|| page.spaces.clone())
 }
 
-fn show_here(id: &str, shown: bool) -> AnyElement {
+fn show_here(id: &str, shown: bool) -> Widget {
     let host_id = id.to_owned();
     Switch::new(ss!("group-machine-show-{id}"))
         .small()
         .aria_label(t!("machines.show_here"))
         .checked(shown)
-        .on_click(move |shown: &bool, window, cx| {
+        .on_activate(move |shown: &bool, window, cx| {
             let request = cx.global::<ClientAttachment>().requester();
             request(
                 HostRequest::Hide {
@@ -960,16 +954,16 @@ fn show_here(id: &str, shown: bool) -> AnyElement {
             );
             window.refresh();
         })
-        .into_any_element()
+        .widget()
 }
 
-fn machine_menu(page: &Page, row: &MachineRow, compact: bool) -> impl IntoElement {
+fn machine_menu(page: &Page, row: &MachineRow, compact: bool) -> impl IntoWidget {
     let id = row.machine.id.clone();
     let takes_icon = page.speaks_groups;
     let removable = !row.machine.this_machine;
     Button::new_dbg(ss!("group-machine-menu-{id}"))
         .ghost_compact()
-        .w(px(MENU_WIDTH))
+        .width(MENU_WIDTH)
         .icon(IconName::Ellipsis)
         .aria_label(tr_s!("hosts.actions", name = row.machine.title()))
         .dropdown_menu(move |menu, _, _| {
@@ -986,7 +980,12 @@ fn machine_menu(page: &Page, row: &MachineRow, compact: bool) -> impl IntoElemen
         .touch(compact)
 }
 
-fn confirm_device_removal(page: &Page, device: &DeviceRow, window: &mut Window, cx: &mut App) {
+fn confirm_device_removal(
+    page: &Page,
+    device: &DeviceRow,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) {
     let (page, id) = (page.clone(), device.id.clone());
     super::confirm_destructive(
         ts!("remove_device.title", name = device.label.clone()),
@@ -1007,19 +1006,19 @@ fn confirm_device_removal(page: &Page, device: &DeviceRow, window: &mut Window, 
     );
 }
 
-fn brings_devices(spaces: &Entity<Spaces>, cx: &App) -> bool {
+fn brings_devices(spaces: &Model<Spaces>, cx: &ClientUi) -> bool {
     spaces.read(cx).devices().iter().any(|device| {
         device.access == DeviceAccess::Full && tcode_client::pairing::valid_host_id(&device.id)
     })
 }
 
-fn brought_line(compact: bool, cx: &App) -> AnyElement {
+fn brought_line(compact: bool, cx: &ClientUi) -> Widget {
     crate::typography::secondary(t!("brought"), compact, cx)
         .dbg("group-brought")
-        .into_any_element()
+        .widget()
 }
 
-fn create(spaces: &Entity<Spaces>, name: String, window: &mut Window, cx: &mut App) {
+fn create(spaces: &Model<Spaces>, name: String, window: &mut Surface, cx: &mut ClientUi) {
     use crate::WindowSpawnExt as _;
     let before: Vec<String> = spaces
         .read(cx)
@@ -1049,8 +1048,8 @@ fn create(spaces: &Entity<Spaces>, name: String, window: &mut Window, cx: &mut A
     );
 }
 
-pub(super) fn open_create(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
-    let name = cx.new(|cx| InputState::new(window, cx).placeholder(t!("create.placeholder")));
+pub(super) fn open_create(spaces: Model<Spaces>, window: &mut Surface, cx: &mut ClientUi) {
+    let name = cx.model(|cx| InputState::new(window, cx).placeholder(t!("create.placeholder")));
     let brings = brings_devices(&spaces, cx);
     open_input_dialog(
         (
@@ -1062,7 +1061,7 @@ pub(super) fn open_create(spaces: Entity<Spaces>, window: &mut Window, cx: &mut 
         brings.then(|| {
             (
                 Some("group-create-dialog"),
-                Rc::new(brought_line) as Rc<dyn Fn(bool, &App) -> AnyElement>,
+                Rc::new(brought_line) as Rc<dyn Fn(bool, &ClientUi) -> Widget>,
             )
         }),
         move |typed, window, cx| {
@@ -1077,8 +1076,8 @@ pub(super) fn open_create(spaces: Entity<Spaces>, window: &mut Window, cx: &mut 
     );
 }
 
-fn open_rename(page: &Page, window: &mut Window, cx: &mut App) {
-    let name = cx.new(|cx| InputState::new(window, cx).default_value(page.group.name.clone()));
+fn open_rename(page: &Page, window: &mut Surface, cx: &mut ClientUi) {
+    let name = cx.model(|cx| InputState::new(window, cx).default_value(page.group.name.clone()));
     let page = page.clone();
     open_input_dialog(
         (
@@ -1101,12 +1100,12 @@ fn open_rename(page: &Page, window: &mut Window, cx: &mut App) {
 }
 
 pub(super) fn open_remove_machine(
-    spaces: Entity<Spaces>,
+    spaces: Model<Spaces>,
     machine: &GroupMachineInfo,
     group: &GroupInfo,
     modern: bool,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     let id = machine.id.clone();
     let title = machine.title().to_owned();
@@ -1218,7 +1217,7 @@ pub(super) fn open_remove_machine(
                             .dbg(format!("group-remove-device-{device}"))
                             .label(label.clone())
                             .checked(chosen.borrow().contains(&device))
-                            .on_click(move |checked: &bool, window, _| {
+                            .on_activate(move |checked: &bool, window, _| {
                                 let mut chosen = toggled.borrow_mut();
                                 if *checked {
                                     chosen.insert(device.clone());
@@ -1229,7 +1228,7 @@ pub(super) fn open_remove_machine(
                             })
                     });
                     content.child(kids!(
-                        v_flex().gap_3().dbg("group-remove-machine"),
+                        vstack().gap(12.0).dbg("group-remove-machine"),
                         if !devices.is_empty() => crate::typography::secondary(
                             t!("remove_machine.devices"),
                             compact,
@@ -1246,13 +1245,13 @@ pub(super) fn open_remove_machine(
 }
 
 pub(crate) fn open_label(
-    spaces: Entity<Spaces>,
+    spaces: Model<Spaces>,
     groups: Vec<String>,
     id: &str,
     name: &str,
     label: Option<&str>,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     let id = id.to_owned();
     open_mark(
@@ -1274,11 +1273,11 @@ pub(crate) fn open_label(
 }
 
 pub(crate) fn open_icon(
-    spaces: Entity<Spaces>,
+    spaces: Model<Spaces>,
     groups: Vec<String>,
     machine: &GroupMachineInfo,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     let id = machine.id.clone();
     open_mark(
@@ -1304,19 +1303,19 @@ pub(crate) fn open_icon(
 
 #[allow(clippy::too_many_arguments)]
 fn open_mark(
-    spaces: Entity<Spaces>,
+    spaces: Model<Spaces>,
     groups: Vec<String>,
     (dialog, title): (&'static str, String),
     unset: String,
     current: Option<&str>,
     action: impl Fn(Option<String>) -> GroupAction + 'static,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
-    let field = cx.new(|cx| {
+    let field = cx.model(|cx| {
         InputState::new(window, cx)
             .placeholder(unset)
-            .default_value(current.unwrap_or_default().to_owned())
+            .default_value(current.unwrap_or_default())
     });
     open_input_dialog(
         (dialog, title, tr!("machines.label.save").into()),
@@ -1334,11 +1333,11 @@ fn open_mark(
 }
 
 pub(super) fn act_in(
-    spaces: &Entity<Spaces>,
+    spaces: &Model<Spaces>,
     group: &str,
     action: GroupAction,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     let task = spaces.update(cx, |spaces, cx| {
         spaces.act_in_groups(&[group.to_owned()], action, cx)

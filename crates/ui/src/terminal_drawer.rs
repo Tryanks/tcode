@@ -1,25 +1,23 @@
 use crate::motion::Instant;
+use crate::scene::Build as _;
+use crate::scene::{Pointer, PointerButton, Wheel};
+use crate::session::Focus;
+use crate::session::Focusable;
 use crate::ui_prelude::*;
 use crate::widgets::caret_blink::CaretBlink;
 use crate::widgets::menu::{ContextMenuExt as _, DropdownMenu as _};
+use crate::widgets::split::{Pane, Split};
 use crate::widgets::tabs::{TabBar, TabItem};
-use gpui::{
-    Bounds, ClipboardItem, ContentMask, ExternalPaths, FocusHandle, Focusable, FontFeatures,
-    FontStyle, FontWeight, Hsla, InputHandler, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Point, Role, ScrollEvent, TextAlign, TextRun, UTF16Selection,
-    UnderlineStyle, canvas, fill, font, point, rgb, size,
-};
-use gpui_base::{ElementExt as _, h_resizable, resizable_panel, v_resizable};
+use fuju::{Color, FontFeature, Point, Rect, Role};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
-    ops::Range,
     rc::Rc,
     time::Duration,
 };
 use tcode_protocol::terminal::{
     CellFlags, CellWidth, CursorShape, TerminalColor, TerminalMode as Mode,
-    mappings::{self, GridPoint, Modifiers as TermModifiers, MouseButton as TermMouseButton},
+    mappings::{self, GridPoint, Modifiers as TermModifiers, MouseButton as TermPointerButton},
 };
 
 use crate::{
@@ -38,12 +36,17 @@ crate::tr_scope!("terminal.");
 pub(crate) const TERMINAL_FONT_SIZE: f32 = 13.;
 pub(crate) const TERMINAL_CELL_WIDTH: f32 = 7.83;
 pub(crate) const TERMINAL_CELL_HEIGHT: f32 = 17.;
-#[cfg(target_os = "macos")]
-pub(crate) const TERMINAL_FONT_FAMILY: &str = "Menlo";
-#[cfg(target_os = "windows")]
-pub(crate) const TERMINAL_FONT_FAMILY: &str = "Consolas";
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub(crate) const TERMINAL_FONT_FAMILY: &str = "Lilex";
+fn terminal_family() -> &'static str {
+    if crate::i18n::BROWSER_FONTS.get() {
+        "Lilex"
+    } else if cfg!(target_os = "macos") {
+        "Menlo"
+    } else if cfg!(target_os = "windows") {
+        "Consolas"
+    } else {
+        "Lilex"
+    }
+}
 const PANE_PADDING: f32 = 8.;
 const SELECTION_DRAG_THRESHOLD: f32 = 2.;
 
@@ -183,7 +186,7 @@ impl SelectionDrag {
 
 pub(crate) const CONTEXT: &str = "Terminal";
 const RUNNING_CONTEXT: &str = "Terminal running";
-pub(crate) const TAKES_ESCAPE: &str = "Terminal && running";
+pub(crate) const TAKES_ESCAPE: &str = RUNNING_CONTEXT;
 
 crate::actions!(tcode_terminal =>
     struct TerminalCopy(u64);
@@ -222,17 +225,16 @@ enum ClipboardShortcut {
 
 #[derive(Clone, Copy)]
 struct GridGeometry {
-    bounds: Bounds<Pixels>,
+    bounds: Rect,
     cols: usize,
     rows: usize,
     cell_width: f32,
     cell_height: f32,
 }
 
-#[derive(Clone)]
 struct MarkedText {
     terminal_id: u64,
-    text: String,
+    editor: fuju::Editor,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -250,23 +252,24 @@ pub(crate) struct GridTextStyle {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BatchedTextRun {
     pub(crate) start_col: usize,
-    pub(crate) text: SharedString,
+    pub(crate) text: std::sync::Arc<str>,
     cell_count: usize,
+    wide_tail: bool,
     pub(crate) style: GridTextStyle,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TerminalPalette {
-    pub(crate) foreground: Hsla,
-    pub(crate) background: Hsla,
-    pub(crate) selection: Hsla,
+    pub(crate) foreground: Color,
+    pub(crate) background: Color,
+    pub(crate) selection: Color,
 }
 
 #[derive(Clone, Copy)]
 struct BackgroundRect {
     start_col: usize,
     cell_count: usize,
-    color: Hsla,
+    color: Color,
 }
 
 #[derive(Clone, Copy)]
@@ -274,7 +277,7 @@ struct CursorPaint {
     row: usize,
     start_col: usize,
     cell_count: usize,
-    color: Hsla,
+    color: Color,
     visible: bool,
     shape: CursorShape,
     focused: bool,
@@ -330,42 +333,43 @@ struct TerminalGridCache {
 }
 
 pub struct TerminalDrawer {
-    workspace_store: Entity<WorkspaceStore>,
+    workspace_store: Model<WorkspaceStore>,
     session_id: Option<String>,
     alone: Option<u64>,
     alone_last: Option<Rc<crate::store::ClientTerminal>>,
-    focus_handle: FocusHandle,
-    key_bar: Entity<TerminalKeyBar>,
+    focus_handle: Focus,
+    key_bar: Model<TerminalKeyBar>,
     grid_bounds: Rc<RefCell<HashMap<u64, GridGeometry>>>,
-    split_states: [Entity<gpui_base::ResizableState>; 2],
+    split_states: [Model<crate::widgets::split::SplitState>; 2],
     split_glide: crate::motion::resize_glide::ResizeGlide,
     scene: crate::motion::Epoch,
     last_split: Option<tcode_protocol::TerminalSplitStatus>,
-    body_size: Rc<std::cell::Cell<gpui::Size<Pixels>>>,
+    body_size: Rc<std::cell::Cell<fuju::Size>>,
     row_layout_cache: RefCell<HashMap<u64, TerminalGridCache>>,
     cell_width: f32,
     cell_height: f32,
     scroll_remainder: HashMap<u64, f32>,
+    pointer_button: Option<PointerButton>,
     selection_drag: SelectionDrag,
-    drag_scroll: gpui_base::AutoScroll,
-    _focus_subscriptions: Vec<gpui::Subscription>,
+    drag_scroll: crate::scroll::EdgeScroll,
+    _focus_subscriptions: Vec<crate::session::Subscription>,
     marked_text: Option<MarkedText>,
     bell_tabs: HashSet<u64>,
     hovered_link: Option<(u64, HyperlinkMatch)>,
     pressed_link: Option<(u64, String)>,
     last_link_hover: Option<Instant>,
-    caret_blink: Entity<CaretBlink>,
+    caret_blink: Model<CaretBlink>,
     terminal_focused: bool,
     current_size: Option<(f32, f32)>,
-    _notices: Option<gpui::Subscription>,
+    _notices: Option<crate::session::Subscription>,
 }
 
 impl TerminalDrawer {
     pub fn new(
-        workspace_store: Entity<WorkspaceStore>,
+        workspace_store: Model<WorkspaceStore>,
         session_id: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         let drains_notices = cx.subscribe_in(
             &workspace_store,
@@ -385,10 +389,10 @@ impl TerminalDrawer {
             },
         );
         let focus_handle = cx.focus_handle().tab_index(0).tab_stop(true);
-        let key_bar = cx.new(|_| TerminalKeyBar::new(focus_handle.clone()));
-        let tell_focus = |report: &'static [u8], cx: &mut Context<Self>| {
-            let drawer = cx.entity().downgrade();
-            move |cx: &mut App| {
+        let key_bar = cx.model(|_| TerminalKeyBar::new(focus_handle.clone()));
+        let tell_focus = |report: &'static [u8], cx: &mut ModelCx<Self>| {
+            let drawer = cx.owner().downgrade();
+            move |cx: &mut ClientUi| {
                 let Ok(Some(terminal)) = drawer.read_with(cx, |drawer, cx| drawer.current(cx))
                 else {
                     return;
@@ -410,8 +414,8 @@ impl TerminalDrawer {
                 this.focus_handle.focus(window, cx);
             },
         );
-        let caret_blink = cx.new(|_| CaretBlink::new());
-        cx.observe(&caret_blink, |_, _, cx| cx.notify()).detach();
+        let caret_blink = cx.model(|_| CaretBlink::new());
+        cx.observe(&caret_blink, |_, _, cx| cx.changed()).detach();
         let scene = crate::motion::Epoch::default();
         scene.show(session_id.as_deref());
         Self {
@@ -423,8 +427,8 @@ impl TerminalDrawer {
             key_bar,
             grid_bounds: Rc::new(RefCell::new(HashMap::new())),
             split_states: [
-                cx.new(|_| gpui_base::ResizableState::default()),
-                cx.new(|_| gpui_base::ResizableState::default()),
+                cx.model(|_| crate::widgets::split::SplitState::default()),
+                cx.model(|_| crate::widgets::split::SplitState::default()),
             ],
             split_glide: split_glide(&scene),
             scene,
@@ -434,8 +438,9 @@ impl TerminalDrawer {
             cell_width: TERMINAL_CELL_WIDTH,
             cell_height: TERMINAL_CELL_HEIGHT,
             scroll_remainder: HashMap::new(),
+            pointer_button: None,
             selection_drag: SelectionDrag::default(),
-            drag_scroll: gpui_base::AutoScroll::default(),
+            drag_scroll: crate::scroll::EdgeScroll::default(),
             _focus_subscriptions: vec![focus_in, focus_out, key_bar_subscription],
             marked_text: None,
             bell_tabs: HashSet::new(),
@@ -450,11 +455,11 @@ impl TerminalDrawer {
     }
 
     pub(crate) fn alone(
-        workspace_store: Entity<WorkspaceStore>,
+        workspace_store: Model<WorkspaceStore>,
         session_id: String,
         terminal_id: u64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         Self {
             alone: Some(terminal_id),
@@ -467,7 +472,7 @@ impl TerminalDrawer {
         self.alone.or(workspace.active_id)
     }
 
-    fn current(&self, cx: &App) -> Option<Rc<crate::store::ClientTerminal>> {
+    fn current(&self, cx: &ClientUi) -> Option<Rc<crate::store::ClientTerminal>> {
         self.workspace_store
             .read(cx)
             .with_terminal_workspace_for(
@@ -481,12 +486,12 @@ impl TerminalDrawer {
             .flatten()
     }
 
-    pub(crate) fn set_session(&mut self, session_id: Option<String>, cx: &mut Context<Self>) {
+    pub(crate) fn set_session(&mut self, session_id: Option<String>, cx: &mut ModelCx<Self>) {
         if self.session_id != session_id {
             self.scene.show(session_id.as_deref());
             self.session_id = session_id;
             self.last_split = None;
-            cx.notify();
+            cx.changed();
         }
     }
 
@@ -500,7 +505,7 @@ impl TerminalDrawer {
         self.current_size == Some((width, height))
     }
 
-    pub fn resize(&mut self, width: f32, height: f32, cx: &mut Context<Self>) {
+    pub fn resize(&mut self, width: f32, height: f32, cx: &mut ModelCx<Self>) {
         if self.is_size(width, height) {
             return;
         }
@@ -521,7 +526,7 @@ impl TerminalDrawer {
     fn with_terminal_id(
         &self,
         terminal_id: u64,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
         f: impl FnOnce(&crate::store::ClientTerminal),
     ) {
         self.workspace_store.read(cx).with_terminal_workspace_for(
@@ -535,7 +540,7 @@ impl TerminalDrawer {
         );
     }
 
-    fn paste_to_terminal(&self, terminal_id: u64, text: &str, cx: &mut Context<Self>) {
+    fn paste_to_terminal(&self, terminal_id: u64, text: &str, cx: &mut ModelCx<Self>) {
         self.with_terminal_id(terminal_id, cx, |terminal| {
             let mode = terminal.mode();
             let text = prepare_terminal_paste(text, mode.contains(Mode::BRACKETED_PASTE));
@@ -543,7 +548,7 @@ impl TerminalDrawer {
         });
     }
 
-    fn send_key_bar_key(&mut self, key: TerminalKey, cx: &mut Context<Self>) {
+    fn send_key_bar_key(&mut self, key: TerminalKey, cx: &mut ModelCx<Self>) {
         let Some(terminal) = self.current(cx) else {
             return;
         };
@@ -561,7 +566,7 @@ impl TerminalDrawer {
         }
     }
 
-    fn send_committed_text(&mut self, terminal_id: u64, text: &str, cx: &mut Context<Self>) {
+    fn send_committed_text(&mut self, terminal_id: u64, text: &str, cx: &mut ModelCx<Self>) {
         let terminal = self
             .workspace_store
             .read(cx)
@@ -585,7 +590,7 @@ impl TerminalDrawer {
                 terminal.keyboard_mode(),
                 terminal.modify_other_keys(),
             );
-            cx.notify();
+            cx.changed();
             bytes
         });
         if !bytes.is_empty() {
@@ -596,8 +601,8 @@ impl TerminalDrawer {
     fn on_terminal_copy(
         &mut self,
         action: &TerminalCopy,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
+        _window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if let Some(text) = self
             .workspace_store
@@ -614,26 +619,63 @@ impl TerminalDrawer {
             )
             .flatten()
         {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            cx.copy_text(text);
         }
     }
 
     fn on_terminal_paste(
         &mut self,
         action: &TerminalPaste,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
+        _window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.paste_to_terminal(action.0, &text, cx);
-        }
+        self.request_terminal_paste(action.0, cx);
+    }
+
+    fn request_terminal_paste(&self, id: u64, cx: &mut ModelCx<Self>) {
+        let session = self.session_id.clone();
+        let owner = cx.weak();
+        let terminal = self
+            .workspace_store
+            .read(cx)
+            .with_terminal_workspace_for(
+                session.as_deref(),
+                |workspace| workspace.terminal(id).map(|t| Rc::downgrade(&t.terminal)),
+                cx,
+            )
+            .flatten();
+        let Some(target) = terminal else {
+            return;
+        };
+        cx.read_clipboard_text(move |text, _, cx| {
+            let (Some(text), Some(target)) = (text, target.upgrade()) else {
+                return;
+            };
+            let _ = owner.update(cx, |this, cx| {
+                if this.session_id != session {
+                    return;
+                }
+                let valid = this.workspace_store.read(cx).with_terminal_workspace_for(
+                    session.as_deref(),
+                    |workspace| {
+                        workspace
+                            .terminal(id)
+                            .is_some_and(|entry| Rc::ptr_eq(&entry.terminal, &target))
+                    },
+                    cx,
+                ) == Some(true);
+                if valid {
+                    this.paste_to_terminal(id, &text, cx);
+                }
+            });
+        });
     }
 
     fn on_terminal_select_all(
         &mut self,
         action: &TerminalSelectAll,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
+        _window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.with_terminal_id(action.0, cx, |terminal| terminal.select_all());
     }
@@ -641,8 +683,8 @@ impl TerminalDrawer {
     fn on_terminal_clear(
         &mut self,
         action: &TerminalClear,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
+        _window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.with_terminal_id(action.0, cx, |terminal| terminal.clear());
     }
@@ -650,8 +692,8 @@ impl TerminalDrawer {
     fn on_terminal_add_context(
         &mut self,
         action: &TerminalAddContext,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
+        _window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.workspace_store.update(cx, |store, _cx| {
             store.capture_terminal_selection_for(
@@ -664,8 +706,8 @@ impl TerminalDrawer {
     fn on_overflow(
         &mut self,
         action: &TerminalOverflow,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
+        _window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.workspace_store.update(cx, |store, cx| match action {
             TerminalOverflow::SplitHorizontal => store.split_terminal_for(
@@ -685,7 +727,7 @@ impl TerminalDrawer {
         });
     }
 
-    fn on_tab_menu(&mut self, action: &TerminalTabMenu, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_tab_menu(&mut self, action: &TerminalTabMenu, _: &mut Surface, cx: &mut ModelCx<Self>) {
         let TerminalTabMenu { id, kind } = *action;
         self.workspace_store.update(cx, |store, cx| match kind {
             TerminalTabMenuKind::Restart => {
@@ -712,7 +754,7 @@ impl TerminalDrawer {
         });
     }
 
-    fn drain_terminal_notices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn drain_terminal_notices(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let notices = self
             .workspace_store
             .read(cx)
@@ -731,46 +773,42 @@ impl TerminalDrawer {
         for (terminal_id, (bell, clipboard)) in notices {
             if bell {
                 self.bell_tabs.insert(terminal_id);
-                window.play_system_bell();
+                cx.system(crate::session::SystemRequest::Bell);
             }
             if let Some(clipboard) = clipboard.filter(|clipboard| !clipboard.selection) {
-                cx.write_to_clipboard(ClipboardItem::new_string(clipboard.text));
+                cx.copy_text(clipboard.text);
             }
         }
-        window.invalidate_character_coordinates();
+        window.request_animation_frame();
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key(&mut self, event: &fuju::KeyInput, _window: &mut Surface, cx: &mut ModelCx<Self>) {
         self.note_input(cx);
-        let keystroke = &event.keystroke;
-        if let Some(shortcut) = terminal_clipboard_shortcut(
-            &keystroke.key,
-            keystroke.modifiers,
-            cfg!(target_os = "macos"),
-        ) {
+        let keystroke = event;
+        if let Some(shortcut) =
+            terminal_clipboard_shortcut(&keystroke.key, keystroke.modifiers, cx.apple_keys())
+        {
             match shortcut {
                 ClipboardShortcut::Copy => {
                     if let Some(selection) = self
                         .current(cx)
                         .and_then(|terminal| terminal.selected_text())
                     {
-                        cx.write_to_clipboard(ClipboardItem::new_string(selection.text));
+                        cx.copy_text(selection.text);
                     }
                 }
-                ClipboardShortcut::Paste if cfg!(target_family = "wasm") => return,
                 ClipboardShortcut::Paste => {
-                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
-                        && let Some(terminal_id) = self
-                            .workspace_store
-                            .read(cx)
-                            .with_terminal_workspace_for(
-                                self.session_id.as_deref(),
-                                |workspace| self.current_id(workspace),
-                                cx,
-                            )
-                            .flatten()
+                    if let Some(terminal_id) = self
+                        .workspace_store
+                        .read(cx)
+                        .with_terminal_workspace_for(
+                            self.session_id.as_deref(),
+                            |workspace| self.current_id(workspace),
+                            cx,
+                        )
+                        .flatten()
                     {
-                        self.paste_to_terminal(terminal_id, &text, cx);
+                        self.request_terminal_paste(terminal_id, cx);
                     }
                 }
             }
@@ -790,7 +828,7 @@ impl TerminalDrawer {
         }
     }
 
-    fn note_input(&mut self, cx: &mut Context<Self>) {
+    fn note_input(&mut self, cx: &mut ModelCx<Self>) {
         self.restart_blink(cx);
         if let Some(id) = self
             .workspace_store
@@ -804,10 +842,10 @@ impl TerminalDrawer {
         {
             self.bell_tabs.remove(&id);
         }
-        cx.notify();
+        cx.changed();
     }
 
-    fn restart_blink(&self, cx: &mut Context<Self>) {
+    fn restart_blink(&self, cx: &mut ModelCx<Self>) {
         self.caret_blink.update(cx, |blink, _| blink.restart());
     }
 
@@ -819,14 +857,14 @@ impl TerminalDrawer {
         lines
     }
 
-    fn on_scroll(
+    fn on_wheel(
         &mut self,
         terminal_id: u64,
-        event: &ScrollEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
+        event: &Wheel,
+        _window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
-        let delta = f32::from(event.delta.pixel_delta(px(self.cell_height)).y);
+        let delta = event.delta.y;
         let lines = self.whole_lines(terminal_id, delta);
         if lines != 0 {
             self.workspace_store.read(cx).with_terminal_workspace_for(
@@ -860,7 +898,7 @@ impl TerminalDrawer {
                 cx,
             );
             cx.stop_propagation();
-            cx.notify();
+            cx.changed();
         }
     }
 
@@ -869,8 +907,8 @@ impl TerminalDrawer {
         terminal_id: u64,
         state: &TerminalModel,
         register_input: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+        cx: &mut ModelCx<Self>,
+    ) -> impl IntoWidget {
         let palette = TerminalPalette {
             foreground: cx.theme().foreground,
             background: cx.theme().background,
@@ -880,7 +918,7 @@ impl TerminalDrawer {
             .marked_text
             .as_ref()
             .filter(|marked| marked.terminal_id == terminal_id)
-            .map(|marked| marked.text.clone());
+            .map(|marked| marked.editor.presented().into_owned());
         let hovered_link = self
             .hovered_link
             .as_ref()
@@ -905,115 +943,34 @@ impl TerminalDrawer {
         let cell_height = self.cell_height;
         let cols = state.cols();
         let rows = state.rows();
-        let focus_handle = self.focus_handle.clone();
-        let drawer = cx.entity();
         let grid_bounds = self.grid_bounds.clone();
-
-        canvas(
-            |_bounds, _window, _cx| (),
-            move |bounds, (), window, cx| {
-                window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                    let scale_factor = window.scale_factor();
-                    let origin = snapped_grid_origin(bounds, scale_factor);
-                    grid_bounds.borrow_mut().insert(
-                        terminal_id,
-                        GridGeometry {
-                            bounds: Bounds::new(origin, bounds.size),
-                            cols,
-                            rows,
-                            cell_width,
-                            cell_height,
-                        },
-                    );
-                    window.on_mouse_event(
-                        clone_move!(drawer => move |event: &MouseMoveEvent, phase, _, cx| {
-                            if phase.capture()
-                                && drawer.read(cx).selection_drag.pressed_on(terminal_id)
-                            {
-                                drawer.update(cx, |drawer, cx| {
-                                    drawer.drag_selection(terminal_id, event, cx)
-                                });
-                            }
-                        }),
-                    );
-                    window.on_mouse_event(
-                        clone_move!(drawer => move |event: &MouseUpEvent, phase, _, cx| {
-                            if phase.capture()
-                                && event.button == MouseButton::Left
-                                && drawer.read(cx).selection_drag.pressed_on(terminal_id)
-                            {
-                                drawer.update(cx, |drawer, cx| {
-                                    drawer.end_selection_drag(terminal_id, cx)
-                                });
-                            }
-                        }),
-                    );
-
-                    let cursor_bounds = paint_terminal_grid(
+        block()
+            .clip()
+            .fixed()
+            .element(TerminalRows {
+                grid: CellGrid {
+                    width: cell_width,
+                    height: cell_height,
+                    palette,
+                },
+                data: paint_data,
+                cursor: true,
+                preedit: marked_text.filter(|_| register_input),
+            })
+            .on_layout(move |bounds, _, _| {
+                grid_bounds.borrow_mut().insert(
+                    terminal_id,
+                    GridGeometry {
                         bounds,
-                        window,
-                        cx,
-                        &paint_data,
-                        palette,
+                        cols,
+                        rows,
                         cell_width,
                         cell_height,
-                        marked_text.is_none(),
-                    );
-
-                    if let Some(marked_text) = marked_text.as_ref().filter(|text| !text.is_empty())
-                        && let Some(cursor_bounds) = cursor_bounds
-                    {
-                        let ime_run = TextRun {
-                            len: marked_text.len(),
-                            font: terminal_font(),
-                            color: palette.foreground,
-                            background_color: None,
-                            strikethrough: None,
-                            underline: Some(UnderlineStyle {
-                                thickness: px(1.),
-                                color: Some(palette.foreground),
-                                wavy: false,
-                            }),
-                        };
-                        let shaped = window.text_system().shape_line(
-                            marked_text.clone().into(),
-                            px(TERMINAL_FONT_SIZE),
-                            &[ime_run],
-                            None,
-                        );
-                        let covered_cells = (f32::from(shaped.width) / cell_width).ceil().max(1.);
-                        let ime_bounds = Bounds::new(
-                            cursor_bounds.origin,
-                            size(px(covered_cells * cell_width), px(cell_height)),
-                        );
-                        window.paint_quad(fill(ime_bounds, palette.background));
-                        let _ = shaped.paint(
-                            cursor_bounds.origin,
-                            px(cell_height),
-                            TextAlign::Left,
-                            None,
-                            window,
-                            cx,
-                        );
-                    }
-
-                    if register_input {
-                        window.handle_input(
-                            &focus_handle,
-                            TerminalInputHandler {
-                                drawer,
-                                terminal_id,
-                                cursor_bounds,
-                                cell_width: px(cell_width),
-                            },
-                            cx,
-                        );
-                    }
-                });
-            },
-        )
-        .w(px(cols as f32 * cell_width))
-        .h(px(rows as f32 * cell_height))
+                    },
+                );
+            })
+            .width(cols as f32 * cell_width)
+            .height(rows as f32 * cell_height)
     }
 
     fn render_terminal(
@@ -1021,8 +978,8 @@ impl TerminalDrawer {
         terminal_id: u64,
         terminals: &[(u64, Rc<crate::store::ClientTerminal>)],
         active_id: Option<u64>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let Some(terminal) = terminals
             .iter()
             .find_map(|(id, terminal)| (*id == terminal_id).then_some(terminal))
@@ -1036,7 +993,7 @@ impl TerminalDrawer {
         let label = model.title();
         let (exited, exit_code) = (model.exited(), model.exit_code());
         let has_selection = model.has_selection();
-        let mut grid = v_flex().child(self.render_grid(terminal_id, &model, register_input, cx));
+        let mut grid = vstack().child(self.render_grid(terminal_id, &model, register_input, cx));
         drop(model);
         terminal.model_mut().clear_damage();
         let status = (exited && self.alone.is_none()).then(|| {
@@ -1053,12 +1010,12 @@ impl TerminalDrawer {
                 cx,
             ) {
                 Some(shown) => shown.fold(
-                    div()
-                        .h(px(cell_height))
-                        .text_color(muted)
+                    block()
+                        .height(cell_height)
+                        .ink(muted)
                         .child(shown.value.clone()),
                 ),
-                None => gpui::Empty.into_any_element(),
+                None => crate::scene::block().widget(),
             },
         ));
 
@@ -1066,64 +1023,82 @@ impl TerminalDrawer {
             .hovered_link
             .as_ref()
             .is_some_and(|(id, _)| *id == terminal_id);
-        kids!(div()
+        let terminal = terminal.clone();
+        let cell_width = self.cell_width;
+        kids!(block()
             .id(("terminal-grid", terminal_id))
-            .relative()
+            .on_layout(move |bounds,w,_|{
+                if bounds.is_empty(){return}
+                let cells=|extent:f32,cell:f32|((extent-2.*PANE_PADDING)/cell).floor().max(2.) as usize;
+                let physical=|cell:f32|(cell*w.scale_factor()).round().max(1.) as u32;
+                terminal.resize_with_cell_size(cells(bounds.width,cell_width),cells(bounds.height,cell_height),
+                    physical(cell_width),physical(cell_height));
+            })
+
             .full_min_h()
-            .overflow_hidden()
-            .p(px(PANE_PADDING))
+            .clip()
+            .pad(PANE_PADDING)
             .items_center()
             .justify_center()
-            .when(link_hovered, |this| this.cursor_pointer())
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event, window, cx| {
+            .when(link_hovered, |this| this.pointer())
+            .on_press(
+                PointerButton::Primary,
+                cx.handler(move |this, event, window, cx| {
                     this.terminal_mouse_down(terminal_id, event, window, cx)
                 }),
             )
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(move |this, event, window, cx| {
+            .on_press(
+                PointerButton::Middle,
+                cx.handler(move |this, event, window, cx| {
                     this.terminal_mouse_down(terminal_id, event, window, cx)
                 }),
             )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, event, window, cx| {
+            .on_press(
+                PointerButton::Secondary,
+                cx.handler(move |this, event, window, cx| {
                     this.terminal_mouse_down(terminal_id, event, window, cx)
                 }),
             )
-            .on_mouse_move(cx.listener(move |this, event, window, cx| {
+            .on_input(false, {
+                let owner=cx.owner();
+                move |event,_,_,cx|if matches!(event,fuju::Event::PointerCancel){
+                    owner.update(cx,|this,cx|{
+                        this.pointer_button=None;
+                        this.end_selection_drag(terminal_id,cx);
+                        this.pressed_link=None;
+                    });
+                }
+            })
+            .on_move_pointer(cx.handler(move |this, event, window, cx| {
                 this.terminal_mouse_move(terminal_id, event, window, cx)
             }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(move |this, event, window, cx| {
+            .on_release_pointer(
+                PointerButton::Primary,
+                cx.handler(move |this, event, window, cx| {
                     this.terminal_mouse_up(terminal_id, event, window, cx)
                 }),
             )
-            .on_mouse_up(
-                MouseButton::Middle,
-                cx.listener(move |this, event, window, cx| {
+            .on_release_pointer(
+                PointerButton::Middle,
+                cx.handler(move |this, event, window, cx| {
                     this.terminal_mouse_up(terminal_id, event, window, cx)
                 }),
             )
-            .on_mouse_up(
-                MouseButton::Right,
-                cx.listener(move |this, event, window, cx| {
+            .on_release_pointer(
+                PointerButton::Secondary,
+                cx.handler(move |this, event, window, cx| {
                     this.terminal_mouse_up(terminal_id, event, window, cx)
                 }),
             )
-            .on_scroll(cx.listener(move |this, event, window, cx| {
-                this.on_scroll(terminal_id, event, window, cx)
+            .on_wheel(cx.handler(move |this, event, window, cx| {
+                this.on_wheel(terminal_id, event, window, cx)
             }))
-            .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
-                if paths.paths().is_empty() {
+            .on_drop(cx.handler(move |this, paths: &Vec<std::path::PathBuf>, window, cx| {
+                if paths.is_empty() {
                     return;
                 }
                 this.focus_handle.focus(window, cx);
                 let quoted = paths
-                    .paths()
                     .iter()
                     .map(|path| shell_quote(&path.to_string_lossy()))
                     .collect::<Vec<_>>()
@@ -1134,8 +1109,8 @@ impl TerminalDrawer {
                     .small()
                     .label(t!("add_context"))
                     .tooltip(format!("{} · {}", label, t!("selection")))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .stop_press()
+                    .on_activate(cx.handler(move |this, _, _, cx| {
                         this.workspace_store.update(cx, |store, _cx| {
                             store.capture_terminal_selection_for(
                                 this.session_id.clone().unwrap_or_default(),
@@ -1150,14 +1125,13 @@ impl TerminalDrawer {
                         window,
                         cx,
                     ) {
-                        Some(shown) => div()
+                        Some(shown) => block()
                             .absolute()
-                            .block_mouse_except_scroll()
-                            .right(px(PANE_PADDING))
-                            .top(px(PANE_PADDING))
+                            .right(PANE_PADDING)
+                            .top(PANE_PADDING)
                             .child(shown.fade(button))
-                            .into_any_element(),
-                        None => gpui::Empty.into_any_element(),
+                            .widget(),
+                        None => crate::scene::block().widget(),
                     }
                 })
             })
@@ -1180,7 +1154,7 @@ impl TerminalDrawer {
                         TerminalCopy(terminal_id),
                         has_selection,
                     )
-                    .when(!cfg!(target_family = "wasm"), |menu| {
+                    .when(!cx.is_browser(), |menu| {
                         menu.menu(ts!("paste"), TerminalPaste(terminal_id))
                     })
                     .menu(ts!("select_all"), TerminalSelectAll(terminal_id))
@@ -1192,35 +1166,23 @@ impl TerminalDrawer {
                         has_selection,
                     )
                 }))
-            .into_any_element()
+            .widget()
     }
 }
 
 impl Focusable for TerminalDrawer {
-    fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
+    fn focus_handle(&self, _: &crate::session::ClientUi) -> Focus {
         self.focus_handle.clone()
     }
 }
 
-impl Render for TerminalDrawer {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for TerminalDrawer {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         self.terminal_focused = self.focus_handle.is_focused(window);
 
-        let shaped_cell = window.text_system().shape_line(
-            "MMMMMMMMMM".into(),
-            px(TERMINAL_FONT_SIZE),
-            &[TextRun {
-                len: 10,
-                font: terminal_font(),
-                color: cx.theme().foreground,
-                background_color: None,
-                strikethrough: None,
-                underline: None,
-            }],
-            None,
-        );
-        self.cell_width = f32::from(shaped_cell.width) / 10.;
-        self.cell_height = f32::from(shaped_cell.ascent + shaped_cell.descent)
+        let metrics = window.fonts.measure("M", &terminal_font());
+        self.cell_width = metrics.width.max(0.1);
+        self.cell_height = (metrics.ascent + metrics.descent)
             .ceil()
             .max(TERMINAL_FONT_SIZE + 2.);
         let (mut terminals, active_id, active_split) = self
@@ -1271,15 +1233,34 @@ impl Render for TerminalDrawer {
         let running = terminals
             .iter()
             .any(|(id, terminal)| Some(*id) == active_id && !terminal.exited());
-        let (body, state) = self.render_split_body(&terminals, active_id, active_split, window, cx);
+        let measured = self.body_size.clone();
+        let bounds = Rc::new(std::cell::Cell::default());
+        let state = self
+            .marked_text
+            .as_ref()
+            .map(|marked| marked.editor.input_state())
+            .unwrap_or_else(|| MarkedText::new(0).editor.input_state());
+        let cursor = terminals
+            .iter()
+            .find(|(id, _)| Some(*id) == active_id)
+            .and_then(|(_, terminal)| terminal.model().cursor());
+        let editor = TerminalInput {
+            terminal: active_id.filter(|_| running),
+            state,
+            bounds: bounds.clone(),
+            grids: self.grid_bounds.clone(),
+            cursor,
+        };
+        let owner = cx.owner();
+        let body = self.render_split_body(&terminals, active_id, active_split, window, cx);
 
         kids!(
             crate::on_actions!(
-                v_flex()
+                vstack()
                     .id(self.scene.id("terminal-scene"))
                     .full_min_h()
-                    .font_family(TERMINAL_FONT_FAMILY)
-                    .text_size(px(TERMINAL_FONT_SIZE)),
+                    .font_family(terminal_family())
+                    .text_size(TERMINAL_FONT_SIZE),
                 cx =>
                 Self::on_terminal_copy,
                 Self::on_terminal_paste,
@@ -1291,22 +1272,41 @@ impl Render for TerminalDrawer {
             ),
             ..header,
             crate::material::accessible_clickable(
-                div(),
+                block(),
                 "terminal-content",
                 Role::Terminal,
                 t!("content"),
                 cx,
             )
-            .key_context(if running { RUNNING_CONTEXT } else { CONTEXT })
-            .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(Self::on_key_down))
-            .bg(cx.theme().popover)
+            .shortcuts(if running { RUNNING_CONTEXT } else { CONTEXT })
+            .focus_target(&self.focus_handle)
+            .element(editor)
+            .on_key(cx.handler(Self::on_key))
+            .on_input(false, move |event, _, _, cx| {
+                if let Some(id) = active_id
+                    && matches!(
+                        event,
+                        fuju::Event::Text(_)
+                            | fuju::Event::Edit(_)
+                            | fuju::Event::Preedit { .. }
+                            | fuju::Event::Paste(_)
+                            | fuju::Event::Focus(false)
+                            | fuju::Event::Copy
+                    )
+                {
+                    owner.update(cx, |drawer, cx| drawer.terminal_event(id, event, cx));
+                }
+            })
+            .background(cx.theme().popover)
             .when(
                 self.alone.is_some() && !crate::window_seam::window_is_compact(window, cx),
-                |content| content.rounded_b(material::radius_card(cx)),
+                |content| content.round_bottom(material::radius_card(cx)),
             )
             .grow_min_h()
-            .on_prepaint(self.resize_panes_on_prepaint(active_id, active_split, &state))
+            .on_layout(move |rect, _, _| {
+                bounds.set(rect);
+                measured.set(rect.size());
+            })
             .child(body),
             ..crate::motion::shown_if(
                 "terminal-key-bar-shown",
@@ -1320,8 +1320,11 @@ impl Render for TerminalDrawer {
 }
 
 fn split_glide(scene: &crate::motion::Epoch) -> crate::motion::resize_glide::ResizeGlide {
-    crate::motion::resize_glide::ResizeGlide::new("terminal-split-glide", gpui::Axis::Horizontal)
-        .in_scene(scene)
+    crate::motion::resize_glide::ResizeGlide::new(
+        "terminal-split-glide",
+        crate::scene::Axis::Horizontal,
+    )
+    .in_scene(scene)
 }
 
 fn grid_point_and_side(
@@ -1361,30 +1364,28 @@ fn selection_drag_started(dx: f32, dy: f32) -> bool {
     dx.hypot(dy) > SELECTION_DRAG_THRESHOLD
 }
 
-pub(crate) fn terminal_font() -> gpui::Font {
-    let mut terminal_font = font(TERMINAL_FONT_FAMILY);
-    terminal_font.features = FontFeatures::disable_ligatures();
-    let symbols: &[&str] = if cfg!(target_family = "wasm") {
-        &["Tcode Terminal Symbols"]
-    } else {
-        &[]
-    };
-    let fallbacks: Vec<String> = symbols
-        .iter()
-        .chain(crate::i18n::cjk_fallback_families())
-        .map(|&family| family.into())
-        .collect();
-    terminal_font.fallbacks =
-        (!fallbacks.is_empty()).then(|| gpui::FontFallbacks::from_fonts(fallbacks));
-    terminal_font
+pub(crate) fn terminal_font() -> fuju::Font {
+    fuju::Font {
+        family: terminal_family().into(),
+        size: TERMINAL_FONT_SIZE,
+        ..Default::default()
+    }
+    .with_features([FontFeature::new(*b"liga", 0), FontFeature::new(*b"calt", 0)])
+    .with_fallbacks(
+        crate::i18n::BROWSER_FONTS
+            .get()
+            .then_some("Tcode Terminal Symbols")
+            .into_iter()
+            .chain(crate::i18n::cjk_fallback_families().iter().copied()),
+    )
 }
 
-pub(crate) fn terminal_color(color: TerminalColor, palette: TerminalPalette) -> Hsla {
+pub(crate) fn terminal_color(color: TerminalColor, palette: TerminalPalette) -> Color {
     match color {
         TerminalColor::Foreground | TerminalColor::Cursor => palette.foreground,
         TerminalColor::Background => palette.background,
         TerminalColor::Rgb { r, g, b } => {
-            rgb((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)).into()
+            fuju::Color::hex((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b))
         }
         TerminalColor::Indexed(index) => {
             const ANSI: [u32; 16] = [
@@ -1392,7 +1393,7 @@ pub(crate) fn terminal_color(color: TerminalColor, palette: TerminalPalette) -> 
                 0x5c6370, 0xff616e, 0x7bc275, 0xe5c07b, 0x61afef, 0xc678dd, 0x56b6c2, 0xffffff,
             ];
             if index < 16 {
-                return rgb(ANSI[index as usize]).into();
+                return fuju::Color::hex(ANSI[index as usize]);
             }
             if index < 232 {
                 let n = index - 16;
@@ -1400,10 +1401,10 @@ pub(crate) fn terminal_color(color: TerminalColor, palette: TerminalPalette) -> 
                 let r = component(n / 36);
                 let g = component((n % 36) / 6);
                 let b = component(n % 6);
-                return rgb((r << 16) | (g << 8) | b).into();
+                return fuju::Color::hex((r << 16) | (g << 8) | b);
             }
             let gray = 8 + 10 * u32::from(index - 232);
-            rgb((gray << 16) | (gray << 8) | gray).into()
+            fuju::Color::hex((gray << 16) | (gray << 8) | gray)
         }
     }
 }

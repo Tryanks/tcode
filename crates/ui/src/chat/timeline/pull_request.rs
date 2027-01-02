@@ -6,8 +6,8 @@ impl TimelineView {
     pub(super) fn compose_pull_request_record(
         &self,
         entry: &TimelineEntry,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let Some(linked) = tools::pull_request::card(entry) else {
             unreachable!();
         };
@@ -55,21 +55,27 @@ impl TimelineView {
         let on_open = self.session_id.clone().zip(open).map(|(session_id, key)| {
             let store = self.workspace_store.clone();
             let window_state = self.window_state.clone();
-            Box::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                if !window_state.read(cx).compact {
-                    store.update(cx, |store, cx| {
-                        store.open_tab_for(&session_id, tcode_core::ui::RightTab::PullRequests, cx)
-                    });
-                }
-                crate::pull_requests::open_pull_request(
-                    &store,
-                    &window_state,
-                    session_id.clone(),
-                    key.clone(),
-                    window,
-                    cx,
-                );
-            }) as components::changed_files::ClickHandler
+            Box::new(
+                move |_: &Activation, window: &mut Surface, cx: &mut ClientUi| {
+                    if !window_state.read(cx).compact {
+                        store.update(cx, |store, cx| {
+                            store.open_tab_for(
+                                &session_id,
+                                tcode_core::ui::RightTab::PullRequests,
+                                cx,
+                            )
+                        });
+                    }
+                    crate::pull_requests::open_pull_request(
+                        &store,
+                        &window_state,
+                        session_id.clone(),
+                        key.clone(),
+                        window,
+                        cx,
+                    );
+                },
+            ) as components::changed_files::ClickHandler
         });
         components::pull_request::record_card(
             &entry.id,
@@ -87,11 +93,11 @@ impl TimelineView {
 
     pub(super) fn compose_pull_request_update(
         &self,
-        (turn, entry, key, delivery): (usize, &TimelineEntry, String, Option<SharedString>),
+        (turn, entry, key, delivery): (usize, &TimelineEntry, String, Option<SmolStr>),
         (number, notice): (u64, &WatchNotice),
         message: &str,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let store = self.workspace_store.read(cx);
         let links = self
             .session_id
@@ -119,7 +125,7 @@ impl TimelineView {
         components::pull_request::update_card(
             components::pull_request::Update {
                 title: title.into(),
-                line: Some(SharedString::from(line)).filter(|line| !line.is_empty()),
+                line: Some(SmolStr::from(line)).filter(|line| !line.is_empty()),
                 at: entry
                     .ts
                     .map(|at| crate::chat::model::format_local_time(at).into()),
@@ -128,7 +134,7 @@ impl TimelineView {
                     key: received_key,
                     label: tr!("chat.received_text").into_owned().into(),
                     text: message.to_owned().into(),
-                    on_toggle: std::rc::Rc::new(cx.listener(move |this, _, _, cx| {
+                    on_toggle: std::rc::Rc::new(cx.handler(move |this, _, _, cx| {
                         this.toggle_expanded(turn, &toggle_key, cx);
                     })),
                     on_copy: None,

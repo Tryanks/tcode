@@ -1,9 +1,11 @@
 use crate::overlay::DialogActions;
+use crate::scene::RowList;
+use crate::scene::list;
+use crate::session::{Focus, Subscription};
 use crate::ui_prelude::*;
 use crate::widgets::button::ButtonVariant;
 use crate::widgets::input::{Input, InputState};
 use crate::widgets::scrollbar::Scrollbar;
-use gpui::{FocusHandle, ListAlignment, ListState, Subscription, list};
 use std::rc::Rc;
 
 use tcode_protocol::AcpMarketplaceItem;
@@ -18,30 +20,30 @@ enum PanelView {
 }
 
 pub struct AcpPanel {
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     view: PanelView,
-    search: Entity<InputState>,
-    custom_name: Entity<InputState>,
-    custom_command: Entity<InputState>,
-    custom_args: Entity<InputState>,
+    search: Model<InputState>,
+    custom_name: Model<InputState>,
+    custom_command: Model<InputState>,
+    custom_args: Model<InputState>,
     custom_args_error: Option<String>,
-    market_list: ListState,
+    market_list: RowList,
     market_ids: Vec<String>,
     market_rows: crate::motion::list_rows::ListRows<(), AcpMarketplaceItem>,
     market_flip: crate::motion::ListFlip,
-    focus_handle: FocusHandle,
+    focus_handle: Focus,
     _subscriptions: Vec<Subscription>,
 }
 
 impl AcpPanel {
-    pub fn new(store: Entity<WorkspaceStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = |placeholder: &str, window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| InputState::new(window, cx).placeholder(placeholder.to_string()))
+    pub fn new(store: Model<WorkspaceStore>, window: &mut Surface, cx: &mut ModelCx<Self>) -> Self {
+        let input = |placeholder: &str, window: &mut Surface, cx: &mut ModelCx<Self>| {
+            cx.model(|cx| InputState::new(window, cx).placeholder(placeholder.to_string()))
         };
-        let search = cx.new(|cx| InputState::new(window, cx));
+        let search = cx.model(|cx| InputState::new(window, cx));
         let subscriptions = vec![
             observe_store_topics(&store, &[TopicKind::Providers], cx),
-            cx.observe(&search, |_, _, cx| cx.notify()),
+            cx.observe(&search, |_, _, cx| cx.changed()),
         ];
         Self {
             store,
@@ -51,7 +53,7 @@ impl AcpPanel {
             custom_command: input("node", window, cx),
             custom_args: input("/path/to/agent.js --acp", window, cx),
             custom_args_error: None,
-            market_list: ListState::new(0, ListAlignment::Top, px(120.)).measure_all(),
+            market_list: RowList::new(0, 120.),
             market_rows: crate::motion::list_rows::ListRows::over(crate::motion::KEYSTROKE),
             market_flip: Default::default(),
             market_ids: Vec::new(),
@@ -60,27 +62,27 @@ impl AcpPanel {
         }
     }
 
-    pub fn prepare_to_open(&mut self, cx: &mut Context<Self>) {
+    pub fn prepare_to_open(&mut self, cx: &mut ModelCx<Self>) {
         self.view = PanelView::Home;
         self.store
             .update(cx, |store, _| store.refresh_acp_registry());
-        cx.notify();
+        cx.changed();
     }
 
-    fn navigate(&mut self, view: PanelView, window: &mut Window, cx: &mut Context<Self>) {
+    fn navigate(&mut self, view: PanelView, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if self.view != view {
             self.view = view;
             self.focus_handle.focus(window, cx);
-            cx.notify();
+            cx.changed();
         }
     }
 
     fn render_market_row(
         &self,
         agent: &AcpMarketplaceItem,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let id = agent.id.clone();
         let state = crate::motion::CrossFade::new(
             ss!("acp-install-state-{id}"),
@@ -104,7 +106,7 @@ impl AcpPanel {
                     tr!("providers.acp.installed"),
                     cx,
                 )
-                .into_any_element(),
+                .widget(),
             ));
         }
         if state.shows(1) {
@@ -116,7 +118,7 @@ impl AcpPanel {
                     cx.theme().muted_foreground,
                     cx,
                 )
-                .into_any_element(),
+                .widget(),
             ));
         }
         if state.shows(2) {
@@ -126,22 +128,22 @@ impl AcpPanel {
                     .outline_xs()
                     .loading(agent.installing)
                     .label(tr!("providers.acp.install"))
-                    .on_click(cx.listener(clone_move!(id => move |this, _, _, cx| {
+                    .on_activate(cx.handler(clone_move!(id => move |this, _, _, cx| {
                         let id = id.clone();
                         this.store.update(cx, |store, _cx| {
                             store.install_acp_agent(id);
                         });
                     })))
-                    .into_any_element(),
+                    .widget(),
             ));
         }
         kids!(material::group_row(cx)
             .id(ss!("acp-market-row-{id}"))
             .items_start()
-            .relative(), crate::material::row_hover(gpui::px(0.), cx), Icon::empty().path("icons/box.svg").muted_fg(cx), kids!(v_flex()
+            , crate::material::row_hover(0., cx), Icon::empty().path("icons/box.svg").muted_fg(cx), kids!(vstack()
                     .grow_min()
-                    .gap_0p5(), kids!(h_flex()
-                            .gap_2()
+                    .gap(2.0), kids!(hstack()
+                            .gap(8.0)
                             .items_center(), crate::typography::title(fade_text(agent.name.clone()), cx), if !agent.version.is_empty() => crate::typography::meta_mono(
                                     format!("v{}", agent.version),
                                     false,
@@ -150,11 +152,11 @@ impl AcpPanel {
                         agent.description.clone(),
                         false,
                         cx,
-                    )), state.render(layers).flex_none())
-            .into_any_element()
+                    )), state.render(layers).fixed())
+            .widget()
     }
 
-    fn render_marketplace(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_marketplace(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> Widget {
         let query = self.search.read(cx).value().trim().to_lowercase();
         let market: Rc<Vec<AcpMarketplaceItem>> = Rc::new(
             self.store
@@ -235,14 +237,14 @@ impl AcpPanel {
             layers.push((
                 0,
                 material::empty_row(notice, cx)
-                    .when(failed, |row| row.text_color(cx.theme().danger_foreground))
-                    .into_any_element(),
+                    .when(failed, |row| row.ink(cx.theme().danger_foreground))
+                    .widget(),
             ));
         }
         if state.shows(1) {
             layers.push((
                 1,
-                material::empty_row(tr_s!("providers.acp.loading"), cx).into_any_element(),
+                material::empty_row(tr_s!("providers.acp.loading"), cx).widget(),
             ));
         }
         if state.shows(2) {
@@ -257,7 +259,7 @@ impl AcpPanel {
                             let row = this.render_market_row(&market[ix], window, cx);
                             let key = keys[ix];
                             let around = this.market_rows.around(key, cx);
-                            let mut left: Vec<(String, AnyElement)> = around
+                            let mut left: Vec<(String, Widget)> = around
                                 .above
                                 .iter()
                                 .chain(&around.below)
@@ -274,63 +276,70 @@ impl AcpPanel {
                                     left.iter()
                                         .position(|(id, _)| *id == agent.id)
                                         .map(|at| left.remove(at).1)
-                                        .unwrap_or_else(|| gpui::Empty.into_any_element())
+                                        .unwrap_or_else(|| crate::scene::block().widget())
                                 },
                                 window,
                             );
                             this.market_flip.row(ix, ("acp-market-row", key), row)
                         }),
                     )
-                    .size_full(),
+                    .fill(),
                 )
-                .into_any_element(),
+                .widget(),
             ));
         }
-        let rows = state.render(layers).size_full();
-        kids!(v_flex()
-            .w_full()
-            .grow_min_h()
-            .gap_3()
-            .child(Input::new(&self.search).placeholder(tr!("providers.acp.search")))
-            .when_some(stale, |panel, stale| {
-                panel.child(
-                    stale.fade(
-                        div()
-                            .text_secondary(false, cx)
-                            .text_color(cx.theme().danger_foreground)
-                            .child(stale.value.clone()),
-                    ),
-                )
-            }), kids!(v_flex()
-                    .w_full()
+        let rows = state.render(layers).fill();
+        kids!(
+            vstack()
+                .fill_width()
+                .grow_min_h()
+                .gap(12.0)
+                .child(Input::new(&self.search).placeholder(tr!("providers.acp.search")))
+                .when_some(stale, |panel, stale| {
+                    panel.child(
+                        stale.fade(
+                            block()
+                                .text_secondary(false, cx)
+                                .ink(cx.theme().danger_foreground)
+                                .child(stale.value.clone()),
+                        ),
+                    )
+                }),
+            kids!(
+                vstack()
+                    .fill_width()
                     .grow_min_h()
-                    .relative()
-                    .rounded(material::radius_card(cx))
-                    .bg(cx.theme().muted), rows, if !window.is_inspector_picking(cx) => Scrollbar::vertical(&self.market_list).id("acp-market-scrollbar")), h_flex().w_full().child(
-                    Button::new_dbg("acp-custom-open")
-                        .ghost_sm()
-                        .icon(IconName::Plus)
-                        .label(tr!("providers.acp.custom"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.navigate(PanelView::CustomAcp, window, cx);
-                        })),
-                ))
-            .into_any_element()
+                    .round(material::radius_card(cx))
+                    .background(cx.theme().muted),
+                rows,
+                Scrollbar::vertical(&self.market_list).id("acp-market-scrollbar")
+            ),
+            hstack().fill_width().child(
+                Button::new_dbg("acp-custom-open")
+                    .ghost_sm()
+                    .icon(IconName::Plus)
+                    .label(tr!("providers.acp.custom"))
+                    .on_activate(cx.handler(|this, _, window, cx| {
+                        this.navigate(PanelView::CustomAcp, window, cx);
+                    })),
+            )
+        )
+        .widget()
     }
 
-    fn render_custom(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_custom(&self, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let (name, command, args) = (
             self.custom_name.clone(),
             self.custom_command.clone(),
             self.custom_args.clone(),
         );
         kids!(
-            v_flex().w_full().gap_3(),
+            vstack().fill_width().gap(12.0),
             Button::new("acp-custom-back")
                 .ghost_xs()
                 .icon(IconName::ArrowLeft)
                 .label(tr!("settings.back"))
-                .on_click(cx.listener(|this, _, window, cx| {
+                .on_activate(cx.handler(|this, _, window, cx| {
                     this.navigate(PanelView::Home, window, cx);
                 })),
             crate::typography::title(tr!("providers.acp.custom"), cx),
@@ -341,27 +350,27 @@ impl AcpPanel {
         )
         .when_some(self.custom_args_error.clone(), |form, error| {
             form.child(
-                div()
+                block()
                     .text_secondary(false, cx)
-                    .text_color(cx.theme().danger_foreground)
+                    .ink(cx.theme().danger_foreground)
                     .child(tr!("providers.acp.args_unreadable", error = error)),
             )
         })
         .child(
             DialogActions::new()
-                .w_full()
+                .fill_width()
                 .child(
                     Button::new("acp-custom-cancel")
                         .ghost_xs()
                         .label(tr!("settings.cancel"))
-                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                        .on_activate(|_, window, cx| window.close_dialog(cx)),
                 )
                 .child(
                     Button::new("acp-custom-add")
                         .with_variant(ButtonVariant::Primary)
                         .xsmall()
                         .label(tr!("providers.acp.add"))
-                        .on_click(cx.listener(move |this, _, window, cx| {
+                        .on_activate(cx.handler(move |this, _, window, cx| {
                             let name = name.read(cx).value().to_string();
                             let command = command.read(cx).value().to_string();
                             if name.trim().is_empty() || command.trim().is_empty() {
@@ -372,7 +381,7 @@ impl AcpPanel {
                                     Ok(args) => args,
                                     Err(error) => {
                                         this.custom_args_error = Some(error);
-                                        cx.notify();
+                                        cx.changed();
                                         return;
                                     }
                                 };
@@ -387,8 +396,8 @@ impl AcpPanel {
     }
 }
 
-impl Render for AcpPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for AcpPanel {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         const PAGES: [PanelView; 2] = [PanelView::Home, PanelView::CustomAcp];
         let current = PAGES.iter().position(|page| *page == self.view);
         let pages = crate::motion::CrossFade::new(
@@ -407,17 +416,17 @@ impl Render for AcpPanel {
             layers.push((
                 index,
                 match page {
-                    PanelView::Home => v_flex()
+                    PanelView::Home => vstack()
                         .full_min_h()
                         .child(self.render_marketplace(window, cx))
-                        .into_any_element(),
-                    PanelView::CustomAcp => self.render_custom(cx).into_any_element(),
+                        .widget(),
+                    PanelView::CustomAcp => self.render_custom(cx).widget(),
                 },
             ));
         }
-        v_flex()
+        vstack()
             .full_min_h()
-            .track_focus(&self.focus_handle)
-            .child(pages.render(layers).size_full())
+            .focus_target(&self.focus_handle)
+            .child(pages.render(layers).fill())
     }
 }

@@ -2,13 +2,14 @@ use crate::ui_prelude::*;
 use std::path::Path;
 
 use crate::material::event_card;
+use crate::scene::Activation;
 use crate::widgets::menu::ContextMenuExt as _;
 use agent::{ChangeCompleteness, FileChange};
-use gpui::{ClickEvent, Role};
+use fuju::Role;
 
 use super::super::model::{ChangeTotals, live_edit_counts};
 
-pub(crate) type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+pub(crate) type ClickHandler = Box<dyn Fn(&Activation, &mut Surface, &mut ClientUi) + 'static>;
 
 pub(crate) struct ChangedFilesHandlers {
     pub(crate) view_diff: ClickHandler,
@@ -25,8 +26,8 @@ pub(crate) fn changed_files(
     show_all: bool,
     handlers: ChangedFilesHandlers,
     motion: &crate::motion::owned::Owned,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     let ChangedFilesHandlers {
         view_diff,
         toggle_more,
@@ -40,22 +41,22 @@ pub(crate) fn changed_files(
         title = format!("{title} {}", tr!("chat.changed_files_partial"));
     }
     let counts = kids!(
-        h_flex()
-            .flex_none()
+        hstack()
+            .fixed()
             .items_center()
-            .gap_1()
-            .whitespace_nowrap()
+            .gap(4.0)
+            .single_line()
             .text_token(&theme.tokens.typography.xs)
             .font_family(theme.mono_font_family.clone()),
-        div()
-            .text_color(theme.success_foreground)
+        block()
+            .ink(theme.success_foreground)
             .child(format!("+{}", totals.added)),
-        div()
-            .text_color(theme.danger_foreground)
+        block()
+            .ink(theme.danger_foreground)
             .child(format!("\u{2212}{}", totals.deleted)),
         ..totals.uncounted_label().map(|label| {
-            div()
-                .text_color(theme.muted_foreground)
+            block()
+                .ink(theme.muted_foreground)
                 .child(format!("· {label}"))
         })
     );
@@ -85,7 +86,7 @@ pub(crate) fn changed_files(
     } else {
         changes.len().min(3)
     };
-    let mut chips: Vec<(SharedString, Chip)> = changes
+    let mut chips: Vec<(SmolStr, Chip)> = changes
         .iter()
         .take(visible)
         .map(|change| {
@@ -108,7 +109,7 @@ pub(crate) fn changed_files(
         .collect();
     if changes.len() > 3 {
         chips.push((
-            SharedString::from("more"),
+            SmolStr::from("more"),
             Chip::More(
                 if show_all {
                     tr!("chat.show_fewer_files")
@@ -120,12 +121,12 @@ pub(crate) fn changed_files(
             ),
         ));
     }
-    let mut handlers: std::collections::HashMap<SharedString, ClickHandler> = chips
+    let mut handlers: std::collections::HashMap<SmolStr, ClickHandler> = chips
         .iter()
         .map(|(key, _)| key.clone())
         .zip(open_files)
         .collect();
-    handlers.insert(SharedString::from("more"), toggle_more);
+    handlers.insert(SmolStr::from("more"), toggle_more);
     let count = chips.len() as u64;
     let cwd = cwd.to_path_buf();
     let motion = motion.clone();
@@ -134,7 +135,7 @@ pub(crate) fn changed_files(
         let row = crate::motion::keyed::keyed_owned(
             &motion,
             "changed-files",
-            crate::motion::keyed::Fold::Across(px(0.)),
+            crate::motion::keyed::Fold::Across(0.),
             chips,
             window,
             cx,
@@ -145,14 +146,12 @@ pub(crate) fn changed_files(
                 chip_element(index, &cwd, key, chip, on_click, &motion, cx)
             },
         )
-        .render(h_flex().w_full().gap_1p5().flex_wrap());
+        .render(hstack().fill_width().gap(6.0).flex_wrap());
         crate::motion::SizeGlide::new(&glide, row)
             .on_change(count)
-            .into_any_element()
+            .widget()
     });
-    content
-        .child(event_card::section(cx).child(body))
-        .into_any_element()
+    content.child(event_card::section(cx).child(body)).widget()
 }
 
 const RAIL_SHOWN: usize = 3;
@@ -166,14 +165,14 @@ pub(crate) fn changed_file_rows(
     open_files: Vec<ClickHandler>,
     toggle_more: ClickHandler,
     motion: &crate::motion::owned::Owned,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     let visible = if show_all {
         changes.len()
     } else {
         changes.len().min(RAIL_SHOWN)
     };
-    let rows: Vec<(SharedString, RailRow)> = changes
+    let rows: Vec<(SmolStr, RailRow)> = changes
         .iter()
         .take(visible)
         .zip(open_files)
@@ -203,7 +202,7 @@ pub(crate) fn changed_file_rows(
         })
         .collect();
     let more = (changes.len() > RAIL_SHOWN).then(|| {
-        let label: SharedString = if show_all {
+        let label: SmolStr = if show_all {
             tr!("chat.show_fewer_files")
         } else {
             tr!("chat.more_files", count = changes.len() - RAIL_SHOWN)
@@ -226,9 +225,9 @@ pub(crate) fn changed_file_rows(
             cx,
             |key, row, _, cx| rail_row(index, &cwd, key, row, cx),
         )
-        .render(v_flex().full_min())
+        .render(vstack().full_min())
     });
-    kids!(v_flex().full_min(), rows, ..more).into_any_element()
+    kids!(vstack().full_min(), rows, ..more).widget()
 }
 
 #[derive(Clone)]
@@ -244,55 +243,54 @@ struct RailRow {
 fn rail_row(
     index: usize,
     cwd: &Path,
-    key: &SharedString,
+    key: &SmolStr,
     row: &RailRow,
-    cx: &App,
-) -> impl gpui::IntoElement + use<> {
+    cx: &ClientUi,
+) -> impl crate::scene::IntoWidget + use<> {
     let theme = cx.theme();
     let radius = crate::material::radius_card(cx);
     let open = row.open.clone();
     let selector = key.clone();
     kids!(
         crate::material::accessible_clickable(
-            h_flex(),
+            hstack(),
             ss!("changed-file-row-{index}-{key}"),
             Role::Button,
             format!("{}: {}", tr!("chat.view_diff"), row.display),
             cx,
         )
         .dbg(format!("changed-file-row-{selector}"))
-        .on_mouse_down(gpui::MouseButton::Left, crate::chat::header::stop_press)
-        .relative()
+        .stop_press()
         .full_min()
-        .px_1()
-        .py_1()
-        .gap_2()
+        .pad_x(4.0)
+        .pad_y(4.0)
+        .gap(8.0)
         .items_center()
-        .rounded(radius)
-        .cursor_pointer()
+        .round(radius)
+        .pointer()
         .text_meta_mono(false, cx),
         crate::material::row_hover(radius, cx),
         kids!(
-            h_flex().grow_min().gap_1p5().overflow_hidden(),
-            div()
+            hstack().grow_min().gap(6.0).clip(),
+            block()
                 .clip_min()
-                .text_color(theme.foreground)
+                .ink(theme.foreground)
                 .child(fade_text(row.name.clone())),
             ..row.folder.clone().map(crate::widgets::fade_flex)
         ),
         ..row.counts.map(|(added, deleted)| {
             kids!(
-                h_flex().flex_none().gap_1().whitespace_nowrap(),
-                div()
-                    .text_color(theme.success_foreground)
+                hstack().fixed().gap(4.0).single_line(),
+                block()
+                    .ink(theme.success_foreground)
                     .child(format!("+{added}")),
-                div()
-                    .text_color(theme.danger_foreground)
+                block()
+                    .ink(theme.danger_foreground)
                     .child(format!("-{deleted}"))
             )
         })
     )
-    .on_click(move |event, window, cx| open(event, window, cx))
+    .on_activate(move |event, window, cx| open(event, window, cx))
     .context_menu({
         let path = row.path.clone();
         let cwd = cwd.to_path_buf();
@@ -319,18 +317,18 @@ enum Chip {
         path: String,
         counts: Option<(u32, u32)>,
     },
-    More(SharedString),
+    More(SmolStr),
 }
 
 fn chip_element(
     index: usize,
     cwd: &Path,
-    key: &SharedString,
+    key: &SmolStr,
     chip: &Chip,
     on_click: ClickHandler,
     motion: &crate::motion::owned::Owned,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     match chip {
         Chip::File {
             name,
@@ -340,7 +338,7 @@ fn chip_element(
         } => kids!(
             Button::new(ss!("changed-file-chip-{index}-{key}"))
                 .motion(motion)
-                .debug_selector(clone_move!(key => move || format!("changed-file-chip-{key}")))
+                .test_id(clone_move!(key => move || format!("changed-file-chip-{key}")))
                 .ghost()
                 .outline()
                 .chip()
@@ -349,17 +347,17 @@ fn chip_element(
                 .text_xs_tok(cx),
             fade_text(name.clone()),
             ..counts.map(|(added, _)| {
-                div()
-                    .text_color(cx.theme().success_foreground)
+                block()
+                    .ink(cx.theme().success_foreground)
                     .child(format!("+{added}"))
             }),
             ..counts.map(|(_, deleted)| {
-                div()
-                    .text_color(cx.theme().danger_foreground)
+                block()
+                    .ink(cx.theme().danger_foreground)
                     .child(format!("-{deleted}"))
             })
         )
-        .on_click(on_click)
+        .on_activate(on_click)
         .context_menu({
             let path = path.clone();
             let cwd = cwd.to_path_buf();
@@ -376,26 +374,26 @@ fn chip_element(
             }
         })
         .touch(crate::window_seam::is_mobile(cx))
-        .into_any_element(),
+        .widget(),
         Chip::More(label) => {
             quiet_control(("changed-files-more", index), label.clone(), on_click, cx)
                 .motion(motion)
                 .mono(cx)
-                .into_any_element()
+                .widget()
         }
     }
 }
 
 pub(crate) fn quiet_control(
-    id: impl Into<ElementId>,
-    label: SharedString,
+    id: impl Into<ViewKey>,
+    label: SmolStr,
     on_click: ClickHandler,
-    cx: &App,
+    cx: &ClientUi,
 ) -> Button {
     Button::new(id)
         .ghost_sm()
         .aria_label(label.clone())
         .text_xs_tok(cx)
-        .on_click(on_click)
-        .child(div().muted_fg(cx).child(fade_text(label)))
+        .on_activate(on_click)
+        .child(block().muted_fg(cx).child(fade_text(label)))
 }

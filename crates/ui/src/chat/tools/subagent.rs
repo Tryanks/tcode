@@ -1,5 +1,5 @@
+use crate::session::ClientUi;
 use agent::{ItemContent, ItemStatus};
-use gpui::App;
 use tcode_core::session::{EntryContent, TimelineEntry};
 
 use super::threads;
@@ -39,7 +39,7 @@ pub(in crate::chat) fn card(entry: &TimelineEntry) -> Option<Started<'_>> {
 pub(in crate::chat) fn child_thread(
     chat: &TimelineView,
     entry: &TimelineEntry,
-    cx: &App,
+    cx: &ClientUi,
 ) -> Option<String> {
     if !matches!(
         &entry.content,

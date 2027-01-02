@@ -2,7 +2,6 @@ use super::*;
 use crate::control::ActivityDay;
 use crate::store::AgentChoice;
 use crate::widgets::radio::{RadioList, RadioOption};
-use gpui_base::StyledExt as _;
 use std::rc::Rc;
 use tcode_core::control::{AgentGrant, AgentScope, ModelGrant};
 use tcode_core::settings::ChildApprovalMode;
@@ -23,11 +22,11 @@ enum ActivityState {
 
 pub(super) struct ControlSection {
     activity: Option<Result<ControlActivityPage, String>>,
-    activity_task: Option<gpui::Task<()>>,
+    activity_task: Option<crate::session::Task<()>>,
     activity_requested: bool,
     activity_filter: ControlActivityFilter,
     activity_limit: u32,
-    agent_search: std::collections::HashMap<String, (Entity<InputState>, Subscription)>,
+    agent_search: std::collections::HashMap<String, (Model<InputState>, Subscription)>,
 }
 
 impl Default for ControlSection {
@@ -134,14 +133,14 @@ fn settled(grants: Vec<AgentGrant>, choices: &[AgentChoice]) -> AgentScope {
 }
 
 fn agent_pill(
-    id: SharedString,
+    id: SmolStr,
     label: String,
     every: bool,
     compact: bool,
-    remove: impl Fn(&mut App) + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    remove: impl Fn(&mut ClientUi) + 'static,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let remove_label = ts!("agents.remove", name = label.as_str()).into();
     crate::material::removable_pill(
         id,
@@ -161,7 +160,7 @@ impl ControlSection {
 }
 
 impl SettingsPage {
-    fn refresh_control_activity(&mut self, cx: &mut Context<Self>) {
+    fn refresh_control_activity(&mut self, cx: &mut ModelCx<Self>) {
         self.control.activity_requested = true;
         let (limit, filter) = (
             self.control.activity_limit,
@@ -175,16 +174,16 @@ impl SettingsPage {
             let _ = this.update(cx, |this, cx| {
                 this.control.activity = Some(result);
                 this.control.activity_task = None;
-                cx.notify();
+                cx.changed();
             });
         }));
-        cx.notify();
+        cx.changed();
     }
 
     fn filter_control_activity(
         &mut self,
         change: impl FnOnce(&mut ControlActivityFilter),
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         change(&mut self.control.activity_filter);
         self.control.activity_limit = ACTIVITY_PAGE;
@@ -193,9 +192,9 @@ impl SettingsPage {
 
     pub(super) fn render_control(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         if !self.control.activity_requested {
             self.refresh_control_activity(cx);
         }
@@ -249,18 +248,18 @@ impl SettingsPage {
             cx,
         );
         let below = kids!(
-            v_flex().gap(crate::material::section_gap(cx)),
+            vstack().gap(crate::material::section_gap(cx)),
             self.control_agents_group(compact, window, cx),
             self.subagent_group(compact, cx),
             self.control_activity_group(compact, window, cx)
         );
 
         kids!(
-            v_flex().gap(crate::material::section_gap(cx)),
+            vstack().gap(crate::material::section_gap(cx)),
             kids!(
                 crate::material::group(cx),
                 enabled,
-                div().opacity(dim).child(machines),
+                block().opacity(dim).child(machines),
                 ..visualize
             ),
             below.opacity(dim)
@@ -270,17 +269,17 @@ impl SettingsPage {
     fn control_agents_group(
         &mut self,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let store = self.store.read(cx);
         let scope = store.settings_ref().control.agents.clone();
         let choices: Rc<[AgentChoice]> = store.agent_choices().into();
         let grants: Rc<[AgentGrant]> = held(&scope, &choices).into();
-        let page = cx.entity();
+        let page = cx.owner();
         let set = {
             let (choices, grants, page) = (choices.clone(), grants.clone(), page.clone());
-            move |profile_id: &str, grant: Option<AgentGrant>, cx: &mut App| {
+            move |profile_id: &str, grant: Option<AgentGrant>, cx: &mut ClientUi| {
                 let mut grants: Vec<AgentGrant> = grants.to_vec();
                 match (
                     grants
@@ -314,10 +313,10 @@ impl SettingsPage {
             if choice.items().len() >= SEARCHED_FROM
                 && !self.control.agent_search.contains_key(&choice.profile_id)
             {
-                let search = cx.new(|cx| InputState::new(window, cx));
+                let search = cx.model(|cx| InputState::new(window, cx));
                 let typed = cx.subscribe(&search, |_, _, event, cx| {
                     if matches!(event, InputEvent::Change) {
-                        cx.notify();
+                        cx.changed();
                     }
                 });
                 self.control
@@ -325,7 +324,7 @@ impl SettingsPage {
                     .insert(choice.profile_id.clone(), (search, typed));
             }
         }
-        let rows: Vec<AnyElement> = choices
+        let rows: Vec<Widget> = choices
             .iter()
             .map(|choice| {
                 let grant = grants
@@ -344,7 +343,7 @@ impl SettingsPage {
                     choice.provider,
                     Some(&choice.profile_id),
                 );
-                let mut pills: Vec<AnyElement> = Vec::new();
+                let mut pills: Vec<Widget> = Vec::new();
                 if every {
                     let (set, profile_id) = (set.clone(), choice.profile_id.clone());
                     pills.push(agent_pill(
@@ -377,31 +376,31 @@ impl SettingsPage {
                     ));
                 }
                 let listed = if pills.is_empty() {
-                    div()
-                        .pt(cx.theme().tokens.spacing.xs)
+                    block()
+                        .pad_top(cx.theme().tokens.spacing.xs)
                         .text_secondary(compact, cx)
                         .child(t!("agents.none"))
-                        .into_any_element()
+                        .widget()
                 } else {
-                    gpui_base::h_flex()
-                        .w_full()
+                    crate::scene::hstack()
+                        .fill_width()
                         .flex_wrap()
-                        .gap_2()
-                        .pt(cx.theme().tokens.spacing.sm)
+                        .gap(8.0)
+                        .pad_top(cx.theme().tokens.spacing.sm)
                         .children(pills)
-                        .into_any_element()
+                        .widget()
                 };
                 let selector = format!("control-agent-{}", choice.profile_id);
                 kids!(
-                    v_flex()
-                        .debug_selector(move || selector.clone())
-                        .w_full()
-                        .px(px(crate::material::CARD_INSET))
-                        .py(px(10.)),
+                    vstack()
+                        .test_id(move || selector.clone())
+                        .fill_width()
+                        .pad_x(crate::material::CARD_INSET)
+                        .pad_y(10.),
                     kids!(
-                        gpui_base::h_flex().w_full().gap_2().items_center(),
-                        div().flex_none().text_body(compact, cx).child(glyph),
-                        div()
+                        crate::scene::hstack().fill_width().gap(8.0).items_center(),
+                        block().fixed().text_body(compact, cx).child(glyph),
+                        block()
                             .grow_min()
                             .text_body(compact, cx)
                             .child(fade_text(choice.name.clone())),
@@ -409,29 +408,29 @@ impl SettingsPage {
                     ),
                     listed
                 )
-                .into_any_element()
+                .widget()
             })
             .collect();
         kids!(
-            v_flex(),
+            vstack(),
             kids!(
-                gpui_base::h_flex().items_center(),
+                crate::scene::hstack().items_center(),
                 crate::material::group_caption(t!("agents.section"), cx),
                 reset
             ),
             crate::material::grouped(rows, cx),
             crate::settings_rows::footnote(t!("agents.footnote"), compact, cx,)
         )
-        .into_any_element()
+        .widget()
     }
 
     fn control_agent_add(
         &self,
         choice: &AgentChoice,
         every: bool,
-        set: impl Fn(&str, Option<AgentGrant>, &mut App) + Clone + 'static,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        set: impl Fn(&str, Option<AgentGrant>, &mut ClientUi) + Clone + 'static,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let profile_id = choice.profile_id.clone();
         let add_key = if choice.acp() {
             "control.agents.add_agents"
@@ -451,7 +450,7 @@ impl SettingsPage {
             })
             .disabled(every);
         if every {
-            return trigger.into_any_element();
+            return trigger.widget();
         }
         let (choice, store) = (choice.clone(), self.store.clone());
         let search = self
@@ -460,7 +459,7 @@ impl SettingsPage {
             .get(&profile_id)
             .map(|(search, _)| search.clone());
         crate::material::overlay_popover(ss!("control-agent-add-popover-{profile_id}"), cx)
-            .anchor(gpui::Anchor::TopRight)
+            .anchor(crate::scene::Anchor::TopRight)
             .trigger(trigger)
             .content(move |_, window, cx| {
                 let grant = held(
@@ -483,7 +482,7 @@ impl SettingsPage {
                     .as_ref()
                     .map(|search| search.read(cx).value().to_lowercase())
                     .unwrap_or_default();
-                let popover = cx.entity();
+                let popover = cx.owner();
                 let row = |index: usize,
                            label: String,
                            detail: Option<String>,
@@ -503,30 +502,30 @@ impl SettingsPage {
                         label.clone(),
                         cx,
                     )
-                    .debug_selector(move || format!("control-agent-add-row-{index}"))
-                    .flex_none()
-                    .w_full()
+                    .test_id(move || format!("control-agent-add-row-{index}"))
+                    .fixed()
+                    .fill_width()
                     .items_center()
                     .text_body(false, cx)
-                    .cursor_pointer()
-                    .when(accent, |row| row.text_color(cx.theme().primary)), kids!(v_flex()
-                            .grow_min(), div().overflow_hidden().child(fade_text(label)), ..detail.map(|detail| {
-                                div()
-                                    .overflow_hidden()
+                    .pointer()
+                    .when(accent, |row| row.ink(cx.theme().primary)), kids!(vstack()
+                            .grow_min(), block().clip().child(fade_text(label)), ..detail.map(|detail| {
+                                block()
+                                    .clip()
                                     .text_meta_mono(false, cx)
                                     .child(fade_text(detail))
                             })), if !then_close => crate::muted_icon(IconName::Plus, cx))
-                    .on_click(move |_, window, cx| {
+                    .on_activate(move |_, window, cx| {
                         set(&profile_id, Some(next.clone()), cx);
                         popover.update(cx, |state, cx| {
                             if then_close {
                                 state.dismiss(window, cx);
                             } else {
-                                cx.notify();
+                                cx.changed();
                             }
                         });
                     })
-                    .into_any_element()
+                    .widget()
                 };
                 let mut head = Vec::new();
                 if !choice.acp() {
@@ -554,7 +553,7 @@ impl SettingsPage {
                         choice.only(all),
                     ));
                 }
-                let matching: Vec<AnyElement> = left
+                let matching: Vec<Widget> = left
                     .iter()
                     .filter(|(_, name)| query.is_empty() || name.to_lowercase().contains(&query))
                     .enumerate()
@@ -581,16 +580,16 @@ impl SettingsPage {
                         cx,
                     )
                 });
-                kids!(v_flex()
-                    .w(crate::sizing::fit_viewport(
+                kids!(vstack()
+                    .width(crate::sizing::fit_viewport(
                         280.,
                         window.viewport_size().width,
                     )), ..search.as_ref().map(|search| {
-                        div()
-                            .px_3()
-                            .pt_2()
-                            .pb_1()
-                            .border_b_1()
+                        block()
+                            .pad_x(12.0)
+                            .pad_top(8.0)
+                            .pad_bottom(4.0)
+                            .border_bottom(1.)
                             .border_color(cx.theme().border)
                             .child(
                                 Input::new(search)
@@ -601,21 +600,25 @@ impl SettingsPage {
                                     ))
                                     .appearance(false),
                             )
-                    }), v_flex().p_1().gap_0p5().children(head), crate::material::faded_hairline(cx), kids!(v_flex()
+                    }), vstack().pad(4.0).gap(2.0).children(head), crate::material::faded_hairline(cx), kids!(vstack()
                             .id("control-agent-add-list")
-                            .max_h(crate::sizing::fit_viewport(
+                            .max_height(crate::sizing::fit_viewport(
                                 260.,
                                 window.viewport_size().height,
                             ))
                             .overflow_y_scroll()
-                            .p_1()
-                            .gap_0p5(), ..matching, ..none))
-                    .into_any_element()
+                            .pad(4.0)
+                            .gap(2.0), ..matching, ..none))
+                    .widget()
             })
-            .into_any_element()
+            .widget()
     }
 
-    fn subagent_group(&mut self, compact: bool, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn subagent_group(
+        &mut self,
+        compact: bool,
+        cx: &mut ModelCx<Self>,
+    ) -> impl crate::scene::IntoWidget {
         let subagents = self.store.read(cx).settings().subagents;
         let options = [
             (
@@ -645,7 +648,7 @@ impl SettingsPage {
         ]
         .into_iter()
         .map(|(mode, id, label, description)| {
-            let page = cx.entity();
+            let page = cx.owner();
             RadioOption::new(id, tr!(label))
                 .description(tr!(description))
                 .when(mode == ChildApprovalMode::default(), |option| {
@@ -675,7 +678,7 @@ impl SettingsPage {
             SettingsPatch::OrchestrateChildWorktrees,
         );
         kids!(
-            v_flex(),
+            vstack(),
             crate::material::group_caption(t!("subagents.section"), cx),
             kids!(
                 crate::material::group(cx),
@@ -691,7 +694,7 @@ impl SettingsPage {
                 RadioList::new("child-approval")
                     .compact(compact)
                     .options(options),
-                crate::material::row_hairline(px(crate::material::CARD_INSET), cx,),
+                crate::material::row_hairline(crate::material::CARD_INSET, cx,),
                 worktrees
             ),
             crate::settings_rows::footnote(t!("subagents.footnote"), compact, cx,)
@@ -701,9 +704,9 @@ impl SettingsPage {
     fn control_activity_group(
         &self,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let state = match &self.control.activity {
             None => ActivityState::Loading,
             Some(Err(error)) => ActivityState::Failed(error.clone()),
@@ -716,39 +719,35 @@ impl SettingsPage {
             .icon(IconName::RefreshCw)
             .label(t!("settings.activity_refresh"))
             .disabled(self.control.activity_task.is_some())
-            .on_click(cx.listener(|this, _, _, cx| this.refresh_control_activity(cx)));
+            .on_activate(cx.handler(|this, _, _, cx| this.refresh_control_activity(cx)));
         let body = crate::motion::cross_fade(
             "control-activity",
             state,
             window,
             cx,
             |state, window, cx| {
-                v_flex()
-                    .w_full()
+                vstack()
+                    .fill_width()
                     .children(self.control_activity_state(state.clone(), compact, window, cx))
-                    .into_any_element()
+                    .widget()
             },
         );
         kids!(
-            v_flex(),
+            vstack(),
             kids!(
-                gpui_base::h_flex().w_full().items_end(),
-                crate::material::group_caption(t!("settings.activity"), cx).flex_1(),
-                div().pb_1().child(refresh)
+                crate::scene::hstack().fill_width().items_end(),
+                crate::material::group_caption(t!("settings.activity"), cx).grow(),
+                block().pad_bottom(4.0).child(refresh)
             ),
             ..self.control_activity_filters(compact, cx),
             body,
             ..self.control_activity_more(cx),
             crate::settings_rows::footnote(t!("settings.activity_footnote"), compact, cx,)
         )
-        .into_any_element()
+        .widget()
     }
 
-    fn control_activity_filters(
-        &self,
-        compact: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    fn control_activity_filters(&self, compact: bool, cx: &mut ModelCx<Self>) -> Option<Widget> {
         let Some(Ok(page)) = &self.control.activity else {
             return None;
         };
@@ -793,7 +792,7 @@ impl SettingsPage {
                 selected,
             )
         }));
-        let selected = |options: &[SelectRowOption<Option<String>>]| -> SharedString {
+        let selected = |options: &[SelectRowOption<Option<String>>]| -> SmolStr {
             options
                 .iter()
                 .find(|option| option.selected)
@@ -802,10 +801,10 @@ impl SettingsPage {
                 .unwrap_or_default()
         };
         let row = |id: &'static str,
-                   title: SharedString,
+                   title: SmolStr,
                    options: Vec<SelectRowOption<Option<String>>>,
                    on_select: fn(&mut ControlActivityFilter, Option<String>)| {
-            let page = cx.entity();
+            let page = cx.owner();
             crate::settings_rows::SelectRow::new(
                 id,
                 title,
@@ -836,35 +835,35 @@ impl SettingsPage {
         );
         Some(
             kids!(
-                crate::material::group(cx).mb_3(),
+                crate::material::group(cx).margin_bottom(12.0),
                 thread_row,
-                crate::material::row_hairline(px(crate::material::CARD_INSET), cx,),
+                crate::material::row_hairline(crate::material::CARD_INSET, cx,),
                 kind_row
             )
-            .into_any_element(),
+            .widget(),
         )
     }
 
-    fn control_activity_more(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn control_activity_more(&self, cx: &mut ModelCx<Self>) -> Option<Widget> {
         let Some(Ok(page)) = &self.control.activity else {
             return None;
         };
         (page.total as usize > page.entries.len()).then(|| {
-            div()
-                .pt_2()
-                .flex()
+            block()
+                .pad_top(8.0)
+                .horizontal()
                 .justify_center()
                 .child(
                     Button::new_dbg("control-activity-more")
                         .ghost_sm()
                         .label(t!("settings.activity_more"))
                         .disabled(self.control.activity_task.is_some())
-                        .on_click(cx.listener(|this, _, _, cx| {
+                        .on_activate(cx.handler(|this, _, _, cx| {
                             this.control.activity_limit += ACTIVITY_PAGE;
                             this.refresh_control_activity(cx);
                         })),
                 )
-                .into_any_element()
+                .widget()
         })
     }
 
@@ -872,9 +871,9 @@ impl SettingsPage {
         &self,
         state: ActivityState,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Vec<Widget> {
         let entries = match state.clone() {
             ActivityState::Loading => {
                 return vec![
@@ -883,7 +882,7 @@ impl SettingsPage {
                             t!("settings.activity_loading"),
                             cx,
                         ))
-                        .into_any_element(),
+                        .widget(),
                 ];
             }
             ActivityState::Failed(error) => {
@@ -893,20 +892,22 @@ impl SettingsPage {
                     compact,
                 );
                 let layout = row.row(
-                    div()
-                        .flex_1()
+                    block()
+                        .grow()
                         .text_secondary(compact, cx)
                         .child(t!("settings.activity_failed", error = error)),
                     Button::new("control-activity-retry")
                         .ghost_xs()
                         .label(t!("settings.activity_retry"))
-                        .on_click(cx.listener(|this, _, _, cx| this.refresh_control_activity(cx))),
+                        .on_activate(
+                            cx.handler(|this, _, _, cx| this.refresh_control_activity(cx)),
+                        ),
                     cx,
                 );
                 return vec![
                     crate::material::group(cx)
                         .child(row.render(layout))
-                        .into_any_element(),
+                        .widget(),
                 ];
             }
             ActivityState::Entries => match &self.control.activity {
@@ -922,7 +923,7 @@ impl SettingsPage {
                 return vec![
                     crate::material::group(cx)
                         .child(crate::material::empty_row(message, cx))
-                        .into_any_element(),
+                        .widget(),
                 ];
             }
         };
@@ -950,7 +951,7 @@ impl SettingsPage {
         let mut groups = Vec::new();
         for (day, entries) in days {
             let mut seen = std::collections::HashMap::<String, usize>::new();
-            let entries: Vec<(SharedString, ControlActivityEntry)> = entries
+            let entries: Vec<(SmolStr, ControlActivityEntry)> = entries
                 .into_iter()
                 .map(|entry| {
                     let identity = format!(
@@ -984,28 +985,28 @@ impl SettingsPage {
             );
             groups.push(
                 kids!(
-                    v_flex().gap_1(),
-                    div()
-                        .pl(px(crate::material::CARD_INSET))
+                    vstack().gap(4.0),
+                    block()
+                        .pad_left(crate::material::CARD_INSET)
                         .text_secondary(compact, cx)
                         .child(fade_text(day.label())),
                     crate::material::group(cx).child(list)
                 )
-                .into_any_element(),
+                .widget(),
             );
         }
-        vec![v_flex().gap_3().children(groups).into_any_element()]
+        vec![vstack().gap(12.0).children(groups).widget()]
     }
 }
 
 fn activity_row(
-    key: &SharedString,
+    key: &SmolStr,
     entry: &ControlActivityEntry,
-    target_held: Option<&Entity<crate::store::WorkspaceStore>>,
+    target_held: Option<&Model<crate::store::WorkspaceStore>>,
     now_secs: u64,
     compact: bool,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     let action = crate::control::action_label(&entry.action.action);
     let own = entry.action.actor_thread_id == entry.target_thread_id;
     let target = if entry.target_title.is_empty() {
@@ -1013,24 +1014,19 @@ fn activity_row(
     } else {
         entry.target_title.clone()
     };
-    let mut first = gpui_base::h_flex()
+    let mut first = crate::scene::hstack()
         .full_min()
-        .gap_2()
+        .gap(8.0)
         .text_body(compact, cx)
-        .child(div().flex_none().child(fade_text(action)));
+        .child(block().fixed().child(fade_text(action)));
     if !own {
-        first = first.child(div().grow_clip().font_medium().child(fade_text(target)));
+        first = first.child(block().grow_clip().font_medium().child(fade_text(target)));
     } else {
         first = first.spacer();
     }
-    first = first.child(
-        div()
-            .flex_none()
-            .text_secondary(compact, cx)
-            .child(fade_text(humanize_ago(
-                now_secs.saturating_sub(entry.at / 1000),
-            ))),
-    );
+    first = first.child(block().fixed().text_secondary(compact, cx).child(fade_text(
+        humanize_ago(now_secs.saturating_sub(entry.at / 1000)),
+    )));
     let actor = crate::machines::actor_label(
         &entry.action.actor_title,
         entry.action.actor_machine.as_deref(),
@@ -1048,15 +1044,15 @@ fn activity_row(
         .as_deref()
         .filter(|detail| !detail.is_empty())
         .filter(|_| crate::control::action_detail_readable(&entry.action.action));
-    let second = gpui_base::h_flex()
+    let second = crate::scene::hstack()
         .full_min()
-        .gap_2()
+        .gap(8.0)
         .text_secondary(compact, cx)
         .child(fade_box(match detail {
             Some(detail) => format!("{by} · {detail}"),
             None => by,
         }));
-    let body = kids!(v_flex().grow_min().gap_0p5(), first, second);
+    let body = kids!(vstack().grow_min().gap(2.0), first, second);
     let selector = format!("control-activity-row-{key}");
     if let Some(store) = target_held.cloned() {
         let thread_id = entry.target_thread_id.clone();
@@ -1065,23 +1061,22 @@ fn activity_row(
                 crate::material::group_row(cx),
                 ss!("control-activity-open-{key}"),
                 Role::Button,
-                SharedString::from(entry.target_title.clone()),
+                SmolStr::from(entry.target_title.clone()),
                 cx,
             )
-            .debug_selector(move || selector.clone())
-            .cursor_pointer()
-            .relative(),
-            crate::material::row_hover(px(0.), cx),
+            .test_id(move || selector.clone())
+            .pointer(),
+            crate::material::row_hover(0., cx),
             body
         )
-        .on_click(move |_, window, cx| {
+        .on_activate(move |_, window, cx| {
             crate::shell::open_thread(&store, thread_id.clone(), window, cx)
         })
-        .into_any_element()
+        .widget()
     } else {
         crate::material::group_row(cx)
-            .debug_selector(move || selector.clone())
+            .test_id(move || selector.clone())
             .child(body)
-            .into_any_element()
+            .widget()
     }
 }

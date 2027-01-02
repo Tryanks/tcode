@@ -1,5 +1,5 @@
+use crate::session::Task;
 use crate::ui_prelude::*;
-use gpui::Task;
 use std::collections::HashMap;
 use tcode_core::{session::Timeline, ui::ConversationDestination};
 use tcode_protocol::{GitStatusStatus, SessionPlan, SessionStatus};
@@ -11,18 +11,18 @@ use super::{command_output::CommandOutputReplica, history::HeldHistory};
 pub(crate) struct Revision(u64);
 
 impl Revision {
-    pub(super) fn new(cx: &mut App) -> Entity<Self> {
-        cx.new(|_| Self(0))
+    pub(super) fn new(cx: &mut ClientUi) -> Model<Self> {
+        cx.model(|_| Self(0))
     }
 
-    pub(super) fn bump(this: &Entity<Self>, cx: &mut App) {
+    pub(super) fn bump(this: &Model<Self>, cx: &mut ClientUi) {
         this.update(cx, |revision, cx| {
             revision.0 = revision.0.wrapping_add(1);
-            cx.notify();
+            cx.changed();
         });
     }
 
-    pub(super) fn watch(this: &Entity<Self>, cx: &App) -> u64 {
+    pub(super) fn watch(this: &Model<Self>, cx: &ClientUi) -> u64 {
         this.read(cx).0
     }
 }
@@ -36,14 +36,14 @@ pub(super) enum Part {
 }
 
 pub(super) struct Revisions {
-    timeline: Entity<Revision>,
-    entries: Entity<Revision>,
-    status: Entity<Revision>,
-    outputs: Entity<Revision>,
+    timeline: Model<Revision>,
+    entries: Model<Revision>,
+    status: Model<Revision>,
+    outputs: Model<Revision>,
 }
 
 impl Revisions {
-    fn new(cx: &mut App) -> Self {
+    fn new(cx: &mut ClientUi) -> Self {
         Self {
             timeline: Revision::new(cx),
             entries: Revision::new(cx),
@@ -52,7 +52,7 @@ impl Revisions {
         }
     }
 
-    pub(super) fn of(&self, part: Part) -> &Entity<Revision> {
+    pub(super) fn of(&self, part: Part) -> &Model<Revision> {
         match part {
             Part::Timeline => &self.timeline,
             Part::Entries => &self.entries,
@@ -88,7 +88,7 @@ pub(super) struct ThreadReplica {
 }
 
 impl ThreadReplica {
-    pub(super) fn new(cx: &mut App) -> Self {
+    pub(super) fn new(cx: &mut ClientUi) -> Self {
         Self {
             revisions: Revisions::new(cx),
             open: false,
@@ -134,11 +134,11 @@ impl ThreadReplica {
         self.status = Some(status);
     }
 
-    pub(super) fn watch(&self, part: Part, cx: &App) -> u64 {
+    pub(super) fn watch(&self, part: Part, cx: &ClientUi) -> u64 {
         Revision::watch(self.revisions.of(part), cx)
     }
 
-    pub(super) fn bump(&self, part: Part, cx: &mut App) {
+    pub(super) fn bump(&self, part: Part, cx: &mut ClientUi) {
         Revision::bump(self.revisions.of(part), cx);
     }
     pub(super) fn fold_held_records(&self) -> Timeline {

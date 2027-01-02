@@ -4,41 +4,22 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-[lib]
-crate-type = ["cdylib", "rlib"]
-
-[features]
-default = []
-debug-exports = []
-
-[target.'cfg(target_family = "wasm")'.dependencies]
-gpui = { package = "gpui-fast", version = "0.1.20", default-features = false }
-# The browser constructs its own platform (gpui::Application::with_platform)
-# rather than enabling the web backend's multithreaded default.
-gpui_web = { package = "gpui-fast-web", version = "0.1.20", default-features = false }
-console_error_panic_hook = "0.1"
-tcode-core = { path = "../core", default-features = false }
-tcode-protocol = { path = "../protocol", default-features = false }
-tcode-client = { path = "../client", features = ["microphone"] }
-tcode-ui = { path = "../ui", default-features = false }
+[dependencies]
 async-channel = "2"
+fuju = { path = "../fuju", default-features = false, features = ["remote-web"] }
 futures-lite = "2"
 log = "0.4"
-serde = "1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-wasm-bindgen = "=0.2.130"
-wasm-bindgen-futures = "=0.4.80"
-js-sys = "=0.3.107"
-web-sys = { version = "=0.3.107", features = [
-    "console", "Window", "Performance", "Document", "Element", "DomRect", "HtmlCanvasElement", "HtmlAnchorElement", "Node",
-    "MutationObserver", "MutationObserverInit", "MutationRecord", "NodeList",
-    "Location", "Navigator", "Storage", "WebSocket", "Event", "EventTarget", "MessageEvent",
-    "Blob", "BlobPropertyBag", "Url", "File", "FileList", "HtmlInputElement",
-    "DragEvent", "DataTransfer", "DataTransferItem", "DataTransferItemList",
-    "AbortController", "AbortSignal", "Request", "RequestCache", "RequestInit", "Response", "Headers",
-    "ReadableStream", "ReadableStreamDefaultReader",
-    "PointerEvent", "MouseEvent", "UiEvent", "HtmlElement", "HtmlTextAreaElement", "VisualViewport",
-    "MediaDevices", "MediaStream", "MediaStreamConstraints", "MediaStreamTrack", "DomException",
-    "AudioContext", "BaseAudioContext", "AudioNode", "AudioDestinationNode", "AudioWorklet",
-    "Worklet", "AudioWorkletNode", "MediaStreamAudioSourceNode", "MessagePort",
-] }
+tcode-client = { path = "../client", features = ["microphone"] }
+tcode-protocol = { path = "../protocol", default-features = false }
+tcode-traverse = { path = "../traverse", default-features = false, features = ["browser"] }
+tcode-ui = { path = "../ui", default-features = false, features = ["browser"] }
+
+[build-dependencies]
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+tungstenite = "0.30"
+ureq = { version = "3", default-features = false }

@@ -1,40 +1,35 @@
 use crate::motion::STEP;
 use crate::ui_prelude::*;
-use std::{
-    cell::RefCell,
-    collections::{HashMap, HashSet},
-    rc::Rc,
-};
+use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
-use gpui::{Bounds, Point, Subscription, WeakEntity, WindowId, deferred};
-use gpui_base::motion::{MotionStatus, Transition, transition_with_status};
+use crate::session::{Subscription, WeakModel};
+use fuju::{Point, Rect};
+
+use crate::motion::Curve;
 
 use super::{
     LIFT, child_id,
-    keyed::{FlipBounds, flip_offset, gliding},
+    keyed::{FlipBounds, flip_offset},
 };
 
-type Content = Rc<dyn Fn(f32, &mut Window, &mut App) -> AnyElement>;
+type Content = Rc<dyn Fn(f32, &mut Surface, &mut ClientUi) -> Widget>;
 
-pub(crate) fn init(cx: &mut App) {
-    gpui_base::Root::register_plugin(cx, DragGhosts::new);
-}
-
-pub(crate) struct Carried;
-
-impl Render for Carried {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        gpui::Empty
+pub(crate) fn refresh(cx: &mut ClientUi) {
+    if let Some(host) = cx
+        .try_global::<WeakModel<Layer>>()
+        .and_then(WeakModel::upgrade)
+    {
+        cx.invalidate(host.id());
     }
 }
 
 pub(crate) fn lift(
-    key: impl Into<SharedString>,
-    grab: Point<Pixels>,
-    content: impl Fn(f32, &mut Window, &mut App) -> AnyElement + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) -> Entity<Carried> {
+    key: impl Into<SmolStr>,
+    grab: Point,
+    content: impl Fn(f32, &mut Surface, &mut ClientUi) -> Widget + 'static,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) {
     let key = key.into();
     if let Some(host) = host(window, cx) {
         let pointer = window.mouse_position();
@@ -43,7 +38,7 @@ pub(crate) fn lift(
                 ghost.release();
             }
             let (at, width) = match host.slots.get(&key) {
-                Some(slot) => (slot.origin, Some(slot.size.width)),
+                Some(slot) => (slot.origin(), Some(slot.width)),
                 None => (pointer - grab, None),
             };
             host.ghosts.push(Ghost {
@@ -58,13 +53,12 @@ pub(crate) fn lift(
                 shown: 1.,
             });
             host.next += 1;
-            cx.notify();
+            cx.changed();
         });
     }
-    cx.new(|_| Carried)
 }
 
-pub(crate) fn land_in(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+pub(crate) fn land_in(bounds: Rect, window: &mut Surface, cx: &mut ClientUi) {
     let Some(host) = host(window, cx) else {
         return;
     };
@@ -79,20 +73,20 @@ pub(crate) fn land_in(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App)
                 into: Some(bounds),
                 toward: None,
             };
-            cx.notify();
+            cx.changed();
         }
     });
 }
 
 pub(crate) fn slot(
-    key: impl Into<SharedString>,
-    element: impl IntoElement,
-    window: &Window,
-    cx: &App,
-) -> AnyElement {
+    key: impl Into<SmolStr>,
+    element: impl IntoWidget,
+    window: &Surface,
+    cx: &ClientUi,
+) -> Widget {
     let key = key.into();
     let Some(host) = host(window, cx) else {
-        return element.into_any_element();
+        return element.widget();
     };
     let host = host.read(cx);
     let cover = host
@@ -103,43 +97,30 @@ pub(crate) fn slot(
         .map(Ghost::cover);
     let slots = host.slots.clone();
     let seen = host.seen.clone();
-    super::wrap_prepaint(
-        None,
-        div()
-            .when_some(cover, |slot, opacity| slot.opacity(opacity))
-            .child(element)
-            .into_any_element(),
-        move |_, bounds, child, window, cx| {
-            let place = Bounds::new(bounds.origin - gliding(), bounds.size);
-            slots.measure(&key, Point::default(), place);
+    block()
+        .when_some(cover, |slot, opacity| slot.opacity(opacity))
+        .child(element)
+        .widget()
+        .positioned(move |at, _, _| {
+            slots.measure(&key, at.placement_offset, at.bounds());
             seen.borrow_mut().insert(key.clone());
-            child.as_mut().expect("child").prepaint(window, cx);
-        },
-    )
+        })
 }
 
-pub(crate) fn lifted<E: Styled>(el: E, lift: f32) -> E {
+pub(crate) fn lifted<E: Decorate>(el: E, lift: f32) -> E {
     let mut el = el.shadow_lg();
-    for shadow in el.style().box_shadow.iter_mut().flatten() {
-        shadow.color.a *= lift.clamp(0., 1.);
+    for shadow in &mut el.style().props.shadows {
+        shadow.color = shadow.color.opacity(lift);
     }
     el
 }
 
-fn host(window: &Window, cx: &App) -> Option<Entity<Layer>> {
-    cx.try_global::<Layers>()?
-        .0
-        .get(&window.window_handle().window_id())?
-        .upgrade()
+fn host(_: &Surface, cx: &ClientUi) -> Option<Model<Layer>> {
+    cx.try_global::<WeakModel<Layer>>()?.upgrade()
 }
 
-#[derive(Default)]
-struct Layers(HashMap<WindowId, WeakEntity<Layer>>);
-
-impl gpui::Global for Layers {}
-
 pub(crate) struct DragGhosts {
-    layer: Entity<Layer>,
+    layer: Model<Layer>,
     _layer_changed: Subscription,
 }
 
@@ -147,16 +128,16 @@ struct Layer {
     ghosts: Vec<Ghost>,
     next: u64,
     slots: FlipBounds,
-    seen: Rc<RefCell<HashSet<SharedString>>>,
+    seen: Rc<RefCell<HashSet<SmolStr>>>,
 }
 
 struct Ghost {
     id: u64,
-    key: SharedString,
+    key: SmolStr,
     content: Content,
-    grab: Point<Pixels>,
-    width: Option<Pixels>,
-    at: Point<Pixels>,
+    grab: Point,
+    width: Option<f32>,
+    at: Point,
     flight: Flight,
     fresh: bool,
     shown: f32,
@@ -165,8 +146,8 @@ struct Ghost {
 enum Flight {
     Carried,
     Landing {
-        into: Option<Bounds<Pixels>>,
-        toward: Option<(Toward, Point<Pixels>)>,
+        into: Option<Rect>,
+        toward: Option<(Toward, Point)>,
     },
 }
 
@@ -196,44 +177,35 @@ impl Ghost {
 }
 
 impl DragGhosts {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let layer = cx.new(|_| Layer {
+    pub(crate) fn new(_: &mut Surface, cx: &mut ModelCx<Self>) -> Self {
+        let layer = cx.model(|_| Layer {
             ghosts: Vec::new(),
             next: 0,
             slots: FlipBounds::default(),
             seen: Rc::default(),
         });
-        let layers = &mut cx.default_global::<Layers>().0;
-        layers.retain(|_, layer| layer.upgrade().is_some());
-        layers.insert(window.window_handle().window_id(), layer.downgrade());
+        cx.set_global(layer.downgrade());
         Self {
-            _layer_changed: cx.observe(&layer, |_, _, cx| cx.notify()),
+            _layer_changed: cx.observe(&layer, |_, _, cx| cx.changed()),
             layer,
         }
     }
 }
 
-impl gpui_base::RootPlugin for DragGhosts {}
-
-impl Render for DragGhosts {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for DragGhosts {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let layer = self.layer.read(cx);
         let seen = std::mem::take(&mut *layer.seen.borrow_mut());
         layer.slots.retain(|key| seen.contains(key));
         if layer.ghosts.is_empty() {
-            return div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_0()
-                .into_any_element();
+            return block().absolute().top(0.0).left(0.0).size(0.0).widget();
         }
-        self.layer.update(cx, |layer, cx| layer.render(window, cx))
+        self.layer.update(cx, |layer, cx| layer.view(window, cx))
     }
 }
 
 impl Layer {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> Widget {
         if !cx.has_active_drag() {
             for ghost in &mut self.ghosts {
                 ghost.release();
@@ -243,22 +215,22 @@ impl Layer {
         let mut drawn = Vec::with_capacity(self.ghosts.len());
         let slots = self.slots.clone();
         self.ghosts.retain_mut(|ghost| {
-            let id = ElementId::from(("drag-ghost", ghost.id as usize));
+            let id = ViewKey::from(("drag-ghost", ghost.id as usize));
             let lift_id = child_id(&id, "lift");
             if std::mem::take(&mut ghost.fresh) {
                 crate::motion::step(lift_id.clone(), 0f32, window, cx);
             }
             let carried = matches!(ghost.flight, Flight::Carried);
-            let lift = transition_with_status(
+            let (lift, landed) = super::Clock::Element.glide(
                 lift_id,
                 if carried { 1f32 } else { 0. },
-                Transition::new(STEP),
+                &Curve::STEP,
                 window,
                 cx,
             );
             let slot = slots.get(&ghost.key);
             if let Some(slot) = slot {
-                ghost.width = Some(slot.size.width);
+                ghost.width = Some(slot.width);
             }
             let (at, shown, rest) = match &mut ghost.flight {
                 Flight::Carried => {
@@ -275,7 +247,7 @@ impl Layer {
                 Flight::Landing { into, toward } => {
                     let (heading, target) = match (*into, slot) {
                         (Some(rect), _) => (Toward::Rect, rect.center() - ghost.grab),
-                        (None, Some(slot)) => (Toward::Slot, slot.origin),
+                        (None, Some(slot)) => (Toward::Slot, slot.origin()),
                         (None, None) => (Toward::Here, toward.map_or(ghost.at, |(_, last)| last)),
                     };
                     let jump = toward.map_or(ghost.at, |(_, last)| last) - target;
@@ -289,12 +261,10 @@ impl Layer {
                         cx,
                     );
                     let shown = match heading {
-                        Toward::Slot => (lift.value * 2.).min(1.),
-                        Toward::Rect | Toward::Here => lift.value,
+                        Toward::Slot => (lift * 2.).min(1.),
+                        Toward::Rect | Toward::Here => lift,
                     };
-                    let settled = lift.value <= 0.
-                        && matches!(lift.status, MotionStatus::Finished | MotionStatus::Idle)
-                        && offset == Point::default();
+                    let settled = lift <= 0. && landed && offset == Point::default();
                     (target + offset, shown, settled)
                 }
             };
@@ -304,29 +274,27 @@ impl Layer {
             ghost.at = at;
             ghost.shown = shown;
             let key = ghost.key.clone();
-            let content = (ghost.content)(lift.value, window, cx);
+            let content = (ghost.content)(lift, window, cx);
             drawn.push(
-                deferred(
-                    div()
-                        .id(id)
-                        .dbg(format!("drag-ghost-{key}"))
-                        .absolute()
-                        .left(at.x)
-                        .top(at.y - LIFT / 2. * lift.value)
-                        .when_some(ghost.width, |ghost, width| ghost.w(width))
-                        .opacity(shown)
-                        .child(content),
-                )
-                .with_priority(1),
+                block()
+                    .pointer_events(fuju::PointerEvents::None)
+                    .id(id)
+                    .dbg(format!("drag-ghost-{key}"))
+                    .absolute()
+                    .left(at.x)
+                    .top(at.y - LIFT / 2. * lift)
+                    .when_some(ghost.width, |ghost, width| ghost.width(width))
+                    .opacity(shown)
+                    .child(content),
             );
             true
         });
-        div()
+        block()
             .absolute()
-            .top_0()
-            .left_0()
-            .size_0()
+            .top(0.0)
+            .left(0.0)
+            .size(0.0)
             .children(drawn)
-            .into_any_element()
+            .widget()
     }
 }

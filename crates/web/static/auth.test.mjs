@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { authenticate, deviceIdentity } from './auth.mjs';
+import { authenticate, deviceIdentity, forgetDevice } from './auth.mjs';
 
 test('password authentication sets up only unconfigured hosts and stops on setup failure', async () => {
   const device = { device_id: 'browser-id', device_name: 'Browser' };
@@ -30,4 +30,14 @@ test('a browser mints its device id once and reuses it on later logins', () => {
   const first = deviceIdentity(storage, () => 'minted-id');
   assert.deepEqual(first, { device_id: 'minted-id', device_name: 'Browser' });
   assert.deepEqual(deviceIdentity(storage, () => { throw new Error('must reuse'); }), first);
+});
+
+test('a disconnected page cannot forget a later sign-in from another tab', () => {
+  const device = { host_id: 'host', origin: 'https://example.org', token: 'current' };
+  const data = new Map([['tcode.hosts', JSON.stringify([device])], ['tcode.last_host', 'host']]);
+  const storage = { getItem: key => data.get(key) ?? null, removeItem: key => data.delete(key) };
+  forgetDevice(storage, { ...device, token: 'old' });
+  assert.equal(data.get('tcode.last_host'), 'host');
+  forgetDevice(storage, device);
+  assert.equal(data.has('tcode.last_host'), false);
 });

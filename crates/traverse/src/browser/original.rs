@@ -1,6 +1,8 @@
 use std::{io, sync::Arc, time::Duration};
 
-use tcode_client::original::{OpenedOriginal, error};
+use tcode_client::original::{
+    OpenedOriginal, OriginalFuture, OriginalOpener, OriginalReader, error,
+};
 use tcode_protocol::{OriginalMetadata, OriginalTarget, Principal, ProtocolError};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
@@ -218,4 +220,38 @@ async fn failure<S: AsyncWrite + Unpin>(stream: &mut S, error: ProtocolError) ->
         _ => "500 Internal Server Error",
     };
     response(stream, status, "text/plain", error.message.as_bytes()).await
+}
+
+impl OriginalOpener for super::PageHost {
+    fn open(&self, target: OriginalTarget) -> OriginalFuture<'static, OpenedOriginal> {
+        let page = self.clone();
+        Box::pin(async move {
+            if !page.online() {
+                return Err(error("Browser disconnected"));
+            }
+            let shared = &page.shared;
+            let admitted = shared
+                .mux
+                .open_original(Principal::Full, target, shared.policy)
+                .await?;
+            Ok(OpenedOriginal {
+                metadata: admitted.source.metadata.clone(),
+                reader: Box::new(Original::Own(admitted)),
+            })
+        })
+    }
+}
+
+impl OriginalReader for Original {
+    fn read(&mut self) -> OriginalFuture<'_, Option<Vec<u8>>> {
+        Box::pin(self.next())
+    }
+    fn cancel(&mut self) {
+        match self {
+            Self::Own(admitted) => {
+                admitted.source.blocks.close();
+            }
+            Self::Machine(opened) => opened.reader.cancel(),
+        }
+    }
 }

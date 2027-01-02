@@ -1,8 +1,9 @@
+use crate::session::{ClientUi, Model};
+use crate::test_frames::Driver;
 use agent::{
     AgentEvent, ItemContent, ProviderKind, TurnStatus,
     test_support::{ev, item},
 };
-use gpui::{App, AppContext as _, Entity, TestAppContext};
 use tcode_core::{
     project::{Project, SessionMeta},
     session::{EntryContent, ReviewComment, ReviewSide, StoredEvent},
@@ -38,14 +39,14 @@ fn index_envelope(event: ServerEvent) -> EventEnvelope {
 }
 
 fn rc_subscribe<E: 'static + Clone>(
-    entity: &Entity<WorkspaceStore>,
-    cx: &mut TestAppContext,
+    entity: &Model<WorkspaceStore>,
+    cx: &mut Driver,
 ) -> std::rc::Rc<std::cell::RefCell<Vec<E>>>
 where
-    WorkspaceStore: gpui::EventEmitter<E>,
+    WorkspaceStore: crate::session::Emits<E>,
 {
     let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    cx.update(|cx| {
+    cx.with_client(|cx| {
         let events = events.clone();
         cx.subscribe(entity, move |_, event: &E, _| {
             events.borrow_mut().push(event.clone());
@@ -97,14 +98,14 @@ struct ScriptedSpace {
     link: tcode_client::HostLink,
     scope: std::rc::Rc<std::cell::RefCell<tcode_protocol::Scope>>,
     requests: std::rc::Rc<std::cell::RefCell<Vec<tcode_protocol::ClientMessage>>>,
-    _worker: gpui::Task<()>,
-    _pump: gpui::Task<()>,
+    _worker: crate::session::Task<()>,
+    _pump: crate::session::Task<()>,
 }
 
 impl ScriptedSpace {
-    fn new(cx: &mut TestAppContext) -> Self {
+    fn new(cx: &mut Driver) -> Self {
         use tcode_protocol::{ClientPayload, CommandResponse, HostMessage, Scope};
-        cx.update(crate::test_client::init);
+        cx.with_client(crate::test_client::init);
         let (to_host, requests) = async_channel::unbounded::<String>();
         let (replies, from_host) = async_channel::unbounded::<String>();
         let link = tcode_client::HostLink::new_remote(to_host, from_host, None);
@@ -129,11 +130,11 @@ impl ScriptedSpace {
         let recorded = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let worker_scope = scope.clone();
         let worker_recorded = recorded.clone();
-        let _pump = cx.background_executor.spawn({
+        let _pump = cx.with_client(|cx| cx.local.clone()).spawn({
             let link = link.clone();
             async move { link.pump().await }
         });
-        let _worker = cx.update(|cx| {
+        let _worker = cx.with_client(|cx| {
             cx.spawn(async move |_| {
                 while let Ok(line) = requests.recv().await {
                     let request = tcode_protocol::decode_client_line(&line).unwrap();
@@ -283,7 +284,7 @@ impl ScriptedSpace {
         }
     }
 
-    fn store(&mut self, cx: &mut TestAppContext) -> gpui::Entity<WorkspaceStore> {
+    fn store(&mut self, cx: &mut Driver) -> crate::session::Model<WorkspaceStore> {
         let workspace = self.attach_with(None, cx);
         self.wait_baseline(&workspace, cx);
         workspace
@@ -292,9 +293,9 @@ impl ScriptedSpace {
     fn attach_with(
         &mut self,
         client: Option<std::rc::Rc<dyn tcode_client::host::ClientHost>>,
-        cx: &mut TestAppContext,
-    ) -> gpui::Entity<WorkspaceStore> {
-        cx.new(|cx| {
+        cx: &mut Driver,
+    ) -> crate::session::Model<WorkspaceStore> {
+        cx.model(|cx| {
             WorkspaceStore::new_attached(
                 self.link.clone(),
                 WorkspaceAttachment::Remote {
@@ -310,13 +311,13 @@ impl ScriptedSpace {
 
     fn wait_until(
         &self,
-        workspace: &gpui::Entity<WorkspaceStore>,
-        cx: &mut TestAppContext,
+        workspace: &crate::session::Model<WorkspaceStore>,
+        cx: &mut Driver,
         what: &str,
         ready: impl Fn(&WorkspaceStore) -> bool,
     ) {
         for _ in 0..32 {
-            cx.run_until_parked();
+            cx.flush();
             if workspace.read_with(cx, |s, _| ready(s)) {
                 return;
             }
@@ -324,19 +325,19 @@ impl ScriptedSpace {
         panic!("timed out waiting for {what}");
     }
 
-    fn wait_baseline(&self, workspace: &gpui::Entity<WorkspaceStore>, cx: &mut TestAppContext) {
+    fn wait_baseline(&self, workspace: &crate::session::Model<WorkspaceStore>, cx: &mut Driver) {
         self.wait_until(workspace, cx, "space baseline", |s| s.baseline_ready());
     }
 
-    fn resolve<T: 'static>(&self, task: gpui::Task<T>, cx: &mut TestAppContext) -> T {
+    fn resolve<T: 'static>(&self, task: crate::session::Task<T>, cx: &mut Driver) -> T {
         let out = std::rc::Rc::new(std::cell::RefCell::new(None));
         let slot = out.clone();
-        cx.update(|cx| {
+        cx.with_client(|cx| {
             cx.spawn(async move |_| *slot.borrow_mut() = Some(task.await))
                 .detach();
         });
         for _ in 0..32 {
-            cx.run_until_parked();
+            cx.flush();
             if let Some(value) = out.borrow_mut().take() {
                 return value;
             }
@@ -345,8 +346,9 @@ impl ScriptedSpace {
     }
 }
 
-#[gpui::test]
-fn unreadable_member_settings_are_reported_and_never_written_over(cx: &mut TestAppContext) {
+#[test]
+fn unreadable_member_settings_are_reported_and_never_written_over() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let saved = serde_json::json!("not this device's settings");
     let device = std::rc::Rc::new(
@@ -359,8 +361,8 @@ fn unreadable_member_settings_are_reported_and_never_written_over(cx: &mut TestA
             },
         ),
     );
-    cx.update(crate::test_client::init);
-    cx.update(|cx| crate::device::DevicePreferences::install(device.clone(), cx));
+    cx.with_client(crate::test_client::init);
+    cx.with_client(|cx| crate::device::DevicePreferences::install(device.clone(), cx));
     let mut space = ScriptedSpace::new(cx);
     let workspace = space.attach_with(Some(device.clone()), cx);
     let reported = rc_subscribe::<super::RuntimeEvent>(&workspace, cx);
@@ -372,7 +374,7 @@ fn unreadable_member_settings_are_reported_and_never_written_over(cx: &mut TestA
         )]
     ));
     workspace.update(cx, |store, cx| store.cycle_project_sort(cx));
-    cx.run_until_parked();
+    cx.flush();
     assert_ne!(
         workspace.read_with(cx, |store, _| store.project_sort()),
         Settings::default().project_sort
@@ -383,10 +385,11 @@ fn unreadable_member_settings_are_reported_and_never_written_over(cx: &mut TestA
     );
 }
 
-#[gpui::test]
-fn what_a_newer_machine_sent_past_this_version_is_said_to_the_user_once(cx: &mut TestAppContext) {
+#[test]
+fn what_a_newer_machine_sent_past_this_version_is_said_to_the_user_once() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    cx.update(crate::test_client::init);
+    cx.with_client(crate::test_client::init);
     let mut space = ScriptedSpace::new(cx);
     let workspace = space.store(cx);
     let reported = rc_subscribe::<super::RuntimeEvent>(&workspace, cx);
@@ -403,7 +406,7 @@ fn what_a_newer_machine_sent_past_this_version_is_said_to_the_user_once(cx: &mut
         store.receive(unreadable(Topic::Settings), cx);
         store.receive(unreadable(Topic::Providers), cx);
     });
-    cx.run_until_parked();
+    cx.flush();
     let name = workspace.read_with(cx, |store, _| store.remote_host_name().unwrap().to_owned());
     assert_eq!(
         reported.borrow().as_slice(),
@@ -415,24 +418,25 @@ fn what_a_newer_machine_sent_past_this_version_is_said_to_the_user_once(cx: &mut
     );
 }
 
-#[gpui::test]
-fn member_settings_are_saved_among_the_device_preferences(cx: &mut TestAppContext) {
+#[test]
+fn member_settings_are_saved_among_the_device_preferences() {
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_client::host::ClientHost as _;
     use tcode_core::settings::SidebarLayout;
-    cx.update(crate::test_client::init);
+    cx.with_client(crate::test_client::init);
     let root = ScratchDir::new("member-settings-saved");
     std::fs::create_dir_all(&*root).unwrap();
     let device = std::rc::Rc::new(tcode_traverse::NativeClientHost::new(
         root.0.clone(),
         "member",
     ));
-    cx.update(|cx| crate::device::DevicePreferences::install(device.clone(), cx));
+    cx.with_client(|cx| crate::device::DevicePreferences::install(device.clone(), cx));
     let mut space = ScriptedSpace::new(cx);
     let workspace = space.attach_with(Some(device.clone()), cx);
     space.wait_baseline(&workspace, cx);
     workspace.update(cx, |store, cx| store.cycle_project_sort(cx));
-    cx.run_until_parked();
-    cx.update(|cx| {
+    cx.flush();
+    cx.with_client(|cx| {
         crate::device::DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx)
     });
     let sort = workspace.read_with(cx, |store, _| store.project_sort());
@@ -445,12 +449,11 @@ fn member_settings_are_saved_among_the_device_preferences(cx: &mut TestAppContex
     assert_eq!(saved.sidebar_layout, Some(SidebarLayout::Grouped));
 }
 
-#[gpui::test]
-fn a_second_account_lists_the_cli_catalog_and_a_third_party_endpoint_only_its_card(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn a_second_account_lists_the_cli_catalog_and_a_third_party_endpoint_only_its_card() {
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_core::settings::{EnvVar, ProviderProfile, ProviderSettings};
-    cx.update(crate::test_client::init);
+    cx.with_client(crate::test_client::init);
     let (store, _outgoing, incoming, _link, _pump) =
         crate::test_client::scripted_store(WorkspaceAttachment::Local, cx);
     let profile = |settings| ProviderProfile {
@@ -502,7 +505,7 @@ fn a_second_account_lists_the_cli_catalog_and_a_third_party_endpoint_only_its_ca
     ] {
         crate::test_client::push_event(&incoming, topic, event);
     }
-    cx.run_until_parked();
+    cx.flush();
     let ids = |store: &WorkspaceStore, profile: &str| {
         store
             .picker_models_for_profile(profile)
@@ -517,14 +520,15 @@ fn a_second_account_lists_the_cli_catalog_and_a_third_party_endpoint_only_its_ca
     });
 }
 
-#[gpui::test]
-fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut TestAppContext) {
+#[test]
+fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect() {
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_protocol::{ClientPayload, Scope, ServerEvent, Subscription};
-    cx.update(crate::test_client::init);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.with_client(crate::test_client::init);
+    cx.set_reduce_motion(true);
     let mut host = ScriptedSpace::new(cx);
     let workspace = host.store(cx);
-    cx.run_until_parked();
+    cx.flush();
     workspace.read_with(cx, |store, _| {
         assert_eq!(
             store
@@ -560,20 +564,20 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
             }
         ]
     );
-    cx.update(|cx| {
+    cx.with_client(|cx| {
         crate::device::DevicePreferences::set_sidebar_layout(
             tcode_core::settings::SidebarLayout::Grouped,
             cx,
         )
     });
-    let window_state = cx.new(|_| crate::window_state::WindowState::default());
-    let (_sidebar, cx) = cx.add_window_view(|_, cx| {
+    let window_state = cx.model(|_| crate::window_state::WindowState::default());
+    let (_sidebar, cx) = cx.mount(|_, cx| {
         crate::sidebar::SessionsSidebar::new(vec![workspace.clone()], window_state, cx)
     });
-    cx.simulate_resize(gpui::size(gpui::px(360.), gpui::px(800.)));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(cx.debug_bounds("project-header-shared").is_some());
-    assert!(cx.debug_bounds("sidebar-thread-shared-thread").is_some());
+    cx.resize(fuju::Size::new(360., 800.));
+    crate::test_frames::draw(cx);
+    assert!(cx.bounds("project-header-shared").is_some());
+    assert!(cx.bounds("sidebar-thread-shared-thread").is_some());
     *host.scope.borrow_mut() = Scope::Space {
         space_id: "space-two".into(),
         space_name: "Moved".into(),
@@ -662,20 +666,21 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
         providers: vec![],
         policy: tcode_protocol::SpacePolicy::unrestricted(),
     };
-    let send_full_scope = |store: &mut WorkspaceStore, cx: &mut gpui::Context<WorkspaceStore>| {
-        store.receive(
-            envelope(
-                Topic::Scope,
-                ServerEvent::ScopeSnapshot {
-                    scope: Scope::Full,
-                    host_unix_ms: crate::time::now_millis(cx),
-                    view_only: false,
-                    home: None,
-                },
-            ),
-            cx,
-        );
-    };
+    let send_full_scope =
+        |store: &mut WorkspaceStore, cx: &mut crate::session::ModelCx<WorkspaceStore>| {
+            store.receive(
+                envelope(
+                    Topic::Scope,
+                    ServerEvent::ScopeSnapshot {
+                        scope: Scope::Full,
+                        host_unix_ms: crate::time::now_millis(cx),
+                        view_only: false,
+                        home: None,
+                    },
+                ),
+                cx,
+            );
+        };
     workspace.update(cx, |store, cx| {
         let state = tcode_client::ConnectionState::Reconnecting {
             attempt: 1,
@@ -688,9 +693,9 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
             !store.can_manage_host(),
             "an uncorrelated scope cannot establish a role while pending"
         );
-        cx.notify();
+        cx.changed();
     });
-    cx.run_until_parked();
+    cx.flush();
     assert!(
         cx.update(|_, cx| crate::remote::spaces::for_store(&workspace, cx))
             .is_none()
@@ -718,11 +723,12 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
     );
 }
 
-#[gpui::test]
-fn member_sidebar_and_read_preferences_change_without_host_commands(cx: &mut TestAppContext) {
+#[test]
+fn member_sidebar_and_read_preferences_change_without_host_commands() {
+    let cx = &mut crate::test_frames::Driver::new();
     let mut host = ScriptedSpace::new(cx);
     let workspace = host.store(cx);
-    cx.run_until_parked();
+    cx.flush();
     host.requests.borrow_mut().clear();
     workspace.update(cx, |store, cx| {
         store.toggle_project_collapsed("shared".into(), cx);
@@ -756,7 +762,7 @@ fn member_sidebar_and_read_preferences_change_without_host_commands(cx: &mut Tes
             }]
         );
     });
-    cx.run_until_parked();
+    cx.flush();
     assert!(
         host.requests
             .borrow()
@@ -766,8 +772,9 @@ fn member_sidebar_and_read_preferences_change_without_host_commands(cx: &mut Tes
 }
 
 #[cfg(preview_backend)]
-#[gpui::test]
-fn preview_reads_the_attachment_route_when_saved_hosts_are_stale(cx: &mut TestAppContext) {
+#[test]
+fn preview_reads_the_attachment_route_when_saved_hosts_are_stale() {
+    let cx = &mut crate::test_frames::Driver::new();
     use std::rc::Rc;
     use tcode_client::host::{ClientHost as _, LiveHost};
     let root = crate::store::tests::scratch_root("preview-route");
@@ -801,7 +808,7 @@ fn preview_reads_the_attachment_route_when_saved_hosts_are_stale(cx: &mut TestAp
     let current_host = LiveHost::with_tunnels(host.clone(), std::sync::Arc::new(NoTunnels));
     let (to_host, _outgoing) = async_channel::unbounded();
     let (_incoming, from_host) = async_channel::unbounded();
-    let store = cx.new(|cx| {
+    let store = cx.model(|cx| {
         WorkspaceStore::new_attached(
             tcode_client::HostLink::new_remote(to_host, from_host, None),
             WorkspaceAttachment::Remote {
@@ -815,7 +822,7 @@ fn preview_reads_the_attachment_route_when_saved_hosts_are_stale(cx: &mut TestAp
     });
     host.addrs = vec!["192.168.1.161:47420".into()];
     current_host.authenticated(&host);
-    cx.update(|cx| assert_eq!(store.read(cx).preview_proxy().unwrap().unwrap().0, host));
+    cx.with_client(|cx| assert_eq!(store.read(cx).preview_proxy().unwrap().unwrap().0, host));
     assert_eq!(
         client.load_hosts().unwrap()[0].addrs,
         ["192.168.31.5:47420"]
@@ -824,9 +831,10 @@ fn preview_reads_the_attachment_route_when_saved_hosts_are_stale(cx: &mut TestAp
 }
 
 #[cfg(preview_backend)]
-#[gpui::test]
-fn preview_requests_for_an_unviewed_thread_reach_the_panel(cx: &mut TestAppContext) {
-    cx.update(crate::markdown::init);
+#[test]
+fn preview_requests_for_an_unviewed_thread_reach_the_panel() {
+    let cx = &mut crate::test_frames::Driver::new();
+    cx.with_client(crate::markdown::init);
     let (store, _requests, _replies, _link) =
         crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     let requests = store.read_with(cx, |store, _| store.remote_preview_requests());
@@ -873,12 +881,13 @@ fn cycle_reconnect(store: &mut WorkspaceStore) {
     }
 }
 
-#[gpui::test]
-fn scripted_host_send_waits_for_ack_and_rejection_offers_retry(cx: &mut TestAppContext) {
+#[test]
+fn scripted_host_send_waits_for_ack_and_rejection_offers_retry() {
+    let cx = &mut crate::test_frames::Driver::new();
     let host = ScriptedHost::manual(WorkspaceAttachment::Local, cx);
     let store = host.store.clone();
-    cx.update(crate::markdown::init);
-    let deliveries = |cx: &TestAppContext| {
+    cx.with_client(crate::markdown::init);
+    let deliveries = |cx: &Driver| {
         store.read_with(cx, |store, cx| {
             store.delivery_messages_for(store.sole_thread().as_deref(), cx)
         })
@@ -922,7 +931,7 @@ fn scripted_host_send_waits_for_ack_and_rejection_offers_retry(cx: &mut TestAppC
         store.chat_loading_for(store.sole_thread().as_deref(), cx)
     }));
 
-    let window_state = cx.new(|_| crate::window_state::WindowState::default());
+    let window_state = cx.model(|_| crate::window_state::WindowState::default());
     let (_chat, visual) = crate::chat::tests::add_chat_window(cx, |window, cx| {
         crate::chat::ChatView::new(
             store.clone(),
@@ -1020,8 +1029,9 @@ fn scripted_host_send_waits_for_ack_and_rejection_offers_retry(cx: &mut TestAppC
     host.link.close();
 }
 
-#[gpui::test]
-fn archived_list_coalesces_revisions_and_reports_failures(cx: &mut TestAppContext) {
+#[test]
+fn archived_list_coalesces_revisions_and_reports_failures() {
+    let cx = &mut crate::test_frames::Driver::new();
     let revision_event = |revision| {
         index_envelope(ServerEvent::IndexSummaryReplaced(
             tcode_protocol::IndexSummary {
@@ -1052,7 +1062,7 @@ fn archived_list_coalesces_revisions_and_reports_failures(cx: &mut TestAppContex
         s.receive(revision_event(10), cx);
         s.hold_archived_sessions(cx);
     });
-    cx.run_until_parked();
+    cx.flush();
     let asked = archived_queries(&host);
     assert_eq!(asked.len(), 1);
     host.reply_query(
@@ -1063,7 +1073,7 @@ fn archived_list_coalesces_revisions_and_reports_failures(cx: &mut TestAppContex
         )),
     );
     host.poll();
-    cx.run_until_parked();
+    cx.flush();
     store.read_with(cx, |s, _| {
         assert_eq!(
             s.archived_failure(),
@@ -1072,13 +1082,13 @@ fn archived_list_coalesces_revisions_and_reports_failures(cx: &mut TestAppContex
         assert!(!s.archived_loading());
     });
     store.update(cx, |s, cx| s.receive(revision_event(10), cx));
-    cx.run_until_parked();
+    cx.flush();
     assert!(
         archived_queries(&host).is_empty(),
         "same revision is not asked again"
     );
     store.update(cx, |s, cx| s.receive(revision_event(11), cx));
-    cx.run_until_parked();
+    cx.flush();
     assert_eq!(archived_queries(&host).len(), 1);
     host.link.close();
 
@@ -1088,23 +1098,23 @@ fn archived_list_coalesces_revisions_and_reports_failures(cx: &mut TestAppContex
         s.receive(revision_event(10), cx);
         s.hold_archived_sessions(cx);
     });
-    cx.run_until_parked();
+    cx.flush();
     let first = archived_queries(&host);
     assert_eq!(first.len(), 1);
     store.update(cx, |s, cx| {
         s.receive(revision_event(11), cx);
         s.receive(revision_event(12), cx);
     });
-    cx.run_until_parked();
+    cx.flush();
     reply_archived(&host, first[0], 10, "Stale title");
     host.poll();
-    cx.run_until_parked();
+    cx.flush();
     let second = archived_queries(&host);
     assert_eq!(second.len(), 1);
     assert!(store.read_with(cx, |s, _| s.archived_loading()));
     reply_archived(&host, second[0], 12, "Current title");
     host.poll();
-    cx.run_until_parked();
+    cx.flush();
     store.read_with(cx, |s, _| {
         let a = s.archived_replica.as_ref().unwrap();
         assert_eq!(
@@ -1113,12 +1123,12 @@ fn archived_list_coalesces_revisions_and_reports_failures(cx: &mut TestAppContex
         );
     });
     store.update(cx, |s, cx| s.receive(revision_event(13), cx));
-    cx.run_until_parked();
+    cx.flush();
     let third = archived_queries(&host);
     assert_eq!(third.len(), 1);
     reply_archived(&host, third[0], 13, "Renamed again");
     host.poll();
-    cx.run_until_parked();
+    cx.flush();
     store.update(cx, |s, cx| {
         cycle_reconnect(s);
         s.receive(
@@ -1133,12 +1143,12 @@ fn archived_list_coalesces_revisions_and_reports_failures(cx: &mut TestAppContex
             cx,
         );
     });
-    cx.run_until_parked();
+    cx.flush();
     let reconnect = archived_queries(&host);
     assert_eq!(reconnect.len(), 1);
     reply_archived(&host, reconnect[0], 1, "New host baseline");
     host.poll();
-    cx.run_until_parked();
+    cx.flush();
     store.update(cx, |store, cx| {
         assert_eq!(
             store.archived_replica.as_ref().unwrap().sessions[0].title,
@@ -1156,9 +1166,10 @@ fn archived_list_coalesces_revisions_and_reports_failures(cx: &mut TestAppContex
     host.link.close();
 }
 
-#[gpui::test]
-fn threads_wait_for_baseline_before_rendering_empty(cx: &mut TestAppContext) {
-    cx.update(crate::test_client::init);
+#[test]
+fn threads_wait_for_baseline_before_rendering_empty() {
+    let cx = &mut crate::test_frames::Driver::new();
+    cx.with_client(crate::test_client::init);
     for remote in [true, false] {
         let attachment = if remote {
             WorkspaceAttachment::Remote {
@@ -1171,17 +1182,17 @@ fn threads_wait_for_baseline_before_rendering_empty(cx: &mut TestAppContext) {
         let host = ScriptedHost::manual(attachment, cx);
         let store = host.store.clone();
         let window_state =
-            cx.new(|_| crate::window_state::WindowState::default().with_compact(true));
-        let (_sidebar, cx) = cx.add_window_view(|_, cx| {
+            cx.model(|_| crate::window_state::WindowState::default().with_compact(true));
+        let (_sidebar, cx) = cx.mount(|_, cx| {
             crate::sidebar::SessionsSidebar::new(vec![store.clone()], window_state, cx)
         });
         crate::test_frames::resize_phone(cx);
         assert_eq!(
-            cx.debug_bounds("baseline-loading").is_some(),
+            cx.bounds("baseline-loading").is_some(),
             remote,
             "skeleton before Index only over remote link"
         );
-        assert!(cx.debug_bounds("threads-empty").is_none());
+        assert!(cx.bounds("threads-empty").is_none());
         store.update(cx, |store, cx| {
             store.receive(
                 envelope(
@@ -1194,11 +1205,11 @@ fn threads_wait_for_baseline_before_rendering_empty(cx: &mut TestAppContext) {
             cx.emit(super::StoreChange {
                 topic: super::TopicKind::Index,
             });
-            cx.notify();
+            cx.changed();
         });
         crate::test_frames::draw(cx);
         assert!(
-            cx.debug_bounds("threads-empty").is_some(),
+            cx.bounds("threads-empty").is_some(),
             "the baseline replaces what waited for it"
         );
     }
@@ -1221,8 +1232,9 @@ fn threads_wait_for_baseline_before_rendering_empty(cx: &mut TestAppContext) {
     unseeded.link.close();
 }
 
-#[gpui::test]
-fn deleted_thread_keeps_its_pending_and_rejected_send_visible(cx: &mut TestAppContext) {
+#[test]
+fn deleted_thread_keeps_its_pending_and_rejected_send_visible() {
+    let cx = &mut crate::test_frames::Driver::new();
     let mut live = LiveHost::new(cx, "tcode-deleted-pending", |disk, root| {
         disk.upsert_project(&project_at("p", root)).unwrap();
         disk.upsert_meta(&thread(root, "deleted", "p", None))
@@ -1284,8 +1296,9 @@ fn deleted_thread_keeps_its_pending_and_rejected_send_visible(cx: &mut TestAppCo
     live.shutdown_all(cx, vec![elsewhere]);
 }
 
-#[gpui::test]
-fn rapid_selection_is_immediate_idempotent_and_retires_old_loads(cx: &mut TestAppContext) {
+#[test]
+fn rapid_selection_is_immediate_idempotent_and_retires_old_loads() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (workspace, outgoing, _incoming, host) =
         crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     workspace.update(cx, |store, cx| {
@@ -1336,8 +1349,9 @@ fn rapid_selection_is_immediate_idempotent_and_retires_old_loads(cx: &mut TestAp
     });
 }
 
-#[gpui::test]
-fn rapid_thread_revisit_keeps_cached_history_when_old_replies_arrive(cx: &mut TestAppContext) {
+#[test]
+fn rapid_thread_revisit_keeps_cached_history_when_old_replies_arrive() {
+    let cx = &mut crate::test_frames::Driver::new();
     for old_first in [false, true] {
         for empty in [false, true] {
             let (workspace, _outgoing, _incoming, host) =
@@ -1393,8 +1407,9 @@ fn rapid_thread_revisit_keeps_cached_history_when_old_replies_arrive(cx: &mut Te
     }
 }
 
-#[gpui::test]
-fn paged_history_keeps_event_and_turn_cursors_absolute(cx: &mut TestAppContext) {
+#[test]
+fn paged_history_keeps_event_and_turn_cursors_absolute() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (workspace, outgoing, _incoming, host) =
         crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     workspace.update(cx, |store, cx| {
@@ -1450,8 +1465,9 @@ fn paged_history_keeps_event_and_turn_cursors_absolute(cx: &mut TestAppContext) 
     });
 }
 
-#[gpui::test]
-fn a_full_remote_device_attributes_only_space_members(cx: &mut TestAppContext) {
+#[test]
+fn a_full_remote_device_attributes_only_space_members() {
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_core::session::{Author, StoredEvent};
     let (workspace, _outgoing, _incoming, _link) = crate::test_client::manual_store(
         WorkspaceAttachment::Remote {
@@ -1495,7 +1511,7 @@ fn a_full_remote_device_attributes_only_space_members(cx: &mut TestAppContext) {
     use super::MessageSource::User;
     workspace.update(cx, |store, cx| {
         store.show_alone("shared".into(), cx);
-        let source = |store: &WorkspaceStore, id: &str, cx: &App| {
+        let source = |store: &WorkspaceStore, id: &str, cx: &ClientUi| {
             store.message_source_for(store.sole_thread().as_deref(), id, cx)
         };
         store.receive(snapshot(vec![message("owner", None)]), cx);
@@ -1522,8 +1538,9 @@ fn a_full_remote_device_attributes_only_space_members(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui::test]
-fn an_agent_message_names_its_sender_in_the_old_store_order(cx: &mut TestAppContext) {
+#[test]
+fn an_agent_message_names_its_sender_in_the_old_store_order() {
+    let cx = &mut crate::test_frames::Driver::new();
     use super::{Arrival, MessageSource};
     use tcode_core::control::action;
     use tcode_core::session::{
@@ -1624,8 +1641,9 @@ fn an_agent_message_names_its_sender_in_the_old_store_order(cx: &mut TestAppCont
     });
 }
 
-#[gpui::test]
-fn a_thread_is_reported_read_once_its_conversation_loads(cx: &mut TestAppContext) {
+#[test]
+fn a_thread_is_reported_read_once_its_conversation_loads() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (workspace, outgoing, _incoming, _link) =
         crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     let reads = || {
@@ -1739,7 +1757,7 @@ fn session_snapshot(session_id: &str, from: u64, records: Vec<StoredEvent>) -> E
     )
 }
 
-fn live_turn(workspace: &gpui::Entity<WorkspaceStore>, cx: &TestAppContext) -> Option<u64> {
+fn live_turn(workspace: &crate::session::Model<WorkspaceStore>, cx: &Driver) -> Option<u64> {
     workspace.read_with(cx, |store, cx| {
         store
             .with_timeline_for(
@@ -1757,8 +1775,9 @@ fn live_turn(workspace: &gpui::Entity<WorkspaceStore>, cx: &TestAppContext) -> O
     })
 }
 
-#[gpui::test]
-fn the_status_settles_the_running_turn_whichever_topic_arrives_first(cx: &mut TestAppContext) {
+#[test]
+fn the_status_settles_the_running_turn_whichever_topic_arrives_first() {
+    let cx = &mut crate::test_frames::Driver::new();
     let status = draft_status();
     let id = status.session_id.clone();
     let status_event = |running: Option<u64>, question| {
@@ -1791,7 +1810,7 @@ fn the_status_settles_the_running_turn_whichever_topic_arrives_first(cx: &mut Te
     for status_first in [false, true] {
         let (workspace, _outgoing, _incoming, _link) =
             crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
-        let open_question = |cx: &TestAppContext| {
+        let open_question = |cx: &Driver| {
             workspace.read_with(cx, |store, cx| {
                 store
                     .composer_state_for(store.sole_thread().as_deref(), cx)
@@ -1838,8 +1857,9 @@ fn the_status_settles_the_running_turn_whichever_topic_arrives_first(cx: &mut Te
     }
 }
 
-#[gpui::test]
-fn open_threads_each_read_their_own_replica(cx: &mut TestAppContext) {
+#[test]
+fn open_threads_each_read_their_own_replica() {
+    let cx = &mut crate::test_frames::Driver::new();
     let a = draft_status();
     let mut b = with_running_turn(&a, None, Some(question()));
     b.session_id = "thread-b".into();
@@ -1853,7 +1873,7 @@ fn open_threads_each_read_their_own_replica(cx: &mut TestAppContext) {
         store.receive(status_envelope(&b), cx);
         store.receive(session_snapshot(&b.session_id, 0, vec![reply(2)]), cx);
     });
-    let shown = |store: &WorkspaceStore, id: &str, cx: &App| {
+    let shown = |store: &WorkspaceStore, id: &str, cx: &ClientUi| {
         (
             store
                 .composer_state_for(Some(id), cx)
@@ -1894,8 +1914,9 @@ fn open_threads_each_read_their_own_replica(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui::test]
-fn a_window_cut_inside_the_running_turn_is_timed_from_the_host(cx: &mut TestAppContext) {
+#[test]
+fn a_window_cut_inside_the_running_turn_is_timed_from_the_host() {
+    let cx = &mut crate::test_frames::Driver::new();
     let status = with_running_turn(
         &draft_status(),
         Some(tcode_core::session::RunningTurn {
@@ -1912,7 +1933,7 @@ fn a_window_cut_inside_the_running_turn_is_timed_from_the_host(cx: &mut TestAppC
         store.receive(status_envelope(&status), cx);
         store.receive(session_snapshot(&id, 3, vec![reply(4_000)]), cx);
     });
-    cx.run_until_parked();
+    cx.flush();
     assert_eq!(live_turn(&workspace, cx), Some(1_000));
     assert!(
         !std::iter::from_fn(|| outgoing.try_recv().ok())
@@ -1947,11 +1968,15 @@ impl WorkspaceStore {
         open.into_iter().next()
     }
 
-    pub(crate) fn sole_status(&self, cx: &App) -> Option<&tcode_protocol::SessionStatus> {
+    pub(crate) fn sole_status(&self, cx: &ClientUi) -> Option<&tcode_protocol::SessionStatus> {
         self.session_status_for(self.sole_thread().as_deref(), cx)
     }
 
-    pub(crate) fn show_alone(&mut self, session_id: String, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn show_alone(
+        &mut self,
+        session_id: String,
+        cx: &mut crate::session::ModelCx<Self>,
+    ) {
         self.creation_request_generation = self.creation_request_generation.wrapping_add(1);
         self.draft_fallback_pending = false;
         self.remember_project_of(&session_id);
@@ -1964,32 +1989,127 @@ impl WorkspaceStore {
             self.selection_moved_on();
             self.open_thread(&session_id, cx);
         }
-        cx.notify();
+        cx.changed();
     }
 
-    pub(crate) fn leave_threads(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn leave_threads(&mut self, cx: &mut crate::session::ModelCx<Self>) {
         self.selection_moved_on();
         self.draft_fallback_pending = false;
         for shown in self.open_threads() {
             self.close_thread(&shown, cx);
         }
-        cx.notify();
+        cx.changed();
     }
 }
 
 #[cfg(preview_backend)]
-#[gpui::test]
-fn show_here_moves_a_threads_preview_between_clients(
-    desk_cx: &mut TestAppContext,
-    laptop_cx: &mut TestAppContext,
-) {
+#[test]
+fn reclaiming_the_same_preview_after_reconnect_keeps_the_page() {
+    use super::{PreviewPlace, PreviewReleased};
+    use tcode_protocol::{PreviewClient, PreviewSession, PreviewTab};
+
+    for session_first in [false, true] {
+        let cx = &mut Driver::new();
+        let (workspace, _outgoing, _incoming, _link) =
+            crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
+        let releases = rc_subscribe::<PreviewReleased>(&workspace, cx);
+        let here = workspace.update(cx, |store, cx| {
+            store.show_alone("one".into(), cx);
+            PreviewClient {
+                id: store.preview.client_id().into(),
+                name: "Phone".into(),
+                on_host: false,
+            }
+        });
+        let page = PreviewSession {
+            session_id: "one".into(),
+            renderer: Some(here.clone()),
+            tabs: vec![PreviewTab {
+                url: Some("http://localhost:5173/".into()),
+                canvas: None,
+            }],
+            ..PreviewSession::default()
+        };
+        let assignment = |sessions| {
+            envelope(
+                Topic::Preview {
+                    client: here.clone(),
+                },
+                ServerEvent::PreviewRenderingReplaced(sessions),
+            )
+        };
+        let snapshot = |page| {
+            envelope(
+                Topic::PreviewSession {
+                    session_id: "one".into(),
+                },
+                ServerEvent::PreviewSessionReplaced(page),
+            )
+        };
+        let send = |cx: &mut Driver, event| {
+            workspace.update(cx, |store, cx| store.receive(event, cx));
+            cx.flush();
+        };
+        let place =
+            |cx: &Driver| workspace.read_with(cx, |store, cx| store.preview_place("one", cx));
+        send(cx, assignment(vec![page.clone()]));
+        assert_eq!(place(cx), PreviewPlace::Here);
+        let unassigned = snapshot(PreviewSession {
+            renderer: None,
+            ..page.clone()
+        });
+        let mut events = [assignment(Vec::new()), unassigned];
+        if session_first {
+            events.reverse();
+        }
+        for event in events {
+            send(cx, event);
+        }
+        assert_eq!(place(cx), PreviewPlace::Settling);
+        workspace.update(cx, |store, _| {
+            assert!(!store.renders_preview("one"));
+            store.claim_preview("one");
+        });
+        send(cx, assignment(vec![page.clone()]));
+        assert_eq!(place(cx), PreviewPlace::Here);
+        assert!(releases.borrow().is_empty());
+
+        send(cx, assignment(Vec::new()));
+        let mut changed = page.clone();
+        changed.renderer = None;
+        changed.tabs[0].url = Some("http://localhost:5173/other".into());
+        send(cx, snapshot(changed));
+        assert_eq!(releases.borrow().len(), 1);
+        assert_eq!(
+            workspace
+                .read_with(cx, |store, _| store.preview_url("one"))
+                .as_deref(),
+            Some("http://localhost:5173/other")
+        );
+
+        send(cx, assignment(vec![page.clone()]));
+        send(cx, assignment(Vec::new()));
+        workspace.update(cx, |store, cx| {
+            store.apply_scope(&tcode_protocol::Scope::Full, true, cx);
+        });
+        send(cx, assignment(vec![page]));
+        assert_eq!(releases.borrow().len(), 2);
+        assert_eq!(place(cx), PreviewPlace::Settling);
+    }
+}
+
+#[cfg(preview_backend)]
+#[test]
+fn show_here_moves_a_threads_preview_between_clients() {
+    let desk_cx = &mut Driver::new();
+    let laptop_cx = &mut Driver::new();
     use crate::store::{PreviewPlace, PreviewReleased};
     let live = LiveHost::new(desk_cx, "preview-handover", |disk, root| {
         disk.upsert_project(&project_at("p", root)).unwrap();
         disk.upsert_meta(&thread(root, "one", "p", None)).unwrap();
     });
     let mux = live.mux();
-    let client = |name: &str, cx: &mut TestAppContext| {
+    let client = |name: &str, cx: &mut Driver| {
         let connection = mux.attach(
             tcode_protocol::Principal::Full,
             tcode_client::attachment::AttachmentPolicy::network(),
@@ -1998,7 +2118,9 @@ fn show_here_moves_a_threads_preview_between_clients(
             connection.to_host,
             connection.from_host,
         ));
-        cx.update(|cx| crate::device::DevicePreferences::set_device_name(Some(name.into()), cx));
+        cx.with_client(|cx| {
+            crate::device::DevicePreferences::set_device_name(Some(name.into()), cx)
+        });
         let store = driver.workspace(cx);
         store.update(cx, |store, cx| store.show_alone("one".into(), cx));
         (driver, store)
@@ -2006,20 +2128,20 @@ fn show_here_moves_a_threads_preview_between_clients(
     let (mut desk_driver, desk) = client("Desk", desk_cx);
     let (mut laptop_driver, laptop) = client("Laptop", laptop_cx);
     let released = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    let _released = desk_cx.update(|cx| {
+    let _released = desk_cx.with_client(|cx| {
         let released = released.clone();
         cx.subscribe(&desk, move |_, event: &PreviewReleased, _| {
             released.borrow_mut().push(event.session_id.clone())
         })
     });
-    let place = |store: &gpui::Entity<WorkspaceStore>, cx: &TestAppContext| {
+    let place = |store: &crate::session::Model<WorkspaceStore>, cx: &Driver| {
         store.read_with(cx, |store, cx| store.preview_place("one", cx))
     };
     let mut settle =
-        |desk_cx: &mut TestAppContext,
-         laptop_cx: &mut TestAppContext,
+        |desk_cx: &mut Driver,
+         laptop_cx: &mut Driver,
          what: &str,
-         ready: &mut dyn FnMut(&mut TestAppContext, &mut TestAppContext) -> bool| {
+         ready: &mut dyn FnMut(&mut Driver, &mut Driver) -> bool| {
             loop {
                 desk_driver.step(desk_cx);
                 laptop_driver.step(laptop_cx);
@@ -2073,10 +2195,9 @@ fn show_here_moves_a_threads_preview_between_clients(
     live.shutdown_all(desk_cx, vec![desk_driver, laptop_driver]);
 }
 
-#[gpui::test]
-fn reconnect_replays_current_index_fingerprint_and_retains_replicas_until_baselines_arrive(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn reconnect_replays_current_index_fingerprint_and_retains_replicas_until_baselines_arrive() {
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_client::{ConnectionFailure, ConnectionState};
     let root = ScratchDir::new("baseline-replay");
     let disk = SessionStore::open_at(root.0.clone()).unwrap();
@@ -2275,8 +2396,9 @@ fn reconnect_replays_current_index_fingerprint_and_retains_replicas_until_baseli
     forwarder.join().unwrap();
 }
 
-#[gpui::test]
-fn a_conversation_whose_terminal_exited_comes_back_with_its_drawer_closed(cx: &mut TestAppContext) {
+#[test]
+fn a_conversation_whose_terminal_exited_comes_back_with_its_drawer_closed() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (workspace, _outgoing, _incoming, _link) =
         crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     let mut base = draft_status();
@@ -2293,7 +2415,7 @@ fn a_conversation_whose_terminal_exited_comes_back_with_its_drawer_closed(cx: &m
         }
         status_envelope(&status)
     };
-    let terminals = |cx: &TestAppContext| {
+    let terminals = |cx: &Driver| {
         workspace.read_with(cx, |store, cx| {
             store
                 .session_status_for(Some("one"), cx)
@@ -2301,7 +2423,7 @@ fn a_conversation_whose_terminal_exited_comes_back_with_its_drawer_closed(cx: &m
                 .unwrap_or_default()
         })
     };
-    let drawer_open = |cx: &TestAppContext| {
+    let drawer_open = |cx: &Driver| {
         workspace.read_with(cx, |store, _| {
             store
                 .panel_state_for(store.sole_thread().as_deref())
@@ -2330,8 +2452,9 @@ fn a_conversation_whose_terminal_exited_comes_back_with_its_drawer_closed(cx: &m
     assert!(terminals(cx).is_empty());
 }
 
-#[gpui::test]
-fn a_command_the_host_refuses_is_shown_in_the_hosts_words(cx: &mut TestAppContext) {
+#[test]
+fn a_command_the_host_refuses_is_shown_in_the_hosts_words() {
+    let cx = &mut crate::test_frames::Driver::new();
     let mut host = LiveHost::new(cx, "refused-command", |_, _| {});
     let reported = rc_subscribe::<super::RuntimeEvent>(&host.store, cx);
 
@@ -2341,6 +2464,7 @@ fn a_command_the_host_refuses_is_shown_in_the_hosts_words(cx: &mut TestAppContex
         )))
     });
     host.round_trip(cx);
+    cx.until(|_| (!reported.borrow().is_empty()).then_some(()));
     let refusal = Settings::default()
         .apply(tcode_core::settings::SettingsPatch::AutoSettleAfterDays(
             Some(0.5),
@@ -2357,8 +2481,8 @@ fn a_command_the_host_refuses_is_shown_in_the_hosts_words(cx: &mut TestAppContex
 }
 
 fn selected_status(
-    cx: &TestAppContext,
-    workspace: &gpui::Entity<WorkspaceStore>,
+    cx: &Driver,
+    workspace: &crate::session::Model<WorkspaceStore>,
     session_id: &str,
 ) -> bool {
     workspace.read_with(cx, |store, cx| {
@@ -2368,8 +2492,9 @@ fn selected_status(
     })
 }
 
-#[gpui::test]
-fn settled_pages_are_held_beside_the_index(cx: &mut TestAppContext) {
+#[test]
+fn settled_pages_are_held_beside_the_index() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (store, requests, replies, link) =
         crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     let root = std::path::Path::new("/project");
@@ -2382,7 +2507,7 @@ fn settled_pages_are_held_beside_the_index(cx: &mut TestAppContext) {
         projects: Vec::new(),
     };
     let index = || carried.clone();
-    let receive_index = |cx: &mut TestAppContext| {
+    let receive_index = |cx: &mut Driver| {
         store.update(cx, |store, cx| {
             store.receive(index_envelope(ServerEvent::IndexSnapshot(index())), cx);
         });
@@ -2397,7 +2522,7 @@ fn settled_pages_are_held_beside_the_index(cx: &mut TestAppContext) {
         except_projects: Vec::new(),
     };
     store.update(cx, |store, cx| store.want_settled(&scope, 1, cx));
-    cx.run_until_parked();
+    cx.flush();
     let query = std::iter::from_fn(|| requests.try_recv().ok())
         .map(|line| tcode_protocol::decode_client_line(&line).unwrap())
         .find(|message| {
@@ -2426,9 +2551,9 @@ fn settled_pages_are_held_beside_the_index(cx: &mut TestAppContext) {
         )),
     );
     crate::test_client::poll_link(&link);
-    cx.run_until_parked();
+    cx.flush();
 
-    let held = |cx: &mut TestAppContext| {
+    let held = |cx: &mut Driver| {
         store.read_with(cx, |store, _| {
             let held = store.settled_held();
             (
@@ -2447,8 +2572,9 @@ fn settled_pages_are_held_beside_the_index(cx: &mut TestAppContext) {
     link.close();
 }
 
-#[gpui::test]
-fn delete_confirmation_counts_archived_descendants(cx: &mut TestAppContext) {
+#[test]
+fn delete_confirmation_counts_archived_descendants() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (store, requests, replies, link) =
         crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
     let root = std::path::Path::new("/project");
@@ -2470,7 +2596,7 @@ fn delete_confirmation_counts_archived_descendants(cx: &mut TestAppContext) {
         );
     });
 
-    let fetch = |cx: &mut TestAppContext| {
+    let fetch = |cx: &mut Driver| {
         let count = std::rc::Rc::new(std::cell::Cell::new(None));
         let result = count.clone();
         store.update(cx, |s, cx| {
@@ -2478,7 +2604,7 @@ fn delete_confirmation_counts_archived_descendants(cx: &mut TestAppContext) {
             cx.spawn(async move |_, _| result.set(Some(task.await)))
                 .detach();
         });
-        cx.run_until_parked();
+        cx.flush();
         count
     };
 
@@ -2492,7 +2618,7 @@ fn delete_confirmation_counts_archived_descendants(cx: &mut TestAppContext) {
             archived("grandchild", "child"),
         ]),
     );
-    cx.run_until_parked();
+    cx.flush();
     assert_eq!(count.take(), Some(Ok(3)));
 
     let count = fetch(cx);
@@ -2505,7 +2631,7 @@ fn delete_confirmation_counts_archived_descendants(cx: &mut TestAppContext) {
             "the index could not be read",
         )),
     );
-    cx.run_until_parked();
+    cx.flush();
     assert_eq!(
         count.take(),
         Some(Err("the index could not be read".to_owned()))
@@ -2513,15 +2639,16 @@ fn delete_confirmation_counts_archived_descendants(cx: &mut TestAppContext) {
     link.close();
 }
 
-#[gpui::test]
-fn delete_all_archived_counts_unarchived_descendants_once(cx: &mut TestAppContext) {
+#[test]
+fn delete_all_archived_counts_unarchived_descendants_once() {
+    let cx = &mut crate::test_frames::Driver::new();
     let root = std::path::Path::new("/project");
     let archived = |id: &str, parent: Option<&str>| {
         let mut meta = thread(root, id, "p", parent);
         meta.archived_at = Some(1);
         meta
     };
-    let delete_all = |cx: &mut TestAppContext, index, archived| {
+    let delete_all = |cx: &mut Driver, index, archived| {
         let (store, requests, replies, link) =
             crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
         store.update(cx, |s, cx| {
@@ -2532,13 +2659,13 @@ fn delete_all_archived_counts_unarchived_descendants_once(cx: &mut TestAppContex
             );
             s.hold_archived_sessions(cx);
         });
-        cx.run_until_parked();
+        cx.flush();
         answer_archived(&requests, &replies, &link, archived_reply(archived));
-        cx.run_until_parked();
+        cx.flush();
         let deletion = store.read_with(cx, |s, _| s.archived_deletion()).unwrap();
         let counts = (deletion.archived, deletion.unarchived);
         store.update(cx, |s, _| s.delete_archived(deletion));
-        cx.run_until_parked();
+        cx.flush();
         let deleted: Vec<String> = std::iter::from_fn(|| requests.try_recv().ok())
             .filter_map(
                 |line| match tcode_protocol::decode_client_line(&line).unwrap().payload {
@@ -2575,8 +2702,9 @@ fn delete_all_archived_counts_unarchived_descendants_once(cx: &mut TestAppContex
     );
 }
 
-#[gpui::test]
-fn archiving_the_viewed_child_returns_to_its_parent(cx: &mut TestAppContext) {
+#[test]
+fn archiving_the_viewed_child_returns_to_its_parent() {
+    let cx = &mut crate::test_frames::Driver::new();
     let mut host = LiveHost::new(cx, "archive-to-parent", |disk, root| {
         disk.upsert_project(&project_at("p", root))
             .expect("persist project");
@@ -2647,8 +2775,9 @@ fn archiving_the_viewed_child_returns_to_its_parent(cx: &mut TestAppContext) {
     host.shutdown(cx);
 }
 
-#[gpui::test]
-fn a_draft_beside_an_open_thread_leaves_it_open(cx: &mut TestAppContext) {
+#[test]
+fn a_draft_beside_an_open_thread_leaves_it_open() {
+    let cx = &mut crate::test_frames::Driver::new();
     let mut host = LiveHost::bare(cx, "draft-beside", |disk, root| {
         disk.upsert_project(&project_at("p", root)).unwrap();
         disk.upsert_meta(&thread(root, "first", "p", None)).unwrap();
@@ -2687,8 +2816,9 @@ fn a_draft_beside_an_open_thread_leaves_it_open(cx: &mut TestAppContext) {
     host.shutdown(cx);
 }
 
-#[gpui::test]
-fn a_baseline_subscribes_every_open_thread(cx: &mut TestAppContext) {
+#[test]
+fn a_baseline_subscribes_every_open_thread() {
+    let cx = &mut crate::test_frames::Driver::new();
     let live = LiveHost::new(cx, "baseline-every-thread", |disk, root| {
         disk.upsert_project(&project_at("p", root)).unwrap();
         for id in ["one", "two"] {
@@ -2697,7 +2827,7 @@ fn a_baseline_subscribes_every_open_thread(cx: &mut TestAppContext) {
     });
     let mux = live.mux();
     let mut driver = attach(&mux);
-    let workspace = cx.new(|cx| {
+    let workspace = cx.model(|cx| {
         let mut store = WorkspaceStore::new_attached(
             driver.link.clone(),
             WorkspaceAttachment::Local,
@@ -2719,8 +2849,9 @@ fn a_baseline_subscribes_every_open_thread(cx: &mut TestAppContext) {
     live.shutdown_all(cx, vec![driver]);
 }
 
-#[gpui::test]
-fn index_and_settings_replicas_follow_representative_commands(cx: &mut TestAppContext) {
+#[test]
+fn index_and_settings_replicas_follow_representative_commands() {
+    let cx = &mut crate::test_frames::Driver::new();
     let mut seed_session_id = String::new();
     let mut seed_project_id = String::new();
     let live = LiveHost::new(cx, "tcode-replica-consistency-test", |disk, root| {
@@ -2805,7 +2936,7 @@ fn index_and_settings_replicas_follow_representative_commands(cx: &mut TestAppCo
 
     let mut fresh_driver = attach(&mux);
     let fresh = fresh_driver.workspace(cx);
-    let replicas = |store: &gpui::Entity<WorkspaceStore>, cx: &TestAppContext| {
+    let replicas = |store: &crate::session::Model<WorkspaceStore>, cx: &Driver| {
         store.read_with(cx, |store, _| {
             (
                 serde_json::to_value(&store.index_replica.0).unwrap(),
@@ -2826,8 +2957,9 @@ fn index_and_settings_replicas_follow_representative_commands(cx: &mut TestAppCo
     live.shutdown_all(cx, vec![driver, fresh_driver]);
 }
 
-#[gpui::test]
-fn session_status_replica_matches_live_after_queue_change(cx: &mut TestAppContext) {
+#[test]
+fn session_status_replica_matches_live_after_queue_change() {
+    let cx = &mut crate::test_frames::Driver::new();
     let mut session_id = String::new();
     let live = LiveHost::with_services(
         cx,
@@ -2915,10 +3047,9 @@ fn session_status_replica_matches_live_after_queue_change(cx: &mut TestAppContex
     live.shutdown_all(cx, vec![driver, fresh_driver]);
 }
 
-#[gpui::test]
-fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions() {
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::chat::tests::{record_thread, thread_meta};
     let (first, second) = (
         thread_meta(Some(ProviderKind::ClaudeCode)),
@@ -2974,7 +3105,7 @@ fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions(
             })
         })
     });
-    let rewound_to = |session_id: &str, checkpoint: &str, cx: &TestAppContext| {
+    let rewound_to = |session_id: &str, checkpoint: &str, cx: &Driver| {
         workspace.read_with(cx, |store, cx| {
             store
                 .with_timeline_for(
@@ -2991,7 +3122,7 @@ fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions(
         })
     };
     let answer = |driver: &mut LocalHostDriver,
-                  cx: &mut TestAppContext,
+                  cx: &mut Driver,
                   provider: &tcode_runtime::app::ScriptedProvider,
                   prefill: &str| {
         let (checkpoint_id, mode) = loop {
@@ -3020,7 +3151,7 @@ fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions(
     };
 
     let rewind_and_answer = |host: &mut LiveHost,
-                             cx: &mut TestAppContext,
+                             cx: &mut Driver,
                              session_id: &str,
                              turn: usize,
                              provider: &tcode_runtime::app::ScriptedProvider,
@@ -3100,8 +3231,9 @@ fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions(
     host.shutdown(cx);
 }
 
-#[gpui::test]
-fn deleting_a_background_project_keeps_the_selected_thread(cx: &mut TestAppContext) {
+#[test]
+fn deleting_a_background_project_keeps_the_selected_thread() {
+    let cx = &mut crate::test_frames::Driver::new();
     let mut host = LiveHost::new(cx, "remove-project-draft-ui", |disk, root| {
         for project in ["doomed", "kept"] {
             disk.upsert_project(&project_at(project, root))
@@ -3146,10 +3278,9 @@ fn deleting_a_background_project_keeps_the_selected_thread(cx: &mut TestAppConte
     host.shutdown(cx);
 }
 
-#[gpui::test]
-fn active_threads_lead_with_those_that_want_the_user_then_those_still_going(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn active_threads_lead_with_those_that_want_the_user_then_those_still_going() {
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_protocol::{
         BackgroundActivity, IndexSnapshot, IndexSummary, SessionActivity, ThreadWakes,
     };

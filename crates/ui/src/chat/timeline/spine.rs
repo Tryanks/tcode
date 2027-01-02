@@ -1,18 +1,3 @@
-//! The thread's spine: a column of short marks at the left edge of the
-//! conversation, one for each turn the user opened, by which the reader
-//! finds a turn and goes to it.
-//!
-//! A mark's length says how long its turn worked, and the marks from the
-//! turn the reader is at down to the last stand out. Under the pointer the messages unfold beside
-//! the column, each with what its turn came to, the one the pointer's mark
-//! stands for level with that mark and after a stroke like it; they slide
-//! against the pointer as it goes from mark to mark, and a press goes to the
-//! message it is on.
-//!
-//! Gap: gpui-base has no list that keeps the item a pointer stands for level
-//! with it, so the spine places its messages itself; how far they are out
-//! still glides on the view's [`Owned`], and the running turn's mark
-//! breathes on gpui-base's keyframes.
 use crate::ui_prelude::*;
 
 use std::cell::Cell;
@@ -20,10 +5,12 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 
+use crate::scene::Build as _;
+use crate::scene::{Activation, Pointer, Wheel};
+use crate::session::Task;
 use agent::TurnStatus;
-use gpui::{Bounds, ClickEvent, MouseMoveEvent, ScrollEvent, Task};
-use gpui_base::ElementExt as _;
-use gpui_base::motion::{Easing, IterationCount, Keyframe, Keyframes, Timing, animate_keyframes};
+use fuju::Rect;
+
 use tcode_core::turn_marks::{TurnMark, turn_marks};
 
 use crate::store::WorkspaceStore;
@@ -50,22 +37,22 @@ const MARGIN: f32 = 56.;
 struct Row {
     turn: usize,
     last_turn: usize,
-    text: SharedString,
+    text: SmolStr,
     length: f32,
     status: Option<TurnStatus>,
     running: bool,
-    summary: SharedString,
+    summary: SmolStr,
 }
 
 pub(in crate::chat) struct SpineView {
-    workspace_store: Entity<WorkspaceStore>,
+    workspace_store: Model<WorkspaceStore>,
     session_id: Option<String>,
     motion: crate::motion::owned::Owned,
     held: BTreeMap<usize, TurnMark>,
     revision: Option<u64>,
     asked: bool,
     asking: Option<Task<()>>,
-    bounds: Rc<Cell<Bounds<Pixels>>>,
+    bounds: Rc<Cell<Rect>>,
     reading: Option<usize>,
     pointer: Option<f32>,
     last_pointer: f32,
@@ -77,7 +64,7 @@ pub(in crate::chat) struct SpineView {
 
 impl SpineView {
     pub(super) fn new(
-        workspace_store: Entity<WorkspaceStore>,
+        workspace_store: Model<WorkspaceStore>,
         session_id: Option<String>,
         scene: &crate::motion::Epoch,
     ) -> Self {
@@ -100,7 +87,7 @@ impl SpineView {
         }
     }
 
-    pub(super) fn set_session(&mut self, session_id: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn set_session(&mut self, session_id: Option<String>, cx: &mut ModelCx<Self>) {
         self.session_id = session_id;
         self.held.clear();
         self.revision = None;
@@ -109,10 +96,10 @@ impl SpineView {
         self.reading = None;
         self.leave();
         self.first = 0;
-        cx.notify();
+        cx.changed();
     }
 
-    fn sync(&mut self, cx: &mut Context<Self>) {
+    fn sync(&mut self, cx: &mut ModelCx<Self>) {
         let store = self.workspace_store.read(cx);
         let session_id = self.session_id.as_deref();
         let revision = store.entries_revision_for(session_id, cx);
@@ -144,7 +131,7 @@ impl SpineView {
         }
     }
 
-    fn ask(&mut self, cx: &mut Context<Self>) {
+    fn ask(&mut self, cx: &mut ModelCx<Self>) {
         let Some(session_id) = self.session_id.clone() else {
             return;
         };
@@ -178,7 +165,7 @@ impl SpineView {
                         this.held.insert(mark.turn, mark);
                     }
                 }
-                cx.notify();
+                cx.changed();
             });
         }));
     }
@@ -227,14 +214,14 @@ impl SpineView {
             .collect()
     }
 
-    pub(super) fn set_reading(&mut self, turn: usize, cx: &mut Context<Self>) {
+    pub(super) fn set_reading(&mut self, turn: usize, cx: &mut ModelCx<Self>) {
         if self.reading != Some(turn) {
             self.reading = Some(turn);
-            cx.notify();
+            cx.changed();
         }
     }
 
-    fn go(&mut self, turn: usize, cx: &mut Context<Self>) {
+    fn go(&mut self, turn: usize, cx: &mut ModelCx<Self>) {
         let Some(session_id) = self.session_id.clone() else {
             return;
         };
@@ -243,7 +230,7 @@ impl SpineView {
         });
     }
 
-    fn point(&mut self, y: f32, cx: &mut Context<Self>) {
+    fn point(&mut self, y: f32, cx: &mut ModelCx<Self>) {
         if self.pointer == Some(y) {
             return;
         }
@@ -253,10 +240,10 @@ impl SpineView {
             self.resting = Some(cx.spawn_after(REST, |this, cx| {
                 this.resting = None;
                 this.rested = this.pointer.is_some();
-                cx.notify();
+                cx.changed();
             }));
         }
-        cx.notify();
+        cx.changed();
     }
 
     fn leave(&mut self) {
@@ -280,16 +267,16 @@ fn pointed(count: usize, height: f32, pointer: f32) -> (f32, usize) {
     (at, (at as usize).min(count.saturating_sub(1)))
 }
 
-impl Render for SpineView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for SpineView {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         self.sync(cx);
         let rows = self.rows();
         let bounds = self.bounds.clone();
-        let root = div().size_full().relative().child(
-            div()
+        let root = block().fill().child(
+            block()
                 .absolute()
-                .size_full()
-                .on_prepaint(move |measured, _, _| bounds.set(measured)),
+                .fill()
+                .on_layout(move |measured, _, _| bounds.set(measured)),
         );
         if rows.len() < 2 {
             return root;
@@ -299,7 +286,7 @@ impl Render for SpineView {
             .read(cx)
             .absolute_turn_for(self.session_id.as_deref(), 0);
         let reading = self.reading.map(|turn| turn + offset);
-        let height = f32::from(self.bounds.get().size.height);
+        let height = self.bounds.get().height;
         let fit = (((height - 2. * MARGIN) / PITCH).max(1.) as usize).min(rows.len());
         let last_first = rows.len() - fit;
         if self.pointer.is_none() {
@@ -327,22 +314,6 @@ impl Render for SpineView {
             .transition_with("at", mark as f32 + 0.5, SLIDE, window, cx);
         let away = |index: usize| index as f32 + 0.5 - at;
         let on = |index: usize| presence * smooth(1. - away(index).abs());
-        let breath = rows.iter().any(|row| row.running).then(|| {
-            animate_keyframes(
-                "spine-breath",
-                &Keyframes::try_new([
-                    Keyframe::new(0., 1.),
-                    Keyframe::new(0.5, 0.35).ease(Easing::EaseInOut),
-                    Keyframe::new(1., 1.).ease(Easing::EaseInOut),
-                ])
-                .expect("ordered keyframes from rest to rest"),
-                Timing::new(Duration::from_millis(1800)).iterations(IterationCount::Infinite),
-                window,
-                cx,
-            )
-            .value
-        });
-
         let theme = cx.theme();
         let (border, muted, foreground, danger, warning, popover, list_hover) = (
             theme.border,
@@ -358,41 +329,54 @@ impl Render for SpineView {
 
         let stroke = |row: &Row, on: f32| {
             let viewed = reading.is_some_and(|turn| row.last_turn >= turn);
-            div()
-                .flex_none()
-                .w(px(row.length + on * (POINTED_LENGTH - row.length)))
-                .h(px(if viewed { 2. } else { 1. + on }))
-                .rounded_full()
-                .bg(match row.status {
-                    Some(TurnStatus::Failed) => danger,
-                    Some(TurnStatus::Interrupted) => warning,
-                    _ => crate::motion::blend(
-                        if viewed { foreground } else { quiet },
-                        foreground,
-                        on,
-                    ),
-                })
-                .when_some(breath.filter(|_| row.running), |stroke, breath| {
-                    stroke.opacity(breath)
-                })
+            let size = (
+                row.length + on * (POINTED_LENGTH - row.length),
+                if viewed { 2. } else { 1. + on },
+            );
+            let color = match row.status {
+                Some(TurnStatus::Failed) => danger,
+                Some(TurnStatus::Interrupted) => warning,
+                _ => crate::motion::blend(if viewed { foreground } else { quiet }, foreground, on),
+            };
+            let mark = |((width, height), color)| {
+                block()
+                    .fixed()
+                    .width(width)
+                    .height(height)
+                    .pill()
+                    .background(color)
+            };
+            if row.running {
+                Widget::cycle(
+                    Duration::from_millis(1800),
+                    0.,
+                    (size, color),
+                    move |values, phase, _| {
+                        let pulse = fuju::Easing::EaseInOut.sample(1. - (phase * 2. - 1.).abs());
+                        mark(values).opacity(1. - 0.65 * pulse)
+                    },
+                )
+            } else {
+                mark((size, color)).widget()
+            }
         };
 
-        let mut marks: Vec<AnyElement> = Vec::with_capacity(count);
+        let mut marks: Vec<Widget> = Vec::with_capacity(count);
         for (index, row) in rows.iter().enumerate() {
             let selector = format!("chat-spine-mark-{}", row.turn);
             marks.push(
-                div()
+                block()
                     .dbg(selector)
                     .absolute()
-                    .left_0()
-                    .top(px(column_top + index as f32 * PITCH))
-                    .w(px(SLOT))
-                    .h(px(PITCH))
-                    .pl(px(INSET))
-                    .flex()
+                    .left(0.0)
+                    .top(column_top + index as f32 * PITCH)
+                    .width(SLOT)
+                    .height(PITCH)
+                    .pad_left(INSET)
+                    .horizontal()
                     .items_center()
                     .child(stroke(row, on(index)))
-                    .into_any_element(),
+                    .widget(),
             );
         }
 
@@ -400,19 +384,19 @@ impl Render for SpineView {
         let (above, below) = (at.min(AROUND), (count as f32 - at).min(AROUND));
         let (top, bottom) = (level - above * LINE, level + below * LINE);
         let panel = (presence > 0.).then(|| {
-            let mut panel = div()
+            let mut panel = block()
                 .absolute()
-                .left(px(SLOT - (1. - presence) * 6.))
-                .top(px(top - EDGE))
-                .h(px(bottom - top + 2. * EDGE))
-                .w(px(LABEL))
+                .left(SLOT - (1. - presence) * 6.)
+                .top(top - EDGE)
+                .height(bottom - top + 2. * EDGE)
+                .width(LABEL)
                 .opacity(presence)
-                .overflow_hidden()
-                .rounded(crate::material::radius_chip(cx))
-                .bg(popover)
-                .border_1()
+                .clip()
+                .round(crate::material::radius_chip(cx))
+                .background(popover)
+                .border(1.)
                 .border_color(border)
-                .shadow_md();
+                .shadow_medium();
             for (index, row) in rows.iter().enumerate() {
                 let away = away(index);
                 let shown = smooth(AROUND + 0.5 - away.abs());
@@ -420,28 +404,28 @@ impl Render for SpineView {
                     continue;
                 }
                 let on = smooth(1. - away.abs());
-                panel = panel.child(kids!(h_flex()
+                panel = panel.child(kids!(hstack()
                         .absolute()
-                        .left(px(EDGE))
-                        .right(px(EDGE))
-                        .top(px(EDGE + (above + away - 0.5) * LINE))
-                        .h(px(LINE))
-                        .pr_2()
-                        .gap_2()
+                        .left(EDGE)
+                        .right(EDGE)
+                        .top(EDGE + (above + away - 0.5) * LINE)
+                        .height(LINE)
+                        .pad_right(8.0)
+                        .gap(8.0)
                         .opacity(shown)
-                        .rounded(crate::material::radius_chip(cx))
-                        .bg(list_hover.opacity(list_hover.a * on)), div()
-                                .flex_none()
-                                .w(px(POINTED_LENGTH))
-                                .child(stroke(row, on)), div()
+                        .round(crate::material::radius_chip(cx))
+                        .background(list_hover.opacity(on)), block()
+                                .fixed()
+                                .width(POINTED_LENGTH)
+                                .child(stroke(row, on)), block()
                                 .grow_min()
                                 .truncate()
                                 .text_secondary(false, cx)
-                                .text_color(crate::motion::blend(muted, foreground, on))
-                                .child(row.text.clone()), if !row.summary.is_empty() => div()
-                                    .flex_none()
+                                .ink(crate::motion::blend(muted, foreground, on))
+                                .child(row.text.clone()), if !row.summary.is_empty() => block()
+                                    .fixed()
                                     .text_caption(cx)
-                                    .text_color(muted)
+                                    .ink(muted)
                                     .child(row.summary.clone())));
             }
             panel
@@ -453,45 +437,43 @@ impl Render for SpineView {
         } else {
             (column_top, column_bottom)
         };
-        let strip = div()
+        let strip = block()
             .id("chat-spine")
             .absolute()
-            .left_0()
-            .top(px(strip_top - 12.))
-            .h(px(strip_bottom - strip_top + 24.))
-            .w(px(if unfolded { SLOT + LABEL } else { SLOT }))
-            .cursor_pointer()
-            .block_mouse_except_scroll()
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+            .left(0.0)
+            .top(strip_top - 12.)
+            .height(strip_bottom - strip_top + 24.)
+            .width(if unfolded { SLOT + LABEL } else { SLOT })
+            .pointer()
+            .on_move_pointer(cx.handler(|this, event: &Pointer, window, cx| {
                 if !window.last_input_was_touch() {
-                    let y = f32::from(event.position.y - this.bounds.get().origin.y);
+                    let y = event.position.y - this.bounds.get().y;
                     this.point(y, cx);
                 }
             }))
-            .on_hover(crate::motion::pointer_hover(cx.listener(
+            .on_hover(crate::motion::pointer_hover(cx.handler(
                 |this, hovered: &bool, _, cx| {
                     if !hovered {
                         this.leave();
-                        cx.notify();
+                        cx.changed();
                     }
                 },
             )))
             .when(last_first > 0, |strip| {
-                strip.on_scroll(cx.listener(move |this, event: &ScrollEvent, window, cx| {
-                    let turned = f32::from(event.delta.pixel_delta(window.line_height()).y);
-                    this.wheel -= turned / PITCH;
+                strip.on_wheel(cx.handler(move |this, event: &Wheel, _, cx| {
+                    this.wheel += event.delta.y / PITCH;
                     let steps = this.wheel.trunc();
                     this.wheel -= steps;
                     let first = (this.first as f32 + steps).clamp(0., last_first as f32);
                     this.first = first as usize;
                     cx.stop_propagation();
-                    cx.notify();
+                    cx.changed();
                 }))
             })
-            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+            .on_activate(cx.handler(move |this, event: &Activation, _, cx| {
                 let spine = this.bounds.get();
-                let y = f32::from(event.position().y - spine.origin.y);
-                let (_, mark) = pointed(count, f32::from(spine.size.height), y);
+                let y = event.position.y - spine.y;
+                let (_, mark) = pointed(count, spine.height, y);
                 if let Some(row) = this.rows().get(this.first + mark) {
                     this.go(row.turn, cx);
                 }
@@ -503,7 +485,8 @@ impl Render for SpineView {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Modifiers, TestAppContext};
+
+    use fuju::Modifiers;
 
     use agent::test_support::{ev, item};
     use agent::{DualRole, TurnStatus};
@@ -512,8 +495,9 @@ mod tests {
     use crate::chat::tests::{ScriptedThread, THREAD, qa_turns};
     use crate::test_frames::{draw, draw_settled};
 
-    #[gpui::test]
-    fn the_turns_a_message_was_handed_through_are_told_by_its_mark(cx: &mut TestAppContext) {
+    #[test]
+    fn the_turns_a_message_was_handed_through_are_told_by_its_mark() {
+        let cx = &mut crate::test_frames::Driver::new();
         let _locale = crate::settings::TestLocaleGuard::acquire();
         let turn = |id: &str, text: &str| {
             vec![
@@ -551,8 +535,9 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn a_press_on_the_mark_of_a_turn_above_the_held_window_goes_to_it(cx: &mut TestAppContext) {
+    #[test]
+    fn a_press_on_the_mark_of_a_turn_above_the_held_window_goes_to_it() {
+        let cx = &mut crate::test_frames::Driver::new();
         let mut thread = ScriptedThread::new(cx, qa_turns(20, 8), 4 * 16, false);
         let store = thread.store.clone();
         let (view, cx) = thread.open(cx);
@@ -564,9 +549,9 @@ mod tests {
         );
 
         let first = cx
-            .debug_bounds("chat-spine-mark-0")
+            .bounds("chat-spine-mark-0")
             .expect("the first turn, above the held window, has its mark");
-        cx.simulate_click(first.center(), Modifiers::default());
+        cx.click_at(first.center(), Modifiers::default());
         thread.settle_pages(cx);
         draw_settled(cx);
 

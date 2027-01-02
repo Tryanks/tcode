@@ -9,9 +9,9 @@ fn two_host_keys() -> (HostKey, HostKey) {
 }
 
 fn two_stores(
-    shell: &Entity<AppShell>,
-    cx: &VisualTestContext,
-) -> (Entity<WorkspaceStore>, Entity<WorkspaceStore>) {
+    shell: &Model<AppShell>,
+    cx: &Driver,
+) -> (Model<WorkspaceStore>, Model<WorkspaceStore>) {
     (store_on(shell, "host-a", cx), store_on(shell, "host-b", cx))
 }
 
@@ -20,12 +20,12 @@ fn panes_project(id: &str) -> tcode_core::project::Project {
 }
 
 fn open_pane_on(
-    shell: &Entity<AppShell>,
+    shell: &Model<AppShell>,
     hosts: &std::collections::HashMap<HostKey, WorkspaceHost>,
-    store: &Entity<WorkspaceStore>,
+    store: &Model<WorkspaceStore>,
     key: &HostKey,
     thread: &str,
-    cx: &mut VisualTestContext,
+    cx: &mut Driver,
 ) {
     let target = store.read_with(cx, |store, _| store.thread_key(thread));
     cx.update(|window, cx| window.dispatch_action(Box::new(OpenInNewPane(target)), cx));
@@ -35,7 +35,7 @@ fn open_pane_on(
 fn reject_auth(
     hosts: &std::collections::HashMap<HostKey, WorkspaceHost>,
     key: &HostKey,
-    cx: &mut VisualTestContext,
+    cx: &mut Driver,
 ) {
     hosts[key]
         .host
@@ -47,12 +47,12 @@ fn reject_auth(
     crate::test_frames::draw_settled(cx);
 }
 
-fn send_to_panes(shell: &Entity<AppShell>, texts: &[&str], cx: &mut VisualTestContext) {
+fn send_to_panes(shell: &Model<AppShell>, texts: &[&str], cx: &mut Driver) {
     let panes = shell.read_with(cx, |shell, cx| shell.column.as_ref().unwrap().panes(cx));
     for (pane, text) in panes.iter().zip(texts) {
         type_into(pane, cx);
-        cx.simulate_input(text);
-        cx.simulate_keystrokes("enter");
+        cx.type_text(text);
+        cx.keys("enter");
         draw(cx);
     }
 }
@@ -92,29 +92,23 @@ fn search_hits(
     ))
 }
 
-fn send_toast(
-    host: &MountedShell,
-    toast: tcode_protocol::RuntimeToast,
-    cx: &mut VisualTestContext,
-) {
+fn send_toast(host: &MountedShell, toast: tcode_protocol::RuntimeToast, cx: &mut Driver) {
     host.send1(
         Topic::RuntimeEvents,
         ServerEvent::Runtime(tcode_protocol::RuntimeNotification::Toast(toast)),
     );
     draw(cx);
-    cx.run_until_parked();
+    cx.flush();
     draw(cx);
 }
 
-#[gpui::test]
-fn a_host_refused_or_gone_leaves_a_panes_conversation_and_re_pairing_restores_it(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn a_host_refused_or_gone_leaves_a_panes_conversation_and_re_pairing_restores_it() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1600.);
     cx.update(|_, cx| {
-        crate::shortcut::init(cx);
         DevicePreferences::set_sidebar_layout(tcode_core::settings::SidebarLayout::Grouped, cx)
     });
     let (key_a, key_b) = two_host_keys();
@@ -126,17 +120,17 @@ fn a_host_refused_or_gone_leaves_a_panes_conversation_and_re_pairing_restores_it
     a.update(cx, |s, cx| s.show_thread("thread-1".into(), cx));
     serve_and_load(&shell, &hosts[&key_a].host, "thread-1", cx);
     open_pane_on(&shell, &hosts, &b, &key_b, "thread-2", cx);
-    let [pane_a, pane_b]: [Entity<ThreadPanel>; 2] = shell
+    let [pane_a, pane_b]: [Model<ThreadPanel>; 2] = shell
         .read_with(cx, |s, cx| s.column.as_ref().unwrap().panes(cx))
         .try_into()
         .expect("two panes");
     let chat_a = pane_a.read_with(cx, |p, _| p.chat());
     type_into(&pane_a, cx);
-    cx.simulate_input("half a thought");
+    cx.type_text("half a thought");
     draw(cx);
     let link_a = a.read_with(cx, |s, _| s.connection_state());
     let _ = sent(&hosts[&key_a].host);
-    let a_unchanged = |cx: &mut VisualTestContext| {
+    let a_unchanged = |cx: &mut Driver| {
         assert_eq!(store_of(&shell, cx), a, "the column stays on A");
         assert_eq!(
             pane_a.read_with(cx, |p, cx| p.thread(cx)),
@@ -164,7 +158,7 @@ fn a_host_refused_or_gone_leaves_a_panes_conversation_and_re_pairing_restores_it
     );
 
     let paired_again = WorkspaceHost::offer(&client, "host-b", cx);
-    cx.simulate_click(again.center(), Default::default());
+    cx.click_at(again.center(), Default::default());
     pair_with(&shell, &client, saved_machine("host-b", true), cx);
     assert_eq!(linked(&shell, cx), [key_a.clone(), key_b.clone()]);
     let b = store_on(&shell, "host-b", cx);
@@ -192,8 +186,9 @@ fn a_host_refused_or_gone_leaves_a_panes_conversation_and_re_pairing_restores_it
     );
 }
 
-#[gpui::test]
-fn park_and_reconnect_reach_every_host(cx: &mut TestAppContext) {
+#[test]
+fn park_and_reconnect_reach_every_host() {
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_client::recovery::Wake;
     let _g = locale();
     let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 393.);
@@ -209,11 +204,11 @@ fn park_and_reconnect_reach_every_host(cx: &mut TestAppContext) {
     }
 }
 
-#[gpui::test]
-fn only_the_columns_host_offers_and_accepts_drafts(cx: &mut TestAppContext) {
+#[test]
+fn only_the_columns_host_offers_and_accepts_drafts() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, hosts, _, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
-    cx.update(|_, cx| crate::shortcut::init(cx));
     let drafted = |host: &WorkspaceHost| -> Vec<String> {
         sent(&host.host)
             .into_iter()
@@ -247,7 +242,7 @@ fn only_the_columns_host_offers_and_accepts_drafts(cx: &mut TestAppContext) {
         })
     );
     ack_draft(&hosts[&key_a].host, "late");
-    cx.run_until_parked();
+    cx.flush();
     settle(cx);
     assert_eq!(store_of(&shell, cx), b, "late draft leaves column on B");
     assert!(!a.read_with(cx, |s, _| s.is_thread_open("late")));
@@ -260,8 +255,9 @@ fn only_the_columns_host_offers_and_accepts_drafts(cx: &mut TestAppContext) {
     assert_eq!(drafts_asked(&hosts[&key_a]), Vec::<Option<String>>::new());
 }
 
-#[gpui::test]
-fn a_cold_start_reopens_the_thread_on_the_host_it_showed(cx: &mut TestAppContext) {
+#[test]
+fn a_cold_start_reopens_the_thread_on_the_host_it_showed() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, hosts, _client, cx) = mount_workspace(
         cx,
@@ -282,7 +278,7 @@ fn a_cold_start_reopens_the_thread_on_the_host_it_showed(cx: &mut TestAppContext
     assert_eq!(linked(&shell, cx), [key_a.clone(), key_b.clone()]);
     let (a, b) = two_stores(&shell, cx);
     assert_eq!(store_of(&shell, cx), b, "the column is on B");
-    let restored = |cx: &mut VisualTestContext| {
+    let restored = |cx: &mut Driver| {
         shell.read_with(cx, |s, cx| {
             assert_eq!(
                 s.window_state.read(cx).history(),
@@ -341,8 +337,9 @@ fn a_cold_start_reopens_the_thread_on_the_host_it_showed(cx: &mut TestAppContext
     assert!(a.read_with(cx, |s, _| s.open_threads().is_empty()));
 }
 
-#[gpui::test]
-fn pairing_selects_the_new_group_machine_or_space_beside_the_open_ones(cx: &mut TestAppContext) {
+#[test]
+fn pairing_selects_the_new_group_machine_or_space_beside_the_open_ones() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, hosts, client, cx) = mount_workspace(
         cx,
@@ -382,8 +379,9 @@ fn pairing_selects_the_new_group_machine_or_space_beside_the_open_ones(cx: &mut 
     assert_eq!(store_of(&shell, cx), solo, "the conversation stays");
 }
 
-#[gpui::test]
-fn saved_machines_open_and_close_with_the_list_and_leave_the_scope_alone(cx: &mut TestAppContext) {
+#[test]
+fn saved_machines_open_and_close_with_the_list_and_leave_the_scope_alone() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, hosts, client, cx) = mount_workspace(
         cx,
@@ -407,14 +405,15 @@ fn saved_machines_open_and_close_with_the_list_and_leave_the_scope_alone(cx: &mu
     assert_eq!(store_on(&shell, "solo", cx), solo);
 }
 
-fn click_on_machines(shell: &Entity<AppShell>, row: &'static str, cx: &mut VisualTestContext) {
+fn click_on_machines(shell: &Model<AppShell>, row: &str, cx: &mut Driver) {
     ws_upd(shell, cx, |s, cx| s.go(Destination::Hosts, cx));
     settle(cx);
     click_settle(row, cx);
 }
 
-#[gpui::test]
-fn a_scope_and_its_machine_filter_the_list_and_disconnect_nothing(cx: &mut TestAppContext) {
+#[test]
+fn a_scope_and_its_machine_filter_the_list_and_disconnect_nothing() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let mut c = saved_machine("host-c", true);
@@ -458,15 +457,16 @@ fn a_scope_and_its_machine_filter_the_list_and_disconnect_nothing(cx: &mut TestA
         "opening a thread of a machine in the scope only clears the machine"
     );
     store_on(&shell, "host-c", cx).update(cx, |s, cx| s.start_scratch_draft(cx));
-    cx.run_until_parked();
+    cx.flush();
     ack_draft(&hosts[&remote("host-c")].host, "draft");
-    cx.run_until_parked();
+    cx.flush();
     draw(cx);
     assert_eq!(view(&shell, cx).selected, group_scope("other"));
 }
 
-#[gpui::test]
-fn messages_name_the_selected_group_to_its_machines_alone(cx: &mut TestAppContext) {
+#[test]
+fn messages_name_the_selected_group_to_its_machines_alone() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, hosts, _client, cx) = mount_workspace(
         cx,
@@ -474,7 +474,7 @@ fn messages_name_the_selected_group_to_its_machines_alone(cx: &mut TestAppContex
         Default::default(),
         1200.,
     );
-    let named = |host: &str, cx: &mut VisualTestContext| {
+    let named = |host: &str, cx: &mut Driver| {
         let store = store_on(&shell, host, cx);
         let host = &hosts[&remote(host)].host;
         let _ = sent(host);
@@ -482,7 +482,7 @@ fn messages_name_the_selected_group_to_its_machines_alone(cx: &mut TestAppContex
         store.update(cx, |s, _| {
             let _ = s.host_link().dispatch(Command::RefreshProviderUsage);
         });
-        cx.run_until_parked();
+        cx.flush();
         host.drain_observed();
         host.observed
             .borrow()
@@ -503,8 +503,9 @@ fn messages_name_the_selected_group_to_its_machines_alone(cx: &mut TestAppContex
     assert_eq!(named("host-a", cx), None);
 }
 
-#[gpui::test]
-fn a_machine_hidden_here_is_not_linked_until_it_is_shown_again(cx: &mut TestAppContext) {
+#[test]
+fn a_machine_hidden_here_is_not_linked_until_it_is_shown_again() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let preferences: tcode_client::host::ClientPreferences = serde_json::from_str(
         r#"{"workspace": {"scope": {"kind": "group", "group_id": "group"}, "hosts": [{"host_id": "host-a"}], "left": ["host-b"]}}"#,
@@ -512,14 +513,13 @@ fn a_machine_hidden_here_is_not_linked_until_it_is_shown_again(cx: &mut TestAppC
     .unwrap();
     let (shell, _hosts, _client, cx) = mount_workspace(cx, two_hosts(), preferences, 1200.);
     assert_eq!(linked(&shell, cx), [remote("host-a")]);
-    let toggle = |cx: &mut VisualTestContext| {
+    let toggle = |cx: &mut Driver| {
         click_on_machines(&shell, "host-menu-host-b-group", cx);
         let item = (0..8)
-            .map(|index| &*format!("menu-item-{index}").leak())
-            .filter(|item| bound(item, cx))
-            .last()
+            .map(|index| format!("menu-item-{index}"))
+            .rfind(|item| bound(item, cx))
             .expect("the machine's menu");
-        click_settle(item, cx);
+        click_settle(&item, cx);
     };
     toggle(cx);
     assert_eq!(linked(&shell, cx), ["host-a", "host-b"].map(remote));
@@ -529,8 +529,9 @@ fn a_machine_hidden_here_is_not_linked_until_it_is_shown_again(cx: &mut TestAppC
     assert_eq!(view(&shell, cx).visible, [remote("host-a")]);
 }
 
-#[gpui::test]
-fn joining_a_group_on_this_desktop_links_its_machines_and_selects_it(cx: &mut TestAppContext) {
+#[test]
+fn joining_a_group_on_this_desktop_links_its_machines_and_selects_it() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let client = Rc::new(TestHost::named("desk", "desk"));
     let desktop: Rc<dyn ClientHost> = client.clone();
@@ -546,7 +547,7 @@ fn joining_a_group_on_this_desktop_links_its_machines_and_selects_it(cx: &mut Te
     );
     let _nas = WorkspaceHost::offer(&client, "nas", cx);
     client.remember_host(saved_machine("nas", true)).unwrap();
-    cx.run_until_parked();
+    cx.flush();
     draw(cx);
     assert_eq!(view(&shell, cx).selected, group_scope("group"));
     assert_eq!(linked(&shell, cx), [HostKey::Local, remote("nas")]);
@@ -562,8 +563,9 @@ fn joining_a_group_on_this_desktop_links_its_machines_and_selects_it(cx: &mut Te
     assert_eq!(linked(&shell, cx), [HostKey::Local, remote("nas")]);
 }
 
-#[gpui::test]
-fn a_relaunch_on_a_thread_outside_the_scope_keeps_the_scope(cx: &mut TestAppContext) {
+#[test]
+fn a_relaunch_on_a_thread_outside_the_scope_keeps_the_scope() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, _hosts, _client, cx) = mount_workspace(
         cx,
@@ -580,8 +582,9 @@ fn a_relaunch_on_a_thread_outside_the_scope_keeps_the_scope(cx: &mut TestAppCont
     assert_eq!(view(&shell, cx).selected, group_scope("group"));
 }
 
-#[gpui::test]
-fn a_desktop_launch_starts_on_the_kept_scopes_machine(cx: &mut TestAppContext) {
+#[test]
+fn a_desktop_launch_starts_on_the_kept_scopes_machine() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     for (saved, starts_on, links) in [
         (
@@ -609,17 +612,18 @@ fn a_desktop_launch_starts_on_the_kept_scopes_machine(cx: &mut TestAppContext) {
     }
 }
 
-#[gpui::test]
-fn an_unmentionable_thread_still_splits_the_pane_over_the_card(cx: &mut TestAppContext) {
+#[test]
+fn an_unmentionable_thread_still_splits_the_pane_over_the_card() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
     let (a, b) = two_host_keys();
     let card = bounds("composer-card", cx);
-    let edge = gpui::point(card.right() - px(2.), card.center().y);
+    let edge = fuju::Point::new(card.right() - 2., card.center().y);
     drag_row("sidebar-thread-host-b/thread-2", edge, cx);
     assert!(bound("pane-drop-indicator", cx));
-    cx.simulate_mouse_up(edge, MouseButton::Left, Default::default());
+    cx.release(edge, PointerButton::Primary, Default::default());
     draw(cx);
     serve_thread(&hosts[&b].host, "thread-2");
     settle(cx);
@@ -631,8 +635,9 @@ fn an_unmentionable_thread_still_splits_the_pane_over_the_card(cx: &mut TestAppC
     assert!(!bound("composer-mention", cx));
 }
 
-#[gpui::test]
-fn another_machines_thread_is_mentioned_with_its_machine(cx: &mut TestAppContext) {
+#[test]
+fn another_machines_thread_is_mentioned_with_its_machine() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
@@ -641,15 +646,15 @@ fn another_machines_thread_is_mentioned_with_its_machine(cx: &mut TestAppContext
     settle(cx);
     let pane = shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().panes(cx)[0].clone());
     type_into(&pane, cx);
-    cx.simulate_input("@thread-2");
+    cx.type_text("@thread-2");
     settle(cx);
     click("menu-row-1", cx);
     settle(cx);
     let card = bounds("composer-card", cx);
-    let into = gpui::point(card.left() + px(16.), card.top() + px(24.));
+    let into = fuju::Point::new(card.x + 16., card.y + 24.);
     drag_row("sidebar-thread-host-b/thread-2", into, cx);
     assert!(!bound("pane-drop-indicator", cx));
-    cx.simulate_mouse_up(into, MouseButton::Left, Default::default());
+    cx.release(into, PointerButton::Primary, Default::default());
     settle(cx);
     assert!(bound("composer-mention", cx));
     click("send-message", cx);
@@ -663,10 +668,9 @@ fn another_machines_thread_is_mentioned_with_its_machine(cx: &mut TestAppContext
     );
 }
 
-#[gpui::test]
-fn a_long_mention_of_another_machines_thread_keeps_its_machine_inside_a_narrow_composer(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn a_long_mention_of_another_machines_thread_keeps_its_machine_inside_a_narrow_composer() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
@@ -679,11 +683,11 @@ fn a_long_mention_of_another_machines_thread_keeps_its_machine_inside_a_narrow_c
     settle(cx);
     let pane = shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().panes(cx)[0].clone());
     type_into(&pane, cx);
-    cx.simulate_input("@thread-2");
+    cx.type_text("@thread-2");
     settle(cx);
     click("menu-row-1", cx);
     settle(cx);
-    cx.simulate_resize(gpui::size(px(330.), px(852.)));
+    cx.resize(fuju::Size::new(330., 852.));
     settle(cx);
     let card = bounds("composer-card", cx);
     let machine = bounds("mention-machine", cx);
@@ -693,8 +697,9 @@ fn a_long_mention_of_another_machines_thread_keeps_its_machine_inside_a_narrow_c
     );
 }
 
-#[gpui::test]
-fn every_mention_row_keeps_its_title_inside_a_narrow_menu(cx: &mut TestAppContext) {
+#[test]
+fn every_mention_row_keeps_its_title_inside_a_narrow_menu() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
@@ -716,14 +721,14 @@ fn every_mention_row_keeps_its_title_inside_a_narrow_menu(cx: &mut TestAppContex
     settle(cx);
     let pane = shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().panes(cx)[0].clone());
     type_into(&pane, cx);
-    cx.simulate_input("@thread-");
+    cx.type_text("@thread-");
     settle(cx);
-    cx.simulate_resize(gpui::size(px(330.), px(852.)));
+    cx.resize(fuju::Size::new(330., 852.));
     settle(cx);
     let rows: Vec<_> = (0..8)
         .filter_map(|index| {
-            let row = cx.debug_bounds(Box::leak(format!("menu-row-{index}").into_boxed_str()))?;
-            let title = cx.debug_bounds(Box::leak(
+            let row = cx.bounds(Box::leak(format!("menu-row-{index}").into_boxed_str()))?;
+            let title = cx.bounds(Box::leak(
                 format!("menu-row-{index}-title").into_boxed_str(),
             ))?;
             Some((index, row, title))
@@ -738,10 +743,9 @@ fn every_mention_row_keeps_its_title_inside_a_narrow_menu(cx: &mut TestAppContex
     }
 }
 
-#[gpui::test]
-fn a_bare_link_beside_belongs_to_its_conversations_machine_and_is_copied_with_it(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn a_bare_link_beside_belongs_to_its_conversations_machine_and_is_copied_with_it() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
@@ -766,7 +770,7 @@ fn a_bare_link_beside_belongs_to_its_conversations_machine_and_is_copied_with_it
             turn_done("turn-1"),
         ],
     )]);
-    cx.run_until_parked();
+    cx.flush();
     settle(cx);
     assert_eq!(pane_hosts(&shell, cx), [key_a.clone(), key_b.clone()]);
 
@@ -777,28 +781,22 @@ fn a_bare_link_beside_belongs_to_its_conversations_machine_and_is_copied_with_it
     assert!(
         panes[1]
             .read_with(cx, |pane, _| pane.bounds())
-            .contains(&chip.center())
+            .contains(chip.center())
     );
-    cx.simulate_mouse_down(chip.center(), MouseButton::Right, Default::default());
-    cx.simulate_mouse_up(chip.center(), MouseButton::Right, Default::default());
+    cx.press(chip.center(), PointerButton::Secondary, Default::default());
+    cx.release(chip.center(), PointerButton::Secondary, Default::default());
     settle(cx);
     let last = (0..8)
-        .filter(|index| {
-            cx.debug_bounds(format!("menu-item-{index}").leak())
-                .is_some()
-        })
+        .filter(|index| cx.bounds(&format!("menu-item-{index}")).is_some())
         .last()
         .expect("the chip's menu");
-    click(format!("menu-item-{last}").leak(), cx);
+    click(&format!("menu-item-{last}"), cx);
     settle(cx);
-    let copied = cx
-        .read_from_clipboard()
-        .and_then(|item| item.text())
-        .expect("a copied link");
+    let copied = cx.clipboard_text().expect("a copied link");
     assert_eq!(copied, "tcode-thread://thread-2@host-b");
 
     type_into(&panes[0], cx);
-    cx.simulate_input(&copied);
+    cx.type_text(&copied);
     settle(cx);
     let _ = sent(&hosts[&key_a].host);
     keys("enter", cx);
@@ -810,14 +808,15 @@ fn a_bare_link_beside_belongs_to_its_conversations_machine_and_is_copied_with_it
     type_into(&panes[0], cx);
     click("markdown-mention", cx);
     serve_thread(&hosts[&key_b].host, "thread-2");
-    cx.run_until_parked();
+    cx.flush();
     settle(cx);
     assert!(b.read_with(cx, |s, _| s.is_thread_open("thread-2")));
     assert!(!a.read_with(cx, |s, _| s.is_thread_open("thread-2")));
 }
 
-#[gpui::test]
-fn a_thread_of_another_host_opens_beside_and_each_pane_sends_to_its_own(cx: &mut TestAppContext) {
+#[test]
+fn a_thread_of_another_host_opens_beside_and_each_pane_sends_to_its_own() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
@@ -854,13 +853,14 @@ fn a_thread_of_another_host_opens_beside_and_each_pane_sends_to_its_own(cx: &mut
     );
 }
 
-#[gpui::test]
-fn a_relaunch_returns_to_the_current_panes_host(cx: &mut TestAppContext) {
+#[test]
+fn a_relaunch_returns_to_the_current_panes_host() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
     let (key_a, key_b) = two_host_keys();
-    let returns_to = |cx: &mut VisualTestContext| {
+    let returns_to = |cx: &mut Driver| {
         cx.update(|_, cx| {
             cx.global::<crate::remote::ClientAttachment>()
                 .host()
@@ -886,12 +886,12 @@ fn a_relaunch_returns_to_the_current_panes_host(cx: &mut TestAppContext) {
     assert_eq!(returns_to(cx), Some(key_b), "the thread the pane shows");
 }
 
-#[gpui::test]
-fn a_view_only_machines_thread_takes_no_message(cx: &mut TestAppContext) {
+#[test]
+fn a_view_only_machines_thread_takes_no_message() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1600.);
-    cx.update(|_, cx| crate::shortcut::init(cx));
     let (key_a, key_b) = two_host_keys();
     let (a, b) = two_stores(&shell, cx);
     hosts[&key_a].come_up_as(&a, Vec::new(), None, true, cx);
@@ -915,10 +915,9 @@ fn a_view_only_machines_thread_takes_no_message(cx: &mut TestAppContext) {
     assert_eq!(typed_reaches(&hosts[&key_b].host, cx), ["thread-1"]);
 }
 
-#[gpui::test]
-fn the_palette_lists_each_hosts_threads_under_its_name_and_acts_on_that_host(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn the_palette_lists_each_hosts_threads_under_its_name_and_acts_on_that_host() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1200.);
@@ -929,8 +928,7 @@ fn the_palette_lists_each_hosts_threads_under_its_name_and_acts_on_that_host(
     search_palette(&shell, "thread-2", cx);
     for caption in ["Threads on host-a", "Threads on host-b"] {
         assert!(
-            cx.debug_bounds(format!("palette-caption-{caption}").leak())
-                .is_some(),
+            cx.bounds(&format!("palette-caption-{caption}")).is_some(),
             "{caption}"
         );
     }
@@ -961,14 +959,15 @@ fn the_palette_lists_each_hosts_threads_under_its_name_and_acts_on_that_host(
     assert_eq!(drafts_asked(&hosts[&key_b]), []);
 }
 
-#[gpui::test]
-fn a_message_search_asks_every_host_and_opens_a_hit_on_its_own(cx: &mut TestAppContext) {
+#[test]
+fn a_message_search_asks_every_host_and_opens_a_hit_on_its_own() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1200.);
     crate::set_locale(crate::LANGUAGE_ENGLISH);
     let key_b = remote("host-b");
     search_palette(&shell, "zebra", cx);
-    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.advance(Duration::from_millis(200));
     draw(cx);
     for (host, session) in [("host-a", "thread-1"), ("host-b", "thread-2")] {
         let host = &hosts[&remote(host)].host;
@@ -980,8 +979,7 @@ fn a_message_search_asks_every_host_and_opens_a_hit_on_its_own(cx: &mut TestAppC
     settle(cx);
     for caption in ["Messages on host-a", "Messages on host-b"] {
         assert!(
-            cx.debug_bounds(format!("palette-caption-{caption}").leak())
-                .is_some(),
+            cx.bounds(&format!("palette-caption-{caption}")).is_some(),
             "{caption}"
         );
     }
@@ -991,20 +989,21 @@ fn a_message_search_asks_every_host_and_opens_a_hit_on_its_own(cx: &mut TestAppC
     assert_eq!(pane_threads(&shell, cx), [Some("thread-2".into())]);
 }
 
-#[gpui::test]
-fn a_search_answer_for_an_earlier_query_is_not_listed(cx: &mut TestAppContext) {
+#[test]
+fn a_search_answer_for_an_earlier_query_is_not_listed() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1200.);
     crate::set_locale(crate::LANGUAGE_ENGLISH);
     let host = &hosts[&remote("host-a")].host;
     search_palette(&shell, "zebra", cx);
-    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.advance(Duration::from_millis(200));
     draw(cx);
     let [earlier] = search_queries(host, "zebra")[..] else {
         panic!("the first query is asked")
     };
-    cx.simulate_input("s");
-    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.type_text("s");
+    cx.advance(Duration::from_millis(200));
     draw(cx);
     let [later] = search_queries(host, "zebras")[..] else {
         panic!("the second query is asked")
@@ -1020,8 +1019,9 @@ fn a_search_answer_for_an_earlier_query_is_not_listed(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui::test]
-fn a_hosts_toast_names_it_and_its_operations_stay_its_own(cx: &mut TestAppContext) {
+#[test]
+fn a_hosts_toast_names_it_and_its_operations_stay_its_own() {
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_protocol::{
         ProviderUpdateAvailable, ProviderUpdateRun, RuntimeOperationId, RuntimeToast,
     };
@@ -1029,10 +1029,7 @@ fn a_hosts_toast_names_it_and_its_operations_stay_its_own(cx: &mut TestAppContex
     let (_shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1200.);
     crate::set_locale(crate::LANGUAGE_ENGLISH);
     let (key_a, key_b) = two_host_keys();
-    let says = |cx: &mut VisualTestContext, text: &str| {
-        cx.debug_bounds(format!("toast-says-{text}").leak())
-            .is_some()
-    };
+    let says = |cx: &mut Driver, text: &str| cx.bounds(&format!("toast-says-{text}")).is_some();
     send_toast(
         &hosts[&key_b].host,
         RuntimeToast::ProviderUpdatesAvailable {
@@ -1080,6 +1077,7 @@ fn a_hosts_toast_names_it_and_its_operations_stay_its_own(cx: &mut TestAppContex
         },
         cx,
     );
+    expand_toasts(cx);
     assert!(
         says(cx, "host-b: Updating Codex… 0/1") && !says(cx, "host-a: Updating Codex… 0/1"),
         "A's update finished and B's goes on"
@@ -1098,43 +1096,58 @@ fn a_hosts_toast_names_it_and_its_operations_stay_its_own(cx: &mut TestAppContex
     );
 }
 
-#[gpui::test]
-fn clearing_the_toasts_takes_those_past_the_visible_ones_and_gives_the_keyboard_back(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn clearing_the_toasts_takes_those_past_the_visible_ones_and_gives_the_keyboard_back() {
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_protocol::{RuntimeOperationId, RuntimeToast};
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
-    let fail = |operation, cx: &mut VisualTestContext| {
+    let long_name =
+        "agent-0 with a long title that wraps over several lines in the notification stack";
+    let fail = |operation, cx: &mut Driver| {
         send_toast(
             &host,
             RuntimeToast::AcpInstallFailed {
                 operation: RuntimeOperationId(operation),
-                name: format!("agent-{operation}"),
+                name: if operation == 0 {
+                    long_name.into()
+                } else {
+                    format!("agent-{operation}")
+                },
                 detail: "no network".into(),
             },
             cx,
         );
     };
-    let hover = |cx: &mut VisualTestContext| {
-        let toast = bounds("wide-toast", cx).center();
-        cx.simulate_mouse_move(toast, None, Default::default());
-        settle(cx);
-    };
     fail(0, cx);
-    hover(cx);
+    expand_toasts(cx);
     assert!(
         !bound("clear-notifications", cx),
         "one toast has its own close button"
     );
-    for operation in 1..6 {
+    cx.move_to(fuju::Point::new(1., 1.), Default::default());
+    settle(cx);
+    let older = &format!(
+        "toast-says-{}",
+        tr!("providers.acp.install_failed", name = long_name)
+    );
+    assert!(bound(older, cx));
+    fail(1, cx);
+    assert!(
+        !bound(older, cx),
+        "a collapsed stack hides the taller card's text during a fade"
+    );
+    settle(cx);
+    assert!(!bound(older, cx));
+    expand_toasts(cx);
+    assert!(bound(older, cx));
+    for operation in 2..6 {
         fail(operation, cx);
     }
-    hover(cx);
+    expand_toasts(cx);
     click("clear-notifications", cx);
     for _ in 0..20 {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(50));
+        cx.advance(std::time::Duration::from_millis(50));
         settle(cx);
     }
     assert!(!bound("wide-toast", cx));
@@ -1142,16 +1155,15 @@ fn clearing_the_toasts_takes_those_past_the_visible_ones_and_gives_the_keyboard_
     assert_eq!(keyboard_pane(&shell, cx), Some(0));
 }
 
-#[gpui::test]
-fn a_hosts_tcode_update_toast_opens_its_about_page_and_stays_away_while_that_shows(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn a_hosts_tcode_update_toast_opens_its_about_page_and_stays_away_while_that_shows() {
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_protocol::{RuntimeNotice, RuntimeNotification};
     let _g = locale();
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1200.);
     crate::set_locale(crate::LANGUAGE_ENGLISH);
     let (key_a, key_b) = two_host_keys();
-    let says = |host: &HostKey, version: &str, cx: &mut VisualTestContext| {
+    let says = |host: &HostKey, version: &str, cx: &mut Driver| {
         hosts[host].host.send1(
             Topic::RuntimeEvents,
             ServerEvent::Runtime(RuntimeNotification::Notice(
@@ -1161,13 +1173,10 @@ fn a_hosts_tcode_update_toast_opens_its_about_page_and_stays_away_while_that_sho
             )),
         );
         settle(cx);
-        cx.debug_bounds(
-            format!(
-                "toast-says-{}: Tcode {version} available",
-                if host == &key_a { "host-a" } else { "host-b" }
-            )
-            .leak(),
-        )
+        cx.bounds(&format!(
+            "toast-says-{}: Tcode {version} available",
+            if host == &key_a { "host-a" } else { "host-b" }
+        ))
         .is_some()
     };
     assert!(says(&key_b, "9.0.0", cx));
@@ -1180,8 +1189,9 @@ fn a_hosts_tcode_update_toast_opens_its_about_page_and_stays_away_while_that_sho
 }
 
 #[cfg(unix)]
-#[gpui::test]
-fn stopping_a_plugin_change_from_its_toast_ends_the_command_it_started(cx: &mut TestAppContext) {
+#[test]
+fn stopping_a_plugin_change_from_its_toast_ends_the_command_it_started() {
+    let cx = &mut crate::test_frames::Driver::new();
     use std::io::Read as _;
     use tcode_core::settings::ProfileSettingsPatch;
     let _g = locale();
@@ -1245,10 +1255,9 @@ fn stopping_a_plugin_change_from_its_toast_ends_the_command_it_started(cx: &mut 
     let _ = std::fs::remove_dir_all(root);
 }
 
-#[gpui::test]
-fn a_failed_git_actions_toast_gives_its_detail_and_retries_the_same_action(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn a_failed_git_actions_toast_gives_its_detail_and_retries_the_same_action() {
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_protocol::{GitActionRequest, RuntimeOperationId, RuntimeToast};
     let _g = locale();
     let (_shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1200.);
@@ -1272,10 +1281,7 @@ fn a_failed_git_actions_toast_gives_its_detail_and_retries_the_same_action(
         cx,
     );
     click("toast-copy", cx);
-    assert_eq!(
-        cx.read_from_clipboard().and_then(|i| i.text()),
-        Some(detail.to_owned())
-    );
+    assert_eq!(cx.clipboard_text(), Some(detail.to_owned()));
     let _ = sent(host);
     click("toast-action", cx);
     let retried: Vec<_> = sent(host)
@@ -1300,12 +1306,12 @@ fn a_failed_git_actions_toast_gives_its_detail_and_retries_the_same_action(
     assert_eq!(retried, [failed]);
 }
 
-#[gpui::test]
-fn settings_set_the_machine_of_the_chosen_tab_and_this_device_on_its_own(cx: &mut TestAppContext) {
+#[test]
+fn settings_set_the_machine_of_the_chosen_tab_and_this_device_on_its_own() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
-    cx.update(|_, cx| crate::shortcut::init(cx));
     let (a, b) = two_stores(&shell, cx);
     let (key_a, key_b) = two_host_keys();
     for (key, store) in [(&key_a, &a), (&key_b, &b)] {
@@ -1341,7 +1347,7 @@ fn settings_set_the_machine_of_the_chosen_tab_and_this_device_on_its_own(cx: &mu
     assert!(!bound("settings-nav-threads", cx));
     click("settings-nav-general", cx);
     click("device-name-field", cx);
-    cx.simulate_input(" desk");
+    cx.type_text(" desk");
     assert_eq!(
         client.preferences.borrow().device_name.as_deref(),
         Some("tablet desk")
@@ -1365,8 +1371,9 @@ fn settings_set_the_machine_of_the_chosen_tab_and_this_device_on_its_own(cx: &mu
     assert!(!bound("delete-confirm", cx));
 }
 
-#[gpui::test]
-fn a_new_thread_with_none_current_starts_on_the_host_picked(cx: &mut TestAppContext) {
+#[test]
+fn a_new_thread_with_none_current_starts_on_the_host_picked() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 393.);
     reduce_motion(cx);
@@ -1388,7 +1395,7 @@ fn a_new_thread_with_none_current_starts_on_the_host_picked(cx: &mut TestAppCont
     click("compact-new-thread", cx);
     settle(cx);
     let recent = bounds("picker-project-host-b/shared", cx);
-    assert!(recent.top() < bounds("picker-project-host-a/shared", cx).top());
+    assert!(recent.y < bounds("picker-project-host-a/shared", cx).y);
     for host in hosts.values() {
         assert!(drafts_asked(host).is_empty(), "wait for the user's choice");
     }
@@ -1400,14 +1407,15 @@ fn a_new_thread_with_none_current_starts_on_the_host_picked(cx: &mut TestAppCont
         "draft",
         |p| matches!(p, ClientPayload::Command(Command::StartDraft { project_id, .. }) if project_id == "shared"),
     );
-    cx.run_until_parked();
+    cx.flush();
     settle(cx);
     assert_eq!(store_of(&shell, cx), b, "the column goes to B");
     assert_eq!(pane_threads(&shell, cx), [Some("draft".into())]);
 }
 
-#[gpui::test]
-fn the_flat_plus_starts_in_the_most_recent_writable_project(cx: &mut TestAppContext) {
+#[test]
+fn the_flat_plus_starts_in_the_most_recent_writable_project() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, hosts, _, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
     let (key_a, key_b) = two_host_keys();
@@ -1443,15 +1451,16 @@ fn the_flat_plus_starts_in_the_most_recent_writable_project(cx: &mut TestAppCont
     assert_eq!(drafts_asked(&hosts[&key_b]), [Some("recent".to_owned())]);
 }
 
-#[gpui::test]
-fn repairing_rebuilds_a_link_the_machine_rejected(cx: &mut TestAppContext) {
+#[test]
+fn repairing_rebuilds_a_link_the_machine_rejected() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, client, cx) = mount_restored(cx, &["threads"], true);
     let rejected = tcode_client::ConnectionState::Offline {
         reason: tcode_client::ConnectionFailure::AuthenticationRejected,
     };
     host.states.send_blocking(rejected.clone()).unwrap();
-    cx.run_until_parked();
+    cx.flush();
     assert_eq!(
         store_of(&shell, cx).read_with(cx, |s, _| s.connection_state()),
         rejected
@@ -1461,13 +1470,13 @@ fn repairing_rebuilds_a_link_the_machine_rejected(cx: &mut TestAppContext) {
         .fallback_transports
         .borrow_mut()
         .push(transport_pair().0);
-    let open = |host, cx: &mut VisualTestContext| {
+    let open = |host, cx: &mut Driver| {
         cx.update(|w, cx| {
             shell.update(cx, |s, cx| {
                 s.open_host(AttachmentTarget::Remote(Box::new(host)), w, cx)
             })
         });
-        cx.run_until_parked();
+        cx.flush();
     };
     open(saved.clone(), cx);
     assert!(
@@ -1497,8 +1506,9 @@ fn repairing_rebuilds_a_link_the_machine_rejected(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui::test]
-fn connecting_from_the_hosts_panel_releases_its_entity_before_attachment(cx: &mut TestAppContext) {
+#[test]
+fn connecting_from_the_hosts_panel_releases_its_entity_before_attachment() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let studio = saved_machine("studio", false);
     let (shell, _hosts, _client, cx) =
@@ -1522,10 +1532,11 @@ fn connecting_from_the_hosts_panel_releases_its_entity_before_attachment(cx: &mu
     assert!(!cx.update(|w, cx| shell.update(cx, |s, cx| s.back(w, cx))));
 }
 
-#[gpui::test]
-fn a_local_host_that_does_not_start_is_shown_and_retried(cx: &mut TestAppContext) {
+#[test]
+fn a_local_host_that_does_not_start_is_shown_and_retried() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
-    cx.update(crate::test_client::init);
+    cx.with_client(crate::test_client::init);
     let busy = "another Tcode host is already using the data directory /tmp/demo";
     let (local_transport, _, local_incoming, _) = transport_pair();
     let answers = RefCell::new(vec![Ok(local_transport), Err(busy.to_owned())]);
@@ -1545,7 +1556,7 @@ fn a_local_host_that_does_not_start_is_shown_and_retried(cx: &mut TestAppContext
         .with_transports(vec![remote_transport]);
     desk_host.pair_error = Some("nothing is paired here");
     let desk: Rc<dyn ClientHost> = Rc::new(desk_host);
-    cx.update(|cx| {
+    cx.with_client(|cx| {
         cx.set_global(crate::remote::ClientAttachment::new(
             desk.clone(),
             true,
@@ -1553,7 +1564,7 @@ fn a_local_host_that_does_not_start_is_shown_and_retried(cx: &mut TestAppContext
         ))
     });
     let (shell, cx) = open_shell_window(None, cx, move |window, cx| {
-        let window_state = cx.new(|_| WindowState::default());
+        let window_state = cx.model(|_| WindowState::default());
         AppShell::new(
             window_state,
             ShellSetup {
@@ -1567,13 +1578,13 @@ fn a_local_host_that_does_not_start_is_shown_and_retried(cx: &mut TestAppContext
         )
     });
     resize(cx, 1024.);
-    let attached = |cx: &mut VisualTestContext| {
+    let attached = |cx: &mut Driver| {
         shell.read_with(cx, |s, cx| {
             s.store(cx)
                 .map(|st| st.read(cx).remote_host_id().map(str::to_owned))
         })
     };
-    let open_machines = |cx: &mut VisualTestContext| {
+    let open_machines = |cx: &mut Driver| {
         ws_upd(&shell, cx, |s, cx| s.go(Destination::Hosts, cx));
         settle(cx);
     };
@@ -1608,8 +1619,9 @@ fn a_local_host_that_does_not_start_is_shown_and_retried(cx: &mut TestAppContext
     assert!(!bound("hosts-local-failure", cx));
 }
 
-#[gpui::test]
-fn a_moving_projects_thread_cannot_send_and_another_hosts_still_does(cx: &mut TestAppContext) {
+#[test]
+fn a_moving_projects_thread_cannot_send_and_another_hosts_still_does() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
@@ -1650,8 +1662,9 @@ fn a_moving_projects_thread_cannot_send_and_another_hosts_still_does(cx: &mut Te
     );
 }
 
-#[gpui::test]
-fn a_bare_link_in_a_brief_beside_is_copied_with_its_conversations_machine(cx: &mut TestAppContext) {
+#[test]
+fn a_bare_link_in_a_brief_beside_is_copied_with_its_conversations_machine() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
@@ -1689,7 +1702,7 @@ fn a_bare_link_in_a_brief_beside_is_copied_with_its_conversations_machine(cx: &m
             turn_done("turn-1"),
         ],
     )]);
-    cx.run_until_parked();
+    cx.flush();
     settle(cx);
     let panes = shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().panes(cx));
     click("thread-brief-start-1", cx);
@@ -1698,28 +1711,24 @@ fn a_bare_link_in_a_brief_beside_is_copied_with_its_conversations_machine(cx: &m
     assert_eq!(store_of(&shell, cx), a, "A's pane is the current one");
 
     let chip = bounds("markdown-mention", cx);
-    cx.simulate_mouse_down(chip.center(), MouseButton::Right, Default::default());
-    cx.simulate_mouse_up(chip.center(), MouseButton::Right, Default::default());
+    cx.press(chip.center(), PointerButton::Secondary, Default::default());
+    cx.release(chip.center(), PointerButton::Secondary, Default::default());
     settle(cx);
     let last = (0..8)
-        .filter(|index| {
-            cx.debug_bounds(format!("menu-item-{index}").leak())
-                .is_some()
-        })
+        .filter(|index| cx.bounds(&format!("menu-item-{index}")).is_some())
         .last()
         .expect("the chip's menu");
-    click(format!("menu-item-{last}").leak(), cx);
+    click(&format!("menu-item-{last}"), cx);
     settle(cx);
     assert_eq!(
-        cx.read_from_clipboard().and_then(|item| item.text()),
+        cx.clipboard_text(),
         Some("tcode-thread://thread-2@host-b".into())
     );
 }
 
-#[gpui::test]
-fn a_draft_whose_project_moved_opens_a_draft_in_the_project_on_the_other_machine(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn a_draft_whose_project_moved_opens_a_draft_in_the_project_on_the_other_machine() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (_shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
@@ -1777,19 +1786,20 @@ fn a_draft_whose_project_moved_opens_a_draft_in_the_project_on_the_other_machine
     );
 }
 
-#[gpui::test]
-fn a_thread_header_in_a_window_of_several_machines_names_its_machine(cx: &mut TestAppContext) {
+#[test]
+fn a_thread_header_in_a_window_of_several_machines_names_its_machine() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
     threads_in_a_project(&hosts, cx);
     settle(cx);
     assert!(
-        cx.debug_bounds("chat-crumb").is_some(),
+        cx.bounds("chat-crumb").is_some(),
         "the thread's project is shown in its header"
     );
     assert!(
-        cx.debug_bounds("chat-crumb-machine").is_some(),
+        cx.bounds("chat-crumb-machine").is_some(),
         "the header names the machine the thread is on"
     );
     let b = store_on(&shell, "host-b", cx);
@@ -1798,8 +1808,9 @@ fn a_thread_header_in_a_window_of_several_machines_names_its_machine(cx: &mut Te
     assert!(!bound("chat-host", cx), "beside another machine's, once");
 }
 
-#[gpui::test]
-fn the_phone_opens_the_tightest_limit_and_then_the_view_last_chosen(cx: &mut TestAppContext) {
+#[test]
+fn the_phone_opens_the_tightest_limit_and_then_the_view_last_chosen() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 393.);
     reduce_motion(cx);
@@ -1850,8 +1861,9 @@ fn the_phone_opens_the_tightest_limit_and_then_the_view_last_chosen(cx: &mut Tes
     assert!(bound("usage-period", cx), "the view chosen last is kept");
 }
 
-#[gpui::test]
-fn the_usage_window_opens_on_the_limits_of_every_machine(cx: &mut TestAppContext) {
+#[test]
+fn the_usage_window_opens_on_the_limits_of_every_machine() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
     reduce_motion(cx);

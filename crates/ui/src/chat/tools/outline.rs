@@ -1,4 +1,3 @@
-use crate::scroll::AutoscrollTarget as _;
 use crate::ui_prelude::*;
 
 use super::window::section;
@@ -125,7 +124,7 @@ pub(in crate::chat) fn section_of(
     caption: &str,
     count: String,
     ctx: &mut ToolCtx<'_, '_>,
-) -> Option<AnyElement> {
+) -> Option<Widget> {
     if nodes.is_empty() {
         return None;
     }
@@ -144,99 +143,98 @@ pub(in crate::chat) fn section_of(
                 Some('-') => theme.danger_foreground,
                 _ => theme.warning_foreground,
             };
-            h_flex()
+            hstack()
                 .full_min()
-                .gap_1p5()
-                .pl(px(node.depth as f32 * 12.))
+                .gap(6.0)
+                .pad_left(node.depth as f32 * 12.)
                 .dbg(selector)
                 .when_some(node.mark, |row, mark| {
                     row.child(
-                        div()
-                            .flex_none()
+                        block()
+                            .fixed()
                             .font_family(mono.clone())
-                            .text_color(mark_color)
+                            .ink(mark_color)
                             .child(mark.to_string()),
                     )
                 })
                 .child(
-                    div()
-                        .flex_none()
+                    block()
+                        .fixed()
                         .font_family(mono.clone())
-                        .text_color(theme.muted_foreground)
+                        .ink(theme.muted_foreground)
                         .child(node.role.clone()),
                 )
                 .when_some(node.name.clone(), |row, name| {
                     row.child(
-                        div()
+                        block()
                             .clip_min()
-                            .text_color(theme.foreground.opacity(0.9))
+                            .ink(theme.foreground.opacity(0.9))
                             .child(fade_text(name)),
                     )
                 })
                 .when_some(node.value.clone(), |row, value| {
                     row.child(
-                        div()
-                            .min_w_0()
-                            .max_w(px(220.))
-                            .overflow_hidden()
-                            .text_color(theme.muted_foreground)
+                        block()
+                            .min_width(0.0)
+                            .max_width(220.)
+                            .clip()
+                            .ink(theme.muted_foreground)
                             .child(fade_text(format!("= {value}"))),
                     )
                 })
                 .when_some(node.detail.clone(), |row, detail| {
                     row.child(
-                        div()
-                            .flex_none()
-                            .max_w(px(200.))
-                            .overflow_hidden()
+                        block()
+                            .fixed()
+                            .max_width(200.)
+                            .clip()
                             .font_family(mono.clone())
-                            .text_color(theme.muted_foreground.opacity(0.6))
+                            .ink(theme.muted_foreground.opacity(0.6))
                             .child(fade_text(detail)),
                     )
                 })
                 .when_some(node.reference.clone(), |row, reference| {
                     row.child(
-                        div()
-                            .flex_none()
-                            .max_w(px(180.))
-                            .overflow_hidden()
+                        block()
+                            .fixed()
+                            .max_width(180.)
+                            .clip()
                             .font_family(mono.clone())
-                            .text_color(theme.muted_foreground.opacity(0.45))
+                            .ink(theme.muted_foreground.opacity(0.45))
                             .child(fade_text(reference)),
                     )
                 })
-                .into_any_element()
+                .widget()
         });
         let beyond = (nodes.len() > MAX_ROWS).then(|| {
-            div()
-                .text_color(theme.muted_foreground)
+            block()
+                .ink(theme.muted_foreground)
                 .child(tr!(
                     "tools.elements_not_shown",
                     count = nodes.len() - MAX_ROWS
                 ))
-                .into_any_element()
+                .widget()
         });
         kids!(
-            v_flex()
-                .id(SharedString::from(key.clone()))
+            vstack()
+                .id(SmolStr::from(key.clone()))
                 .dbg(key.clone())
                 .full_min()
-                .max_h(px(360.))
+                .max_height(360.)
                 .overflow_y_scroll()
                 .text_secondary(false, cx),
             ..rows,
             ..beyond
         )
-        .autoscroll_target()
     });
     let body = super::toggle_section(
         key,
         count,
-        rows.map(|rows| rows.into_any_element()),
+        rows.map(|rows| rows.widget()),
         on_click,
         ctx.app(),
     );
-    Some(section(caption, body, ctx.app()).into_any_element())
+    Some(section(caption, body, ctx.app()).widget())
 }
 
 #[cfg(test)]

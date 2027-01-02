@@ -2,15 +2,14 @@ use crate::ui_prelude::*;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{Bounds, EntityId, Subscription, Task, deferred};
-use gpui_base::{TooltipDefaults, TooltipPositioner};
+use crate::session::{ModelId, Subscription, Task};
+use fuju::Rect;
 
 use crate::widgets::Tooltip;
 
-const TOOLTIP_PRIORITY: usize = gpui_base::POPUP_PRIORITY + 100;
 const TAPPED_STAYS: Duration = Duration::from_secs(3);
 
-pub(crate) type TooltipBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Tooltip>;
+pub(crate) type TooltipBuilder = Rc<dyn Fn(&mut Surface, &mut ClientUi) -> Tooltip>;
 
 #[derive(Default)]
 pub(crate) struct TooltipOwner {
@@ -18,15 +17,15 @@ pub(crate) struct TooltipOwner {
 }
 
 struct Request {
-    owner: (EntityId, usize),
-    trigger_bounds: Bounds<Pixels>,
+    owner: (ModelId, usize),
+    trigger_bounds: Rect,
     build: TooltipBuilder,
 }
 
 struct Shown {
     id: usize,
-    owner: (EntityId, usize),
-    trigger_bounds: Bounds<Pixels>,
+    owner: (ModelId, usize),
+    trigger_bounds: Rect,
     tooltip: Tooltip,
 }
 
@@ -34,7 +33,7 @@ pub(crate) struct TooltipHost {
     enabled: bool,
     shown: Option<Shown>,
     leaving: Vec<Shown>,
-    owner: Option<(EntityId, Subscription)>,
+    owner: Option<(ModelId, Subscription)>,
     had_recent_tooltip: bool,
     epoch: usize,
     next_id: usize,
@@ -43,9 +42,9 @@ pub(crate) struct TooltipHost {
 }
 
 impl TooltipHost {
-    pub(crate) fn new(_: &mut Window, _: &mut Context<Self>) -> Self {
+    pub(crate) fn new(_: &mut Surface, cx: &mut ModelCx<Self>) -> Self {
         Self {
-            enabled: !gpui_base::is_mobile(),
+            enabled: !crate::window_seam::is_mobile(cx),
             shown: None,
             leaving: Vec::new(),
             owner: None,
@@ -57,22 +56,19 @@ impl TooltipHost {
         }
     }
 
-    pub(crate) fn of(window: &Window, cx: &App) -> Option<Entity<Self>> {
-        window
-            .root::<gpui_base::Root>()
-            .flatten()?
-            .read(cx)
-            .plugin::<Self>()
+    pub(crate) fn of(_: &Surface, cx: &ClientUi) -> Option<Model<Self>> {
+        cx.try_global::<crate::session::WeakModel<Self>>()?
+            .upgrade()
     }
 
     pub(crate) fn request_show(
         &mut self,
-        owner: &Entity<TooltipOwner>,
+        owner: &Model<TooltipOwner>,
         part: usize,
-        trigger_bounds: Bounds<Pixels>,
+        trigger_bounds: Rect,
         build: TooltipBuilder,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if !self.enabled {
             return;
@@ -80,11 +76,11 @@ impl TooltipHost {
         self.hide_task = None;
         self.adopt(owner, cx);
         let request = Request {
-            owner: (owner.entity_id(), part),
+            owner: (owner.id(), part),
             trigger_bounds,
             build,
         };
-        let show_delay = TooltipDefaults::global(cx).show_delay();
+        let show_delay = Duration::from_millis(500);
         if self.shown.is_some() || self.had_recent_tooltip || show_delay.is_zero() {
             self.show_task = None;
             self.show(request, window, cx);
@@ -102,16 +98,16 @@ impl TooltipHost {
 
     pub(crate) fn show_for_tap(
         &mut self,
-        owner: &Entity<TooltipOwner>,
-        trigger_bounds: Bounds<Pixels>,
+        owner: &Model<TooltipOwner>,
+        trigger_bounds: Rect,
         build: TooltipBuilder,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.hide(cx);
         self.adopt(owner, cx);
         let request = Request {
-            owner: (owner.entity_id(), 0),
+            owner: (owner.id(), 0),
             trigger_bounds,
             build,
         };
@@ -120,18 +116,18 @@ impl TooltipHost {
         self.hide_task = Some(cx.spawn_in_after(window, TAPPED_STAYS, move |this, _, cx| {
             if this.epoch == epoch {
                 this.leave();
-                cx.notify();
+                cx.changed();
             }
         }));
     }
 
     pub(crate) fn request_hide(
         &mut self,
-        owner: &Entity<TooltipOwner>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        owner: &Model<TooltipOwner>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
-        if !self.owns(owner.entity_id()) {
+        if !self.owns(owner.id()) {
             return;
         }
         self.show_task = None;
@@ -139,18 +135,18 @@ impl TooltipHost {
             return;
         }
         let epoch = self.next_epoch();
-        let grace_period = TooltipDefaults::global(cx).grace_period();
+        let grace_period = Duration::from_millis(120);
         self.had_recent_tooltip = true;
         self.hide_task = Some(cx.spawn_in_after(window, grace_period, move |this, _, cx| {
             if this.epoch == epoch {
                 this.leave();
                 this.had_recent_tooltip = false;
-                cx.notify();
+                cx.changed();
             }
         }));
     }
 
-    pub(crate) fn hide(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn hide(&mut self, cx: &mut ModelCx<Self>) {
         let changed = self.shown.is_some()
             || self.had_recent_tooltip
             || self.show_task.is_some()
@@ -161,16 +157,16 @@ impl TooltipHost {
         self.show_task = None;
         self.hide_task = None;
         if changed {
-            cx.notify();
+            cx.changed();
         }
     }
 
-    fn owns(&self, owner: EntityId) -> bool {
+    fn owns(&self, owner: ModelId) -> bool {
         self.owner.as_ref().is_some_and(|(id, _)| *id == owner)
     }
 
-    fn adopt(&mut self, owner: &Entity<TooltipOwner>, cx: &mut Context<Self>) {
-        let id = owner.entity_id();
+    fn adopt(&mut self, owner: &Model<TooltipOwner>, cx: &mut ModelCx<Self>) {
+        let id = owner.id();
         if self.owns(id) {
             return;
         }
@@ -187,7 +183,7 @@ impl TooltipHost {
         self.epoch
     }
 
-    fn show(&mut self, request: Request, window: &mut Window, cx: &mut Context<Self>) {
+    fn show(&mut self, request: Request, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if self
             .shown
             .as_ref()
@@ -204,7 +200,7 @@ impl TooltipHost {
             trigger_bounds: request.trigger_bounds,
             tooltip,
         });
-        cx.notify();
+        cx.changed();
     }
 
     fn leave(&mut self) {
@@ -214,28 +210,34 @@ impl TooltipHost {
     fn layer(
         shown: &Shown,
         progress: f32,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        deferred(
-            TooltipPositioner::new(shown.trigger_bounds).child(
-                div()
-                    .id(("tcode-tooltip", shown.id))
-                    .dbg("tooltip-surface")
-                    .child(shown.tooltip.surface(progress, window, cx)),
-            ),
-        )
-        .with_priority(TOOLTIP_PRIORITY)
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> impl IntoWidget + use<> {
+        block()
+            .popup(fuju::PopupOptions {
+                margin: 8.,
+                gap: 4.,
+                align: fuju::PopupAlign::Center,
+                ..super::floating(
+                    fuju::PopupMode::Passive,
+                    fuju::Placement::Relative {
+                        side: fuju::Side::Bottom,
+                        bounds: Some(shown.trigger_bounds),
+                    },
+                )
+            })
+            .max_width((window.viewport_size().width - 16.).max(0.))
+            .id(("tcode-tooltip", shown.id))
+            .dbg("tooltip-surface")
+            .child(shown.tooltip.surface(progress, window, cx))
     }
 }
 
-impl gpui_base::RootPlugin for TooltipHost {}
-
-impl Render for TooltipHost {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let presence = |shown: &Shown, present: bool, window: &mut Window, cx: &mut App| {
+impl Component for TooltipHost {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
+        let presence = |shown: &Shown, present: bool, window: &mut Surface, cx: &mut ClientUi| {
             crate::motion::appear(
-                gpui::ElementId::from(("tcode-tooltip-presence", shown.id)),
+                crate::scene::ViewKey::from(("tcode-tooltip-presence", shown.id)),
                 present,
                 window,
                 cx,
@@ -250,42 +252,13 @@ impl Render for TooltipHost {
         }
         let mut layers = Vec::with_capacity(leaving.len() + 1);
         for (shown, progress) in &leaving {
-            layers.push(Self::layer(shown, *progress, window, cx).into_any_element());
+            layers.push(Self::layer(shown, *progress, window, cx).widget());
         }
         self.leaving = leaving.into_iter().map(|(shown, _)| shown).collect();
         if let Some(shown) = self.shown.as_ref() {
             let progress = presence(shown, true, window, cx).progress;
-            layers.push(Self::layer(shown, progress, window, cx).into_any_element());
+            layers.push(Self::layer(shown, progress, window, cx).widget());
         }
-        let host = cx.entity();
-        kids!(
-            div(),
-            ..layers,
-            gpui::canvas(
-                |_, _, _| {},
-                move |_, _, window, _| {
-                    let pressed = host.clone();
-                    window.on_mouse_event(move |_: &gpui::MouseDownEvent, phase, _, cx| {
-                        if phase.capture() {
-                            pressed.update(cx, |host, cx| host.hide(cx));
-                        }
-                    });
-                    let touched = host.clone();
-                    window.on_mouse_event(move |event: &gpui::TouchDragEvent, phase, _, cx| {
-                        if phase.capture() && event.phase == gpui::TouchPhase::Started {
-                            touched.update(cx, |host, cx| host.hide(cx));
-                        }
-                    });
-                    let scrolled = host.clone();
-                    window.on_mouse_event(move |_: &gpui::ScrollEvent, phase, _, cx| {
-                        if phase.capture() {
-                            scrolled.update(cx, |host, cx| host.hide(cx));
-                        }
-                    });
-                },
-            )
-            .absolute()
-            .size(gpui::px(0.))
-        )
+        block().absolute().size(0.).children(layers)
     }
 }

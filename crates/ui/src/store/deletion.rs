@@ -9,7 +9,7 @@ impl WorkspaceStore {
     pub fn fetch_deletion_count(
         &self,
         session_id: &str,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> Task<Result<usize, String>> {
         let host = self.host.clone();
         let session_id = session_id.to_string();

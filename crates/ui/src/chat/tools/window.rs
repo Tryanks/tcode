@@ -1,22 +1,25 @@
 use crate::ui_prelude::*;
 use std::ops::Range;
 
+use crate::scene::Decorate as _;
+use crate::scene::RunStyle;
+use crate::scene::{Activation, Block};
 use agent::ItemStatus;
-use gpui::{ClickEvent, Div, HighlightStyle, Role};
-use gpui_base::StyledExt as _;
+use fuju::Role;
 
 use crate::icon::IconNamed;
 use crate::material::StatusTone;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 use crate::widgets::{BreathingDot, Spinner};
 
-pub(in crate::chat) type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+pub(in crate::chat) type ClickHandler =
+    Box<dyn Fn(&Activation, &mut Surface, &mut ClientUi) + 'static>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::chat) struct Verb(pub(in crate::chat) &'static str);
 
 impl Verb {
-    pub(in crate::chat) fn text(self, status: ItemStatus) -> SharedString {
+    pub(in crate::chat) fn text(self, status: ItemStatus) -> SmolStr {
         let form = match status {
             ItemStatus::InProgress => "running",
             ItemStatus::Completed | ItemStatus::Failed | ItemStatus::Interrupted => "done",
@@ -71,18 +74,18 @@ pub(in crate::chat) enum Chip {
 }
 
 pub(in crate::chat) struct Header {
-    pub(in crate::chat) icon: SharedString,
+    pub(in crate::chat) icon: SmolStr,
     pub(in crate::chat) verb: Option<Verb>,
     pub(in crate::chat) shimmer: bool,
-    pub(in crate::chat) subject: Option<SharedString>,
-    pub(in crate::chat) title: Option<SharedString>,
+    pub(in crate::chat) subject: Option<SmolStr>,
+    pub(in crate::chat) title: Option<SmolStr>,
     pub(in crate::chat) argument: Option<Argument>,
     pub(in crate::chat) chips: Vec<Chip>,
     pub(in crate::chat) error: Option<String>,
     pub(in crate::chat) elapsed_ms: Option<u64>,
     pub(in crate::chat) background: bool,
     pub(in crate::chat) undone_when_failed: bool,
-    pub(in crate::chat) actions: Vec<AnyElement>,
+    pub(in crate::chat) actions: Vec<Widget>,
 }
 
 impl Header {
@@ -90,7 +93,7 @@ impl Header {
         Self::with_icon(icon.path(), verb)
     }
 
-    pub(in crate::chat) fn with_icon(icon: impl Into<SharedString>, verb: Verb) -> Self {
+    pub(in crate::chat) fn with_icon(icon: impl Into<SmolStr>, verb: Verb) -> Self {
         Self {
             icon: icon.into(),
             verb: Some(verb),
@@ -118,7 +121,7 @@ impl Header {
     crate::builders!(opt_str => pub(in crate::chat) subject);
     crate::builders!(val => pub(in crate::chat) argument(Option<Argument>), pub(in crate::chat) error(Option<String>));
 
-    pub(in crate::chat) fn title(mut self, title: impl Into<SharedString>) -> Self {
+    pub(in crate::chat) fn title(mut self, title: impl Into<SmolStr>) -> Self {
         self.verb = None;
         self.title = Some(title.into());
         self
@@ -129,7 +132,7 @@ impl Header {
         self
     }
 
-    pub(in crate::chat) fn verb_text(&self, status: ItemStatus) -> Option<SharedString> {
+    pub(in crate::chat) fn verb_text(&self, status: ItemStatus) -> Option<SmolStr> {
         if self.background {
             return Some(tr!("tools.status.background").into());
         }
@@ -177,15 +180,15 @@ pub(in crate::chat) fn failure_line(
 pub(in crate::chat) enum Detail {
     None,
     Shut,
-    Fold(crate::motion::Shown<()>, AnyElement, u64),
+    Fold(crate::motion::Shown<()>, Widget, u64),
 }
 
 pub(in crate::chat) fn fold(
     motion: &crate::motion::owned::Owned,
     id: &str,
     open: bool,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) -> Option<crate::motion::Shown<()>> {
     motion.shown(format!("tool-fold-{id}"), open.then_some(()), window, cx)
 }
@@ -194,8 +197,8 @@ fn glide_body(
     motion: &crate::motion::owned::Owned,
     key: &str,
     shows: u64,
-    body: AnyElement,
-) -> impl IntoElement {
+    body: Widget,
+) -> impl IntoWidget {
     let glide = motion.glide_state(format!("tool-body-glide-{key}"));
     crate::motion::SizeGlide::new(&glide, body).on_change(shows)
 }
@@ -230,9 +233,9 @@ pub(in crate::chat) fn elapsed(
 pub(in crate::chat) fn tool_window(
     spec: WindowSpec,
     detail: Detail,
-    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> AnyElement {
+    on_toggle: impl Fn(&Activation, &mut Surface, &mut ClientUi) + 'static,
+    cx: &ClientUi,
+) -> Widget {
     let WindowSpec {
         key,
         header,
@@ -262,7 +265,7 @@ pub(in crate::chat) fn tool_window(
     let row = header_row(
         &motion, &key, header, status, elapsed_ms, compact, folds, open, fill, cx,
     );
-    let row: AnyElement = if folds {
+    let row: Widget = if folds {
         crate::material::accessible_clickable(
             row,
             ss!("activity-row-{key}"),
@@ -272,18 +275,18 @@ pub(in crate::chat) fn tool_window(
         )
         .dbg(format!("activity-row-{key}"))
         .aria_expanded(open)
-        .rounded(radius)
-        .cursor_pointer()
-        .on_click(on_toggle)
-        .into_any_element()
+        .round(radius)
+        .pointer()
+        .on_activate(on_toggle)
+        .widget()
     } else {
-        row.dbg(format!("activity-row-{key}")).into_any_element()
+        row.dbg(format!("activity-row-{key}")).widget()
     };
 
-    let body = |body: AnyElement| {
+    let body = |body: Widget| {
         let key = key.clone();
         crate::material::rail_detail(
-            div()
+            block()
                 .full_min()
                 .dbg(format!("tool-detail-{key}"))
                 .child(body),
@@ -291,28 +294,28 @@ pub(in crate::chat) fn tool_window(
         )
         .dbg("activity-detail")
         .text_xs_tok(cx)
-        .into_any_element()
+        .widget()
     };
     let detail = match detail {
-        Detail::Fold(shown, content, shows) => {
-            Some(shown.fold(div().w_full().pt_1().child(glide_body(
+        Detail::Fold(shown, content, shows) => Some(shown.fold(
+            block().fill_width().pad_top(4.0).child(glide_body(
                 &motion,
                 &key,
                 shows,
                 body(content),
-            ))))
-        }
+            )),
+        )),
         Detail::None | Detail::Shut => None,
     };
-    v_flex()
+    vstack()
         .id(ss!("tool-window-{key}"))
-        .w_full()
+        .fill_width()
         .child(row)
         .when_some(error.filter(|_| !open), |window, error| {
             window.child(
-                div()
-                    .w_full()
-                    .pt_1()
+                block()
+                    .fill_width()
+                    .pad_top(4.0)
                     .child(error_line(&key, error, folds, cx)),
             )
         })
@@ -342,20 +345,20 @@ pub(in crate::chat) fn tool_window(
             }
         })
         .touch(crate::window_seam::is_mobile(cx))
-        .into_any_element()
+        .widget()
 }
 
-fn error_line(key: &str, error: String, folds: bool, cx: &App) -> impl IntoElement {
+fn error_line(key: &str, error: String, folds: bool, cx: &ClientUi) -> impl IntoWidget {
     let key = key.to_owned();
-    div()
+    block()
         .full_min()
-        .pl(px(30.))
-        .overflow_hidden()
+        .pad_left(30.)
+        .clip()
         .text_secondary(false, cx)
-        .text_color(cx.theme().danger_foreground)
+        .ink(cx.theme().danger_foreground)
         .mono(cx)
         .dbg(format!("tool-error-{key}"))
-        .map(|line| {
+        .map_view(|line| {
             if folds {
                 line.child(fade_text(error))
             } else {
@@ -375,8 +378,8 @@ fn header_row(
     folds: bool,
     open: bool,
     fill: Option<crate::motion::Sampled>,
-    cx: &App,
-) -> Div {
+    cx: &ClientUi,
+) -> Block {
     let theme = cx.theme();
     let muted = theme.muted_foreground;
     let verb = header.verb_text(status);
@@ -400,55 +403,55 @@ fn header_row(
                 cx,
             )
         } else {
-            fade_text(text).into_any_element()
+            fade_text(text).widget()
         }
     });
     kids!(
-        h_flex()
-            .w_full()
-            .min_h(px(crate::material::bar_height(
+        hstack()
+            .fill_width()
+            .min_height(crate::material::bar_height(
                 crate::material::Bar::Section,
                 false,
-            )))
-            .px_1()
-            .gap_2()
+            ))
+            .pad_x(4.0)
+            .gap(8.0)
             .items_center()
-            .when(!compact, |row| row.py_0p5())
+            .when(!compact, |row| row.pad_y(2.0))
             .text_body(false, cx)
-            .when_some(fill, |row, fill| row.relative().child(fill)),
+            .when_some(fill, |row, fill| row.child(fill)),
         status_glyph(motion, key, icon, status, background, cx),
-        h_flex()
-            .min_w_0()
-            .gap_2()
-            .overflow_hidden()
+        hstack()
+            .min_width(0.0)
+            .gap(8.0)
+            .clip()
             .when_some(verb, |row, verb| {
                 row.child(
-                    div()
-                        .flex_none()
+                    block()
+                        .fixed()
                         .font_medium()
-                        .text_color(theme.foreground)
-                        .whitespace_nowrap()
+                        .ink(theme.foreground)
+                        .single_line()
                         .child(verb),
                 )
             })
             .when_some(subject, |row, subject| {
                 row.child(
-                    div()
-                        .flex_none()
-                        .max_w(px(260.))
-                        .overflow_hidden()
+                    block()
+                        .fixed()
+                        .max_width(260.)
+                        .clip()
                         .font_medium()
-                        .text_color(theme.foreground)
+                        .ink(theme.foreground)
                         .child(fade_text(subject)),
                 )
             })
             .when_some(title, |row, title| {
                 let key = key.to_owned();
                 row.child(
-                    div()
+                    block()
                         .clip_min()
                         .font_medium()
-                        .text_color(theme.foreground)
+                        .ink(theme.foreground)
                         .dbg(format!("tool-title-{key}"))
                         .child(fade_text(title)),
                 )
@@ -473,29 +476,29 @@ fn header_row(
                     ),
                     None => (text, detail),
                 };
-                let faint = HighlightStyle {
+                let faint = RunStyle {
                     color: Some(muted.opacity(0.45)),
                     ..Default::default()
                 };
                 let highlights = markers.into_iter().map(move |range| (range, faint));
                 let key = key.to_owned();
                 row.child(
-                    div()
-                        .min_w_0()
+                    block()
+                        .min_width(0.0)
                         .text_secondary(false, cx)
                         .when(monospace, |text| text.font_family(mono.clone()))
-                        .overflow_hidden()
+                        .clip()
                         .dbg(format!("tool-argument-{key}"))
                         .child(fade_text(text).with_highlights(highlights)),
                 )
                 .when_some(detail, |row, detail| {
                     row.child(
-                        div()
-                            .flex_none()
-                            .max_w(px(320.))
+                        block()
+                            .fixed()
+                            .max_width(320.)
                             .text_secondary(false, cx)
-                            .text_color(muted.opacity(0.75))
-                            .overflow_hidden()
+                            .ink(muted.opacity(0.75))
+                            .clip()
                             .child(fade_text(detail)),
                     )
                 })
@@ -508,8 +511,8 @@ fn header_row(
         |row, elapsed| {
             let key = key.to_owned();
             row.child(
-                div()
-                    .flex_none()
+                block()
+                    .fixed()
                     .text_meta_mono(false, cx)
                     .dbg(format!("tool-elapsed-{key}"))
                     .child(fade_text(super::super::model::format_elapsed(elapsed))),
@@ -517,53 +520,51 @@ fn header_row(
         },
     )
     .when(!actions.is_empty(), |row| {
-        kids!(row, div().grow_min(), ..actions)
+        kids!(row, block().grow_min(), ..actions)
     })
     .child_if(folds, || {
         crate::widgets::Chevron::new(ss!("tool-chevron-{key}"), open)
             .owned(motion)
-            .text_color(muted)
+            .ink(muted)
     })
 }
 
-fn chip_element(key: &str, chip: Chip, cx: &App) -> AnyElement {
+fn chip_element(key: &str, chip: Chip, cx: &ClientUi) -> Widget {
     let theme = cx.theme();
     let mono = theme.mono_font_family.clone();
     let key = key.to_owned();
-    let content: AnyElement = match chip {
-        Chip::Count(text) => crate::fade_mono(text, false, cx).into_any_element(),
+    let content: Widget = match chip {
+        Chip::Count(text) => crate::fade_mono(text, false, cx).widget(),
         Chip::Lines { added, deleted } => kids!(
-            h_flex()
-                .gap_2()
+            hstack()
+                .gap(8.0)
                 .text_token(&theme.tokens.typography.xs)
                 .font_family(mono),
-            div()
-                .text_color(theme.success_foreground)
+            block()
+                .ink(theme.success_foreground)
                 .child(format!("+{added}")),
-            div()
-                .text_color(theme.danger_foreground)
+            block()
+                .ink(theme.danger_foreground)
                 .child(format!("-{deleted}"))
         )
-        .into_any_element(),
+        .widget(),
         Chip::Exit(code) => crate::material::status_chip(
             StatusTone::Danger,
             tr!("tools.exit_code", code = code),
             cx,
         )
         .font_family(mono)
-        .into_any_element(),
-        Chip::Warning(text) => {
-            crate::material::status_chip(StatusTone::Warning, text, cx).into_any_element()
-        }
+        .widget(),
+        Chip::Warning(text) => crate::material::status_chip(StatusTone::Warning, text, cx).widget(),
     };
-    div()
-        .flex_none()
+    block()
+        .fixed()
         .dbg(format!("tool-chip-{key}"))
         .child(content)
-        .into_any_element()
+        .widget()
 }
 
-pub(in crate::chat) fn status_chip(key: &str, status: ItemStatus, cx: &App) -> Option<AnyElement> {
+pub(in crate::chat) fn status_chip(key: &str, status: ItemStatus, cx: &ClientUi) -> Option<Widget> {
     let chip = match status {
         ItemStatus::Interrupted => crate::material::status_chip(
             StatusTone::Warning,
@@ -575,10 +576,7 @@ pub(in crate::chat) fn status_chip(key: &str, status: ItemStatus, cx: &App) -> O
         }
         ItemStatus::InProgress | ItemStatus::Completed | ItemStatus::Failed => return None,
     };
-    Some(
-        chip.dbg(format!("tool-status-chip-{key}"))
-            .into_any_element(),
-    )
+    Some(chip.dbg(format!("tool-status-chip-{key}")).widget())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -591,11 +589,11 @@ enum Glyph {
 fn status_glyph(
     motion: &crate::motion::owned::Owned,
     key: &str,
-    icon: SharedString,
+    icon: SmolStr,
     status: ItemStatus,
     background: bool,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     let glyph = match status {
         ItemStatus::InProgress if background => Glyph::Background,
         ItemStatus::InProgress => Glyph::Running,
@@ -611,39 +609,36 @@ fn status_glyph(
     let danger = cx.theme().danger_foreground;
     crate::motion::Sampled::new(move |window, cx| {
         motion.cross_fade_part(id, glyph, window, cx, move |glyph, _, _| match glyph {
-            Glyph::Running => Spinner::new().color(primary).into_any_element(),
-            Glyph::Background => BreathingDot::new(primary).into_any_element(),
+            Glyph::Running => Spinner::new().color(primary).widget(),
+            Glyph::Background => BreathingDot::new(primary).widget(),
             Glyph::Settled { failed } => {
-                let icon = Icon::empty()
-                    .path(icon.clone())
-                    .text_color(muted)
-                    .into_any_element();
+                let icon = Icon::empty().path(icon.clone()).ink(muted).widget();
                 if !failed {
                     return icon;
                 }
                 kids!(
-                    div().relative().flex_none(),
+                    block().fixed(),
                     icon,
-                    div()
+                    block()
                         .absolute()
-                        .right(px(-3.))
-                        .bottom(px(-3.))
-                        .rounded_full()
-                        .bg(background)
-                        .child(Icon::new(IconName::CircleX).size(px(7.)).text_color(danger))
+                        .right(-3.)
+                        .bottom(-3.)
+                        .pill()
+                        .background(background)
+                        .child(Icon::new(IconName::CircleX).size(7.).ink(danger))
                 )
-                .into_any_element()
+                .widget()
             }
         })
     })
-    .into_any_element()
+    .widget()
 }
 
-pub(in crate::chat) fn section(label: &str, content: impl IntoElement, cx: &App) -> Div {
+pub(in crate::chat) fn section(label: &str, content: impl IntoWidget, cx: &ClientUi) -> Block {
     kids!(
-        v_flex().full_min().gap_1(),
-        div()
-            .text_size(px(10.5))
+        vstack().full_min().gap(4.0),
+        block()
+            .text_size(10.5)
             .font_medium()
             .muted_fg(cx)
             .child(crate::material::tracked_uppercase(label)),

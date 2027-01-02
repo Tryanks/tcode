@@ -1,0 +1,46 @@
+use super::*;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use std::time::Duration;
+
+#[cfg(target_vendor = "apple")]
+mod apple;
+#[cfg(target_vendor = "apple")]
+pub(super) use apple::Observer;
+#[cfg(target_os = "macos")]
+pub(super) use apple::wheel_input;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub(super) use linux::{Desktop, Portal};
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "windows")]
+pub(super) use windows::observe;
+
+impl Surface {
+    pub(super) fn preferences(&mut self) {
+        let app = &mut self.spec.app;
+        #[cfg(target_vendor = "apple")]
+        apple::refresh(app, &self.window);
+        #[cfg(target_os = "windows")]
+        windows::refresh(app);
+        #[cfg(target_os = "linux")]
+        linux::language(app);
+    }
+}
+
+#[cfg(any(target_vendor = "apple", target_os = "windows"))]
+struct Notifier {
+    proxy: EventLoopProxy<HostEvent>,
+    id: WindowId,
+}
+#[cfg(any(target_vendor = "apple", target_os = "windows"))]
+impl Notifier {
+    fn changed(&self) {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = self
+                .proxy
+                .send_event(HostEvent(Message::Environment(self.id)));
+        }));
+    }
+}

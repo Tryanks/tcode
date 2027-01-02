@@ -94,7 +94,7 @@ impl ToolView for VisualizeView<'_> {
             .argument(Argument::plain(self.0.title))
     }
 
-    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
+    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Widget {
         let html = self.inline();
         let html = (!html.trim().is_empty()).then(|| code_section(call, html, "html", ctx));
         let output = output_section(call, Bound::OUTPUT, ctx);

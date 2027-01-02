@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="referrer" content="no-referrer">
+  <title>__FUJU_APP_TITLE__</title>
+  <link rel="icon" href="data:,">
+  <style>
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #fff; }
+    #fuju { position: relative; width: 100%; height: 100%; }
+    .fuju-status { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+      font: 14px/1.4 system-ui, sans-serif; color: #555; white-space: pre-wrap; padding: 24px; box-sizing: border-box; }
+    #fuju[data-fuju-loading] .fuju-loading, #fuju[data-fuju-failed] .fuju-failed, #fuju[data-fuju-exited] .fuju-exited { display: flex; }
+    #fuju[data-fuju-failed] .fuju-failed { color: #a00; align-items: flex-start; justify-content: flex-start; overflow: auto; }
+  </style>
+</head>
+<body>
+  <div id="fuju" data-fuju-loading data-fuju-token="__FUJU_TOKEN__">
+    <div class="fuju-status fuju-loading" role="status">Connecting…</div>
+    <div class="fuju-status fuju-failed" role="alert"></div>
+    <div class="fuju-status fuju-exited" role="status"></div>
+  </div>
+  <script>globalThis.addToLibrary = (library) => { globalThis.FujuDomWeb = library.$FujuDomWeb; };</script>
+  <script src="fuju_domweb.core.js?t=__FUJU_TOKEN__"></script>
+  __FUJU_SCRIPT__
+  <script src="fuju_remote.js?t=__FUJU_TOKEN__"></script>
+</body>
+</html>

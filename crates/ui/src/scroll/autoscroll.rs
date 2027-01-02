@@ -1,567 +1,165 @@
-//! Middle-button autoscroll: holding the middle button and moving the
-//! pointer away from where it was pressed scrolls the content under that
-//! point, faster the farther the pointer goes, until the button is released.
-//!
-//! Gap: gpui-base's `AutoScroll` scrolls only a drag selection at a
-//! viewport's edges. Remove this once gpui-base has a pointer autoscroll.
-//!
-//! It starts only where something under the press has room to scroll. GPUI
-//! keeps a container's extent to itself, so each scroller reports its room
-//! as the press is captured: Tcode's areas ([`AreaMask`](super::AreaMask)),
-//! its pages ([`page_viewport`](super::page_viewport)) and every other
-//! scrolling element, through [`report_room`] or [`AutoscrollTarget`].
-//!
-//! Each frame the scroll is delivered as a wheel packet at the point that was
-//! pressed, so it reaches whichever scroller is there, nested areas included,
-//! exactly as a wheel would: the innermost one that can move on that axis
-//! takes it. Packets are wheel lines, not pixels, so they never stretch an
-//! edge ([`gpui_base::ScrollBounce`]) or open a gesture
-//! ([`gesture`](super::gesture)).
-//!
-//! A press a field or a terminal claims (it stops the press propagating)
-//! does not start one: there the middle button pastes the primary selection
-//! on Linux, or is reported to the program reading the mouse.
+use crate::scene::{Control, canvas};
 use crate::ui_prelude::*;
+use fuju::{PanOrigin, Placement, Point, PointerEvents, PopupMode};
 
-use crate::motion::Instant;
-
-use gpui::{
-    Bounds, DispatchPhase, Element, Global, GlobalElementId, HitboxBehavior, HitboxId,
-    InspectorElementId, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PlatformInput, Point, RenderOnce, ScrollDelta, ScrollEvent, ScrollHandle,
-    ScrollSource, Stateful, TouchPhase, anchored, canvas, deferred, point,
-};
-use gpui::{LineCap, LineJoin, PathBuilder, PathStyle, StrokeOptions};
-use gpui_base::ScrollbarHandle;
-
-const DEAD_ZONE: f32 = 12.;
-const SPEED_FRAME_MS: f32 = 20.;
-const MARKER_SIZE: f32 = 30.;
-const MARKER_DOT: f32 = 4.;
-const MARKER_STROKE: f32 = 1.5;
-const MARKER_ARROW_HALF: f32 = 4.;
-const MARKER_ARROW_DEPTH: f32 = 4.;
-const NO_ROOM: Pixels = px(1.);
-
-fn speed(offset: f32) -> f32 {
-    let steps = offset / DEAD_ZONE;
-    if steps > 1. {
-        steps * steps.sqrt() - 1.
-    } else if steps < -1. {
-        steps * (-steps).sqrt() + 1.
-    } else {
-        0.
-    }
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub(super) struct Axes {
-    pub(super) horizontal: bool,
-    pub(super) vertical: bool,
-}
-
-#[derive(Default)]
-struct PressRoom(Axes);
-
-impl Global for PressRoom {}
-
-pub(super) fn room(handle: &impl ScrollbarHandle) -> Axes {
-    let content = handle.content_size();
-    let viewport = handle.viewport_bounds().size;
-    Axes {
-        horizontal: content.width - viewport.width > NO_ROOM,
-        vertical: content.height - viewport.height > NO_ROOM,
-    }
-}
-
-pub(super) fn listen_for_press<H: ScrollbarHandle + 'static>(
-    hitbox: HitboxId,
-    handle: H,
-    axes: Axes,
-    window: &mut Window,
-) {
-    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-        if event.button != MouseButton::Middle
-            || phase != DispatchPhase::Capture
-            || !hitbox.should_handle_scroll(window)
-        {
-            return;
-        }
-        if !cx.has_global::<PressRoom>() {
-            return;
-        }
-        let room = room(&handle);
-        let PressRoom(press) = cx.global_mut::<PressRoom>();
-        press.horizontal |= axes.horizontal && room.horizontal;
-        press.vertical |= axes.vertical && room.vertical;
-    });
-}
-
-pub(crate) fn report_room<H: ScrollbarHandle + Clone + 'static>(
-    handle: &H,
-    child: impl IntoElement,
-) -> RoomReport<H> {
-    RoomReport {
-        handle: handle.clone(),
-        child: child.into_any_element(),
-        page: false,
-    }
-}
-
-pub(crate) struct RoomReport<H> {
-    handle: H,
-    child: AnyElement,
-    page: bool,
-}
-
-impl<H> RoomReport<H> {
-    pub(super) fn page(mut self) -> Self {
-        self.page = true;
-        self
-    }
-}
-
-impl<H: ScrollbarHandle + Clone + 'static> Element for RoomReport<H> {
-    crate::element_head!((), HitboxId);
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.child.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) -> HitboxId {
-        self.child.prepaint(window, cx);
-        window
-            .insert_hitbox(self.handle.viewport_bounds(), HitboxBehavior::Normal)
-            .id
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        hitbox: &mut HitboxId,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        super::gesture::watch_scroller(*hitbox, self.handle.clone(), window);
-        if self.page {
-            super::gesture::end_flings_at_page_end(*hitbox, self.handle.clone(), window);
-        }
-        self.child.paint(window, cx);
-        listen_for_press(
-            *hitbox,
-            self.handle.clone(),
-            Axes {
-                horizontal: true,
-                vertical: true,
-            },
-            window,
-        );
-    }
-}
-
-pub(crate) trait AutoscrollTarget: StatefulInteractiveElement + Element {
-    fn autoscroll_target(self) -> Tracked<Self> {
-        Tracked { element: self }
-    }
-}
-
-impl<E> AutoscrollTarget for Stateful<E> where Stateful<E>: StatefulInteractiveElement + Element {}
-
-#[derive(IntoElement)]
-pub(crate) struct Tracked<E: StatefulInteractiveElement + Element> {
-    element: E,
-}
-
-impl<E: StatefulInteractiveElement + Element> RenderOnce for Tracked<E> {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let id = Element::id(&self.element).expect("a stateful element has an id");
-        let handle = window
-            .use_keyed_state((id, "autoscroll"), cx, |_, _| ScrollHandle::new())
-            .read(cx)
-            .clone();
-        report_room(&handle, self.element.track_scroll(&handle))
-    }
-}
-
-struct Session {
-    id: u64,
-    anchor: Point<Pixels>,
-    pointer: Point<Pixels>,
-    last_frame: Instant,
-    room: Axes,
-}
-
-#[derive(Default)]
-struct Autoscroll {
-    session: Option<Session>,
-    sessions: u64,
-}
-
-impl Autoscroll {
-    fn start(
-        &mut self,
-        event: &MouseDownEvent,
-        room: Axes,
-        now: Instant,
-        cx: &mut Context<Self>,
-    ) -> u64 {
-        self.sessions += 1;
-        self.session = Some(Session {
-            id: self.sessions,
-            anchor: event.position,
-            pointer: event.position,
-            last_frame: now,
-            room,
-        });
-        cx.notify();
-        self.sessions
-    }
-
-    fn stop(&mut self, cx: &mut Context<Self>) {
-        if self.session.take().is_some() {
-            cx.notify();
-        }
-    }
-
-    fn frame(&mut self, id: u64, now: Instant) -> Option<Frame> {
-        let session = self.session.as_mut().filter(|session| session.id == id)?;
-        let elapsed = now.saturating_duration_since(session.last_frame);
-        session.last_frame = now;
-        let frames = elapsed.as_secs_f32() * 1000. / SPEED_FRAME_MS;
-        let offset = session.pointer - session.anchor;
-        let along = |room: bool, offset: Pixels| {
-            if room {
-                px(-speed(offset.as_f32()) * frames)
-            } else {
-                px(0.)
-            }
-        };
-        Some(Frame {
-            anchor: session.anchor,
-            pointer: session.pointer,
-            delta: point(
-                along(session.room.horizontal, offset.x),
-                along(session.room.vertical, offset.y),
-            ),
-        })
-    }
-}
-
-struct Frame {
-    anchor: Point<Pixels>,
-    pointer: Point<Pixels>,
-    delta: Point<Pixels>,
-}
-
-fn run_frame(state: Entity<Autoscroll>, id: u64, window: &mut Window, cx: &mut App) {
-    let now = cx.background_executor().now();
-    let Some(Frame {
-        anchor,
-        pointer,
-        delta,
-    }) = state.update(cx, |state, _| state.frame(id, now))
-    else {
-        return;
-    };
-    if delta != Point::default() {
-        let line_height = window.line_height();
-        let modifiers = window.modifiers();
-        window.dispatch_event(
-            PlatformInput::Scroll(ScrollEvent {
-                position: anchor,
-                delta: ScrollDelta::Lines(point(delta.x / line_height, delta.y / line_height)),
-                modifiers: Modifiers::default(),
-                touch_phase: TouchPhase::Moved,
-                source: ScrollSource::Pointer,
-            }),
-            cx,
-        );
-        window.dispatch_event(
-            PlatformInput::MouseMove(MouseMoveEvent {
-                position: pointer,
-                pressed_button: Some(MouseButton::Middle),
-                modifiers,
-            }),
-            cx,
-        );
-    }
-    window.on_next_frame(move |window, cx| run_frame(state, id, window, cx));
-}
-
-#[derive(IntoElement)]
 pub(crate) struct MiddleAutoscroll;
 
-impl RenderOnce for MiddleAutoscroll {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state = window.use_keyed_state("middle-autoscroll", cx, |_, _| Autoscroll::default());
-        let marked = state
-            .read(cx)
-            .session
-            .as_ref()
-            .map(|session| (session.anchor, session.room));
-        let listeners = canvas(
-            |_, _, _| {},
-            move |_, _, window, _| {
-                let down = state.clone();
-                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                    let active = down.read(cx).session.is_some();
-                    if event.button != MouseButton::Middle {
-                        if active && phase == DispatchPhase::Capture {
-                            down.update(cx, |state, cx| state.stop(cx));
-                        }
-                        return;
-                    }
-                    if active {
-                        return;
-                    }
-                    if phase == DispatchPhase::Capture {
-                        cx.set_global(PressRoom::default());
-                        return;
-                    }
-                    let PressRoom(room) = *cx.global::<PressRoom>();
-                    if !room.horizontal && !room.vertical {
-                        return;
-                    }
-                    let now = cx.background_executor().now();
-                    let id = down.update(cx, |state, cx| state.start(event, room, now, cx));
-                    let state = down.clone();
-                    window.on_next_frame(move |window, cx| run_frame(state, id, window, cx));
-                });
-                let up = state.clone();
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                    if event.button == MouseButton::Middle && phase == DispatchPhase::Capture {
-                        up.update(cx, |state, cx| state.stop(cx));
-                    }
-                });
-                let moved = state.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                    if phase != DispatchPhase::Capture || moved.read(cx).session.is_none() {
-                        return;
-                    }
-                    moved.update(cx, |state, _| {
-                        if let Some(session) = state.session.as_mut() {
-                            session.pointer = event.position;
-                        }
-                    });
-                });
-            },
-        )
-        .absolute()
-        .size(px(0.));
-        kids!(
-            div().absolute().size(px(0.)),
-            listeners,
-            ..marked.map(|(anchor, room)| marker(anchor, room, cx))
-        )
+impl Control for MiddleAutoscroll {
+    fn compose(self, _: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
+        let theme = cx.theme();
+        let colors = (theme.foreground.opacity(0.7), theme.popover, theme.border);
+        Widget::retained(None, move |branch, key, page, text| {
+            let page = page.clone();
+            branch.bind_by(
+                key,
+                (colors, text.clone()),
+                PartialEq::eq,
+                move |ui, properties| {
+                    let origin = ui.window().middle_scroll();
+                    ui.compose(
+                        move |rx: &fuju::Rx| (origin.get(rx), properties.cloned(rx)),
+                        move |branch, (origin, ((ink, surface, border), text))| {
+                            if let Some(PanOrigin {
+                                position,
+                                horizontal,
+                                vertical,
+                                ..
+                            }) = origin
+                            {
+                                let at = position - Point::new(15., 15.);
+                                let marker = canvas(move |canvas| {
+                                    let mut path = fuju::Path::new();
+                                    if vertical {
+                                        path.move_to(Point::new(10., 8.))
+                                            .line_to(Point::new(14., 4.))
+                                            .line_to(Point::new(18., 8.));
+                                        path.move_to(Point::new(10., 20.))
+                                            .line_to(Point::new(14., 24.))
+                                            .line_to(Point::new(18., 20.));
+                                    }
+                                    if horizontal {
+                                        path.move_to(Point::new(8., 10.))
+                                            .line_to(Point::new(4., 14.))
+                                            .line_to(Point::new(8., 18.));
+                                        path.move_to(Point::new(20., 10.))
+                                            .line_to(Point::new(24., 14.))
+                                            .line_to(Point::new(20., 18.));
+                                    }
+                                    canvas.path(path, ink, 1.5);
+                                    canvas.fill(fuju::Rect::new(12., 12., 4., 4.), ink, 2.);
+                                })
+                                .test_id(|| "middle-autoscroll-marker".to_owned())
+                                .popup(crate::overlay::floating(
+                                    PopupMode::Passive,
+                                    Placement::At(at),
+                                ))
+                                .pointer_events(PointerEvents::None)
+                                .size(30.)
+                                .pill()
+                                .background(surface)
+                                .border(1.)
+                                .border_color(border);
+                                marker.widget().place(0, branch, &text, &page);
+                            }
+                        },
+                    );
+                },
+            );
+        })
     }
-}
-
-fn marker(anchor: Point<Pixels>, room: Axes, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    let ink = theme.foreground.opacity(0.7);
-    let arrows = canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let centre = bounds.center();
-            let edge = MARKER_SIZE / 2. - 1.;
-            let reach = px((edge + MARKER_DOT / 2. + MARKER_ARROW_DEPTH) / 2.);
-            let (half, depth) = (px(MARKER_ARROW_HALF), px(MARKER_ARROW_DEPTH));
-            let mut chevron = |tip: Point<Pixels>, back: Point<Pixels>, side: Point<Pixels>| {
-                let mut path = PathBuilder::stroke(px(MARKER_STROKE)).with_style(
-                    PathStyle::Stroke(StrokeOptions {
-                        line_width: MARKER_STROKE,
-                        line_cap: LineCap::Round,
-                        line_join: LineJoin::Round,
-                        ..Default::default()
-                    }),
-                );
-                path.move_to(back + side);
-                path.line_to(tip);
-                path.line_to(back - side);
-                if let Ok(path) = path.build() {
-                    window.paint_path(path, ink);
-                }
-            };
-            if room.vertical {
-                let side = point(half, px(0.));
-                let up = point(centre.x, centre.y - reach);
-                chevron(up, point(up.x, up.y + depth), side);
-                let down = point(centre.x, centre.y + reach);
-                chevron(down, point(down.x, down.y - depth), side);
-            }
-            if room.horizontal {
-                let side = point(px(0.), half);
-                let left = point(centre.x - reach, centre.y);
-                chevron(left, point(left.x + depth, left.y), side);
-                let right = point(centre.x + reach, centre.y);
-                chevron(right, point(right.x - depth, right.y), side);
-            }
-        },
-    )
-    .absolute()
-    .size_full();
-    let dot_at = px((MARKER_SIZE - 2. - MARKER_DOT) / 2.);
-    let badge = kids!(
-        div()
-            .dbg("middle-autoscroll-marker")
-            .relative()
-            .size(px(MARKER_SIZE))
-            .rounded_full()
-            .bg(theme.popover)
-            .border_1()
-            .border_color(theme.border),
-        div()
-            .absolute()
-            .left(dot_at)
-            .top(dot_at)
-            .size(px(MARKER_DOT))
-            .rounded_full()
-            .bg(ink),
-        arrows
-    );
-    let half = px(MARKER_SIZE / 2.);
-    deferred(
-        anchored()
-            .position_mode(gpui::AnchoredPositionMode::Window)
-            .position(point(anchor.x - half, anchor.y - half))
-            .child(badge),
-    )
-    .with_priority(1)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::{Component, Scroller};
     use crate::scroll::ScrollableElement as _;
+    use crate::test_frames::Driver;
     use crate::widgets::input::{Input, InputState};
-    use gpui::{
-        AppContext as _, InteractiveElement as _, Render, ScrollHandle, TestAppContext,
-        VisualTestContext,
-    };
 
     struct Page {
-        scroll: ScrollHandle,
-        field: Entity<InputState>,
+        scroll: Scroller,
+        field: Model<InputState>,
     }
 
-    impl Render for Page {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .w(px(300.))
-                .h(px(300.))
-                .flex()
+    impl Component for Page {
+        fn view(&mut self, _: &mut Surface, _: &mut ModelCx<Self>) -> impl IntoWidget {
+            block()
+                .width(300.)
+                .height(300.)
+                .horizontal()
                 .child(MiddleAutoscroll)
                 .child(
-                    div()
+                    block()
                         .id("long")
-                        .w(px(150.))
-                        .h_full()
+                        .width(150.)
+                        .fill_height()
                         .overflow_y_scroll_area()
                         .track_scroll(&self.scroll)
                         .child(
-                            div()
-                                .debug_selector(|| "field".into())
+                            block()
+                                .test_id(|| "field".into())
                                 .child(Input::new(&self.field)),
                         )
-                        .child(div().h(px(3000.)).flex_none()),
+                        .child(block().height(3000.).fixed()),
                 )
                 .child(
-                    div()
+                    block()
                         .id("short")
-                        .w(px(150.))
-                        .h_full()
+                        .width(150.)
+                        .fill_height()
                         .overflow_y_scroll_area()
-                        .child(div().h(px(50.)).flex_none()),
+                        .child(block().height(50.).fixed()),
                 )
         }
     }
 
-    fn hold_middle(cx: &mut VisualTestContext, at: Point<Pixels>, to: Point<Pixels>) {
-        cx.simulate_event(MouseDownEvent {
-            button: MouseButton::Middle,
-            position: at,
-            modifiers: Modifiers::default(),
-            click_count: 1,
-            first_mouse: false,
-        });
-        cx.simulate_event(MouseMoveEvent {
-            position: to,
-            pressed_button: Some(MouseButton::Middle),
-            modifiers: Modifiers::default(),
-        });
+    fn hold_middle(cx: &mut Driver, at: Point, to: Point) {
+        cx.press(at, fuju::Button::Middle, fuju::Modifiers::default());
+        cx.move_to(to, fuju::Modifiers::default());
         next_frame(cx);
     }
-
-    fn release_middle(cx: &mut VisualTestContext, at: Point<Pixels>) {
-        cx.simulate_event(MouseUpEvent {
-            button: MouseButton::Middle,
-            position: at,
-            modifiers: Modifiers::default(),
-            click_count: 1,
-        });
+    fn release_middle(cx: &mut Driver, at: Point) {
+        cx.release(at, fuju::Button::Middle, fuju::Modifiers::default());
+    }
+    fn next_frame(cx: &mut Driver) {
+        cx.advance(std::time::Duration::from_millis(16));
     }
 
-    fn next_frame(cx: &mut VisualTestContext) {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(16));
-        cx.update(|window, cx| window.simulate_next_frame(cx));
-        crate::test_frames::draw(cx);
+    fn marked(cx: &mut Driver) -> bool {
+        cx.bounds("middle-autoscroll-marker").is_some()
     }
 
-    fn marked(cx: &mut VisualTestContext) -> bool {
-        cx.debug_bounds("middle-autoscroll-marker").is_some()
-    }
-
-    #[gpui::test]
-    fn holding_the_middle_button_scrolls_the_area_under_the_press(cx: &mut TestAppContext) {
-        cx.update(crate::test_client::init);
-        let (page, cx) = cx.add_window_view(|window, cx| Page {
-            scroll: ScrollHandle::new(),
-            field: cx.new(|cx| InputState::new(window, cx)),
+    #[test]
+    fn holding_the_middle_button_scrolls_the_area_under_the_press() {
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
+        let (page, cx) = cx.mount(|window, cx| Page {
+            scroll: Scroller::new(),
+            field: cx.model(|cx| InputState::new(window, cx)),
         });
         crate::test_frames::draw_settled(cx);
-        let offset =
-            |cx: &mut VisualTestContext| page.read_with(cx, |page, _| page.scroll.offset().y);
+        let offset = |cx: &mut Driver| page.read_with(cx, |page, _| page.scroll.offset().y);
 
-        let fits = point(px(225.), px(150.));
-        hold_middle(cx, fits, point(px(225.), px(250.)));
+        let fits = fuju::Point::new(225., 150.);
+        hold_middle(cx, fits, fuju::Point::new(225., 250.));
         assert!(
             !marked(cx),
             "a press over content that fits started an autoscroll"
         );
-        release_middle(cx, point(px(225.), px(250.)));
+        release_middle(cx, fuju::Point::new(225., 250.));
 
-        let field = cx
-            .debug_bounds("field")
-            .expect("the field is drawn")
-            .center();
-        hold_middle(cx, field, point(field.x, field.y + px(150.)));
+        let field = cx.bounds("field").expect("the field is drawn").center();
+        hold_middle(cx, field, fuju::Point::new(field.x, field.y + 150.));
         assert!(!marked(cx), "a press in a field started an autoscroll");
-        release_middle(cx, point(field.x, field.y + px(150.)));
+        release_middle(cx, fuju::Point::new(field.x, field.y + 150.));
 
-        let press = point(px(75.), px(150.));
-        let below = point(px(75.), px(250.));
+        let press = fuju::Point::new(75., 150.);
+        let below = fuju::Point::new(75., 250.);
         hold_middle(cx, press, below);
         assert!(marked(cx), "no marker where the autoscroll started");
         let scrolled = offset(cx);
-        assert!(scrolled < px(0.), "the area did not scroll down");
+        assert!(scrolled > 0., "the area did not scroll down");
 
         release_middle(cx, below);
         next_frame(cx);

@@ -8,7 +8,9 @@ use std::{
     sync::{Arc, LazyLock, Mutex, PoisonError},
 };
 
-use gpui::{FontStyle, FontWeight, HighlightStyle, Hsla, Rgba, SharedString};
+use crate::scene::RunStyle;
+use fuju::Color;
+use smol_str::SmolStr;
 use syntect::{
     easy::ScopeRangeIterator,
     parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet},
@@ -17,45 +19,23 @@ use syntect::{
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct HighlightTheme {
-    styles: BTreeMap<&'static str, ThemeStyle>,
+    styles: BTreeMap<&'static str, RunStyle>,
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
-struct ThemeStyle {
-    color: Option<Hsla>,
-    font_style: Option<FontStyle>,
-    font_weight: Option<FontWeight>,
-}
-
-impl ThemeStyle {
-    fn color(value: &str) -> Hsla {
-        Rgba::try_from(value)
-            .expect("built-in highlight color should parse")
-            .into()
-    }
-}
-
-impl From<ThemeStyle> for HighlightStyle {
-    fn from(style: ThemeStyle) -> Self {
-        Self {
-            color: style.color,
-            font_style: style.font_style,
-            font_weight: style.font_weight,
-            ..Default::default()
-        }
-    }
+fn color(value: &str) -> Color {
+    Color::try_from(value).expect("built-in highlight color should parse")
 }
 
 impl HighlightTheme {
-    pub fn light(foreground: Hsla) -> Arc<Self> {
+    pub fn light(foreground: Color) -> Arc<Self> {
         Arc::new(Self::from_styles(false, foreground))
     }
 
-    pub fn dark(foreground: Hsla) -> Arc<Self> {
+    pub fn dark(foreground: Color) -> Arc<Self> {
         Arc::new(Self::from_styles(true, foreground))
     }
 
-    pub fn style(&self, name: &str) -> Option<HighlightStyle> {
+    pub fn style(&self, name: &str) -> Option<RunStyle> {
         self.styles
             .get(name)
             .or_else(|| {
@@ -63,39 +43,38 @@ impl HighlightTheme {
                     .and_then(|(prefix, _)| self.styles.get(prefix))
             })
             .copied()
-            .map(Into::into)
     }
 
-    fn from_styles(dark: bool, foreground: Hsla) -> Self {
+    fn from_styles(dark: bool, foreground: Color) -> Self {
         let styles = STYLES
             .iter()
             .map(|&(name, light_v, dark_v)| {
                 let value = if dark { dark_v } else { light_v };
                 let style = match value {
-                    StyleValue::Color(c) => ThemeStyle {
-                        color: Some(ThemeStyle::color(c)),
+                    StyleValue::Color(c) => RunStyle {
+                        color: Some(color(c)),
                         ..Default::default()
                     },
-                    StyleValue::Foreground => ThemeStyle {
+                    StyleValue::Foreground => RunStyle {
                         color: Some(foreground),
                         ..Default::default()
                     },
-                    StyleValue::Italic => ThemeStyle {
-                        font_style: Some(FontStyle::Italic),
+                    StyleValue::Italic => RunStyle {
+                        italic: Some(true),
                         ..Default::default()
                     },
-                    StyleValue::Weight(w) => ThemeStyle {
-                        font_weight: Some(w),
+                    StyleValue::Weight(w) => RunStyle {
+                        weight: Some(w),
                         ..Default::default()
                     },
-                    StyleValue::ColorWithStyle(c, s) => ThemeStyle {
-                        color: Some(ThemeStyle::color(c)),
-                        font_style: Some(s),
+                    StyleValue::ColorWithStyle(c, s) => RunStyle {
+                        color: Some(color(c)),
+                        italic: Some(s),
                         ..Default::default()
                     },
-                    StyleValue::ColorWithWeight(c, w) => ThemeStyle {
-                        color: Some(ThemeStyle::color(c)),
-                        font_weight: Some(w),
+                    StyleValue::ColorWithWeight(c, w) => RunStyle {
+                        color: Some(color(c)),
+                        weight: Some(w),
                         ..Default::default()
                     },
                 };
@@ -106,68 +85,58 @@ impl HighlightTheme {
     }
 }
 
-impl gpui_base::input::HighlightStyleResolver for HighlightTheme {
-    fn style(&self, name: &str) -> Option<HighlightStyle> {
-        self.style(name)
-    }
-}
-
 #[derive(Clone, Copy)]
 enum StyleValue {
     Color(&'static str),
     Foreground,
     Italic,
-    Weight(FontWeight),
-    ColorWithStyle(&'static str, FontStyle),
-    ColorWithWeight(&'static str, FontWeight),
+    Weight(u16),
+    ColorWithStyle(&'static str, bool),
+    ColorWithWeight(&'static str, u16),
 }
 
-use StyleValue::{Color, ColorWithStyle, ColorWithWeight, Foreground, Italic, Weight};
+use StyleValue::{Color as Ink, ColorWithStyle, ColorWithWeight, Foreground, Italic, Weight};
 
 const STYLES: &[(&str, StyleValue, StyleValue)] = &[
-    ("attribute", Color("#986801"), Color("#D19A66")),
-    ("boolean", Color("#986801"), Color("#D19A66")),
+    ("attribute", Ink("#986801"), Ink("#D19A66")),
+    ("boolean", Ink("#986801"), Ink("#D19A66")),
     (
         "comment",
-        ColorWithStyle("#A0A1A7", FontStyle::Italic),
-        ColorWithStyle("#7F848E", FontStyle::Italic),
+        ColorWithStyle("#A0A1A7", true),
+        ColorWithStyle("#7F848E", true),
     ),
     (
         "comment.doc",
-        ColorWithStyle("#A0A1A7", FontStyle::Italic),
-        ColorWithStyle("#7F848E", FontStyle::Italic),
+        ColorWithStyle("#A0A1A7", true),
+        ColorWithStyle("#7F848E", true),
     ),
-    ("constant", Color("#986801"), Color("#D19A66")),
-    ("constructor", Color("#C18401"), Color("#E5C07B")),
+    ("constant", Ink("#986801"), Ink("#D19A66")),
+    ("constructor", Ink("#C18401"), Ink("#E5C07B")),
     ("embedded", Foreground, Foreground),
     ("emphasis", Italic, Italic),
-    (
-        "emphasis.strong",
-        Weight(FontWeight::BOLD),
-        Weight(FontWeight::BOLD),
-    ),
-    ("function", Color("#4078F2"), Color("#61AFEF")),
-    ("keyword", Color("#A626A4"), Color("#C678DD")),
-    ("link_text", Color("#4078F2"), Color("#61AFEF")),
-    ("link_uri", Color("#0184BC"), Color("#56B6C2")),
-    ("number", Color("#986801"), Color("#D19A66")),
-    ("property", Color("#E45649"), Color("#E06C75")),
-    ("string", Color("#50A14F"), Color("#98C379")),
-    ("string.escape", Color("#50A14F"), Color("#98C379")),
-    ("string.regex", Color("#50A14F"), Color("#98C379")),
-    ("string.special", Color("#0184BC"), Color("#56B6C2")),
-    ("string.special.symbol", Color("#0184BC"), Color("#56B6C2")),
-    ("tag", Color("#E45649"), Color("#E06C75")),
-    ("text.code.span", Color("#A626A4"), Color("#C678DD")),
-    ("text.literal", Color("#A626A4"), Color("#C678DD")),
+    ("emphasis.strong", Weight(700), Weight(700)),
+    ("function", Ink("#4078F2"), Ink("#61AFEF")),
+    ("keyword", Ink("#A626A4"), Ink("#C678DD")),
+    ("link_text", Ink("#4078F2"), Ink("#61AFEF")),
+    ("link_uri", Ink("#0184BC"), Ink("#56B6C2")),
+    ("number", Ink("#986801"), Ink("#D19A66")),
+    ("property", Ink("#E45649"), Ink("#E06C75")),
+    ("string", Ink("#50A14F"), Ink("#98C379")),
+    ("string.escape", Ink("#50A14F"), Ink("#98C379")),
+    ("string.regex", Ink("#50A14F"), Ink("#98C379")),
+    ("string.special", Ink("#0184BC"), Ink("#56B6C2")),
+    ("string.special.symbol", Ink("#0184BC"), Ink("#56B6C2")),
+    ("tag", Ink("#E45649"), Ink("#E06C75")),
+    ("text.code.span", Ink("#A626A4"), Ink("#C678DD")),
+    ("text.literal", Ink("#A626A4"), Ink("#C678DD")),
     (
         "title",
-        ColorWithWeight("#4078F2", FontWeight::SEMIBOLD),
-        ColorWithWeight("#61AFEF", FontWeight::SEMIBOLD),
+        ColorWithWeight("#4078F2", 600),
+        ColorWithWeight("#61AFEF", 600),
     ),
-    ("type", Color("#C18401"), Color("#E5C07B")),
+    ("type", Ink("#C18401"), Ink("#E5C07B")),
     ("variable", Foreground, Foreground),
-    ("variable.special", Color("#E45649"), Color("#E06C75")),
+    ("variable.special", Ink("#E45649"), Ink("#E06C75")),
 ];
 
 static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(|| {
@@ -263,7 +232,7 @@ fn scope_matches(scope: &str, selector: &str) -> bool {
             .is_some_and(|suffix| suffix.starts_with('.'))
 }
 
-fn style_for_stack(stack: &ScopeStack, theme: &HighlightTheme) -> HighlightStyle {
+fn style_for_stack(stack: &ScopeStack, theme: &HighlightTheme) -> RunStyle {
     for scope in stack.scopes.iter().rev() {
         let scope = scope.to_string();
         for &(selector, key) in SCOPE_TO_THEME_KEY {
@@ -274,14 +243,10 @@ fn style_for_stack(stack: &ScopeStack, theme: &HighlightTheme) -> HighlightStyle
             }
         }
     }
-    HighlightStyle::default()
+    RunStyle::default()
 }
 
-fn push_merged(
-    runs: &mut Vec<(Range<usize>, HighlightStyle)>,
-    range: Range<usize>,
-    style: HighlightStyle,
-) {
+fn push_merged(runs: &mut Vec<(Range<usize>, RunStyle)>, range: Range<usize>, style: RunStyle) {
     if range.is_empty() {
         return;
     }
@@ -298,7 +263,7 @@ fn push_merged(
 static POISONED_SYNTAXES: LazyLock<Mutex<HashSet<&'static str>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 
-type Run = (Range<usize>, HighlightStyle);
+type Run = (Range<usize>, RunStyle);
 
 const FROZEN_CHUNK: usize = 1024;
 
@@ -306,8 +271,8 @@ const FROZEN_CHUNK: usize = 1024;
 pub(crate) struct HighlightedSource {
     frozen: Vec<Arc<[Run]>>,
     tail: Vec<Run>,
-    source: gpui::SharedString,
-    language: gpui::SharedString,
+    source: smol_str::SmolStr,
+    language: smol_str::SmolStr,
     theme: HighlightTheme,
     checkpoint: Option<HighlightCheckpoint>,
 }
@@ -323,8 +288,8 @@ struct HighlightCheckpoint {
 
 #[derive(Clone, Hash, PartialEq, Eq)]
 struct HighlightKey {
-    source: SharedString,
-    language: SharedString,
+    source: SmolStr,
+    language: SmolStr,
     theme: HighlightTheme,
 }
 
@@ -342,8 +307,8 @@ thread_local! {
 }
 
 pub(crate) fn highlighted(
-    source: SharedString,
-    language: SharedString,
+    source: SmolStr,
+    language: SmolStr,
     theme: &HighlightTheme,
 ) -> Arc<HighlightedSource> {
     let key = HighlightKey {
@@ -364,7 +329,7 @@ pub(crate) fn highlighted(
 }
 
 impl HighlightedSource {
-    pub(crate) fn source(&self) -> &SharedString {
+    pub(crate) fn source(&self) -> &SmolStr {
         &self.source
     }
 
@@ -406,8 +371,8 @@ impl HighlightedSource {
     }
 
     pub(crate) fn new(
-        source: gpui::SharedString,
-        language: gpui::SharedString,
+        source: smol_str::SmolStr,
+        language: smol_str::SmolStr,
         theme: &HighlightTheme,
         previous: Option<&Self>,
     ) -> Self {
@@ -435,11 +400,11 @@ impl HighlightedSource {
     }
 }
 
-fn plain_runs(src: &str) -> Vec<(Range<usize>, HighlightStyle)> {
+fn plain_runs(src: &str) -> Vec<(Range<usize>, RunStyle)> {
     if src.is_empty() {
         Vec::new()
     } else {
-        vec![(0..src.len(), HighlightStyle::default())]
+        vec![(0..src.len(), RunStyle::default())]
     }
 }
 
@@ -447,7 +412,7 @@ pub(crate) fn highlight_source(
     src: &str,
     lang: &str,
     theme: &HighlightTheme,
-) -> Vec<(Range<usize>, HighlightStyle)> {
+) -> Vec<(Range<usize>, RunStyle)> {
     if src.is_empty() {
         return Vec::new();
     }
@@ -482,7 +447,7 @@ fn highlight_with_syntect(
     src: &str,
     syntax: &SyntaxReference,
     theme: &HighlightTheme,
-) -> Vec<(Range<usize>, HighlightStyle)> {
+) -> Vec<(Range<usize>, RunStyle)> {
     highlight_from(src, syntax, theme, None).1
 }
 
@@ -535,7 +500,7 @@ fn highlight_from(
             push_merged(
                 &mut runs,
                 line_start..line_start + line.len(),
-                HighlightStyle::default(),
+                RunStyle::default(),
             );
             line_start += line.len();
             continue;
@@ -571,7 +536,7 @@ fn highlight_from(
             push_merged(
                 &mut runs,
                 line_start..line_start + line.len(),
-                HighlightStyle::default(),
+                RunStyle::default(),
             );
         }
         line_start += line.len();
@@ -588,7 +553,7 @@ mod tests {
     fn a_source_highlighted_as_it_grows_ends_as_it_highlights_whole() {
         let line = "    let 名称: Vec<u32> = vec![1, 2, 3]; // a \"comment\"\n";
         let source = format!("fn main() {{\n{}}}\n", line.repeat(150));
-        let theme = HighlightTheme::dark(gpui::white());
+        let theme = HighlightTheme::dark(fuju::Color::WHITE);
         let whole = highlight_source(&source, "rust", &theme);
         let highlight = |end: usize, previous: Option<&HighlightedSource>| {
             HighlightedSource::new(
@@ -618,7 +583,7 @@ mod tests {
     fn source_highlights_cover_utf8_ranges_and_preserve_unknown_language_text() {
         {
             let src = "fn ordinary() { let 名称 = \"中\"; }\n";
-            let theme = HighlightTheme::dark(gpui::white());
+            let theme = HighlightTheme::dark(fuju::Color::WHITE);
             let runs = highlight_source(src, "rust", &theme);
             let keyword_style = theme.style("keyword").expect("default theme has keywords");
 
@@ -648,9 +613,9 @@ mod tests {
                 highlight_source(
                     src,
                     "unknown-language",
-                    &HighlightTheme::dark(gpui::white())
+                    &HighlightTheme::dark(fuju::Color::WHITE)
                 ),
-                vec![(0..src.len(), HighlightStyle::default())]
+                vec![(0..src.len(), RunStyle::default())]
             );
         }
     }

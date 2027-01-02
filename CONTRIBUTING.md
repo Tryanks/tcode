@@ -89,26 +89,19 @@ is derived from it. **Process** is how to build, check and submit work.
    sees it; and no SLA is promised. Current status
    and plan: [#376](https://github.com/Tryanks/tcode/issues/376).
 
-6. **Upstream for behaviour; the look is Tcode's own.** gpui-base and
-   gpui-kit are the infrastructure for behaviour. Everything they provide on
-   top of GPUI — selection, scrolling, positioning, dismissal, focus, motion,
-   virtual lists, form controls — is used as it is before anything of the
-   kind is written in Tcode, and Tcode never re-derives a primitive's rules
-   locally. Where gpui-base demonstrably cannot meet the need, Tcode builds
-   what is missing — a primitive reimplemented, a behaviour default
-   overridden, or an element gpui-base does not have — and the site carries
-   an upstream marker naming that gap: a one-line `// upstream: #<issue>`
-   comment pointing at an issue in this repository that describes it. A site
-   without one gets one when it is next touched. The site and its marker are
-   removed once gpui-base closes the gap. How the interface looks
-   is Tcode's to design and develop, not gpui-base's defaults: its type
-   scale, spacing, radii, elevation, colours and motion timing, the
-   components it composes from those primitives, and which form each kind of
-   information takes. Tcode gives gpui-base's theme tokens its own values so
-   upstream components follow them, rather than restyling each use. What the
-   interface does and how it looks is the maintainer's call, and a primitive
-   gpui-base lacks is never a reason to leave an effect out, make it instant,
-   or settle for less.
+6. **Fuju.rs is Tcode's own UI core.** Tcode maintains Fuju.rs in
+   `crates/fuju` as first-party code. Native windows and browser pages
+   share its retained UI, layout, drawing and input model. Common behaviour
+   such as focus, selection, scrolling, positioning, dismissal, motion and
+   virtual lists has one implementation in the core. Use it across the
+   application and extend it there when it falls short.
+
+   Tcode designs and builds its controls and product views in `crates/ui`.
+   Its theme owns type, spacing, radii, elevation, colours and motion timing.
+   Complex components such as Markdown and the terminal can draw on the
+   original Fuju implementations. The maintainer decides what the interface
+   does and how it looks. Where a primitive is missing, build it and deliver
+   the full interaction and effect.
 
 7. **Code and tests are the only source of truth.** This section is the only
    maintainer-authored text; comments, issues and other documents are derived
@@ -116,7 +109,7 @@ is derived from it. **Process** is how to build, check and submit work.
    carries four kinds of comment and no others: a `SAFETY` note (or `# Safety`
    doc) for an `unsafe` block or function, a licence or attribution notice,
    text that becomes part of what a model sees (a tool or schema
-   description), and an upstream marker (Principle 6, and step 5 of handling
+   description), and an upstream marker (Principle 8, and step 5 of handling
    a dependency's problem). What else a comment would say is said by names,
    types and tests, or in the pull request; any other comment is deleted when
    touched. A constraint drafted by an AI is
@@ -204,8 +197,8 @@ way.
 
 ### Building
 
-You need a recent Rust toolchain (edition 2024). The first build compiles GPUI
-from source and takes 10–20 minutes; later builds are fast.
+Use a recent Rust toolchain with Rust 2024 support. The first build
+compiles Fuju.rs and the application from source.
 
 ```sh
 git clone https://github.com/Tryanks/tcode
@@ -225,7 +218,7 @@ Platform prerequisites:
 
 - **macOS** — Xcode command-line tools.
 - **Windows** — MSVC toolchain.
-- **Linux** — a Vulkan driver plus the usual GPUI build deps and WebKitGTK 4.1
+- **Linux** — Vulkan or OpenGL ES drivers and WebKitGTK 4.1
   with GTK 3 for the embedded preview. The Debian list is the one CI installs:
 
   ```sh
@@ -266,13 +259,14 @@ Provider CLIs are resolved from `PATH` (`claude`, `codex`, `pi`, `opencode`,
 
 CI runs on every push, with no change-scoped shortcuts. On Linux it checks
 formatting, runs Clippy and runs every test in the workspace. On Windows and
-macOS it runs Clippy on the whole workspace and the tests of the crates that
-meet the operating system: files, processes, git, terminals, desktop
-automation and the network (`cargo platform-tests`, an alias in
-[`.cargo/config.toml`](.cargo/config.toml)). The crates above them run on
-GPUI's test platform, which is the same on each system, so their tests run on
-Linux alone; a test there that is compiled only for Windows or macOS is not
-run by CI. The Linux job's commands:
+macOS it runs Clippy on the whole workspace and the tests for files,
+processes, git, terminals, desktop automation, networking, Fuju, the UI and
+the desktop host (`cargo platform-tests` in [`.cargo/config.toml`](.cargo/config.toml)).
+These runs cover the platform renderers and input adapters as well as shared
+UI behaviour in Fuju's headless window. Live window and device interactions
+still need a run on the relevant platform.
+
+The Linux job uses the following commands.
 
 ```sh
 cargo fmt --all --check
@@ -296,10 +290,10 @@ child processes go through the `process` helpers in `services` and `agent`,
 and blocking work goes through `Host::unblock`. A new approved site carries an
 `allow(clippy::disallowed_methods)` with its reason.
 
-CI also runs `cargo machete` to catch unused dependencies, and checks iOS, Android
-and Web with `RUSTFLAGS='-D warnings'`. On Linux it also builds the browser
-bundle, runs Clippy on `tcode-headless --features web` (the container image's
-binary) and checks the shell scripts and Compose files. On Windows it also
+CI checks for unused dependencies with `cargo machete`. It checks the iOS
+and Android builds, runs the browser integration test, and verifies the
+browser scripts. Linux also runs Clippy on `tcode-headless --features web`
+(the container binary) and checks the shell scripts and Compose files. On Windows it also
 runs Clippy on the speech engine built in for Windows on Arm. Use the commands in
 [the workflow](.github/workflows/ci.yml) and the tool versions in
 [`tool.sh`](.github/scripts/tool.sh) to reproduce those checks. Fix warnings
@@ -370,6 +364,12 @@ pairing on a phone — is only established by exercising it on that platform.
 Ignored tests that need a desktop slot or credentials say so in their reason;
 run them deliberately, never report an early return as a pass.
 
+To check iOS keyboard dismissal, build the simulator app with
+`crates/ios/host/build.sh --simulator`. Open the generated Xcode project
+and test the Tcode scheme on an iPhone simulator with no paired machines
+and the software keyboard enabled. The UI test opens the invitation field
+and checks that Back dismisses the keyboard before leaving the page.
+
 ### Problems that may be a dependency's
 
 Work through these in order; each step ends before the next begins.
@@ -390,7 +390,7 @@ Work through these in order; each step ends before the next begins.
    repository when it outlives one — the cause, the evidence and the impact
    from step 2. Principle 8 governs anything beyond this repository.
 5. **Carry it.** Handle the problem inside Tcode at the owner of the affected
-   behaviour, with an upstream marker (Principle 6) pointing at the issue from
+   behaviour, with a one-line `// upstream: #<issue>` marker pointing at the issue from
    step 4, or leave it in place when step 2 found no real impact.
 
 ### When a test fails, or is met on the way
@@ -411,8 +411,7 @@ sake.
    every time but depends on the suite's timing, on the wall clock, or on a
    frame the platform would have drawn differently is the test driver's
    fault, however the assertion reads: make the driver behave like the running
-   app (frames, clocks, input) and stop there if that settles it. The gpui-fast
-   switch (#555) was this case for every one of its ten failures.
+   app (frames, clocks, input) and stop there if that settles it.
 2. **Judge the assertion, not the diff.** Name the contract the test states
    and where it comes from: a behaviour a user path reaches, a recorded
    fixture, or a known regression; name the credible regression that would
@@ -454,18 +453,18 @@ crates/traverse          tcode-traverse owns remote access: the iroh endpoint,
                          Traverse manifest, and the browser listener
 crates/traverse-server   tcode-traverse, the self-hostable Traverse instance
                          (relay, pkarr store, manifest)
-crates/ui                the one GPUI shell every client opens via `run_shell`;
-                         owns localization (crates/ui/src/i18n.rs) and presentation
+crates/fuju              shared UI core and rendering, native and browser backends
+crates/ui                the client shell, widgets, presentation and localization
 crates/app/src/main.rs   desktop binary and composition root (default `cargo run`)
 crates/headless          headless host binary
 crates/speech            on-device speech recognition: the speech model and engine
                          a device downloads, the recognizer process and microphone
                          capture
-crates/ios, crates/android, crates/web
-                         platform bootstrap only: a ClientHost and a call into
-                         `tcode_ui::run_shell`
-crates/platform/*        GPUI platform backends for iOS and Android
-crates/agent             provider clients (no GPUI) — claude.rs, codex.rs, pi.rs,
+crates/ios, crates/android
+                         native applications and their platform integration
+crates/web               browser session, device services and embedded client
+crates/platform/*        platform integration for embedded previews
+crates/agent             provider clients including claude.rs, codex.rs, pi.rs,
                          opencode.rs, cursor.rs, grok.rs, antigravity.rs, acp.rs;
                          the ACP session they share is acp_session.rs
 crates/term              terminal implementation (PTY, host-side emulator)

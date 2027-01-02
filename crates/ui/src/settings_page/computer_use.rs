@@ -2,7 +2,7 @@ use super::*;
 use tcode_protocol::SettingsPatch;
 
 impl SettingsPage {
-    pub(super) fn render_computer_use(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn render_computer_use(&mut self, cx: &mut ModelCx<Self>) -> crate::scene::Block {
         let compact = self.window_state.read(cx).compact;
         let settings = self.store.read(cx).settings();
         let rows = vec![
@@ -39,9 +39,9 @@ impl SettingsPage {
             ),
         ];
         kids!(
-            v_flex().gap(crate::material::section_gap(cx)),
+            vstack().gap(crate::material::section_gap(cx)),
             kids!(
-                v_flex(),
+                vstack(),
                 crate::material::group_caption(tr!("computer_use.section"), cx,),
                 crate::material::group(cx).children(rows),
                 ..self
@@ -54,9 +54,9 @@ impl SettingsPage {
                     .collect::<Vec<_>>()
                     .into_iter()
                     .map(|kind| {
-                        div()
-                            .pt(cx.theme().tokens.spacing.sm)
-                            .pl(px(crate::material::CARD_INSET))
+                        block()
+                            .pad_top(cx.theme().tokens.spacing.sm)
+                            .pad_left(crate::material::CARD_INSET)
                             .text_secondary(compact, cx)
                             .child(tr!(
                                 "providers.native_computer_use",

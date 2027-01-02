@@ -1,16 +1,20 @@
 use super::events::{self, Event};
+use crate::android_preview::{Browser, Event as JniEvent, Reply};
 use crate::ui_prelude::*;
 use futures::StreamExt as _;
-use gpui::{canvas, point};
-use gpui_android::webview::{Browser, Event as JniEvent, Reply};
 use preview_mcp::page::ConsoleEntry;
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 const CONSOLE: i32 = 8;
 const AGENT: i32 = 9;
 
 pub struct RawWebView {
     browser: Browser,
+    frame: Cell<fuju::Rect>,
+    appearance: Cell<(f32, bool)>,
     url: RefCell<String>,
     title: RefCell<String>,
 }
@@ -19,6 +23,7 @@ impl RawWebView {
         initial_url: &str,
         agent: &str,
         proxy: Option<&tcode_traverse::preview::ProxyEntry>,
+        cx: &ClientUi,
     ) -> Result<(Self, futures::channel::mpsc::UnboundedReceiver<JniEvent>), String> {
         let (browser, events) = Browser::new(
             &serde_json::json!({
@@ -27,10 +32,13 @@ impl RawWebView {
                 "proxy": proxy.map(|host| serde_json::json!({"origin": host.origin})),
             })
             .to_string(),
+            cx,
         )?;
         Ok((
             Self {
                 browser,
+                frame: Cell::default(),
+                appearance: Cell::default(),
                 url: RefCell::new(initial_url.to_owned()),
                 title: RefCell::new(String::new()),
             },
@@ -40,15 +48,6 @@ impl RawWebView {
     pub fn load_url(&self, url: &str) -> Result<(), String> {
         *self.url.borrow_mut() = url.to_owned();
         self.browser.command("navigate", url, [0; 4]);
-        Ok(())
-    }
-    pub fn set_visible(&self, visible: bool) -> Result<(), String> {
-        self.browser
-            .command(if visible { "show" } else { "hide" }, "", [0; 4]);
-        Ok(())
-    }
-    pub fn focus_parent(&self) -> Result<(), String> {
-        self.browser.command("blur", "", [0; 4]);
         Ok(())
     }
     pub(super) fn run(&self, script: &str) {
@@ -69,7 +68,7 @@ impl RawWebView {
         &self,
         script: &str,
         done: async_channel::Sender<Result<String, String>>,
-        cx: &Context<T>,
+        cx: &ModelCx<T>,
     ) {
         let request = self.browser.request("evaluate", script);
         cx.spawn(async move |_, _| {
@@ -103,7 +102,7 @@ impl WebView {
         raw: RawWebView,
         mut events: futures::channel::mpsc::UnboundedReceiver<JniEvent>,
         page: super::page_agent::Events,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
@@ -133,7 +132,7 @@ impl WebView {
                         if let Some(forwarded) = forwarded {
                             let _ = page.try_send(forwarded);
                         }
-                        cx.notify();
+                        cx.changed();
                     })
                     .is_err()
                 {
@@ -150,15 +149,34 @@ impl WebView {
     pub fn raw(&self) -> &RawWebView {
         &self.raw
     }
-    pub fn show(&mut self) {
-        self.visible = true;
-    }
     pub fn visible(&self) -> bool {
         self.visible
     }
-    pub fn hide(&mut self) {
-        self.visible = false;
-        let _ = self.raw.set_visible(false);
+    pub(super) fn bounds(&self) -> fuju::Rect {
+        self.raw.frame.get()
+    }
+    pub(super) fn present(&self, opacity: f32, interactive: bool) {
+        let next = (opacity, interactive);
+        if self.raw.appearance.replace(next) != next {
+            self.raw.browser.command(
+                "present",
+                "",
+                [
+                    (opacity * 255.).round() as i32,
+                    i32::from(interactive),
+                    0,
+                    0,
+                ],
+            );
+        }
+    }
+    pub(super) fn set_visible(&mut self, visible: bool) {
+        if self.visible != visible {
+            self.visible = visible;
+            self.raw
+                .browser
+                .command(if visible { "show" } else { "hide" }, "", [0; 4]);
+        }
     }
     pub fn back(&mut self) -> Result<(), String> {
         self.raw.browser.command("back", "", [0; 4]);
@@ -173,31 +191,23 @@ impl WebView {
 }
 impl Drop for WebView {
     fn drop(&mut self) {
-        self.hide();
+        self.set_visible(false);
     }
 }
-impl Render for WebView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for WebView {
+    fn view(&mut self, _window: &mut Surface, _cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let raw = self.raw.clone();
-        let visible = self.visible;
-        div().size_full().child(
-            canvas(
-                move |bounds, window, _| {
-                    let safe = crate::window_seam::content_insets(window);
-                    let physical = super::android_geometry::physical_bounds(
-                        gpui::Bounds {
-                            origin: bounds.origin - point(safe.left, safe.top),
-                            size: bounds.size,
-                        },
-                        point(safe.left, safe.top),
-                        window.scale_factor(),
-                    );
-                    raw.browser.command("bounds", "", physical);
-                    let _ = raw.set_visible(visible && physical[2] > 0 && physical[3] > 0);
-                },
-                |_, _, _, _| {},
-            )
-            .size_full(),
-        )
+        block().fill().on_geometry(move |geometry, window, _| {
+            let bounds = geometry.visible;
+            raw.frame.set(bounds);
+            let scale = window.scale_factor();
+            let edge = |x: f32| (x * scale).round() as i32;
+            let left = edge(bounds.x);
+            let top = edge(bounds.y);
+            let width = edge(bounds.right()) - left;
+            let height = edge(bounds.bottom()) - top;
+            raw.browser
+                .command("bounds", "", [left, top, width, height]);
+        })
     }
 }

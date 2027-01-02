@@ -1,5 +1,5 @@
+use crate::scene::Block;
 use crate::ui_prelude::*;
-use gpui::{Div, Stateful};
 use tcode_core::mention::{AgentTarget, MentionRef};
 
 use std::path::{Path, PathBuf};
@@ -14,28 +14,26 @@ pub(crate) const BESIDE_THE_LABEL: f32 = 26.;
 
 pub(crate) fn icon(
     target: &MentionRef,
-    conversation: Option<&Entity<WorkspaceStore>>,
-    cx: &App,
+    conversation: Option<&Model<WorkspaceStore>>,
+    cx: &ClientUi,
 ) -> Icon {
     let muted = cx.theme().muted_foreground;
 
     match target {
         MentionRef::Thread {
             position: Some(_), ..
-        } => Icon::new(IconName::MessageSquareMore).text_color(muted),
-        MentionRef::Thread { .. } => Icon::new(IconName::MessageSquare).text_color(muted),
-        MentionRef::Project { .. } => Icon::new(IconName::Folder).text_color(muted),
+        } => Icon::new(IconName::MessageSquareMore).ink(muted),
+        MentionRef::Thread { .. } => Icon::new(IconName::MessageSquare).ink(muted),
+        MentionRef::Project { .. } => Icon::new(IconName::Folder).ink(muted),
         MentionRef::DecodedPath(path) => {
             if path.ends_with('/') || path.ends_with('\\') {
-                Icon::empty()
-                    .path("icons/folder-closed.svg")
-                    .text_color(muted)
+                Icon::empty().path("icons/folder-closed.svg").ink(muted)
             } else {
-                Icon::empty().path("icons/file.svg").text_color(muted)
+                Icon::empty().path("icons/file.svg").ink(muted)
             }
         }
         MentionRef::Agent { target: agent, .. } => match agent {
-            AgentTarget::Collaboration(_) => Icon::new(IconName::Users).text_color(muted),
+            AgentTarget::Collaboration(_) => Icon::new(IconName::Users).ink(muted),
             agent => crate::address::resolve(target, conversation, cx)
                 .store
                 .map(|store| {
@@ -51,13 +49,13 @@ pub(crate) fn icon(
 }
 
 pub(crate) fn chip(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
+    id: impl Into<ViewKey>,
+    label: impl Into<SmolStr>,
     target: &MentionRef,
-    conversation: Option<&Entity<WorkspaceStore>>,
+    conversation: Option<&Model<WorkspaceStore>>,
     selected: bool,
-    cx: &App,
-) -> Stateful<Div> {
+    cx: &ClientUi,
+) -> Block {
     let theme = cx.theme();
     let accent = theme.accent;
     let label = label.into();
@@ -72,26 +70,28 @@ pub(crate) fn chip(
         Some(machine) => format!("{label} · {machine}"),
         None => label.to_string(),
     };
-    h_flex()
+    hstack()
         .id(id.into())
-        .flex_none()
+        .fixed()
         .items_center()
-        .gap_1()
-        .px_1()
-        .max_w(px(MAX_WIDTH))
-        .overflow_hidden()
-        .rounded(crate::material::radius_chip(cx))
-        .cursor_pointer()
-        .text_color(theme.link)
-        .when(selected, |chip| chip.bg(theme.primary.opacity(0.2)))
-        .when(!selected, |chip| chip.hover(move |chip| chip.bg(accent)))
+        .gap(4.0)
+        .pad_x(4.0)
+        .max_width(MAX_WIDTH)
+        .clip()
+        .round(crate::material::radius_chip(cx))
+        .pointer()
+        .ink(theme.link)
+        .when(selected, |chip| chip.background(theme.primary.opacity(0.2)))
+        .when(!selected, |chip| {
+            chip.hover(move |chip| chip.background(accent))
+        })
         .child(icon(target, conversation, cx).small())
-        .child(div().clip_min().child(fade_text(label.clone())))
+        .child(block().clip_min().child(fade_text(label.clone())))
         .when_some(machine, |chip, machine| {
             chip.child(
-                div()
+                block()
                     .dbg("mention-machine")
-                    .flex_none()
+                    .fixed()
                     .child(format!("· {machine}")),
             )
         })
@@ -100,8 +100,8 @@ pub(crate) fn chip(
 
 fn elsewhere(
     target: &MentionRef,
-    conversation: Option<&Entity<WorkspaceStore>>,
-    cx: &App,
+    conversation: Option<&Model<WorkspaceStore>>,
+    cx: &ClientUi,
 ) -> Option<String> {
     let place = crate::address::resolve(target, conversation, cx);
     place
@@ -118,8 +118,8 @@ fn elsewhere(
 
 pub(crate) fn detail(
     target: &MentionRef,
-    conversation: Option<&Entity<WorkspaceStore>>,
-    cx: &App,
+    conversation: Option<&Model<WorkspaceStore>>,
+    cx: &ClientUi,
 ) -> String {
     let place = crate::address::resolve(target, conversation, cx);
     let store = place.store.as_ref().map(|store| store.read(cx));
@@ -187,10 +187,10 @@ fn agent_detail(target: &AgentTarget, store: Option<&WorkspaceStore>) -> String 
 
 pub(crate) fn menu(
     target: MentionRef,
-    label: SharedString,
+    label: SmolStr,
     base_dir: Option<PathBuf>,
-    conversation: Option<Entity<WorkspaceStore>>,
-) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    conversation: Option<Model<WorkspaceStore>>,
+) -> impl Fn(PopupMenu, &mut Surface, &mut ModelCx<PopupMenu>) -> PopupMenu + 'static {
     move |menu, _, cx| {
         if let MentionRef::DecodedPath(path) = &target {
             let full = absolute(path, base_dir.as_deref());
@@ -198,7 +198,7 @@ pub(crate) fn menu(
         }
         let conversation = conversation.as_ref();
         let detail = detail(&target, conversation, cx);
-        let menu = match detail == label.as_ref() {
+        let menu = match detail == label.as_str() {
             true => menu,
             false => menu.label(detail),
         };

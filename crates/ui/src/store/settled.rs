@@ -80,7 +80,7 @@ impl WorkspaceStore {
         }
     }
 
-    pub fn want_settled(&mut self, scope: &SettledScope, rows: usize, cx: &mut Context<Self>) {
+    pub fn want_settled(&mut self, scope: &SettledScope, rows: usize, cx: &mut ModelCx<Self>) {
         if !self.baseline_topics.contains(&self.index_topic()) {
             return;
         }
@@ -120,7 +120,7 @@ impl WorkspaceStore {
         fresh: bool,
         limit: usize,
         result: Result<QueryResponse, ProtocolError>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(shelf) = self.settled_shelves.get_mut(scope) else {
             return;
@@ -138,7 +138,7 @@ impl WorkspaceStore {
                 cx.emit(RuntimeEvent::Error(tcode_protocol::RuntimeError::External(
                     error.message,
                 )));
-                cx.notify();
+                cx.changed();
                 return;
             }
         };
@@ -170,7 +170,7 @@ impl WorkspaceStore {
         self.outside_index_changed(cx);
     }
 
-    pub fn find_settled(&mut self, query: String, cx: &mut Context<Self>) -> Task<()> {
+    pub fn find_settled(&mut self, query: String, cx: &mut ModelCx<Self>) -> Task<()> {
         let host = self.host.clone();
         cx.spawn(async move |this, cx| {
             let found = host
@@ -191,7 +191,7 @@ impl WorkspaceStore {
         })
     }
 
-    pub(super) fn load_family(&mut self, session_id: &str, cx: &mut App) {
+    pub(super) fn load_family(&mut self, session_id: &str, cx: &mut ClientUi) {
         if self.family_tasks.contains_key(session_id)
             || !self.baseline_topics.contains(&Topic::Scope)
         {
@@ -221,7 +221,7 @@ impl WorkspaceStore {
     pub(crate) fn find_thread(
         &mut self,
         session_id: String,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> Task<Result<bool, ProtocolError>> {
         let host = self.host.clone();
         cx.spawn(async move |this, cx| {
@@ -245,7 +245,7 @@ impl WorkspaceStore {
         &mut self,
         session_id: &str,
         result: Result<QueryResponse, ProtocolError>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         self.family_tasks.remove(session_id);
         match result {
@@ -320,14 +320,14 @@ impl WorkspaceStore {
         }
     }
 
-    fn outside_index_changed(&mut self, cx: &mut Context<Self>) {
+    fn outside_index_changed(&mut self, cx: &mut ModelCx<Self>) {
         self.thread_list_revision += 1;
         self.close_unshown_pull_requests();
         self.reconcile_destination(cx);
         cx.emit(StoreChange {
             topic: TopicKind::Index,
         });
-        cx.notify();
+        cx.changed();
     }
 
     pub(super) fn keep_outside_index(&self, sessions: &mut Vec<SessionMeta>) -> Vec<String> {

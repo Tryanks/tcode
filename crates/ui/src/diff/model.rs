@@ -1,8 +1,9 @@
 use std::ops::Range;
 
 use crate::highlight::HighlightTheme;
+use crate::scene::RunStyle;
 use agent::FileChangeKind;
-use gpui::{HighlightStyle, Hsla};
+use fuju::Color;
 use tcode_core::session::ReviewSide;
 
 use super::algorithm::line_diff;
@@ -13,8 +14,8 @@ use similar::{ChangeTag, TextDiff};
 
 #[derive(Debug, Clone)]
 pub struct DiffColors {
-    pub added_word_bg: Hsla,
-    pub removed_word_bg: Hsla,
+    pub added_word_bg: Color,
+    pub removed_word_bg: Color,
 }
 
 #[derive(Debug, Clone)]
@@ -25,14 +26,14 @@ pub struct RenderedRow {
     pub text: String,
     pub source_text: String,
     pub original: Option<OriginalLine>,
-    pub runs: Vec<(Range<usize>, HighlightStyle)>,
+    pub runs: Vec<(Range<usize>, RunStyle)>,
 }
 
 #[derive(Debug, Clone)]
 pub struct OriginalLine {
     pub text: String,
     pub source_text: String,
-    pub runs: Vec<(Range<usize>, HighlightStyle)>,
+    pub runs: Vec<(Range<usize>, RunStyle)>,
 }
 
 impl RenderedRow {
@@ -272,7 +273,7 @@ pub fn build_file(
     lang: &str,
     theme: &HighlightTheme,
     colors: &DiffColors,
-    whitespace_style: &HighlightStyle,
+    whitespace_style: &RunStyle,
 ) -> RenderedFile {
     let display_path = if display_path.is_empty() {
         input.path.to_string()
@@ -453,8 +454,8 @@ fn hunks_count(rows: &[RenderedRow], kind: RowKind) -> u64 {
 
 fn push_context_row(
     rows: &mut Vec<RenderedRow>,
-    old: (&[TextLine<'_>], &[(Range<usize>, HighlightStyle)]),
-    new: (&[TextLine<'_>], &[(Range<usize>, HighlightStyle)]),
+    old: (&[TextLine<'_>], &[(Range<usize>, RunStyle)]),
+    new: (&[TextLine<'_>], &[(Range<usize>, RunStyle)]),
     old_index: usize,
     new_index: usize,
 ) {
@@ -615,10 +616,10 @@ fn push_word_range(ranges: &mut Vec<Range<usize>>, range: Range<usize>, text: &s
 
 fn overlay_background(
     text_len: usize,
-    runs: &[(Range<usize>, HighlightStyle)],
+    runs: &[(Range<usize>, RunStyle)],
     highlights: &[Range<usize>],
-    background: Hsla,
-) -> Vec<(Range<usize>, HighlightStyle)> {
+    background: Color,
+) -> Vec<(Range<usize>, RunStyle)> {
     if text_len == 0 {
         return Vec::new();
     }
@@ -646,18 +647,14 @@ fn overlay_background(
             .iter()
             .any(|highlight| highlight.start < range.end && highlight.end > range.start)
         {
-            style.background_color = Some(background);
+            style.background = Some(background);
         }
         push_style_run(&mut output, range, style);
     }
     output
 }
 
-fn push_style_run(
-    runs: &mut Vec<(Range<usize>, HighlightStyle)>,
-    range: Range<usize>,
-    style: HighlightStyle,
-) {
+fn push_style_run(runs: &mut Vec<(Range<usize>, RunStyle)>, range: Range<usize>, style: RunStyle) {
     if let Some((last_range, last_style)) = runs.last_mut()
         && last_range.end == range.start
         && *last_style == style
@@ -669,10 +666,10 @@ fn push_style_run(
 }
 
 pub(crate) fn sub_runs(
-    all: &[(Range<usize>, HighlightStyle)],
+    all: &[(Range<usize>, RunStyle)],
     start: usize,
     end: usize,
-) -> Vec<(Range<usize>, HighlightStyle)> {
+) -> Vec<(Range<usize>, RunStyle)> {
     all.iter()
         .filter(|(range, _)| range.start < end && range.end > start)
         .map(|(range, style)| {
@@ -686,10 +683,10 @@ pub(crate) fn sub_runs(
 
 fn display_line(
     text: &str,
-    runs: &[(Range<usize>, HighlightStyle)],
+    runs: &[(Range<usize>, RunStyle)],
     show_invisibles: bool,
-    ws_style: &HighlightStyle,
-) -> (String, Vec<(Range<usize>, HighlightStyle)>) {
+    ws_style: &RunStyle,
+) -> (String, Vec<(Range<usize>, RunStyle)>) {
     let mut output = String::with_capacity(text.len());
     let mut output_runs = Vec::new();
     let mut column = 0;
@@ -754,12 +751,12 @@ mod tests {
             },
             "example.rs".into(),
             "rust",
-            &HighlightTheme::dark(gpui::white()),
+            &HighlightTheme::dark(fuju::Color::WHITE),
             &DiffColors {
-                added_word_bg: gpui::hsla(0.3, 0.8, 0.5, 0.3),
-                removed_word_bg: gpui::hsla(0., 0.8, 0.5, 0.28),
+                added_word_bg: fuju::Color::hsla(0.3, 0.8, 0.5, 0.3),
+                removed_word_bg: fuju::Color::hsla(0., 0.8, 0.5, 0.28),
             },
-            &HighlightStyle::default(),
+            &RunStyle::default(),
         )
     }
 
@@ -821,7 +818,7 @@ mod tests {
             let emphasized = row
                 .runs
                 .iter()
-                .filter(|(_, style)| style.background_color.is_some())
+                .filter(|(_, style)| style.background.is_some())
                 .map(|(range, _)| {
                     row.text
                         .get(range.clone())

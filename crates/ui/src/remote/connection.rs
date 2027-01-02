@@ -1,7 +1,7 @@
 use crate::ui_prelude::*;
 use std::rc::Rc;
 
-use gpui::Task;
+use crate::session::Task;
 use tcode_protocol::{GroupAction, GroupInfo, HostedDevice, HostingAction, MachineRoles};
 
 use super::access::{self, NewInvitation, SetRoles};
@@ -17,7 +17,7 @@ use crate::store::WorkspaceStore;
 use crate::widgets::input::{Input, InputEvent, InputState};
 
 pub(crate) struct ConnectionSection {
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     resolve: Resolve,
     observer: SpacesObserver,
     ticker: Option<Task<()>>,
@@ -28,14 +28,14 @@ pub(crate) struct ConnectionSection {
 
 #[cfg(feature = "remote-hosting")]
 struct NameField {
-    input: Entity<InputState>,
-    _subscriptions: [gpui::Subscription; 2],
+    input: Model<InputState>,
+    _subscriptions: [crate::session::Subscription; 2],
 }
 
 #[cfg(feature = "remote-hosting")]
 impl NameField {
-    fn new(window: &mut Window, cx: &mut Context<ConnectionSection>) -> Self {
-        let input = cx.new(|cx| {
+    fn new(window: &mut Surface, cx: &mut ModelCx<ConnectionSection>) -> Self {
+        let input = cx.model(|cx| {
             InputState::new(window, cx)
                 .placeholder(super::machine_name())
                 .default_value(Self::saved(cx).unwrap_or_default())
@@ -54,7 +54,7 @@ impl NameField {
                 if let Some(name) = &section.name {
                     crate::settings_rows::follow_input(&name.input, &saved, window, cx);
                 }
-                cx.notify();
+                cx.changed();
             });
         Self {
             input,
@@ -62,7 +62,7 @@ impl NameField {
         }
     }
 
-    fn saved(cx: &App) -> Option<String> {
+    fn saved(cx: &ClientUi) -> Option<String> {
         cx.global::<super::RemoteController>()
             .local_settings()
             .remote_host_name
@@ -77,7 +77,7 @@ enum Peer {
 }
 
 impl ConnectionSection {
-    pub(crate) fn new(store: Entity<WorkspaceStore>, resolve: Resolve) -> Self {
+    pub(crate) fn new(store: Model<WorkspaceStore>, resolve: Resolve) -> Self {
         Self {
             store,
             resolve,
@@ -90,12 +90,12 @@ impl ConnectionSection {
     }
 
     #[cfg(feature = "remote-hosting")]
-    fn has_window_here(&self, cx: &App) -> bool {
+    fn has_window_here(&self, cx: &ClientUi) -> bool {
         !self.store.read(cx).is_remote() && cx.has_global::<super::RemoteController>()
     }
 
     #[cfg(feature = "remote-hosting")]
-    fn apply_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply_name(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(field) = &self.name else {
             return;
         };
@@ -111,13 +111,13 @@ impl ConnectionSection {
         }
     }
 
-    fn start_failure(&self, cx: &App) -> Option<SharedString> {
+    fn start_failure(&self, cx: &ClientUi) -> Option<SmolStr> {
         #[cfg(feature = "remote-hosting")]
         if self.has_window_here(cx) {
             return cx
                 .global::<super::RemoteController>()
                 .start_failure()
-                .map(SharedString::from);
+                .map(SmolStr::from);
         }
         let _ = cx;
         None
@@ -125,18 +125,18 @@ impl ConnectionSection {
 
     fn block(
         &self,
-        spaces: &Entity<Spaces>,
+        spaces: &Model<Spaces>,
         own: bool,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let Some(roles) = spaces.read(cx).roles() else {
-            return flat_note(tr!("remote.needs_update"), compact, cx).into_any_element();
+            return flat_note(tr!("remote.needs_update"), compact, cx).widget();
         };
         let set: Option<SetRoles> = own.then(|| {
             Rc::new(
-                clone_move!(spaces => move |roles, window: &mut Window, cx: &mut App| {
+                clone_move!(spaces => move |roles, window: &mut Surface, cx: &mut ClientUi| {
                     let task = spaces.update(cx, |spaces, cx| {
                         spaces.act_hosting(HostingAction::SetAccess(roles), cx)
                     });
@@ -149,20 +149,20 @@ impl ConnectionSection {
         flat_section(
             tr!("remote.access.section"),
             Vec::new(),
-            vec![block.into_any_element()],
+            vec![block.widget()],
             cx,
         )
         .dbg("remote-access")
-        .into_any_element()
+        .widget()
     }
 
     fn invitation(
         &mut self,
-        spaces: &Entity<Spaces>,
+        spaces: &Model<Spaces>,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         let model = spaces.read(cx);
         let invitation = model.invitation(cx);
         let closed = model.roles().filter(|roles| roles.invisible);
@@ -176,7 +176,7 @@ impl ConnectionSection {
                 let (link, remaining) = &shown.value;
                 let revoke =
                     Button::new_dbg("remote-revoke-invitation").label(tr!("remote.invite.revoke"));
-                let revoke = quiet_action(revoke, compact, cx).on_click(
+                let revoke = quiet_action(revoke, compact, cx).on_activate(
                     clone_move!(spaces => move |_, window, cx| {
                         let task = spaces.update(cx, |spaces, cx| {
                             spaces.act_hosting(HostingAction::RevokeInvitation, cx)
@@ -216,14 +216,14 @@ impl ConnectionSection {
 
     fn peers(
         &self,
-        spaces: &Entity<Spaces>,
+        spaces: &Model<Spaces>,
         own: bool,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Option<Widget> {
         let model = spaces.read(cx);
-        let mut peers: Vec<(SharedString, Peer)> = model
+        let mut peers: Vec<(SmolStr, Peer)> = model
             .groups()
             .iter()
             .filter(|group| group.direct)
@@ -256,11 +256,11 @@ impl ConnectionSection {
                 Peer::Device(device) => device_row(device, spaces, own, compact, cx),
             },
         )
-        .render(v_flex().w_full());
+        .render(vstack().fill_width());
         Some(
             peers.fold(
                 flat_section(tr!("remote.direct.section"), Vec::new(), vec![rows], cx)
-                    .pt(section_gap(cx))
+                    .pad_top(section_gap(cx))
                     .dbg("remote-direct"),
             ),
         )
@@ -268,13 +268,13 @@ impl ConnectionSection {
 
     fn more(
         &mut self,
-        spaces: &Entity<Spaces>,
+        spaces: &Model<Spaces>,
         own: bool,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let mut rows: Vec<AnyElement> = Vec::new();
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Option<Widget> {
+        let mut rows: Vec<Widget> = Vec::new();
         #[cfg(feature = "remote-hosting")]
         if self.has_window_here(cx) {
             if self.name.is_none() {
@@ -292,9 +292,9 @@ impl ConnectionSection {
                     ),
                     |row, cx| {
                         row.field(Input::new(&input), cx)
-                            .min_w_0()
+                            .min_width(0.0)
                             .flex_shrink(1.)
-                            .into_any_element()
+                            .widget()
                     },
                     compact,
                     &self.motion,
@@ -309,7 +309,7 @@ impl ConnectionSection {
             rows.push(open_row(
                 "remote-label",
                 tr_s!("machines.label.row"),
-                fade_secondary(label.unwrap_or_default(), compact, cx).into_any_element(),
+                fade_secondary(label.unwrap_or_default(), compact, cx).widget(),
                 compact,
                 clone_move!(spaces, machine, groups = shown.groups => move |window, cx| {
                     super::group::open_label(
@@ -329,7 +329,7 @@ impl ConnectionSection {
                     "remote-icon",
                     tr_s!("machines.icon.row"),
                     access::machine_square(&access::machine_face(&machine, own), compact, cx)
-                        .into_any_element(),
+                        .widget(),
                     compact,
                     clone_move!(spaces, machine, groups = shown.groups => move |window, cx| {
                         super::group::open_icon(
@@ -349,10 +349,10 @@ impl ConnectionSection {
             rows.push(open_row(
                 "remote-traverse",
                 tr_s!("remote.traverse.title"),
-                fade_secondary(super::traverse::summary(cx), compact, cx).into_any_element(),
+                fade_secondary(super::traverse::summary(cx), compact, cx).widget(),
                 compact,
                 |window, cx| {
-                    let panel = cx.new(|cx| super::TraversePanel::new(window, cx));
+                    let panel = cx.model(|cx| super::TraversePanel::new(window, cx));
                     window.open_entity_dialog(cx, panel, |dialog, _, _, _| {
                         dialog.title(tr_s!("remote.traverse.title")).wide().sheet()
                     });
@@ -363,20 +363,20 @@ impl ConnectionSection {
         #[cfg(not(feature = "remote-hosting"))]
         let _ = window;
         (!rows.is_empty()).then(|| {
-            div()
-                .pt(section_gap(cx))
+            block()
+                .pad_top(section_gap(cx))
                 .child(flat_section(tr!("remote.more"), Vec::new(), rows, cx))
-                .into_any_element()
+                .widget()
         })
     }
 }
 
-impl Render for ConnectionSection {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for ConnectionSection {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let compact = crate::window_seam::window_is_compact(window, cx);
         let spaces = (self.resolve)(&self.store, cx);
         self.observer.watch(spaces.as_ref(), cx);
-        let column = v_flex().w_full().dbg("connection-section");
+        let column = vstack().fill_width().dbg("connection-section");
         let Some(spaces) = spaces else {
             return column.child(super::spaces::unavailable(&self.store, cx));
         };
@@ -389,8 +389,8 @@ impl Render for ConnectionSection {
         let block = self.block(&spaces, own, compact, window, cx);
         let invitation = own.then(|| {
             self.invitation(&spaces, compact, window, cx)
-                .pt(gap)
-                .into_any_element()
+                .pad_top(gap)
+                .widget()
         });
         let peers = self.peers(&spaces, own, compact, window, cx);
         let more = self.more(&spaces, own, compact, window, cx);
@@ -398,8 +398,13 @@ impl Render for ConnectionSection {
     }
 }
 
-fn mint(spaces: &Entity<Spaces>, closed: Option<MachineRoles>, window: &mut Window, cx: &mut App) {
-    let run = |spaces: &Entity<Spaces>, actions, window: &mut Window, cx: &mut App| {
+fn mint(
+    spaces: &Model<Spaces>,
+    closed: Option<MachineRoles>,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) {
+    let run = |spaces: &Model<Spaces>, actions, window: &mut Surface, cx: &mut ClientUi| {
         let task = spaces.update(cx, |spaces, cx| spaces.run(actions, cx));
         report("remote.failed", task, window, cx);
     };
@@ -437,11 +442,11 @@ fn mint(spaces: &Entity<Spaces>, closed: Option<MachineRoles>, window: &mut Wind
 
 fn machine_row(
     group: &GroupInfo,
-    spaces: &Entity<Spaces>,
+    spaces: &Model<Spaces>,
     own: bool,
     compact: bool,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     let machine = group.machines.iter().find(|machine| !machine.this_machine);
     let title = machine.map_or(group.name.as_str(), |machine| machine.title());
     let line = machine.and_then(|machine| {
@@ -455,10 +460,10 @@ fn machine_row(
         || MachineFace::named(title, None),
         |machine| access::machine_face(machine, false),
     );
-    let promote = clone_move!(spaces, group, title = title.to_owned() => move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+    let promote = clone_move!(spaces, group, title = title.to_owned() => move |_: &crate::scene::Activation, window: &mut Surface, cx: &mut ClientUi| {
         open_promote(&spaces, &group, &title, window, cx);
     });
-    let remove = clone_move!(spaces, group, title = title.to_owned() => move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+    let remove = clone_move!(spaces, group, title = title.to_owned() => move |_: &crate::scene::Activation, window: &mut Surface, cx: &mut ClientUi| {
         let (spaces, group) = (spaces.clone(), group.id.clone());
         super::confirm_destructive(
             tr_s!("remote.direct.remove_title", name = title.as_str()),
@@ -474,40 +479,40 @@ fn machine_row(
     kids!(
         access::stacking_row(compact, cx).dbg(format!("direct-{}", group.id)),
         kids!(
-            h_flex().w_full().grow_min().gap(px(10.)).items_center(),
+            hstack().fill_width().grow_min().gap(10.).items_center(),
             access::machine_square(&face, compact, cx),
             flat_labels(fade_text(title.to_owned()), line, compact, cx)
         ),
         if own => kids!(
-            h_flex().flex_none().gap_2().items_center(),
+            hstack().fixed().gap(8.0).items_center(),
             outlined_action(Button::new_dbg(ss!("direct-promote-{}", group.id)), compact, cx)
                 .label(tr!("remote.direct.promote"))
-                .on_click(promote),
+                .on_activate(promote),
             quiet_action(
                 Button::new_dbg(ss!("direct-remove-{}", group.id))
                     .label(tr!("remote.devices.revoke")),
                 compact, cx
             )
-            .on_click(remove)
+            .on_activate(remove)
         )
     )
-    .into_any_element()
+    .widget()
 }
 
 fn device_row(
     device: &HostedDevice,
-    spaces: &Entity<Spaces>,
+    spaces: &Model<Spaces>,
     own: bool,
     compact: bool,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     let mut line = super::path_label(device.path.as_ref());
     if let Some(protocol) = device.protocol_version {
         let version =
             super::version_label(device.app_version.as_deref().unwrap_or_default(), protocol);
         line = format!("{line} · {version}");
     }
-    let revoke = clone_move!(spaces, id = device.id, name = device.name => move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+    let revoke = clone_move!(spaces, id = device.id, name = device.name => move |_: &crate::scene::Activation, window: &mut Surface, cx: &mut ClientUi| {
         let (spaces, id) = (spaces.clone(), id.clone());
         super::confirm_destructive(
             tr_s!("remote.devices.revoke_title", name = name.as_str()),
@@ -524,7 +529,7 @@ fn device_row(
         );
     });
     kids!(
-        flat_row(h_flex().items_center(), compact, cx).dbg(format!("device-{}", device.id)),
+        flat_row(hstack().items_center(), compact, cx).dbg(format!("device-{}", device.id)),
         flat_labels(
             super::device_label(&device.name, device.platform.as_deref()),
             Some(line.into()),
@@ -535,19 +540,19 @@ fn device_row(
             Button::new_dbg(ss!("revoke-{}", device.id)).label(tr!("remote.devices.revoke")),
             compact, cx
         )
-        .on_click(revoke)
+        .on_activate(revoke)
     )
-    .into_any_element()
+    .widget()
 }
 
 fn open_promote(
-    spaces: &Entity<Spaces>,
+    spaces: &Model<Spaces>,
     group: &GroupInfo,
     title: &str,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
-    let name = cx.new(|cx| {
+    let name = cx.model(|cx| {
         crate::widgets::input::InputState::new(window, cx)
             .placeholder(tr!("group.create.placeholder"))
     });
@@ -582,27 +587,30 @@ fn open_promote(
 fn open_row(
     id: &'static str,
     title: String,
-    value: AnyElement,
+    value: Widget,
     compact: bool,
-    open: impl Fn(&mut Window, &mut App) + 'static,
-    cx: &App,
-) -> AnyElement {
+    open: impl Fn(&mut Surface, &mut ClientUi) + 'static,
+    cx: &ClientUi,
+) -> Widget {
     kids!(
         crate::material::accessible_clickable(
-            flat_row(h_flex().items_center(), compact, cx),
+            flat_row(hstack().items_center(), compact, cx),
             id,
-            gpui::Role::Button,
-            SharedString::from(title.clone()),
+            fuju::Role::Button,
+            SmolStr::from(title.clone()),
             cx,
         )
         .dbg(id)
-        .cursor_pointer()
-        .on_click(move |_, window, cx| open(window, cx)),
+        .pointer()
+        .on_activate(move |_, window, cx| open(window, cx)),
         flat_labels(title, None, compact, cx),
-        div().flex_none().max_w(gpui::relative(0.6)).child(value),
+        block()
+            .fixed()
+            .max_width(crate::scene::fraction(0.6))
+            .child(value),
         muted_icon(IconName::ChevronRight, cx)
     )
-    .into_any_element()
+    .widget()
 }
 
 #[cfg(test)]

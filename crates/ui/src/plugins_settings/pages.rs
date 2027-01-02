@@ -2,10 +2,10 @@ use super::*;
 
 crate::tr_scope!("providers.plugins.");
 impl PluginsSettingsPanel {
-    pub(super) fn overview(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn overview(&mut self, _: &mut Surface, cx: &mut ModelCx<Self>) -> Widget {
         let tabs = self.available_tabs(cx);
         let manages = tabs.iter().any(|tab| *tab != Tab::Tcode);
-        let rows: Vec<AnyElement> = tabs
+        let rows: Vec<Widget> = tabs
             .into_iter()
             .map(|tab| {
                 let Tab::Harness(kind) = tab else {
@@ -45,65 +45,64 @@ impl PluginsSettingsPanel {
                 )
             })
             .collect();
-        kids!(v_flex()
-            .w_full()
+        kids!(vstack()
+            .fill_width()
             .gap_lg(cx), if !self.touch => material::group_caption(tr!("settings.plugins_section"), cx), if !rows.is_empty() => material::grouped(rows, cx), if !manages => note_card(ts!("no_providers"), cx), ..self.other_harnesses(cx))
-            .into_any_element()
+            .widget()
     }
 
     fn root_row(
         &self,
-        id: SharedString,
+        id: SmolStr,
         title: String,
         subtitle: String,
         tab: Tab,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         kids!(
             material::list_row(id.clone(), title.clone().into(), cx).dbg(id),
             kids!(
-                v_flex().grow_min(),
+                vstack().grow_min(),
                 crate::typography::body(title, self.touch, cx),
                 crate::typography::secondary(subtitle, self.touch, cx)
             ),
             crate::muted_icon(IconName::ChevronRight, cx)
         )
-        .on_click(cx.listener(move |this, _, _, cx| this.open(Page::Tab, tab, cx)))
-        .into_any_element()
+        .on_activate(cx.handler(move |this, _, _, cx| this.open(Page::Tab, tab, cx)))
+        .widget()
     }
 
-    fn tcode_summary(&self, cx: &App) -> String {
+    fn tcode_summary(&self, cx: &ClientUi) -> String {
         let plugins = self.store.read(cx).tcode_plugins();
         let on = plugins.iter().filter(|plugin| plugin.on).count();
         ts!("tcode_summary", on = on, count = plugins.len())
     }
 
-    pub(super) fn tcode_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn tcode_page(&mut self, cx: &mut ModelCx<Self>) -> Widget {
         let plugins = self.store.read(cx).tcode_plugins().to_vec();
-        let rows: Vec<AnyElement> = plugins
+        let rows: Vec<Widget> = plugins
             .into_iter()
             .map(|plugin| self.tcode_row(plugin, cx))
             .collect();
         let tells_harnesses = self.harnesses(cx).is_empty();
         let bar = if self.touch {
-            self.back_bar(tr_s!("settings.plugins"), true, cx)
-                .into_any_element()
+            self.back_bar(tr_s!("settings.plugins"), true, cx).widget()
         } else {
-            self.tabs(Tab::Tcode, cx).into_any_element()
+            self.tabs(Tab::Tcode, cx).widget()
         };
-        kids!(v_flex().w_full().gap(if self.touch {
+        kids!(vstack().fill_width().gap(if self.touch {
                 cx.theme().tokens.spacing.lg
             } else {
                 material::section_gap(cx)
             }), bar, material::grouped(rows, cx), if tells_harnesses => note_card(ts!("no_providers"), cx), ..tells_harnesses.then(|| self.other_harnesses(cx)).flatten())
-        .into_any_element()
+        .widget()
     }
 
     fn tcode_row(
         &self,
         plugin: tcode_protocol::TcodePluginStatus,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let tcode_protocol::TcodePluginStatus { id, on } = plugin;
         let settings = self.store.read(cx).settings_ref();
         let stored = settings.tcode_plugins.contains_key(&id);
@@ -126,22 +125,22 @@ impl PluginsSettingsPanel {
         let reset = crate::settings_rows::reset_action(
             ss!("reset-{row_id}"),
             overridden,
-            cx.listener(move |this, _, _, cx| this.switch_plugin(&reset_to, None, cx)),
+            cx.handler(move |this, _, _, cx| this.switch_plugin(&reset_to, None, cx)),
         );
         crate::settings_rows::ToggleRow::new(
             row_id,
             name,
             on,
             self.touch,
-            cx.listener(move |this, on: &bool, _, cx| this.switch_plugin(&id, Some(*on), cx)),
+            cx.handler(move |this, on: &bool, _, cx| this.switch_plugin(&id, Some(*on), cx)),
         )
         .description(summary)
-        .note(follows.map(SharedString::from))
+        .note(follows.map(SmolStr::from))
         .reset(reset)
-        .into_any_element()
+        .widget()
     }
 
-    fn switch_plugin(&self, id: &str, enabled: Option<bool>, cx: &mut Context<Self>) {
+    fn switch_plugin(&self, id: &str, enabled: Option<bool>, cx: &mut ModelCx<Self>) {
         let patch = tcode_core::settings::SettingsPatch::TcodePlugin {
             id: id.to_owned(),
             enabled,
@@ -150,9 +149,9 @@ impl PluginsSettingsPanel {
             .update(cx, |store, _| store.patch_settings(patch));
     }
 
-    pub(super) fn other_harnesses(&self, cx: &App) -> Option<AnyElement> {
+    pub(super) fn other_harnesses(&self, cx: &ClientUi) -> Option<Widget> {
         let profiles = self.store.read(cx).enabled_profiles();
-        let rows: Vec<AnyElement> = ProviderKind::NATIVE
+        let rows: Vec<Widget> = ProviderKind::NATIVE
             .into_iter()
             .filter(|kind| profiles.iter().any(|profile| profile.kind == *kind))
             .filter_map(|kind| {
@@ -167,22 +166,22 @@ impl PluginsSettingsPanel {
                 Some(
                     kids!(
                         material::group_row_stacked(cx)
-                            .debug_selector(move || id.clone())
-                            .gap_0p5(),
+                            .test_id(move || id.clone())
+                            .gap(2.0),
                         crate::typography::body(name, self.touch, cx),
                         crate::typography::secondary(line.into_owned(), self.touch, cx,)
                     )
-                    .into_any_element(),
+                    .widget(),
                 )
             })
             .collect();
         (!rows.is_empty()).then(|| {
             kids!(
-                v_flex().w_full(),
+                vstack().fill_width(),
                 material::group_caption(t!("other_harnesses"), cx,),
                 material::grouped(rows, cx)
             )
-            .into_any_element()
+            .widget()
         })
     }
 
@@ -190,40 +189,44 @@ impl PluginsSettingsPanel {
         &self,
         label: String,
         compact: bool,
-        cx: &mut Context<Self>,
-    ) -> impl gpui::IntoElement {
-        h_flex().w_full().child(
+        cx: &mut ModelCx<Self>,
+    ) -> impl crate::scene::IntoWidget {
+        hstack().fill_width().child(
             Button::new_dbg("plugins-back")
                 .ghost()
                 .when(!compact, |button| button.small())
                 .icon(IconName::ChevronLeft)
                 .label(label)
-                .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
+                .on_activate(cx.handler(|this, _, _, cx| this.back(cx))),
         )
     }
 
-    pub(super) fn tabs(&self, selected: Tab, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    pub(super) fn tabs(
+        &self,
+        selected: Tab,
+        cx: &mut ModelCx<Self>,
+    ) -> impl crate::scene::IntoWidget {
         let tabs = self
             .available_tabs(cx)
             .into_iter()
             .map(|tab| {
-                let open = cx.listener(move |this, _, _, cx| this.open(Page::Tab, tab, cx));
+                let open = cx.handler(move |this, _, _, cx| this.open(Page::Tab, tab, cx));
                 let Tab::Harness(harness) = tab else {
                     return TabItem::new("plugins-tab-tcode", ts!("tcode_tab"))
                         .selected(tab == selected)
-                        .on_click(open);
+                        .on_activate(open);
                 };
                 let installed = rows(&self.accounts(harness, cx), false, PluginScope::User).len();
                 let key = tcode_core::settings::provider_key(harness);
                 TabItem::new(ss!("plugins-tab-{key}"), harness.display_name())
                     .count(installed)
                     .selected(tab == selected)
-                    .on_click(open)
+                    .on_activate(open)
             })
             .collect::<Vec<_>>();
         TabBar::new("plugins-harness-tabs")
             .underline()
-            .w_full()
+            .fill_width()
             .aria_label(tr!("settings.plugins"))
             .items(tabs)
     }
@@ -232,9 +235,9 @@ impl PluginsSettingsPanel {
         &mut self,
         kind: ProviderKind,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let management = plugins_of(self.store.read(cx), kind);
         let accounts = self.accounts(kind, cx);
         let columns: Vec<Account> = if accounts.len() > MAX_COLUMNS && !compact {
@@ -253,7 +256,7 @@ impl PluginsSettingsPanel {
         let has_project = management.scopes.contains(&PluginScope::Project);
         let project = has_project.then(|| self.project(cx)).flatten();
 
-        let mut page = v_flex().w_full().gap(if compact {
+        let mut page = vstack().fill_width().gap(if compact {
             cx.theme().tokens.spacing.lg
         } else {
             material::section_gap(cx)
@@ -340,7 +343,7 @@ impl PluginsSettingsPanel {
         if !self.touch {
             page = page.children(self.other_harnesses(cx));
         }
-        page.into_any_element()
+        page.widget()
     }
 
     pub(super) fn harness_header(
@@ -348,27 +351,27 @@ impl PluginsSettingsPanel {
         kind: ProviderKind,
         accounts: &[Account],
         compact: bool,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        _: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let muted = cx.theme().muted_foreground;
         let chips: Vec<_> = accounts
             .iter()
             .map(|account| {
-                let state: AnyElement = if account.loading() {
-                    Spinner::new().xsmall().color(muted).into_any_element()
+                let state: Widget = if account.loading() {
+                    Spinner::new().xsmall().color(muted).widget()
                 } else if account.failure().is_some() {
                     Icon::new(IconName::TriangleAlert)
                         .xsmall()
-                        .text_color(cx.theme().danger_foreground)
-                        .into_any_element()
+                        .ink(cx.theme().danger_foreground)
+                        .widget()
                 } else {
                     crate::empty()
                 };
                 let id = format!("plugins-account-{}", account.id);
                 kids!(
                     material::chip_surface(cx.theme().secondary, cx.theme().foreground, cx)
-                        .debug_selector(move || id.clone()),
+                        .test_id(move || id.clone()),
                     material::status_dot(account.color),
                     fade_text(account.name.clone()),
                     state
@@ -385,13 +388,13 @@ impl PluginsSettingsPanel {
                 .ghost_sm()
                 .icon(IconName::RotateCcw)
                 .tooltip(t!("refresh", name = kind.display_name()))
-                .on_click(cx.listener(move |this, _, _, cx| this.relist(kind, cx)))
+                .on_activate(cx.handler(move |this, _, _, cx| this.relist(kind, cx)))
         } else {
             Button::new_dbg("plugins-stop-listing")
                 .ghost_sm()
                 .icon(IconName::Square)
                 .tooltip(t!("stop_listing", name = kind.display_name()))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_activate(cx.handler(move |this, _, _, cx| {
                     this.store.update(cx, |store, _| {
                         for profile_id in &listing {
                             store.stop_plugin_listing(profile_id.clone());
@@ -418,28 +421,28 @@ impl PluginsSettingsPanel {
         );
         if compact {
             kids!(
-                v_flex().w_full().gap_2(),
+                vstack().fill_width().gap(8.0),
                 kids!(
-                    h_flex().w_full().gap_2(),
-                    ..browse.map(|b| div().flex_1().child(b)),
+                    hstack().fill_width().gap(8.0),
+                    ..browse.map(|b| block().grow().child(b)),
                     refresh
                 ),
                 description,
-                h_flex().w_full().flex_wrap().gap_1p5().children(chips)
+                hstack().fill_width().flex_wrap().gap(6.0).children(chips)
             )
-            .into_any_element()
+            .widget()
         } else {
             kids!(
-                h_flex().w_full().items_start().gap_3(),
+                hstack().fill_width().items_start().gap(12.0),
                 kids!(
-                    v_flex().grow_min().gap_2(),
+                    vstack().grow_min().gap(8.0),
                     description,
-                    h_flex().w_full().flex_wrap().gap_1p5().children(chips)
+                    hstack().fill_width().flex_wrap().gap(6.0).children(chips)
                 ),
                 refresh,
                 ..browse
             )
-            .into_any_element()
+            .widget()
         }
     }
 
@@ -447,16 +450,16 @@ impl PluginsSettingsPanel {
         &self,
         accounts: &[Account],
         columns: &[Account],
-        cx: &mut Context<Self>,
-    ) -> impl gpui::IntoElement {
+        cx: &mut ModelCx<Self>,
+    ) -> impl crate::scene::IntoWidget {
         let shown = columns.first().map(|account| account.id.clone());
         let items = accounts.iter().map(|account| {
             let id = account.id.clone();
             TabItem::new(ss!("plugins-column-{id}"), account.name.clone())
                 .selected(shown.as_ref() == Some(&account.id))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_activate(cx.handler(move |this, _, _, cx| {
                     this.column = Some(id.clone());
-                    cx.notify();
+                    cx.changed();
                 }))
         });
         TabBar::new("plugins-columns")

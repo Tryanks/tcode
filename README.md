@@ -264,8 +264,8 @@ Tcode's interaction model was inspired by **[T3 Code](https://t3.gg)** by
 T3 Tools, and Tcode keeps borrowing good ideas from it: it reads T3 Code's
 `t3.json` project configuration and its Claude model manifest.
 
-Built with [GPUI](https://gpui.rs) and
-[gpui-kit](https://github.com/longbridge/gpui-kit).
+Tcode uses [Fuju.rs](https://github.com/Tryanks/Fuju.rs), maintained here in
+[`crates/fuju`](crates/fuju), for its native and browser interfaces.
 
 Voice input recognizes speech with
 [SenseVoice Small](https://github.com/FunAudioLLM/SenseVoice), published by

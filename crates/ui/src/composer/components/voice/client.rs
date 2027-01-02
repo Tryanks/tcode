@@ -1,5 +1,5 @@
+use crate::session::{Emits, Task};
 use crate::ui_prelude::*;
-use gpui::{EventEmitter, Task};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 use tcode_client::HostLink;
 use tcode_client::speech::{
@@ -29,7 +29,7 @@ struct Setup {
 }
 
 fn speech_locale() -> &'static str {
-    let locale = rust_i18n::locale();
+    let locale = crate::i18n::locale();
     if locale.starts_with("zh") {
         "zh-CN"
     } else if locale.starts_with("ja") {
@@ -61,7 +61,7 @@ pub(super) struct SpeechState {
     session: Option<Session>,
 }
 
-impl EventEmitter<DictationEvent> for SpeechState {}
+impl Emits<DictationEvent> for SpeechState {}
 
 impl SpeechState {
     pub(super) fn new(link: HostLink) -> Self {
@@ -78,7 +78,7 @@ impl SpeechState {
         }
     }
 
-    pub(super) fn follow_setup(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn follow_setup(&mut self, cx: &mut ModelCx<Self>) {
         let setup = Setup {
             locale: speech_locale(),
             model_dictation: DevicePreferences::model_dictation(cx),
@@ -92,13 +92,13 @@ impl SpeechState {
         self.recognizer = recognizer;
         self._model_changes = model
             .as_ref()
-            .map(|model| cx.spawn_recv(model.changes(), |_, (), cx| cx.notify()));
+            .map(|model| cx.spawn_recv(model.changes(), |_, (), cx| cx.changed()));
         self.model = model;
         self.recorder = cx
             .global::<crate::remote::ClientAttachment>()
             .host()
             .voice_recorder();
-        cx.notify();
+        cx.changed();
     }
 
     pub(super) fn records(&self) -> bool {
@@ -145,7 +145,7 @@ impl SpeechState {
         }
     }
 
-    pub(super) fn refresh_permission(&self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_permission(&self, cx: &mut ModelCx<Self>) {
         let Some(refresh) = self
             .recognizer
             .as_ref()
@@ -154,10 +154,11 @@ impl SpeechState {
             return;
         };
         cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .spawn(async move { refresh() })
-                .await;
-            _ = this.update(cx, |_, cx| cx.notify());
+            crate::session::blocking(move || {
+                refresh();
+            })
+            .await;
+            _ = this.update(cx, |_, cx| cx.changed());
         })
         .detach();
     }
@@ -171,14 +172,14 @@ impl SpeechState {
         self.dictation.levels()
     }
 
-    pub(super) fn stop_or_give_up(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn stop_or_give_up(&mut self, cx: &mut ModelCx<Self>) {
         match self.status() {
             SpeechStatus::Stopping => self.cancel(cx),
             _ => self.stop(cx),
         }
     }
 
-    pub(super) fn dictate(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn dictate(&mut self, cx: &mut ModelCx<Self>) {
         let (Some(recognizer), Some(setup)) = (self.recognizer.clone(), self.setup) else {
             return;
         };
@@ -186,7 +187,7 @@ impl SpeechState {
         self.start(|events| recognizer.start(setup.locale, events), cx);
     }
 
-    pub(super) fn record(&mut self, max_bytes: u64, cx: &mut Context<Self>) {
+    pub(super) fn record(&mut self, max_bytes: u64, cx: &mut ModelCx<Self>) {
         let Some(recorder) = self.recorder.clone() else {
             return;
         };
@@ -199,7 +200,7 @@ impl SpeechState {
         open: impl FnOnce(
             async_channel::Sender<SpeechEvent>,
         ) -> Result<Box<dyn SpeechSession>, SpeechError>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let id = self.dictation.start();
         let (sender, receiver) = async_channel::unbounded();
@@ -242,24 +243,24 @@ impl SpeechState {
             _events: events,
         });
         cx.emit(DictationEvent::Started);
-        cx.notify();
+        cx.changed();
     }
 
-    pub(super) fn stop(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn stop(&mut self, cx: &mut ModelCx<Self>) {
         if !self.dictation.stop() {
             return;
         }
         if let Some(session) = &self.session {
             session.platform.borrow_mut().finish();
         }
-        cx.notify();
+        cx.changed();
     }
 
-    pub(super) fn cancel(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn cancel(&mut self, cx: &mut ModelCx<Self>) {
         if let Some(event) = self.dictation.cancel() {
             self.session = None;
             cx.emit(event);
-            cx.notify();
+            cx.changed();
         }
     }
 
@@ -267,7 +268,7 @@ impl SpeechState {
         &mut self,
         id: u64,
         events: impl IntoIterator<Item = SpeechEvent>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         for event in self.dictation.apply(id, events) {
             cx.emit(event);
@@ -275,7 +276,7 @@ impl SpeechState {
         if !self.dictation.status().is_active() {
             self.session = None;
         }
-        cx.notify();
+        cx.changed();
     }
 }
 
@@ -285,13 +286,13 @@ type Engine = (
 );
 
 #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
-fn engine(setup: Setup, link: &HostLink, cx: &App) -> Engine {
+fn engine(setup: Setup, link: &HostLink, cx: &ClientUi) -> Engine {
     let host = cx.global::<crate::remote::ClientAttachment>().host();
     if let Some(recognizer) = host.speech_recognizer() {
         return (Some(recognizer), None);
     }
     #[cfg(target_os = "macos")]
-    if !setup.model_dictation {
+    if !cx.is_browser() && !setup.model_dictation {
         let recognizer = tcode_client::speech::SystemRecognizer::new(setup.locale);
         return (Some(Rc::new(recognizer)), None);
     }

@@ -12,15 +12,17 @@ use crate::store::Artifact;
 
 const MAX_NAME_BYTES: usize = 200;
 
-pub(crate) const NATIVE_SAVE_PANEL: bool = cfg!(feature = "native-dialogs");
-
-pub(crate) fn supported(cx: &App) -> bool {
-    NATIVE_SAVE_PANEL || delivers(cx)
+pub(crate) fn native_panel(cx: &ClientUi) -> bool {
+    cfg!(any(feature = "native-dialogs", test)) && !cx.is_browser()
 }
 
-pub(crate) fn delivers(cx: &App) -> bool {
+pub(crate) fn supported(cx: &ClientUi) -> bool {
+    native_panel(cx) || delivers(cx)
+}
+
+pub(crate) fn delivers(cx: &ClientUi) -> bool {
     let host = cx.global::<ClientAttachment>().host();
-    host.supports_artifact_delivery() || host.file_saver().is_some()
+    cx.is_browser() || host.file_saver().is_some()
 }
 
 pub(crate) fn file_name(title: &str, unnamed: &str) -> String {
@@ -45,7 +47,7 @@ pub(crate) fn file_name(title: &str, unnamed: &str) -> String {
     name[..name.floor_char_boundary(MAX_NAME_BYTES)].to_owned()
 }
 
-pub(crate) fn save_text(name: &str, text: &str, window: &mut Window, cx: &mut App) {
+pub(crate) fn save_text(name: &str, text: &str, window: &mut Surface, cx: &mut ClientUi) {
     let artifact = Artifact {
         suggested_name: name.to_owned(),
         mime: tcode_core::attachments::mime_from_path(Path::new(name)),
@@ -59,6 +61,11 @@ fn downloads() -> PathBuf {
     dirs::download_dir()
         .or_else(dirs::home_dir)
         .unwrap_or_default()
+}
+
+#[cfg(all(test, not(feature = "native-dialogs")))]
+fn downloads() -> PathBuf {
+    std::env::temp_dir()
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -99,8 +106,12 @@ impl Drop for Scratch {
     }
 }
 
-fn hand_over(artifact: Artifact, saver: Rc<dyn FileSaver>, window: &mut Window, cx: &mut App) {
-    let handle = window.window_handle();
+fn hand_over(
+    artifact: Artifact,
+    saver: Rc<dyn FileSaver>,
+    _window: &mut Surface,
+    cx: &mut ClientUi,
+) {
     cx.spawn(async move |cx| {
         let Artifact {
             suggested_name: name,
@@ -110,14 +121,13 @@ fn hand_over(artifact: Artifact, saver: Rc<dyn FileSaver>, window: &mut Window, 
         let saved = async {
             let scratch = Scratch::create(&saver.scratch(), &name)?;
             let file = scratch.file.clone();
-            cx.background_executor()
-                .spawn(async move { std::fs::write(file, bytes) })
+            crate::session::blocking(move || std::fs::write(file, bytes))
                 .await
                 .map_err(|error| error.to_string())?;
             scratch.hand_over(&*saver).await
         }
         .await;
-        let _ = handle.update(cx, |_, window, cx| match saved {
+        let _ = cx.with_surface(|window, cx| match saved {
             Ok(true) => window
                 .push_notification(Notification::success(tr!("export.saved", name = name)), cx),
             Ok(false) => {}
@@ -129,14 +139,14 @@ fn hand_over(artifact: Artifact, saver: Rc<dyn FileSaver>, window: &mut Window, 
     .detach();
 }
 
-pub(crate) fn save(artifact: Artifact, window: &mut Window, cx: &mut App) {
+pub(crate) fn save(artifact: Artifact, window: &mut Surface, cx: &mut ClientUi) {
     if let Some(saver) = cx.global::<ClientAttachment>().host().file_saver() {
         return hand_over(artifact, saver, window, cx);
     }
-    #[cfg(feature = "native-dialogs")]
-    {
+    #[cfg(any(feature = "native-dialogs", test))]
+    if native_panel(cx) {
         let name = artifact.suggested_name.clone();
-        to_disk(
+        return to_disk(
             artifact,
             downloads(),
             move |error| tr_s!("errors.save_file", name = name, error = error),
@@ -144,58 +154,63 @@ pub(crate) fn save(artifact: Artifact, window: &mut Window, cx: &mut App) {
             cx,
         );
     }
-    #[cfg(not(feature = "native-dialogs"))]
-    {
-        let delivered = cx.global::<ClientAttachment>().host().deliver_artifact(
-            &artifact.suggested_name,
-            &artifact.mime,
-            &artifact.bytes,
-        );
-        match delivered {
-            Ok(()) => window.push_notification(
-                Notification::success(tr!("export.downloaded", name = artifact.suggested_name)),
-                cx,
-            ),
-            Err(error) => window.notify_error(
-                tr!(
-                    "errors.download_file",
-                    name = artifact.suggested_name,
-                    error = error
+    #[cfg(feature = "browser")]
+    if let Some(browser) = cx.try_global::<fuju::remote::Browser>().cloned() {
+        cx.spawn(async move |cx| {
+            let name = artifact.suggested_name;
+            let saved: std::io::Result<()> = async {
+                let mut download = browser.download(&name).await?;
+                download.write_all(&artifact.bytes).await?;
+                download.finish().await
+            }
+            .await;
+            let _ = cx.with_surface(|window, cx| match saved {
+                Ok(()) => window.push_notification(
+                    Notification::success(tr!("export.downloaded", name = name)),
+                    cx,
                 ),
-                cx,
-            ),
-        }
+                Err(error) => window.notify_error(
+                    tr!(
+                        "errors.download_file",
+                        name = name,
+                        error = error.to_string()
+                    ),
+                    cx,
+                ),
+            });
+        })
+        .detach();
+        return;
     }
+    window.notify_error(
+        crate::i18n::device_failure(&tcode_client::host::DeviceFailure::Unsupported),
+        cx,
+    );
 }
 
-#[cfg(feature = "native-dialogs")]
+#[cfg(any(feature = "native-dialogs", test))]
 pub(crate) fn to_disk(
     artifact: Artifact,
     directory: PathBuf,
     failed: impl FnOnce(String) -> String + 'static,
-    window: &mut Window,
-    cx: &mut App,
+    _window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
-    let receiver = cx.prompt_for_new_path(&directory, Some(&artifact.suggested_name));
-    let handle = window.window_handle();
+    let receiver = cx.pick(crate::session::files::Picker::Save {
+        directory,
+        name: artifact.suggested_name,
+    });
     cx.spawn(async move |cx| {
-        let Ok(chosen) = receiver.await else {
+        let Some(destination) = receiver.recv().await.ok().and_then(|mut files| files.pop()) else {
             return;
         };
-        let outcome = match chosen {
-            Ok(Some(destination)) => {
-                cx.background_executor()
-                    .spawn(async move {
-                        std::fs::write(&destination, &artifact.bytes)
-                            .map(|()| destination)
-                            .map_err(|error| error.to_string())
-                    })
-                    .await
-            }
-            Ok(None) => return,
-            Err(error) => Err(error.to_string()),
-        };
-        let _ = handle.update(cx, |_, window, cx| match outcome {
+        let outcome = crate::session::blocking(move || {
+            std::fs::write(&destination, &artifact.bytes)
+                .map(|()| destination)
+                .map_err(|error| error.to_string())
+        })
+        .await;
+        let _ = cx.with_surface(|window, cx| match outcome {
             Ok(destination) => window.push_notification(
                 Notification::success(tr!(
                     "export.saved",
@@ -212,20 +227,18 @@ pub(crate) fn to_disk(
     .detach();
 }
 
-#[cfg(not(feature = "native-dialogs"))]
+#[cfg(not(any(feature = "native-dialogs", test)))]
 pub(crate) fn to_disk(
     _artifact: Artifact,
     _directory: PathBuf,
     _failed: impl FnOnce(String) -> String + 'static,
-    _window: &mut Window,
-    _cx: &mut App,
+    _window: &mut Surface,
+    _cx: &mut ClientUi,
 ) {
 }
 
-#[cfg(not(target_family = "wasm"))]
 struct Unfinished(Option<PathBuf>);
 
-#[cfg(not(target_family = "wasm"))]
 impl Unfinished {
     fn create(destination: PathBuf) -> std::io::Result<(Self, std::fs::File)> {
         let file = std::fs::File::create(&destination)?;
@@ -233,7 +246,6 @@ impl Unfinished {
     }
 }
 
-#[cfg(not(target_family = "wasm"))]
 impl Drop for Unfinished {
     fn drop(&mut self) {
         if let Some(path) = self.0.take() {
@@ -242,32 +254,31 @@ impl Drop for Unfinished {
     }
 }
 
-#[cfg(feature = "native-dialogs")]
-async fn choose(name: &str, cx: &mut gpui::AsyncApp) -> Result<Option<PathBuf>, String> {
-    let chosen = cx
-        .update(|cx| cx.prompt_for_new_path(&downloads(), Some(name)))
-        .await;
-    match chosen {
-        Ok(chosen) => chosen.map_err(|error| error.to_string()),
-        Err(_) => Ok(None),
-    }
+#[cfg(any(feature = "native-dialogs", test))]
+async fn choose(name: &str, cx: &mut crate::session::AsyncUi) -> Result<Option<PathBuf>, String> {
+    let answer = cx.update(|cx| {
+        cx.pick(crate::session::files::Picker::Save {
+            directory: downloads(),
+            name: name.to_owned(),
+        })
+    });
+    Ok(answer.recv().await.ok().and_then(|mut paths| paths.pop()))
 }
 
-#[cfg(not(any(feature = "native-dialogs", target_family = "wasm")))]
-async fn choose(_: &str, _: &mut gpui::AsyncApp) -> Result<Option<PathBuf>, String> {
+#[cfg(not(any(feature = "native-dialogs", test)))]
+async fn choose(_: &str, _: &mut crate::session::AsyncUi) -> Result<Option<PathBuf>, String> {
     Err(crate::i18n::device_failure(
         &tcode_client::host::DeviceFailure::Unsupported,
     ))
 }
 
-#[cfg(not(target_family = "wasm"))]
 pub(crate) async fn receive(
     link: HostLink,
     target: OriginalTarget,
     name: &str,
     purpose: Purpose,
-    started: impl FnOnce(u64, &mut gpui::AsyncApp),
-    cx: &mut gpui::AsyncApp,
+    started: impl FnOnce(u64, &mut crate::session::AsyncUi),
+    cx: &mut crate::session::AsyncUi,
 ) -> Result<Option<String>, String> {
     use std::io::Write as _;
     let length = match link.read_original(target.clone()).metadata().await {
@@ -275,6 +286,23 @@ pub(crate) async fn receive(
         Err(error) if error.code == tcode_client::original::DECLINED => return Ok(None),
         Err(error) => return Err(error.message),
     };
+    #[cfg(feature = "browser")]
+    if let Some(browser) = cx.update(|cx| cx.try_global::<fuju::remote::Browser>().cloned()) {
+        let mut download = browser
+            .download(name)
+            .await
+            .map_err(|error| error.to_string())?;
+        started(length, cx);
+        let mut transfer = link.read_original(target).agreed();
+        while let Some(block) = transfer.read().await.map_err(|error| error.message)? {
+            download
+                .write_all(&block)
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        download.finish().await.map_err(|error| error.to_string())?;
+        return Ok(Some(name.to_owned()));
+    }
     let saver = cx.update(|cx| cx.global::<ClientAttachment>().host().file_saver());
     let scratch = match &saver {
         Some(saver) => Some(Scratch::create(&saver.scratch(), name)?),
@@ -291,17 +319,16 @@ pub(crate) async fn receive(
     let saved = file_name(&destination.to_string_lossy(), name);
     started(length, cx);
     let mut transfer = link.read_original(target).agreed();
-    cx.background_executor()
-        .spawn(async move {
-            let (mut unfinished, mut file) =
-                Unfinished::create(destination).map_err(|error| error.to_string())?;
-            while let Some(block) = transfer.read().await.map_err(|error| error.message)? {
-                file.write_all(&block).map_err(|error| error.to_string())?;
-            }
-            unfinished.0 = None;
-            Ok::<_, String>(())
-        })
-        .await?;
+    let writing = async move {
+        let (mut unfinished, mut file) =
+            Unfinished::create(destination).map_err(|error| error.to_string())?;
+        while let Some(block) = transfer.read().await.map_err(|error| error.message)? {
+            file.write_all(&block).map_err(|error| error.to_string())?;
+        }
+        unfinished.0 = None;
+        Ok::<_, String>(())
+    };
+    cx.update(|cx| cx.worker(writing)).await?;
     let kept = match (scratch, saver) {
         (Some(scratch), Some(saver)) => scratch.hand_over(&*saver).await?,
         (Some(mut scratch), None) => {
@@ -312,35 +339,4 @@ pub(crate) async fn receive(
         (None, _) => true,
     };
     Ok(kept.then_some(saved))
-}
-
-#[cfg(target_family = "wasm")]
-pub(crate) async fn receive(
-    link: HostLink,
-    target: OriginalTarget,
-    name: &str,
-    _: Purpose,
-    started: impl FnOnce(u64, &mut gpui::AsyncApp),
-    cx: &mut gpui::AsyncApp,
-) -> Result<Option<String>, String> {
-    let mut transfer = link.read_original(target);
-    let metadata = match transfer.metadata().await {
-        Ok(metadata) => metadata,
-        Err(error) if error.code == tcode_client::original::DECLINED => return Ok(None),
-        Err(error) => return Err(error.message),
-    };
-    let mime = metadata.mime.clone();
-    started(metadata.len, cx);
-    let bytes = transfer
-        .read_to_end()
-        .await
-        .map_err(|error| error.message)?;
-    cx.update(|cx| {
-        cx.global::<ClientAttachment>().host().deliver_artifact(
-            name,
-            mime.as_deref().unwrap_or("application/octet-stream"),
-            &bytes,
-        )
-    })?;
-    Ok(Some(name.to_owned()))
 }

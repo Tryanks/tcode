@@ -5,8 +5,8 @@ fn open_beside_menu(
     menu: crate::widgets::menu::PopupMenu,
     id: &ThreadKey,
     separator: bool,
-    window: &Window,
-    cx: &App,
+    window: &Surface,
+    cx: &ClientUi,
 ) -> crate::widgets::menu::PopupMenu {
     let open_beside = crate::shell::pane_controls(window, cx)
         .map(|panes| panes.split_right || crate::shell::shown_in_pane(id, cx));
@@ -21,11 +21,11 @@ fn open_beside_menu(
 }
 
 impl SessionsSidebar {
-    pub(crate) fn set_shown(this: &Entity<Self>, shown: ShownThreads, cx: &mut App) {
+    pub(crate) fn set_shown(this: &Model<Self>, shown: ShownThreads, cx: &mut ClientUi) {
         if this.read(cx).shown != shown {
             this.update(cx, |sidebar, cx| {
                 sidebar.shown = shown;
-                cx.notify();
+                cx.changed();
             });
         }
     }
@@ -41,9 +41,9 @@ impl SessionsSidebar {
     pub(super) fn pane_glyph(
         &self,
         state: &ThreadRowState,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<gpui::AnyElement> {
+        window: &mut Surface,
+        cx: &mut ClientUi,
+    ) -> Option<crate::scene::Widget> {
         let row = &state.thread;
         let map = self.shown.cells(row).next().map(|_| self.shown.map.clone());
         let id = ss!("pane-glyph-{}", state.name);
@@ -55,11 +55,7 @@ impl SessionsSidebar {
                 theme.muted_foreground.opacity(0.35),
             )
         };
-        let mut glyph = div()
-            .relative()
-            .flex_none()
-            .w(px(GLYPH_WIDTH))
-            .h(px(GLYPH_HEIGHT));
+        let mut glyph = block().fixed().width(GLYPH_WIDTH).height(GLYPH_HEIGHT);
         for cell in shown.value.iter() {
             let fill = crate::motion::step(
                 (id.clone(), format!("cell-{}", cell.pane.as_u64())),
@@ -73,25 +69,25 @@ impl SessionsSidebar {
             );
             let edge = |share: f32, length: f32| (share * length * 2.).round() / 2.;
             let rect = cell.rect;
-            let left = edge(rect.origin.x, GLYPH_WIDTH) + 0.5;
-            let right = edge(rect.origin.x + rect.size.width, GLYPH_WIDTH) - 0.5;
-            let top = edge(rect.origin.y, GLYPH_HEIGHT) + 0.5;
-            let bottom = edge(rect.origin.y + rect.size.height, GLYPH_HEIGHT) - 0.5;
+            let left = edge(rect.x, GLYPH_WIDTH) + 0.5;
+            let right = edge(rect.x + rect.width, GLYPH_WIDTH) - 0.5;
+            let top = edge(rect.y, GLYPH_HEIGHT) + 0.5;
+            let bottom = edge(rect.y + rect.height, GLYPH_HEIGHT) - 0.5;
             glyph = glyph.child(
-                div()
+                block()
                     .absolute()
-                    .left(px(left))
-                    .top(px(top))
-                    .w(px((right - left).max(0.)))
-                    .h(px((bottom - top).max(0.)))
-                    .rounded(px(1.))
-                    .bg(fill),
+                    .left(left)
+                    .top(top)
+                    .width((right - left).max(0.))
+                    .height((bottom - top).max(0.))
+                    .round(1.)
+                    .background(fill),
             );
         }
         Some(shown.fold_across_gap(ROW_GAP, glyph))
     }
 
-    pub(super) fn current_row(&self, cx: &App) -> Option<ThreadKey> {
+    pub(super) fn current_row(&self, cx: &ClientUi) -> Option<ThreadKey> {
         let thread = crate::shell::current_thread(cx)?;
         let store = self.store_of(&thread.host)?;
         let session_id = store.read(cx).roster_row(&thread.session_id);
@@ -104,15 +100,15 @@ impl SessionsSidebar {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn thread_clickable_row(
         &self,
-        base: gpui::Div,
+        base: crate::scene::Block,
         meta: &SessionMeta,
         state: &ThreadRowState,
         light: RowLight,
         pinned: bool,
         details: Vec<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> crate::material::Clickable<gpui::Div> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         let thread = state.thread.clone();
         let row_id = ss!("{}-row", state.row_key);
         let fill = crate::motion::step(
@@ -141,34 +137,37 @@ impl SessionsSidebar {
         } else {
             crate::i18n::join_list(std::iter::once(head).chain(details))
         };
-        let row =
-            crate::material::accessible_clickable(base.bg(fill), row_id, Role::Button, label, cx)
-                .text_body(false, cx)
-                .aria_selected(light == RowLight::Current)
-                .dbg(format!("sidebar-thread-{}", state.name))
-                .cursor_pointer()
-                .on_click(
-                    cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                        if this.is_renaming(&thread) {
-                            return;
-                        }
-                        if event.modifiers().alt && !this.compact(cx) {
-                            window.dispatch_action(
-                                Box::new(crate::panes::OpenInNewPane(thread.clone())),
-                                cx,
-                            );
-                            return;
-                        }
-                        let Some(store) = this.store_of(&thread.host) else {
-                            return;
-                        };
-                        this.compact_model_dirty = true;
-                        store.update(cx, |store, cx| {
-                            store.show_thread(thread.session_id.clone(), cx);
-                        });
-                        cx.notify();
-                    }),
-                );
+        let row = crate::material::accessible_clickable(
+            base.background(fill),
+            row_id,
+            Role::Button,
+            label,
+            cx,
+        )
+        .text_body(false, cx)
+        .aria_selected(light == RowLight::Current)
+        .dbg(format!("sidebar-thread-{}", state.name))
+        .pointer()
+        .on_activate(cx.handler(
+            move |this, event: &crate::scene::Activation, window, cx| {
+                if this.is_renaming(&thread) {
+                    return;
+                }
+                if event.modifiers.alt && !this.compact(cx) {
+                    window
+                        .dispatch_action(Box::new(crate::panes::OpenInNewPane(thread.clone())), cx);
+                    return;
+                }
+                let Some(store) = this.store_of(&thread.host) else {
+                    return;
+                };
+                this.compact_model_dirty = true;
+                store.update(cx, |store, cx| {
+                    store.show_thread(thread.session_id.clone(), cx);
+                });
+                cx.changed();
+            },
+        ));
         let row = self.track_hover(row, &state.row_key);
         let row = match self
             .dragged_thread(meta, state, cx)
@@ -188,12 +187,12 @@ impl SessionsSidebar {
 
     pub(super) fn rename_input(
         &self,
-        input: &Entity<InputState>,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        div()
+        input: &Model<InputState>,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
+        block()
             .grow_min()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.cancel_rename(cx)))
+            .on_press_outside(cx.handler(|this, _, _, cx| this.cancel_rename(cx)))
             .child(Input::new(input))
     }
 
@@ -201,26 +200,30 @@ impl SessionsSidebar {
         &self,
         meta: &SessionMeta,
         state: &ThreadRowState,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         let title = if let Some(input) = &state.renaming {
-            self.rename_input(input, cx).into_any_element()
+            self.rename_input(input, cx).widget()
         } else {
             sidebar_label(meta.title.clone())
-                .flex_auto()
+                .flex_grow(1.)
+                .flex_shrink(1.)
+                .basis(crate::scene::Length::Auto)
                 .text_body(false, cx)
-                .text_color(if meta.is_settled() {
+                .ink(if meta.is_settled() {
                     cx.theme().muted_foreground
                 } else {
                     cx.theme().sidebar_foreground
                 })
-                .into_any_element()
+                .widget()
         };
-        h_flex()
-            .flex_auto()
-            .min_w_0()
-            .gap(px(6.))
+        hstack()
+            .flex_grow(1.)
+            .flex_shrink(1.)
+            .basis(crate::scene::Length::Auto)
+            .min_width(0.0)
+            .gap(6.)
             .child(title)
             .when_some(
                 Self::fading_spinner(
@@ -236,9 +239,9 @@ impl SessionsSidebar {
     pub(super) fn fading_spinner(
         id: String,
         spinning: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<gpui::AnyElement> {
+        window: &mut Surface,
+        cx: &mut ClientUi,
+    ) -> Option<crate::scene::Widget> {
         crate::motion::fade_if(id, spinning, window, cx, |_, cx| {
             Spinner::new().color(cx.theme().muted_foreground)
         })
@@ -247,9 +250,9 @@ impl SessionsSidebar {
     pub(super) fn follow_up_glyph(
         meta: &SessionMeta,
         name: &str,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<gpui::AnyElement> {
+        window: &mut Surface,
+        cx: &mut ClientUi,
+    ) -> Option<crate::scene::Widget> {
         let shown = crate::motion::shown_if(
             ss!("follow-up-shown-{name}"),
             meta.follow_up.is_some(),
@@ -259,9 +262,9 @@ impl SessionsSidebar {
         Some(
             shown.fold_across_gap(
                 ROW_GAP,
-                div()
+                block()
                     .id(ss!("follow-up-{name}"))
-                    .flex_none()
+                    .fixed()
                     .child(crate::muted_icon(IconName::Bell, cx))
                     .with_text_tooltip(tr!("control.follow_up.marker")),
             ),
@@ -270,16 +273,16 @@ impl SessionsSidebar {
 
     #[allow(clippy::too_many_arguments)]
     pub(super) fn pr_badge(
-        store: &Entity<WorkspaceStore>,
+        store: &Model<WorkspaceStore>,
         meta: &SessionMeta,
         name: &str,
         show: bool,
-        gap: gpui::Pixels,
+        gap: f32,
         slot: &'static str,
         quiet: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<gpui::AnyElement> {
+        window: &mut Surface,
+        cx: &mut ClientUi,
+    ) -> Option<crate::scene::Widget> {
         let links = show
             .then(|| meta.pull_requests.clone())
             .filter(|links| crate::pull_requests::badge_label(links, cx).is_some());
@@ -293,34 +296,34 @@ impl SessionsSidebar {
         &self,
         meta: &SessionMeta,
         state: &ThreadRowState,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::Div> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Option<crate::scene::Block> {
         if meta.pinned_at.is_none() || meta.is_settled() {
             return None;
         }
         let thread = state.thread.clone();
         let label = t!("unpin_tooltip");
-        let button_id = gpui::ElementId::from(ss!("unpin-thread-{}", state.name));
+        let button_id = crate::scene::ViewKey::from(ss!("unpin-thread-{}", state.name));
         let (focus, focused) =
             crate::motion::focus_ring::focus_reveal(&button_id, true, window, cx);
         let hover = self.hover_progress(&state.row_key, window, cx).max(focused);
         Some(kids!(
-            div().relative().flex_none().size(px(20.)).center(),
-            div()
+            block().fixed().size(20.).center(),
+            block()
                 .opacity(1. - hover)
                 .child(crate::muted_icon(IconName::Pin, cx)),
             Button::new(button_id)
-                .track_focus(&focus)
+                .focus_target(&focus)
                 .ghost_xs()
                 .icon(crate::muted_icon(IconName::PinOff, cx))
                 .aria_tooltip(label)
                 .cursor_default()
                 .absolute()
-                .top_0()
-                .left_0()
+                .top(0.0)
+                .left(0.0)
                 .opacity(hover)
-                .on_click(cx.listener(move |this, _, window, cx| {
+                .on_activate(cx.handler(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.unpin_thread(&thread, window, cx);
                 }))
@@ -331,10 +334,10 @@ impl SessionsSidebar {
         name: &str,
         show_unread: bool,
         renaming: bool,
-        status: Option<(gpui::Hsla, bool)>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::AnyElement> {
+        status: Option<(fuju::Color, bool)>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Option<crate::scene::Widget> {
         let dot = (!renaming)
             .then(|| show_unread.then(|| (cx.theme().primary, false)).or(status))
             .flatten();
@@ -350,27 +353,27 @@ impl SessionsSidebar {
     pub(super) fn status_word(
         state: &ThreadRowState,
         status: Option<&row::RowStatus>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::Stateful<gpui::Div>> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Option<crate::scene::Block> {
         let name = &state.name;
         let word = faded_status(
             format!("status-word-{name}"),
-            status.map(|status| (SharedString::from(status.verb()), status.color(cx))),
+            status.map(|status| (SmolStr::from(status.verb()), status.color(cx))),
             window,
             cx,
             |(label, color), _, cx| {
-                div()
+                block()
                     .clip_min()
                     .text_secondary(false, cx)
-                    .text_color(*color)
+                    .ink(*color)
                     .child(fade_text(label.clone()))
-                    .into_any_element()
+                    .widget()
             },
         )?;
         let keeps = keeps_going(state, cx);
         Some(
-            div()
+            block()
                 .id(ss!("thread-status-{name}"))
                 .when_some(keeps, |word, keeps| word.with_text_tooltip(keeps))
                 .when(state.failed && !state.waiting(), |word| {
@@ -382,17 +385,17 @@ impl SessionsSidebar {
 
     pub(super) fn thread_context_menu(
         &self,
-        row: crate::material::Clickable<gpui::Div>,
+        row: crate::scene::Block,
         meta: &SessionMeta,
         state: &ThreadRowState,
         running: bool,
         compact: bool,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Widget {
         let section = tcode_core::thread_sort::thread_section(meta);
         let settled = section == ThreadSection::Settled;
         let Some(store) = self.store_of(&state.thread.host) else {
-            return row.into_any_element();
+            return row.widget();
         };
         let project = meta.project_id.clone().map(|project_id| ProjectKey {
             host: state.thread.host.clone(),
@@ -401,7 +404,7 @@ impl SessionsSidebar {
         let share = self.share_target(&state.thread.host, meta.project_id.as_deref(), cx);
         let full = store.read(cx).may_operate();
         let view_only = store.read(cx).view_only();
-        let sidebar = cx.entity().downgrade();
+        let sidebar = cx.owner().downgrade();
         let thread = state.thread.clone();
         let can_fork = state.menu_can_fork;
         let is_worktree = state.is_worktree;
@@ -420,15 +423,16 @@ impl SessionsSidebar {
                 let project = project
                     .clone()
                     .and_then(|project| ProjectMenu::of(&store, project, share.clone(), cx));
-                let in_project = |menu: crate::widgets::menu::PopupMenu, cx: &App| match project {
-                    Some(project) => project.fold_into(menu, cx),
-                    None => menu,
-                };
+                let in_project =
+                    |menu: crate::widgets::menu::PopupMenu, cx: &ClientUi| match project {
+                        Some(project) => project.fold_into(menu, cx),
+                        None => menu,
+                    };
                 if draft {
                     let menu = open_beside_menu(menu, &id, false, window, cx).when(full, |menu| {
                         menu.menu_element(ThreadDelete(id.clone()), |_, cx| {
-                            div()
-                                .text_color(cx.theme().danger_foreground)
+                            block()
+                                .ink(cx.theme().danger_foreground)
                                 .child(fade_text(t!("ctx_delete")))
                         })
                     });
@@ -567,8 +571,8 @@ impl SessionsSidebar {
                     .menu_with_enable(ts!("archive"), ThreadArchive(id.clone()), !running)
                     .when(full, |menu| {
                         menu.menu_element(ThreadDelete(id.clone()), |_, cx| {
-                            div()
-                                .text_color(cx.theme().danger_foreground)
+                            block()
+                                .ink(cx.theme().danger_foreground)
                                 .child(fade_text(t!("ctx_delete")))
                         })
                     });
@@ -576,9 +580,9 @@ impl SessionsSidebar {
             })
             .touch(compact);
         if compact {
-            menu.into_any_element()
+            menu.widget()
         } else {
-            menu.reveals(&hover, row_key).into_any_element()
+            menu.reveals(&hover, row_key).widget()
         }
     }
 
@@ -586,9 +590,9 @@ impl SessionsSidebar {
         &self,
         listed: &ListedThread,
         flags: &HashMap<String, ThreadFlags>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Widget {
         let Some(store) = self.store_of(&listed.host) else {
             return crate::empty();
         };
@@ -608,7 +612,7 @@ impl SessionsSidebar {
 
         let row = self
             .thread_clickable_row(
-                selectable_row(h_flex(), light == RowLight::Current, false, cx),
+                selectable_row(hstack(), light == RowLight::Current, false, cx),
                 meta,
                 &state,
                 light,
@@ -617,7 +621,7 @@ impl SessionsSidebar {
                 window,
                 cx,
             )
-            .pl(px(THREAD_INDENT))
+            .pad_left(THREAD_INDENT)
             .children(Self::status_dot(
                 &name,
                 show_unread,
@@ -632,10 +636,10 @@ impl SessionsSidebar {
         let row = if state.renaming.is_some() {
             row.child(self.thread_title_or_input(meta, &state, window, cx))
         } else {
-            kids!(row, if is_worktree => Icon::empty().path("icons/git-branch.svg").muted_fg(cx), kids!(h_flex()
+            kids!(row, if is_worktree => Icon::empty().path("icons/git-branch.svg").muted_fg(cx), kids!(hstack()
                     .grow_min(), self.thread_title_or_input(meta, &state, window, cx)
-                            .flex_initial(), ..Self::status_word(&state, status.as_ref(), window, cx)
-                            .map(|word| word.flex_shrink(1000.).clip_min().pl(ROW_GAP))), ..Self::follow_up_glyph(meta, &name, window, cx), ..self.pin_glyph(meta, &state, window, cx), ..Self::pr_badge(
+                            .flex_grow(0.).flex_shrink(1.).basis(crate::scene::Length::Auto), ..Self::status_word(&state, status.as_ref(), window, cx)
+                            .map(|word| word.flex_shrink(1000.).clip_min().pad_left(ROW_GAP))), ..Self::follow_up_glyph(meta, &name, window, cx), ..self.pin_glyph(meta, &state, window, cx), ..Self::pr_badge(
                 &store,
                 meta,
                 &name,
@@ -659,7 +663,7 @@ impl SessionsSidebar {
                     );
                     row.child(shown.fold_across_gap(
                         ROW_GAP,
-                        div().flex_none().text_secondary(false, cx).child(slot),
+                        block().fixed().text_secondary(false, cx).child(slot),
                     ))
                 },
             )
@@ -674,9 +678,9 @@ impl SessionsSidebar {
         state: &ThreadRowState,
         timestamp: u64,
         offers_settle: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> impl IntoWidget + use<> {
         let action_id = state.thread.clone();
         let row_key = state.row_key.as_str();
         let settled = meta.is_settled();
@@ -694,7 +698,7 @@ impl SessionsSidebar {
         } else {
             t_if!(settled, "unsettle_tooltip", "settle_tooltip")
         };
-        let button_id = gpui::ElementId::from(ss!("settle-flat-thread-{}", state.name));
+        let button_id = crate::scene::ViewKey::from(ss!("settle-flat-thread-{}", state.name));
         let (focus, focused) =
             crate::motion::focus_ring::focus_reveal(&button_id, true, window, cx);
         let hover = if action_on_hover {
@@ -702,17 +706,17 @@ impl SessionsSidebar {
         } else {
             0.
         };
-        kids!(div()
-        .relative()
-        .flex_none()
-        .h(px(20.))
-        .min_w(px(20.)), h_flex()
-                .h_full()
+        kids!(block()
+
+        .fixed()
+        .height(20.)
+        .min_width(20.), hstack()
+                .fill_height()
                 .items_center()
-                .whitespace_nowrap()
+                .single_line()
                 .opacity(1. - hover)
                 .children(ago.map(crate::widgets::fade_text)), if action_on_hover => Button::new(button_id)
-                    .track_focus(&focus)
+                    .focus_target(&focus)
                     .ghost_xs()
                     .icon(
                         Icon::new(if discards {
@@ -728,10 +732,10 @@ impl SessionsSidebar {
                     .tooltip(label)
                     .cursor_default()
                     .absolute()
-                    .right_0()
-                    .top_0()
+                    .right(0.0)
+                    .top(0.0)
                     .opacity(hover)
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_activate(cx.handler(move |this, _, window, cx| {
                         cx.stop_propagation();
                         if discards {
                             this.discard_draft(&action_id, window, cx);
@@ -752,10 +756,10 @@ impl SessionsSidebar {
         listed: &ListedThread,
         flags: &HashMap<String, ThreadFlags>,
         project_name: Option<String>,
-        host_name: Option<SharedString>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+        host_name: Option<SmolStr>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Widget {
         let Some(store) = self.store_of(&listed.host) else {
             return crate::empty();
         };
@@ -774,7 +778,7 @@ impl SessionsSidebar {
             meta,
             &state,
             working,
-            project_name.map(SharedString::from),
+            project_name.map(SmolStr::from),
             host_name,
         );
         let time = self
@@ -789,7 +793,7 @@ impl SessionsSidebar {
                 window,
                 cx,
             )
-            .into_any_element();
+            .widget();
         let lines = self.row_lines(&store, meta, &state, &shows, time, false, window, cx);
         let row = self
             .thread_clickable_row(

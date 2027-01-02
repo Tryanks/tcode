@@ -1,15 +1,16 @@
 use crate::motion::STEP;
+use crate::scene::RowList;
 use crate::ui_prelude::*;
 use crate::widgets::scrollbar::Scrollbar;
 use crate::{
     store::WorkspaceStore, store::images, widgets::input::Input, widgets::input::InputEvent,
     widgets::input::InputState,
 };
-use gpui::{
-    ImageSource, RenderOnce, Role, ScrollStrategy, StyledImage as _, Subscription,
-    UniformListScrollHandle, img, uniform_list,
-};
-use gpui_base::ElementExt as _;
+
+use crate::scene::Build as _;
+use crate::scene::Control;
+use crate::session::Subscription;
+use fuju::Role;
 use std::{path::PathBuf, rc::Rc};
 use tcode_core::project::Project;
 use tcode_protocol::{IconImageEntry, QueryResponse};
@@ -33,31 +34,30 @@ pub(crate) fn group_label(project: &Project) -> String {
     }
 }
 
-pub(crate) fn artwork(host: images::ImageHost, project: &Project, size: f32) -> AnyElement {
+pub(crate) fn artwork(host: images::ImageHost, project: &Project, size: f32) -> Widget {
     if project.quick_chat {
         return Icon::empty()
             .path("icons/message-square.svg")
-            .size(px(size))
-            .flex_none()
-            .into_any_element();
+            .size(size)
+            .fixed()
+            .widget();
     }
     Artwork {
         id: format!("project-artwork-{}-{size}", project.id).into(),
         source: images::project_icon(host, project, size),
         size,
     }
-    .into_any_element()
+    .widget()
 }
 
-#[derive(IntoElement)]
 struct Artwork {
-    id: SharedString,
-    source: ImageSource,
+    id: SmolStr,
+    source: crate::scene::PictureSource,
     size: f32,
 }
 
-impl RenderOnce for Artwork {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl Control for Artwork {
+    fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
         let size = self.size;
         let arrived = crate::motion::image_arrival(
             crate::motion::Clock::Element,
@@ -67,25 +67,21 @@ impl RenderOnce for Artwork {
             window,
             cx,
         );
-        img(self.source)
-            .size(px(size))
-            .flex_none()
+        crate::scene::picture(self.source)
+            .size(size)
+            .fixed()
             .opacity(arrived)
-            .with_fallback(move || {
-                Icon::new(IconName::Folder)
-                    .size(px(size))
-                    .into_any_element()
-            })
+            .with_fallback(move || Icon::new(IconName::Folder).size(size).widget())
     }
 }
 
 pub(crate) fn open(
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     project: Project,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
-    let picker = cx.new(|cx| Picker::new(store, project, window, cx));
+    let picker = cx.model(|cx| Picker::new(store, project, window, cx));
     picker.update(cx, |picker, cx| {
         picker.browse(picker.project.root.clone(), window, cx)
     });
@@ -95,10 +91,10 @@ pub(crate) fn open(
 }
 
 struct Picker {
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     project: Project,
-    path: Entity<InputState>,
-    search: Entity<InputState>,
+    path: Model<InputState>,
+    search: Model<InputState>,
     parent: Option<PathBuf>,
     entries: Vec<IconImageEntry>,
     selected: Option<PathBuf>,
@@ -106,21 +102,21 @@ struct Picker {
     saving: bool,
     error: Option<String>,
     generation: u64,
-    grid_width: Pixels,
-    grid_scroll: UniformListScrollHandle,
+    grid_width: f32,
+    grid_scroll: RowList,
     _subscriptions: Vec<Subscription>,
 }
 
 impl Picker {
     fn new(
-        store: Entity<WorkspaceStore>,
+        store: Model<WorkspaceStore>,
         project: Project,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
-        let path = cx.new(|cx| InputState::new(window, cx));
+        let path = cx.model(|cx| InputState::new(window, cx));
         let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(tr!("project_icon.search")));
+            cx.model(|cx| InputState::new(window, cx).placeholder(tr!("project_icon.search")));
         let subscriptions = vec![
             cx.subscribe_in(&path, window, |this, _, event, window, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) && !this.saving {
@@ -131,7 +127,7 @@ impl Picker {
                     );
                 }
             }),
-            cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.changed()),
         ];
         Self {
             store,
@@ -145,22 +141,22 @@ impl Picker {
             saving: false,
             error: None,
             generation: 0,
-            grid_width: px(0.),
-            grid_scroll: UniformListScrollHandle::new(),
+            grid_width: 0.,
+            grid_scroll: RowList::new(0, 180.),
             _subscriptions: subscriptions,
         }
     }
 
-    fn browse(&mut self, directory: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    fn browse(&mut self, directory: PathBuf, window: &mut Surface, cx: &mut ModelCx<Self>) {
         self.generation += 1;
         let generation = self.generation;
         self.loading = true;
         self.error = None;
         self.selected = None;
         self.entries.clear();
-        self.grid_scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.grid_scroll.restore(Default::default());
         self.path.update(cx, |input, cx| {
-            input.set_value(directory.to_string_lossy().to_string(), window, cx)
+            input.set_value(directory.to_string_lossy(), window, cx)
         });
         self.search
             .update(cx, |input, cx| input.set_value("", window, cx));
@@ -179,7 +175,7 @@ impl Picker {
                     entries,
                 }) => {
                     this.path.update(cx, |input, cx| {
-                        input.set_value(directory.to_string_lossy().to_string(), window, cx)
+                        input.set_value(directory.to_string_lossy(), window, cx)
                     });
                     this.parent = parent;
                     this.entries = entries;
@@ -187,12 +183,12 @@ impl Picker {
                 Err(error) => this.error = Some(error.message),
                 _ => this.error = Some(tr_s!("project_icon.load_failed")),
             }
-            cx.notify();
+            cx.changed();
         });
-        cx.notify();
+        cx.changed();
     }
 
-    fn save(&mut self, path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+    fn save(&mut self, path: Option<PathBuf>, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if self.saving {
             return;
         }
@@ -209,25 +205,22 @@ impl Picker {
                 }
                 Err(error) => this.error = Some(error.message),
             }
-            cx.notify();
+            cx.changed();
         });
-        cx.notify();
+        cx.changed();
     }
 
     fn render_tile(
         &self,
         entry: &IconImageEntry,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let path = entry.path.clone();
         let is_dir = entry.is_dir;
         let is_selected = self.selected.as_ref() == Some(&path);
         let content = if is_dir {
-            Icon::new(IconName::Folder)
-                .size(px(32.))
-                .muted_fg(cx)
-                .into_any_element()
+            Icon::new(IconName::Folder).size(32.).muted_fg(cx).widget()
         } else {
             let source = images::icon_thumbnail(self.store.read(cx).image_host(), path.clone());
             let arrived = crate::motion::image_arrival(
@@ -238,16 +231,11 @@ impl Picker {
                 window,
                 cx,
             );
-            img(source)
-                .size(px(64.))
+            crate::scene::picture(source)
+                .size(64.)
                 .opacity(arrived)
-                .with_fallback(|| {
-                    Icon::empty()
-                        .path("icons/image.svg")
-                        .size(px(28.))
-                        .into_any_element()
-                })
-                .into_any_element()
+                .with_fallback(|| Icon::empty().path("icons/image.svg").size(28.).widget())
+                .widget()
         };
         let id = ss!("icon-file-{}", entry.name);
         let (border, bg) = if is_selected {
@@ -268,39 +256,38 @@ impl Picker {
         );
         kids!(
             crate::material::accessible_clickable(
-                v_flex(),
+                vstack(),
                 id,
                 Role::Button,
                 entry.name.clone(),
                 cx
             )
             .aria_selected(is_selected)
-            .debug_selector(clone_move!(name = entry.name => move || format!("icon-file-{name}")))
-            .w(px(TILE_WIDTH))
-            .h(px(108.))
-            .p_2()
-            .gap_1()
+            .test_id(clone_move!(name = entry.name => move || format!("icon-file-{name}")))
+            .width(TILE_WIDTH)
+            .height(108.)
+            .pad(8.0)
+            .gap(4.0)
             .items_center()
             .justify_center()
-            .relative()
-            .rounded(crate::material::radius_card(cx))
-            .border_1()
+            .round(crate::material::radius_card(cx))
+            .border(1.)
             .border_color(border)
-            .bg(bg)
+            .background(bg)
             .on_hover(on_hover)
-            .cursor_pointer(),
-            div()
+            .pointer(),
+            block()
                 .fill_abs()
-                .rounded(crate::material::radius_card(cx))
-                .bg(hover),
-            div().h(px(68.)).center().child(content),
-            div()
-                .w_full()
-                .overflow_hidden()
+                .round(crate::material::radius_card(cx))
+                .background(hover),
+            block().height(68.).center().child(content),
+            block()
+                .fill_width()
+                .clip()
                 .text_secondary(false, cx)
                 .child(fade_text(entry.name.clone()))
         )
-        .on_click(cx.listener(move |this, _, window, cx| {
+        .on_activate(cx.handler(move |this, _, window, cx| {
             if this.saving {
                 return;
             }
@@ -309,15 +296,15 @@ impl Picker {
             } else {
                 this.selected = Some(path.clone());
                 this.error = None;
-                cx.notify();
+                cx.changed();
             }
         }))
-        .into_any_element()
+        .widget()
     }
 }
 
-impl Render for Picker {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for Picker {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let search = self.search.read(cx).value().to_lowercase();
         let selected = self.selected.clone();
         let busy = self.saving;
@@ -334,11 +321,10 @@ impl Render for Picker {
                 .filter(|&index| self.entries[index].name.to_lowercase().contains(&search))
                 .collect(),
         );
-        let columns = ((f32::from(self.grid_width) + TILE_GAP) / (TILE_WIDTH + TILE_GAP))
+        let columns = ((self.grid_width + TILE_GAP) / (TILE_WIDTH + TILE_GAP))
             .floor()
             .max(1.) as usize;
-        let viewport_height =
-            (f32::from(window.viewport_size().height) * 0.9 - 360.).clamp(48., 320.);
+        let viewport_height = (window.viewport_size().height * 0.9 - 360.).clamp(48., 320.);
         let leaving = crate::motion::shown_if("icon-file-loading", self.loading, window, cx);
         let arriving = crate::motion::step(
             ("icon-file-grid", "opacity"),
@@ -347,60 +333,59 @@ impl Render for Picker {
             cx,
         );
         let content = if self.loading {
-            crate::material::empty_row(tr!("project_icon.loading"), cx).into_any_element()
+            crate::material::empty_row(tr!("project_icon.loading"), cx).widget()
         } else if matches.is_empty() {
-            crate::material::empty_row(tr!("project_icon.empty"), cx).into_any_element()
+            crate::material::empty_row(tr!("project_icon.empty"), cx).widget()
         } else {
             let rows = matches.len().div_ceil(columns);
-            let list = uniform_list(
-                "icon-file-rows",
-                rows,
-                cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
-                    range
-                        .map(|row| {
-                            let tiles =
-                                &matches[row * columns..matches.len().min((row + 1) * columns)];
-                            h_flex().gap(px(TILE_GAP)).pb(px(TILE_GAP)).children(
-                                tiles.iter().map(|&index| {
-                                    this.render_tile(&this.entries[index], window, cx)
-                                }),
-                            )
-                        })
-                        .collect()
+            if rows != self.grid_scroll.len() {
+                self.grid_scroll.reset(rows);
+            }
+            let scroll = self.grid_scroll.clone();
+            let list = crate::scene::list(
+                scroll.clone(),
+                cx.processor(move |this, ix: usize, window, cx| {
+                    let tiles = &matches[ix * columns..matches.len().min((ix + 1) * columns)];
+                    hstack()
+                        .gap(TILE_GAP)
+                        .pad_bottom(TILE_GAP)
+                        .children(
+                            tiles
+                                .iter()
+                                .map(|&index| this.render_tile(&this.entries[index], window, cx)),
+                        )
+                        .widget()
                 }),
             )
-            .size_full()
-            .track_scroll(&self.grid_scroll);
-            let scroll = self.grid_scroll.0.borrow().base_handle.clone();
-            kids!(div()
-                .size_full(), crate::scroll::page_viewport(
-                    "icon-file-grid-bounce",
-                    &scroll,
-                    list,
-                ), if !window.is_inspector_picking(cx) => Scrollbar::vertical(&self.grid_scroll).id("icon-file-scrollbar"))
-                .into_any_element()
+            .id("icon-file-rows");
+            kids!(
+                block().fill(),
+                crate::scroll::page_viewport("icon-file-grid-bounce", &scroll, list,),
+                Scrollbar::vertical(&self.grid_scroll).id("icon-file-scrollbar")
+            )
+            .widget()
         };
-        let picker = cx.entity().downgrade();
+        let picker = cx.owner().downgrade();
         kids!(
             kids!(
-                v_flex().id_dbg("project-icon-picker").gap_3(),
+                vstack().id_dbg("project-icon-picker").gap(12.0),
                 kids!(
-                    h_flex().gap_2().items_center(),
+                    hstack().gap(8.0).items_center(),
                     artwork(self.store.read(cx).image_host(), &self.project, 32.,),
                     kids!(
-                        v_flex(),
+                        vstack(),
                         crate::typography::body(fade_text(self.project.name.clone()), false, cx,),
                         crate::typography::secondary(host, false, cx)
                     )
                 ),
                 kids!(
-                    h_flex().gap_2(),
+                    hstack().gap(8.0),
                     Button::new("icon-project-root")
                         .ghost()
                         .icon(IconName::Folder)
                         .tooltip(tr!("project_icon.project_folder"))
                         .disabled(busy)
-                        .on_click(cx.listener(move |this, _, window, cx| {
+                        .on_activate(cx.handler(move |this, _, window, cx| {
                             this.browse(root.clone(), window, cx)
                         })),
                     Button::new("icon-parent")
@@ -408,12 +393,12 @@ impl Render for Picker {
                         .icon(IconName::ArrowUp)
                         .tooltip(tr!("project_icon.parent"))
                         .disabled(parent.is_none() || busy)
-                        .on_click(cx.listener(move |this, _, window, cx| {
+                        .on_activate(cx.handler(move |this, _, window, cx| {
                             if let Some(parent) = &parent {
                                 this.browse(parent.clone(), window, cx);
                             }
                         })),
-                    div().id_dbg("icon-path").grow_min().child(
+                    block().id_dbg("icon-path").grow_min().child(
                         Input::new(&self.path)
                             .aria_label(tr!("project_icon.folder"))
                             .disabled(busy),
@@ -421,7 +406,7 @@ impl Render for Picker {
                     Button::new("icon-go")
                         .label(tr!("project_icon.go"))
                         .disabled(busy)
-                        .on_click(cx.listener(|this, _, window, cx| {
+                        .on_activate(cx.handler(|this, _, window, cx| {
                             this.browse(
                                 PathBuf::from(this.path.read(cx).value().as_str()),
                                 window,
@@ -430,19 +415,18 @@ impl Render for Picker {
                         }))
                 ),
                 Input::new(&self.search).aria_label(tr!("project_icon.search")),
-                div()
+                block()
                     .id("icon-file-grid")
-                    .h(px(viewport_height))
-                    .relative()
+                    .height(viewport_height)
                     .child(
-                        div()
-                            .size_full()
+                        block()
+                            .fill()
                             .when(!self.loading, |grid| grid.opacity(arriving))
                             .child(content),
                     )
                     .when_some(leaving.filter(|_| !self.loading), |grid, leaving| {
                         grid.child(
-                            div().absolute().top_0().left_0().right_0().child(
+                            block().absolute().top(0.0).left(0.0).right(0.0).child(
                                 leaving.fade(crate::material::empty_row(
                                     tr!("project_icon.loading"),
                                     cx,
@@ -450,11 +434,11 @@ impl Render for Picker {
                             ),
                         )
                     })
-                    .on_prepaint(move |bounds, _, cx| {
+                    .on_layout(move |bounds, _, cx| {
                         _ = picker.update(cx, |picker, cx| {
-                            if picker.grid_width != bounds.size.width {
-                                picker.grid_width = bounds.size.width;
-                                cx.notify();
+                            if picker.grid_width != bounds.width {
+                                picker.grid_width = bounds.width;
+                                cx.changed();
                             }
                         });
                     })
@@ -464,9 +448,9 @@ impl Render for Picker {
                 |el, error| {
                     el.child(
                         error.fold(
-                            div()
+                            block()
                                 .text_secondary(false, cx)
-                                .text_color(cx.theme().danger_foreground)
+                                .ink(cx.theme().danger_foreground)
                                 .child(error.value.clone()),
                         ),
                     )
@@ -482,18 +466,18 @@ impl Render for Picker {
                 cx,
             ),
             kids!(
-                h_flex().gap_2().flex_wrap().justify_between(),
+                hstack().gap(8.0).flex_wrap().justify_between(),
                 Button::new("icon-reset")
                     .ghost()
                     .label(tr!("project_icon.default"))
                     .disabled(busy)
-                    .on_click(cx.listener(|this, _, window, cx| this.save(None, window, cx)),),
+                    .on_activate(cx.handler(|this, _, window, cx| this.save(None, window, cx)),),
                 kids!(
-                    h_flex().gap_2(),
+                    hstack().gap(8.0),
                     Button::new("icon-cancel")
                         .label(tr!("sidebar.cancel"))
                         .disabled(busy)
-                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                        .on_activate(|_, window, cx| window.close_dialog(cx)),
                     Button::new("icon-save")
                         .primary()
                         .label(if busy {
@@ -502,7 +486,7 @@ impl Render for Picker {
                             tr!("project_icon.choose")
                         })
                         .disabled(selected.is_none() || busy)
-                        .on_click(cx.listener(move |this, _, window, cx| {
+                        .on_activate(cx.handler(move |this, _, window, cx| {
                             if let Some(path) = &selected {
                                 this.save(Some(path.clone()), window, cx);
                             }
@@ -516,20 +500,21 @@ impl Render for Picker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{TestAppContext, VisualTestContext, size};
+    use crate::test_frames::Driver;
 
-    fn draw(cx: &mut VisualTestContext) {
+    fn draw(cx: &mut Driver) {
         crate::test_frames::draw(cx);
-        cx.run_until_parked();
+        cx.flush();
     }
 
-    #[gpui::test]
-    fn picker_returns_foreign_host_paths_unchanged(cx: &mut TestAppContext) {
+    #[test]
+    fn picker_returns_foreign_host_paths_unchanged() {
+        let cx = &mut crate::test_frames::Driver::new();
         let host = crate::test_client::ScriptedHost::manual_unseeded(
             crate::store::WorkspaceAttachment::Local,
             cx,
         );
-        let (picker, cx) = cx.add_window_view(|window, cx| {
+        let (picker, cx) = cx.mount(|window, cx| {
             Picker::new(
                 host.store.clone(),
                 Project::from_root(PathBuf::from("/project")),
@@ -544,11 +529,11 @@ mod tests {
                     name: "logo.png".into(),
                     is_dir: false,
                 }];
-                cx.notify();
+                cx.changed();
             });
             draw(cx);
-            let tile = cx.debug_bounds("icon-file-logo.png").unwrap();
-            cx.simulate_click(tile.center(), gpui::Modifiers::default());
+            let tile = cx.bounds("icon-file-logo.png").unwrap();
+            cx.click_at(tile.center(), fuju::Modifiers::default());
             assert_eq!(
                 picker.read_with(cx, |picker, _| picker.selected.clone()),
                 Some(PathBuf::from(path))
@@ -569,20 +554,19 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn entering_a_folder_keeps_the_picker_open_and_displays_the_host_listing(
-        cx: &mut TestAppContext,
-    ) {
+    #[test]
+    fn entering_a_folder_keeps_the_picker_open_and_displays_the_host_listing() {
+        let cx = &mut crate::test_frames::Driver::new();
         use tcode_client::HostLink;
         use tcode_protocol::{ClientPayload, HostMessage, Query, decode_client_line, encode_line};
-        cx.update(crate::test_client::init);
+        cx.with_client(crate::test_client::init);
         let root = PathBuf::from("/host/project");
         let folder = root.join("pictures");
         let project = Project::from_root(root.clone());
         let (to_host, requests) = async_channel::unbounded();
         let (replies, from_host) = async_channel::unbounded();
         let link = HostLink::new(to_host, from_host);
-        let store = cx.new(|cx| {
+        let store = cx.model(|cx| {
             WorkspaceStore::new_attached(
                 link.clone(),
                 crate::store::WorkspaceAttachment::Local,
@@ -591,11 +575,11 @@ mod tests {
                 cx,
             )
         });
-        let _pump = cx.background_executor.spawn(async move {
+        let _pump = cx.with_client(|cx| cx.local.clone()).spawn(async move {
             link.pump().await;
         });
         let requested_folder = folder.clone();
-        let _host = cx.background_executor.spawn(async move {
+        let _host = cx.with_client(|cx| cx.local.clone()).spawn(async move {
             while let Ok(line) = requests.recv().await {
                 let request = decode_client_line(&line).unwrap();
                 let response = match request.payload {
@@ -638,20 +622,20 @@ mod tests {
             }
         });
         let (_, cx) = crate::test_client::open_empty_root(cx);
-        cx.simulate_resize(size(px(390.), px(700.)));
+        cx.resize(fuju::Size::new(390., 700.));
         cx.update(|window, cx| open(store.clone(), project, window, cx));
         draw(cx);
-        let path = cx.debug_bounds("icon-path").unwrap();
-        cx.simulate_click(path.center(), gpui::Modifiers::default());
+        let path = cx.bounds("icon-path").unwrap();
+        cx.click_at(path.center(), fuju::Modifiers::default());
         cx.dispatch_action(crate::widgets::input::SelectAll);
-        cx.simulate_input(folder.to_str().unwrap());
-        cx.simulate_keystrokes("enter");
+        cx.type_text(folder.to_str().unwrap());
+        cx.keys("enter");
         draw(cx);
         assert!(
-            cx.debug_bounds("project-icon-picker").is_some(),
+            cx.bounds("project-icon-picker").is_some(),
             "Enter dismissed the picker"
         );
-        assert!(cx.debug_bounds("icon-file-logo.png").is_some());
+        assert!(cx.bounds("icon-file-logo.png").is_some());
         cx.update(|window, cx| window.close_dialog(cx));
     }
 }

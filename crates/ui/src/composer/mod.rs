@@ -30,9 +30,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use crate::overlay::{ConfirmSpec, DialogButtons};
-use crate::widgets::input::{
-    BrowserPaste, Input, InputEvent, InputState, Paste, Textarea, TextareaState,
-};
+use crate::scene::{Anchor, Focusable as _};
+use crate::session::{Emits, Subscription, Task};
+use crate::widgets::input::{Input, InputEvent, InputState, Paste, Textarea, TextareaState};
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 use crate::widgets::spinner::Spinner;
 use crate::widgets::whole::whole;
@@ -40,13 +40,10 @@ use agent::{
     ApprovalDecision, ApprovalKind, ApprovalOptionKind, ApprovalRequest, ModelSpec,
     OptionDescriptor, ProviderCommandKind, ProviderKind, TokenUsage, UserInputQuestion,
 };
-use gpui::{
-    Anchor, ClipboardEntry, EventEmitter, ExternalPaths, Focusable as _, Hsla, Role, Subscription,
-    Task, img, rgb,
-};
-use gpui_base::PopoverState;
-use gpui_base::dock::AnyDrag;
-use gpui_base::input::{Cut, IndentInline, MoveDown, MoveRight, MoveUp};
+
+use crate::widgets::input::Cut;
+use crate::widgets::popover::PopoverState;
+use fuju::{Color, Role};
 
 pub(crate) const CONTEXT: &str = "Composer";
 
@@ -62,7 +59,7 @@ crate::actions!(tcode_composer =>
         FileRemove(usize),
     }
 );
-use gpui_base::ElementExt as _;
+use crate::scene::Build as _;
 use tcode_core::mention::{AgentTarget, MentionRef};
 
 use crate::attachments::attach_error_message;
@@ -126,9 +123,9 @@ fn auto_grow_rows(compact: bool) -> (usize, usize) {
     if compact { (2, 5) } else { (1, 8) }
 }
 
-fn field_resting_height(compact: bool) -> Pixels {
+fn field_resting_height(compact: bool) -> f32 {
     let (rows, _) = auto_grow_rows(compact);
-    px(rows as f32 * FIELD_LINE_HEIGHT + 2. * crate::widgets::input::MULTI_LINE_PADDING_Y)
+    rows as f32 * FIELD_LINE_HEIGHT + 2. * crate::widgets::input::MULTI_LINE_PADDING_Y
 }
 
 const DRAFT_SAVE_PAUSE: std::time::Duration = std::time::Duration::from_millis(400);
@@ -154,26 +151,26 @@ fn draft_placeholder(compact: bool, lists_skills: bool) -> Cow<'static, str> {
 
 pub struct Composer {
     compact: bool,
-    column_shift: Pixels,
-    card_bounds: Rc<Cell<gpui::Bounds<Pixels>>>,
-    below_card: Rc<Cell<Pixels>>,
-    workspace_store: Entity<WorkspaceStore>,
+    column_shift: f32,
+    card_bounds: Rc<Cell<fuju::Rect>>,
+    below_card: Rc<Cell<f32>>,
+    workspace_store: Model<WorkspaceStore>,
     session_id: Option<String>,
     frame_state: Option<Rc<ComposerState>>,
-    input: Entity<TextareaState>,
-    input_focus: gpui::FocusHandle,
+    input: Model<TextareaState>,
+    input_focus: crate::session::Focus,
     draft_has_text: bool,
-    field: Entity<ComposerField>,
-    user_input_custom: Entity<TextareaState>,
+    field: Model<ComposerField>,
+    user_input_custom: Model<TextareaState>,
     user_input_custom_glide: crate::motion::GlideState,
-    user_input_custom_height: Rc<Cell<Pixels>>,
+    user_input_custom_height: Rc<Cell<f32>>,
     input_destination: Option<ComposerDestination>,
-    input_cache: std::collections::HashMap<ComposerDestination, Entity<TextareaState>>,
+    input_cache: std::collections::HashMap<ComposerDestination, Model<TextareaState>>,
     draft_save: Option<Task<()>>,
     draft_sync: std::collections::HashMap<ComposerDestination, DraftTextSync>,
     input_subscription: Subscription,
     input_observation: Subscription,
-    model_search: Entity<InputState>,
+    model_search: Model<InputState>,
     picker_rail: Option<PickerRail>,
     approval_expanded: bool,
     ui_request_id: Option<String>,
@@ -193,25 +190,25 @@ pub struct Composer {
     menu_settled_shown: bool,
     workspace: Option<(PathBuf, Result<WorkspaceListing, String>)>,
     workspace_loading: bool,
-    attached: Entity<Attached>,
+    attached: Model<Attached>,
     attached_observation: Subscription,
     quotes: std::collections::HashMap<String, String>,
     offered_quote: Option<OfferedQuote>,
     suggestion_answered: bool,
     queued_refill: Option<QueuedRefill>,
     queue_drag: Option<components::queue_strip::QueueDrag>,
-    stop_wait: Option<(Instant, gpui::Task<()>)>,
-    queue_scroll: gpui::ScrollHandle,
+    stop_wait: Option<(Instant, crate::session::Task<()>)>,
+    queue_scroll: crate::scene::Scroller,
     steer_gesture: Option<SteerGesture>,
     voice: Voice,
-    focus_handle: gpui::FocusHandle,
+    focus_handle: crate::session::Focus,
     _subscriptions: Vec<Subscription>,
 }
 
-impl EventEmitter<ComposerEvent> for Composer {}
+impl Emits<ComposerEvent> for Composer {}
 
 impl Composer {
-    fn can_send(&self, cx: &App) -> bool {
+    fn can_send(&self, cx: &ClientUi) -> bool {
         self.interactive(cx)
             && (self.draft_has_text
                 || !self.attached.read(cx).is_empty()
@@ -219,17 +216,17 @@ impl Composer {
                 || self.recording_take(cx))
     }
 
-    fn send_awaits_dictation(&self, cx: &App) -> bool {
+    fn send_awaits_dictation(&self, cx: &ClientUi) -> bool {
         self.voice.pending_submit.is_some() || self.recording_on_its_way(cx)
     }
 
-    fn selection_with_machines(&self, cx: &App) -> Option<String> {
+    fn selection_with_machines(&self, cx: &ClientUi) -> Option<String> {
         let selected = self.input.read(cx).selected_text().to_string();
         let written = crate::address::absolute_text(&selected, Some(&self.workspace_store), cx);
         (!selected.is_empty() && written != selected).then_some(written)
     }
 
-    fn interactive(&self, cx: &App) -> bool {
+    fn interactive(&self, cx: &ClientUi) -> bool {
         !self.subagent(cx)
             && !self.view_only(cx)
             && !matches!(self.workspace_store.read(cx).connection_state(),
@@ -237,7 +234,7 @@ impl Composer {
             && self.moving_to(cx).is_none()
     }
 
-    fn moving_to(&self, cx: &App) -> Option<String> {
+    fn moving_to(&self, cx: &ClientUi) -> Option<String> {
         let session_id = self.session_id.as_deref()?;
         self.workspace_store
             .read(cx)
@@ -245,17 +242,17 @@ impl Composer {
             .map(|status| status.machine.clone())
     }
 
-    pub(crate) fn view_only(&self, cx: &App) -> bool {
+    pub(crate) fn view_only(&self, cx: &ClientUi) -> bool {
         self.workspace_store.read(cx).view_only()
     }
 
-    fn subagent(&self, cx: &App) -> bool {
+    fn subagent(&self, cx: &ClientUi) -> bool {
         self.workspace_store
             .read(cx)
             .native_subagent_readonly_for(self.session_id.as_deref(), cx)
     }
 
-    fn composer_state(&self, cx: &App) -> Rc<ComposerState> {
+    fn composer_state(&self, cx: &ClientUi) -> Rc<ComposerState> {
         self.frame_state.clone().unwrap_or_else(|| {
             Rc::new(
                 self.workspace_store
@@ -265,7 +262,7 @@ impl Composer {
         })
     }
 
-    pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn focus(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if crate::window_seam::is_mobile(cx) {
             return;
         }
@@ -276,7 +273,7 @@ impl Composer {
         }
     }
 
-    pub(crate) fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+    pub(crate) fn has_keyboard(&self, window: &Surface, cx: &ClientUi) -> bool {
         if self.field_away(cx) {
             self.focus_handle.is_focused(window)
         } else {
@@ -284,11 +281,11 @@ impl Composer {
         }
     }
 
-    fn field_away(&self, cx: &App) -> bool {
+    fn field_away(&self, cx: &ClientUi) -> bool {
         self.subagent(cx) || self.recording_take(cx)
     }
 
-    fn sync_keyboard(&self, field_away: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_keyboard(&self, field_away: bool, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let field = self.input_focus.clone();
         let target = if field_away && field.is_focused(window) {
             self.focus_handle.clone()
@@ -303,7 +300,7 @@ impl Composer {
         window.defer(cx, move |window, cx| target.focus(window, cx));
     }
 
-    pub(crate) fn set_session(&mut self, session_id: Option<String>, cx: &mut Context<Self>) {
+    pub(crate) fn set_session(&mut self, session_id: Option<String>, cx: &mut ModelCx<Self>) {
         if self.session_id != session_id {
             self.scene.show(session_id.as_deref());
             self.session_id = session_id;
@@ -311,8 +308,8 @@ impl Composer {
             self.attached = self.workspace_store.update(cx, |store, cx| {
                 store.attached_for(self.session_id.as_deref(), cx)
             });
-            self.attached_observation = cx.observe(&self.attached, |_, _, cx| cx.notify());
-            cx.notify();
+            self.attached_observation = cx.observe(&self.attached, |_, _, cx| cx.changed());
+            cx.changed();
         }
     }
 
@@ -322,7 +319,7 @@ impl Composer {
         self.motion = crate::motion::owned::Owned::in_scene(scene);
     }
 
-    pub fn set_compact(&mut self, compact: bool, cx: &mut Context<Self>) {
+    pub fn set_compact(&mut self, compact: bool, cx: &mut ModelCx<Self>) {
         if self.compact == compact {
             return;
         }
@@ -333,45 +330,45 @@ impl Composer {
         self.user_input_custom
             .update(cx, |input, cx| input.set_auto_grow(1, max_rows, cx));
         self.voice.set_compact(compact, cx);
-        cx.notify();
+        cx.changed();
     }
 
-    pub(crate) fn set_column_shift(&mut self, shift: Pixels) {
+    pub(crate) fn set_column_shift(&mut self, shift: f32) {
         self.column_shift = shift;
     }
 
-    pub(crate) fn below_card(&self) -> Rc<Cell<Pixels>> {
+    pub(crate) fn below_card(&self) -> Rc<Cell<f32>> {
         self.below_card.clone()
     }
 
     pub fn new(
-        workspace_store: Entity<WorkspaceStore>,
+        workspace_store: Model<WorkspaceStore>,
         session_id: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         Self::new_with_layout(workspace_store, session_id, false, window, cx)
     }
 
     pub fn new_with_layout(
-        workspace_store: Entity<WorkspaceStore>,
+        workspace_store: Model<WorkspaceStore>,
         session_id: Option<String>,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         let (min_rows, max_rows) = auto_grow_rows(compact);
-        let input = cx.new(|cx| {
+        let input = cx.model(|cx| {
             TextareaState::new(window, cx)
                 .autocorrect(true)
-                .input_action(gpui::TextInputAction::Enter)
+                .input_action(fuju::ReturnKey::Newline)
                 .auto_grow(min_rows, max_rows)
                 .submit_on_enter(true)
         });
-        let model_search = cx.new(|cx| InputState::new(window, cx));
-        let user_input_custom = cx.new(|cx| {
+        let model_search = cx.model(|cx| InputState::new(window, cx));
+        let user_input_custom = cx.model(|cx| {
             TextareaState::new(window, cx)
-                .input_action(gpui::TextInputAction::Enter)
+                .input_action(fuju::ReturnKey::Newline)
                 .auto_grow(1, max_rows)
                 .submit_on_enter(true)
         });
@@ -380,8 +377,8 @@ impl Composer {
         let input_observation = cx.observe(&input, Self::on_input_notified);
         let input_focus = input.read(cx).focus_handle(cx);
         let draft_has_text = draft_has_text(&input, cx);
-        let composer = cx.weak_entity();
-        let field = cx.new(|_| ComposerField {
+        let composer = cx.weak();
+        let field = cx.model(|_| ComposerField {
             composer,
             input: input.clone(),
             glide: Default::default(),
@@ -398,13 +395,13 @@ impl Composer {
                     InputEvent::PressEnter { shift: false, .. } => {
                         this.submit_custom_user_input(input, window, cx);
                     }
-                    InputEvent::Change => cx.notify(),
+                    InputEvent::Change => cx.changed(),
                     _ => {}
                 },
             ),
             cx.subscribe(&model_search, |_, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
-                    cx.notify();
+                    cx.changed();
                 }
             }),
         ];
@@ -412,7 +409,7 @@ impl Composer {
         let attached = workspace_store.update(cx, |store, cx| {
             store.attached_for(session_id.as_deref(), cx)
         });
-        let attached_observation = cx.observe(&attached, |_, _, cx| cx.notify());
+        let attached_observation = cx.observe(&attached, |_, _, cx| cx.changed());
 
         let link = workspace_store.read(cx).host_link();
         let voice = Voice::new(link, compact, window, cx, &mut subscriptions);
@@ -421,7 +418,7 @@ impl Composer {
         scene.show(session_id.as_deref());
         Self {
             compact,
-            column_shift: px(0.),
+            column_shift: 0.,
             card_bounds: Rc::default(),
             below_card: Rc::default(),
             session_id,
@@ -468,7 +465,7 @@ impl Composer {
             queued_refill: None,
             queue_drag: None,
             stop_wait: None,
-            queue_scroll: gpui::ScrollHandle::new(),
+            queue_scroll: crate::scene::Scroller::new(),
             steer_gesture: None,
             voice,
             focus_handle: cx.focus_handle(),
@@ -478,10 +475,10 @@ impl Composer {
 
     fn on_input_event(
         &mut self,
-        input: &Entity<TextareaState>,
+        input: &Model<TextareaState>,
         event: &InputEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         match event {
             InputEvent::PressEnter {
@@ -502,13 +499,13 @@ impl Composer {
                 }
                 self.recompute_trigger(cx);
                 self.draft_text_changed(cx);
-                cx.notify();
+                cx.changed();
             }
             _ => {}
         }
     }
 
-    fn draft_text_changed(&mut self, cx: &mut Context<Self>) {
+    fn draft_text_changed(&mut self, cx: &mut ModelCx<Self>) {
         let Some(session_id) = self.input_destination.as_deref() else {
             self.draft_save = None;
             return;
@@ -534,7 +531,7 @@ impl Composer {
         }
     }
 
-    fn save_draft_text(&mut self, cx: &mut Context<Self>) {
+    fn save_draft_text(&mut self, cx: &mut ModelCx<Self>) {
         self.draft_save = None;
         let Some(session_id) = self.input_destination.clone() else {
             return;
@@ -561,7 +558,7 @@ impl Composer {
         .detach();
     }
 
-    fn sync_draft_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_draft_text(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(session_id) = self.input_destination.as_deref() else {
             return;
         };
@@ -621,20 +618,23 @@ impl Composer {
         }
     }
 
-    fn draft_input_busy(&self, window: &mut Window, cx: &mut App) -> bool {
+    fn draft_input_busy(&self, _window: &mut Surface, cx: &mut ClientUi) -> bool {
         if self.draft_save.is_some() {
             return true;
         }
         if self.dictating(cx) {
             return true;
         }
-        use gpui::EntityInputHandler as _;
-        self.input.update(cx, |input, cx| {
-            input.marked_text_range(window, cx).is_some()
-        })
+
+        self.input.update(cx, |input, _cx| input.is_composing())
     }
 
-    fn apply_host_draft_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply_host_draft_text(
+        &mut self,
+        text: String,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) {
         if normalize_draft_text(&self.draft_text(cx)) == normalize_draft_text(&text) {
             return;
         }
@@ -649,14 +649,14 @@ impl Composer {
         self.menu_dismissed = false;
     }
 
-    fn draft_text(&self, cx: &App) -> String {
+    fn draft_text(&self, cx: &ClientUi) -> String {
         tcode_core::quote::unfold(&self.input.read(cx).value(), &self.quotes)
     }
 
     pub(crate) fn offer_quote(
         &mut self,
         quote: Option<(&tcode_core::quote::QuoteSource, &str)>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let value = self.input.read(cx).value();
         let offered = quote
@@ -671,65 +671,71 @@ impl Composer {
             });
         if self.offered_quote != offered {
             self.offered_quote = offered;
-            cx.notify();
+            cx.changed();
         }
     }
 
-    fn keep_offered_quote(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn keep_offered_quote(&mut self, at: usize, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(offered) = self.offered_quote.take() else {
             return;
         };
         self.write_quote(at, &offered.source, &offered.text, window, cx);
         cx.emit(ComposerEvent::QuoteKept);
-        cx.notify();
+        cx.changed();
     }
 
-    fn render_offered_quote(&self) -> Option<impl IntoElement + use<>> {
-        let text = self.offered_quote.as_ref()?.text.clone();
-        let input = self.input.clone();
-        let chip = gpui::canvas(
-            move |_, window, cx: &mut App| {
-                let caret = input.read(cx).prepaint_caret_geometry()?;
-                let (cursor, field) = (caret.cursor_bounds(), caret.input_bounds());
-                if !field.contains(&cursor.center()) {
-                    return None;
-                }
-                let room = field.right() - cursor.left();
-                let label = (room >= px(OFFERED_QUOTE_MIN_WIDTH)).then_some(text.as_str());
-                let chip = crate::quote_chip::offered(label, cx)
-                    .h(caret.line_height())
-                    .max_w(room)
-                    .text_size(px(FIELD_TEXT_SIZE))
-                    .opacity(OFFERED_QUOTE_OPACITY);
-                let mut chip = div()
-                    .dbg("offered-quote")
-                    .bg(cx.theme().popover)
-                    .rounded(crate::material::radius_chip(cx))
-                    .child(chip)
-                    .into_any_element();
-                let space = gpui::size(
-                    gpui::AvailableSpace::MaxContent,
-                    gpui::AvailableSpace::Definite(caret.line_height()),
-                );
-                let width = chip.layout_as_root(space, window, cx).width;
-                let top = cursor.center().y - caret.line_height() / 2.;
-                chip.prepaint_at(
-                    gpui::point(cursor.left().min(field.right() - width), top),
-                    window,
-                    cx,
-                );
-                Some(chip)
-            },
-            |_, chip, window, cx| {
-                if let Some(mut chip) = chip {
-                    chip.paint(window, cx);
-                }
-            },
-        );
-        Some(chip.absolute().size_0())
+    fn render_offered_quote(&self, cx: &ClientUi) -> Option<Widget> {
+        let text = &self.offered_quote.as_ref()?.text;
+        let chips = [false, true].map(|labelled| {
+            let input = self.input.clone();
+            let chip = crate::quote_chip::offered(labelled.then_some(text.as_str()), cx)
+                .height(FIELD_LINE_HEIGHT)
+                .text_size(FIELD_TEXT_SIZE)
+                .opacity(OFFERED_QUOTE_OPACITY);
+            block()
+                .absolute()
+                .dbg(if labelled {
+                    "offered-quote"
+                } else {
+                    "offered-quote-icon"
+                })
+                .background(cx.theme().popover)
+                .round(crate::material::radius_chip(cx))
+                .child(chip)
+                .widget()
+                .positioned(move |at, _, cx| {
+                    let Some((cursor, field)) = input.read(cx).caret() else {
+                        at.clip = fuju::Rect::default();
+                        return;
+                    };
+                    let room = field.right() - cursor.x;
+                    if !field.contains(cursor.center())
+                        || labelled != (room >= OFFERED_QUOTE_MIN_WIDTH)
+                    {
+                        at.clip = fuju::Rect::default();
+                        return;
+                    }
+                    let x = cursor.x.min(field.right() - at.size().width).max(field.x);
+                    let y = cursor.center().y - FIELD_LINE_HEIGHT / 2.;
+                    at.translate(fuju::Point::new(x, y) - at.bounds().origin());
+                    at.clip = at.clip.intersection(field);
+                })
+        });
+        Some(
+            block()
+                .absolute()
+                .fill()
+                .pointer_events(fuju::PointerEvents::None)
+                .children(chips)
+                .widget(),
+        )
     }
 
-    fn offered_suggestion(&self, state: &ComposerState, cx: &App) -> Option<gpui::SharedString> {
+    fn offered_suggestion(
+        &self,
+        state: &ComposerState,
+        cx: &ClientUi,
+    ) -> Option<smol_str::SmolStr> {
         let suggestion = state.prompt_suggestion.as_ref()?;
         (!self.suggestion_answered
             && !state.turn_running
@@ -743,32 +749,36 @@ impl Composer {
         .then(|| suggestion.clone().into())
     }
 
-    fn accept_suggestion(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn accept_suggestion(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> bool {
         let Some(suggestion) = self.offered_suggestion(&self.composer_state(cx), cx) else {
             return false;
         };
         self.set_input_text(suggestion.to_string(), window, cx);
-        cx.notify();
+        cx.changed();
         true
     }
 
-    fn render_suggestion(&self, suggestion: gpui::SharedString, cx: &App) -> gpui::Div {
+    fn render_suggestion(
+        &self,
+        suggestion: smol_str::SmolStr,
+        cx: &ClientUi,
+    ) -> crate::scene::Block {
         use crate::widgets::input::{MULTI_LINE_PADDING_X, MULTI_LINE_PADDING_Y};
         let (rows, _) = auto_grow_rows(self.compact);
-        div()
+        block()
             .absolute()
-            .top(px(MULTI_LINE_PADDING_Y))
-            .left(px(MULTI_LINE_PADDING_X))
-            .right(px(MULTI_LINE_PADDING_X))
-            .text_size(px(FIELD_TEXT_SIZE))
-            .line_height(px(FIELD_LINE_HEIGHT))
+            .top(MULTI_LINE_PADDING_Y)
+            .left(MULTI_LINE_PADDING_X)
+            .right(MULTI_LINE_PADDING_X)
+            .text_size(FIELD_TEXT_SIZE)
+            .line_height(FIELD_LINE_HEIGHT)
             .muted_fg(cx)
             .line_clamp(rows)
-            .text_ellipsis()
+            .truncate()
             .child(suggestion)
     }
 
-    fn render_accept_suggestion(&self, suggestion: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn render_accept_suggestion(&self, suggestion: &str, cx: &mut ModelCx<Self>) -> Widget {
         let button = Button::new("accept-suggestion")
             .motion(&self.button_motion())
             .dbg("accept-suggestion")
@@ -776,22 +786,22 @@ impl Composer {
             .touch(self.compact)
             .tooltip(t!("accept_suggestion"))
             .aria_label(t!("accept_suggestion_named", message = suggestion))
-            .map(|button| match self.compact {
+            .map_view(|button| match self.compact {
                 true => button.label(t!("accept_suggestion_short")),
-                false => button.child(crate::widgets::kbd::Kbd::new(gpui::Keystroke {
-                    modifiers: gpui::Modifiers::default(),
+                false => button.child(crate::widgets::kbd::Kbd::new(fuju::KeyInput {
+                    modifiers: fuju::Modifiers::default(),
                     key: "tab".into(),
-                    key_char: None,
+                    ..Default::default()
                 })),
             })
             .click(cx, |this, _, window, cx| {
                 this.accept_suggestion(window, cx);
             });
-        h_flex()
-            .h(field_resting_height(false))
+        hstack()
+            .height(field_resting_height(false))
             .items_center()
             .child(button)
-            .into_any_element()
+            .widget()
     }
 
     fn write_quote(
@@ -799,12 +809,11 @@ impl Composer {
         at: usize,
         source: &tcode_core::quote::QuoteSource,
         text: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        _window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let handle = self.fold_quotes(&tcode_core::quote::link(text, source));
         self.input.update(cx, |state, cx| {
-            use gpui::EntityInputHandler as _;
             let value = state.value();
             let lead = match value[..at].chars().next_back() {
                 Some(before) if !before.is_whitespace() => " ",
@@ -812,8 +821,7 @@ impl Composer {
             };
             let written = format!("{lead}{handle} ");
             let selection = state.selected_range();
-            let utf16 = value[..at].encode_utf16().count();
-            state.replace_text_in_range(Some(utf16..utf16), &written, window, cx);
+            state.replace_range(at..at, &written, cx);
             let moved = |end: usize| match end {
                 end if end >= at => end + written.len(),
                 end => end,
@@ -830,8 +838,8 @@ impl Composer {
         &mut self,
         source: &tcode_core::quote::QuoteSource,
         text: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.offered_quote = None;
         let at = self.input.read(cx).cursor();
@@ -849,7 +857,7 @@ impl Composer {
         })
     }
 
-    fn open_quote(&mut self, url: &str, written: &str, after: usize, cx: &mut Context<Self>) {
+    fn open_quote(&mut self, url: &str, written: &str, after: usize, cx: &mut ModelCx<Self>) {
         let Some(source) = tcode_core::quote::QuoteSource::parse(url) else {
             return;
         };
@@ -864,16 +872,16 @@ impl Composer {
         }));
     }
 
-    fn on_input_notified(&mut self, input: Entity<TextareaState>, cx: &mut Context<Self>) {
+    fn on_input_notified(&mut self, input: Model<TextareaState>, cx: &mut ModelCx<Self>) {
         sync_mention_tokens(&input, cx);
         let has_text = draft_has_text(&input, cx);
         if self.draft_has_text != has_text {
             self.draft_has_text = has_text;
-            cx.notify();
+            cx.changed();
         }
     }
 
-    fn sync_text_destination(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_text_destination(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let destination = self
             .workspace_store
             .read(cx)
@@ -884,7 +892,7 @@ impl Composer {
         }
         self.abort_dictation(cx);
         self.input.update(cx, |input, cx| {
-            crate::widgets::input::commit_marked_text(input, window, cx);
+            input.commit(cx);
         });
         if self.draft_save.is_some() {
             self.save_draft_text(cx);
@@ -898,10 +906,10 @@ impl Composer {
             .as_ref()
             .and_then(|key| self.input_cache.remove(key))
             .unwrap_or_else(|| {
-                cx.new(|cx| {
+                cx.model(|cx| {
                     TextareaState::new(window, cx)
                         .autocorrect(true)
-                        .input_action(gpui::TextInputAction::Enter)
+                        .input_action(fuju::ReturnKey::Newline)
                         .auto_grow(min_rows, max_rows)
                         .submit_on_enter(true)
                 })
@@ -912,16 +920,15 @@ impl Composer {
         self.input_observation = cx.observe(&self.input, Self::on_input_notified);
         self.input_focus = self.input.read(cx).focus_handle(cx);
         self.draft_has_text = draft_has_text(&self.input, cx);
-        self.input.update(cx, |state, cx| {
-            state.set_auto_grow(min_rows, max_rows, cx);
-            if focused {
-                state.focus(window, cx);
-            }
-        });
+        self.input
+            .update(cx, |state, cx| state.set_auto_grow(min_rows, max_rows, cx));
+        if focused {
+            self.focus(window, cx);
+        }
         self.recompute_trigger(cx);
     }
 
-    fn sync_native_rewind_prefill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_native_rewind_prefill(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let prefill = self.workspace_store.update(cx, |store, cx| {
             store.take_native_rewind_prefill_for(self.session_id.as_deref(), cx)
         });
@@ -940,7 +947,7 @@ impl Composer {
         self.set_input_text(text, window, cx);
     }
 
-    fn sync_composer_append(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_composer_append(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(text) = self.workspace_store.update(cx, |store, cx| {
             store.take_composer_append_for(self.session_id.as_deref(), cx)
         }) else {
@@ -955,7 +962,7 @@ impl Composer {
         self.set_input_text(text, window, cx);
     }
 
-    fn set_input_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn set_input_text(&mut self, text: String, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let text = self.fold_quotes(&text);
         let cursor = text.len();
         self.input.update(cx, |state, cx| {
@@ -968,7 +975,7 @@ impl Composer {
         self.recompute_trigger(cx);
     }
 
-    fn on_menu(&mut self, action: &ComposerMenu, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_menu(&mut self, action: &ComposerMenu, window: &mut Surface, cx: &mut ModelCx<Self>) {
         match action.clone() {
             ComposerMenu::RemoveTerminalContext(id) => {
                 self.workspace_store.update(cx, |store, _cx| {
@@ -1008,7 +1015,7 @@ impl Composer {
         }
     }
 
-    fn drop_queued_and_refill(&mut self, id: u64, cx: &mut Context<Self>) {
+    fn drop_queued_and_refill(&mut self, id: u64, cx: &mut ModelCx<Self>) {
         if !self.interactive(cx) {
             return;
         }
@@ -1032,10 +1039,10 @@ impl Composer {
         });
         self.workspace_store
             .update(cx, |store, _cx| store.drop_queued_for(session_id, id));
-        cx.notify();
+        cx.changed();
     }
 
-    fn sync_queued_refill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_queued_refill(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(refill) = &self.queued_refill else {
             return;
         };
@@ -1077,7 +1084,7 @@ impl Composer {
         self.recompute_trigger(cx);
     }
 
-    fn has_sendable_content(&self, cx: &App) -> bool {
+    fn has_sendable_content(&self, cx: &ClientUi) -> bool {
         !self.input.read(cx).value().trim().is_empty()
             || !self.attached.read(cx).is_empty()
             || self
@@ -1094,10 +1101,10 @@ impl Composer {
 
     fn submit(
         &mut self,
-        input: &Entity<TextareaState>,
+        input: &Model<TextareaState>,
         steer: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if self.subagent(cx) || self.view_only(cx) || self.moving_to(cx).is_some() {
             return;
@@ -1158,7 +1165,7 @@ impl Composer {
                     tcode_protocol::TurnDue::AfterSecs(delay_secs),
                 );
             });
-            cx.notify();
+            cx.changed();
             return;
         }
         if terminal_contexts.is_empty()
@@ -1232,7 +1239,7 @@ impl Composer {
                     })
                 }
             }
-            cx.notify();
+            cx.changed();
             return;
         }
         if let Some(plan) = composer_state.pending_plan.clone()
@@ -1251,13 +1258,13 @@ impl Composer {
                 .update(cx, |attached, cx| attached.take_file_paths(cx));
             let text = text_with_file_paths(&text, &paths);
             self.respond(plan.id, ApprovalDecision::Feedback(text), cx);
-            cx.notify();
+            cx.changed();
             return;
         }
         let (attachment_paths, paths) = self.attached.read(cx).carried();
         let sent_text = text_with_file_paths(&text, &paths);
         if let Some((from, to)) = self.composer_state(cx).relay_confirmation.clone() {
-            let composer = cx.entity();
+            let composer = cx.owner();
             let input = input.clone();
             window.confirm_dialog(
                 cx,
@@ -1290,13 +1297,13 @@ impl Composer {
     #[allow(clippy::too_many_arguments)]
     fn finish_submit(
         &mut self,
-        input: &Entity<TextareaState>,
+        input: &Model<TextareaState>,
         sent_text: String,
         attachment_paths: Vec<PathBuf>,
         steer: bool,
         relay: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.abort_dictation(cx);
         self.suggestion_answered = true;
@@ -1324,15 +1331,15 @@ impl Composer {
             }
         });
         cx.emit(ComposerEvent::Sent);
-        cx.notify();
+        cx.changed();
     }
 
     fn render_compact_primary_action(
         &self,
         turn_running: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let interactive = self.interactive(cx);
         let has_text = self.can_send(cx);
         let awaiting = self.send_awaits_dictation(cx);
@@ -1348,7 +1355,7 @@ impl Composer {
         } else {
             CompactAction::Arrow
         };
-        let touch = px(crate::material::TOUCH_TARGET);
+        let touch = crate::material::TOUCH_TARGET;
         let buttons = self.button_motion();
         let button = self.motion.cross_fade(
             self.motion_key("compact-action"),
@@ -1358,11 +1365,11 @@ impl Composer {
             move |mode, _, cx| {
                 let (label, id): (_, &'static str) = match mode {
                     CompactAction::Preparing => {
-                        return div()
+                        return block()
                             .size(touch)
                             .center()
                             .child(Spinner::new().color(cx.theme().primary))
-                            .into_any_element();
+                            .widget();
                     }
                     CompactAction::Stop => (t!("stop"), "stop-turn"),
                     CompactAction::Arrow if turn_running => (tr!("mobile.queue"), "steer-turn"),
@@ -1373,15 +1380,15 @@ impl Composer {
                     .motion(&buttons)
                     .dbg(id)
                     .with_size(touch)
-                    .rounded(touch / 2.)
+                    .round(touch / 2.)
                     .aria_label(label)
-                    .map(|button| {
+                    .map_view(|button| {
                         if stop {
                             button
                                 .danger()
-                                .w(touch)
+                                .width(touch)
                                 .disabled(!interactive || stop_pending)
-                                .child(div().size(px(13.)).rounded(px(2.)).bg(cx.theme().danger))
+                                .child(block().size(13.).round(2.).background(cx.theme().danger))
                         } else {
                             button
                                 .primary()
@@ -1390,7 +1397,7 @@ impl Composer {
                                 .icon(IconName::ArrowUp)
                         }
                     })
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_activate(cx.handler(move |this, _, window, cx| {
                         if stop {
                             this.stop(window, cx);
                             return;
@@ -1398,10 +1405,10 @@ impl Composer {
                         let input = this.input.clone();
                         this.submit(&input, false, window, cx);
                     }))
-                    .into_any_element()
+                    .widget()
             },
         );
-        let button = kids!(div().relative().flex_none(), button, if mode != CompactAction::Preparing && (steerable || self.steer_gesture.is_some()) => self.render_steer_gesture(cx));
+        let button = kids!(block().fixed(), button, if mode != CompactAction::Preparing && (steerable || self.steer_gesture.is_some()) => self.render_steer_gesture(cx));
         let caption = self
             .motion
             .shown(
@@ -1427,45 +1434,45 @@ impl Composer {
                     window,
                     cx,
                     |armed, _, _| {
-                        div()
-                            .whitespace_nowrap()
+                        block()
+                            .single_line()
                             .child(fade_text(tr!(if *armed {
                                 "mobile.steer"
                             } else {
                                 "mobile.queue"
                             })))
-                            .into_any_element()
+                            .widget()
                     },
                 );
                 shown.fold(
-                    div()
-                        .flex()
+                    block()
+                        .horizontal()
                         .justify_center()
-                        .pt(cx.theme().tokens.spacing.xxs)
+                        .pad_top(cx.theme().tokens.spacing.xxs)
                         .text_secondary(false, cx)
-                        .text_color(color)
+                        .ink(color)
                         .child(text),
                 )
             });
-        kids!(v_flex().flex_none().items_center(), button, ..caption).into_any_element()
+        kids!(vstack().fixed().items_center(), button, ..caption).widget()
     }
 
-    fn render_stop(&self, cx: &mut Context<Self>) -> Button {
-        let size = px(SEND_SIZE);
+    fn render_stop(&self, cx: &mut ModelCx<Self>) -> Button {
+        let size = SEND_SIZE;
         Button::new("stop-turn")
             .motion(&self.button_motion())
             .dbg("stop-turn")
             .danger()
             .with_size(size)
-            .w(size)
-            .rounded(size / 2.)
+            .width(size)
+            .round(size / 2.)
             .aria_label(t!("stop"))
             .disabled(!self.interactive(cx) || self.composer_state(cx).stopping)
-            .child(div().size(px(11.)).rounded(px(2.)).bg(cx.theme().danger))
-            .on_click(cx.listener(|this, _, window, cx| this.stop(window, cx)))
+            .child(block().size(11.).round(2.).background(cx.theme().danger))
+            .on_activate(cx.handler(|this, _, window, cx| this.stop(window, cx)))
     }
 
-    fn stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn stop(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if !self.interactive(cx) {
             return;
         }
@@ -1491,8 +1498,8 @@ impl Composer {
     fn take_back_unsent(
         &mut self,
         messages: Vec<tcode_protocol::UnsentMessage>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         use base64::Engine as _;
         let typed = self.input.read(cx).value().to_string();
@@ -1547,9 +1554,9 @@ impl Composer {
     fn render_send_or_stop(
         &self,
         turn_running: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         if self.compact {
             return self.render_compact_primary_action(turn_running, window, cx);
         }
@@ -1574,40 +1581,38 @@ impl Composer {
             &[DesktopAction::Send]
         };
         let buttons = self.button_motion();
-        let composer = cx.entity();
+        let composer = cx.owner();
         let arrow = |id: &'static str, aria: &'static str, tip: Option<String>| {
             let composer = composer.clone();
             Button::new(id)
                 .motion(&buttons)
                 .dbg(id)
                 .primary()
-                .with_size(px(SEND_SIZE))
-                .rounded(px(SEND_SIZE / 2.))
+                .with_size(SEND_SIZE)
+                .round(SEND_SIZE / 2.)
                 .icon(IconName::ArrowUp)
                 .aria_label(tr!(aria))
                 .when_some(tip, |button, tip| button.tooltip(tip))
                 .disabled(!has_text)
                 .loading(awaiting)
-                .on_click(update_win_cb!(composer => |this, window, cx| {
+                .on_activate(update_win_cb!(composer => |this, window, cx| {
                     let input = this.input.clone();
                     this.submit(&input, false, window, cx);
                 }))
-                .into_any_element()
+                .widget()
         };
         crate::motion::keyed::keyed_owned(
             &self.motion,
             self.motion_key("send-or-stop"),
-            crate::motion::keyed::Fold::Across(px(0.)),
+            crate::motion::keyed::Fold::Across(0.),
             parts
                 .iter()
-                .map(|part| (gpui::SharedString::from(part.key()), *part)),
+                .map(|part| (smol_str::SmolStr::from(part.key()), *part)),
             window,
             cx,
             |_, part, _, cx| {
                 let part = match part {
-                    DesktopAction::Spinner => {
-                        Spinner::new().color(cx.theme().primary).into_any_element()
-                    }
+                    DesktopAction::Spinner => Spinner::new().color(cx.theme().primary).widget(),
                     DesktopAction::Steer => arrow(
                         "steer-turn",
                         "composer.queue_message",
@@ -1616,22 +1621,18 @@ impl Composer {
                             shortcut = format_secondary_shortcut("enter", cx)
                         )),
                     ),
-                    DesktopAction::Stop => self.render_stop(cx).into_any_element(),
-                    DesktopAction::Preparing => div()
-                        .whitespace_nowrap()
+                    DesktopAction::Stop => self.render_stop(cx).widget(),
+                    DesktopAction::Preparing => block()
+                        .single_line()
                         .text_secondary(false, cx)
                         .child(fade_text(t!("preparing_worktree")))
-                        .into_any_element(),
+                        .widget(),
                     DesktopAction::Send => arrow("send-message", "composer.send", None),
                 };
-                h_flex()
-                    .pl_2()
-                    .items_center()
-                    .child(part)
-                    .into_any_element()
+                hstack().pad_left(8.0).items_center().child(part).widget()
             },
         )
-        .render(h_flex().items_center())
+        .render(hstack().items_center())
     }
 }
 
@@ -1670,11 +1671,11 @@ enum ChipRow {
 }
 
 impl Composer {
-    fn motion_id(&self, part: impl std::fmt::Display) -> gpui::ElementId {
-        gpui::ElementId::Name(self.motion_key(part))
+    fn motion_id(&self, part: impl std::fmt::Display) -> crate::scene::ViewKey {
+        crate::scene::ViewKey::Name(self.motion_key(part))
     }
 
-    fn motion_key(&self, part: impl std::fmt::Display) -> gpui::SharedString {
+    fn motion_key(&self, part: impl std::fmt::Display) -> smol_str::SmolStr {
         format!("composer:{part}").into()
     }
 
@@ -1682,7 +1683,7 @@ impl Composer {
         self.motion.scope(self.motion_key("buttons"))
     }
 
-    fn render_chip_rows(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_chip_rows(&self, window: &mut Surface, cx: &mut ModelCx<Self>) -> Widget {
         let store = self.workspace_store.read(cx);
         let composer_state = self.composer_state(cx);
         let terminal = &composer_state.terminal_contexts;
@@ -1690,14 +1691,20 @@ impl Composer {
         let mut rows = Vec::new();
         if !terminal.is_empty() {
             rows.push((
-                gpui::SharedString::from("terminal"),
+                smol_str::SmolStr::from("terminal"),
                 ChipRow::Terminal(terminal.clone()),
             ));
         }
         if !review.is_empty() {
-            rows.push((gpui::SharedString::from("review"), ChipRow::Review(review)));
+            rows.push((smol_str::SmolStr::from("review"), ChipRow::Review(review)));
         }
-        let chip = |button: AnyElement| div().pr_1().pb_1().child(button).into_any_element();
+        let chip = |button: Widget| {
+            block()
+                .pad_right(4.0)
+                .pad_bottom(4.0)
+                .child(button)
+                .widget()
+        };
         crate::motion::keyed::keyed_owned(
             &self.motion,
             self.motion_key("chip-rows"),
@@ -1711,7 +1718,7 @@ impl Composer {
                     ChipRow::Terminal(contexts) => crate::motion::keyed::keyed_owned(
                         &self.motion,
                         id.clone(),
-                        crate::motion::keyed::Fold::Across(px(0.)),
+                        crate::motion::keyed::Fold::Across(0.),
                         contexts
                             .iter()
                             .map(|context| (context.id.to_string().into(), context.clone())),
@@ -1737,7 +1744,7 @@ impl Composer {
                         crate::motion::keyed::keyed_owned(
                             &self.motion,
                             id.clone(),
-                            crate::motion::keyed::Fold::Across(px(0.)),
+                            crate::motion::keyed::Fold::Across(0.),
                             items.collect::<Vec<_>>(),
                             window,
                             cx,
@@ -1747,21 +1754,21 @@ impl Composer {
                         )
                     }
                 };
-                chips.render(h_flex().w_full().flex_wrap().pb_0p5())
+                chips.render(hstack().fill_width().flex_wrap().pad_bottom(2.0))
             },
         )
-        .render(v_flex().w_full())
+        .render(vstack().fill_width())
     }
 
     fn context_chip(
         &self,
-        id: gpui::ElementId,
+        id: crate::scene::ViewKey,
         label: String,
         text: String,
         remove_menu: ComposerMenu,
         on_remove: impl Fn(&mut WorkspaceStore, String) + 'static,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         Button::new(id)
             .motion(&self.button_motion())
             .ghost_sm()
@@ -1769,7 +1776,7 @@ impl Composer {
             .text_meta_mono(self.compact, cx)
             .label(label)
             .tooltip(text.clone())
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_activate(cx.handler(move |this, _, _, cx| {
                 this.workspace_store.update(cx, |store, _cx| {
                     on_remove(store, this.session_id.clone().unwrap_or_default())
                 });
@@ -1779,14 +1786,14 @@ impl Composer {
                     .separator()
                     .menu(ts!("remove_context"), remove_menu.clone())
             })
-            .into_any_element()
+            .widget()
     }
 
     fn terminal_context_chip(
         &self,
         context: &tcode_protocol::TerminalContextStatus,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let id = context.id;
         let range = if context.line_start == context.line_end {
             format!("L{}", context.line_start)
@@ -1805,18 +1812,18 @@ impl Composer {
 
     fn review_comment_chip(
         &self,
-        key: &gpui::SharedString,
+        key: &smol_str::SmolStr,
         index: usize,
         comment: &tcode_core::session::ReviewComment,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let range = if comment.line_start == comment.line_end {
             format!("L{}", comment.line_start)
         } else {
             format!("L{}-L{}", comment.line_start, comment.line_end)
         };
         self.context_chip(
-            gpui::ElementId::NamedChild(
+            crate::scene::ViewKey::Child(
                 std::sync::Arc::new("review-comment-chip".into()),
                 key.clone(),
             ),
@@ -1829,8 +1836,8 @@ impl Composer {
     }
 }
 
-impl Render for Composer {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for Composer {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         self.frame_state = Some(Rc::new(
             self.workspace_store
                 .read(cx)
@@ -1843,7 +1850,7 @@ impl Render for Composer {
 }
 
 impl Composer {
-    fn render_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_composer(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> Widget {
         self.sync_user_input_state(window, cx);
         self.sync_text_destination(window, cx);
         self.sync_draft_text(window, cx);
@@ -1904,70 +1911,67 @@ impl Composer {
         let checkout = self.render_checkout_foot(&composer_state, subagent, window, cx);
         let drawer = self.render_settings_drawer(subagent || view_only, window, cx);
 
-        let inset = px(if self.compact {
+        let inset = if self.compact {
             crate::material::COMPACT_PAGE_INSET
         } else {
             crate::chat::CONTENT_MIN_PADDING
-        });
-        let card = card.on_prepaint(
+        };
+        let card = card.on_layout(
             clone_move!(bounds = self.card_bounds => move |rect, _, _| bounds.set(rect)),
         );
-        let extent = gpui::canvas(
+        let extent = block().pointer_events(fuju::PointerEvents::None).on_layout(
             clone_move!(below_card = self.below_card, card = self.card_bounds => move |bounds, _, _| below_card.set(bounds.bottom() - card.get().bottom())),
-            |_, _, _, _| {},
         )
         .fill_abs();
         kids!(
-            v_flex()
+            vstack()
                 .id(self.scene.id("composer"))
-                .relative()
-                .min_h_0()
-                .w_full()
+                .min_height(0.0)
+                .fill_width()
                 .items_center()
-                .px(inset)
-                .pr(inset + self.column_shift)
-                .pb_2()
-                .key_context(CONTEXT)
-                .on_action(cx.listener(Self::on_menu)),
+                .pad_x(inset)
+                .pad_right(inset + self.column_shift)
+                .pad_bottom(8.0)
+                .shortcuts(CONTEXT)
+                .on_action(cx.handler(Self::on_menu)),
             kids!(
-                v_flex()
-                    .w_full()
-                    .min_h_0()
-                    .max_w(px(crate::chat::CONTENT_MAX_WIDTH)),
-                div()
+                vstack()
+                    .fill_width()
+                    .min_height(0.0)
+                    .max_width(crate::chat::CONTENT_MAX_WIDTH),
+                block()
                     .id_dbg("composer-panels")
-                    .min_h_0()
-                    .mx(-PANEL_SHADOW_ROOM)
-                    .px(PANEL_SHADOW_ROOM)
+                    .min_height(0.0)
+                    .margin_x(-PANEL_SHADOW_ROOM)
+                    .pad_x(PANEL_SHADOW_ROOM)
                     .overflow_y_scroll_area()
                     .children(panels),
-                kids!(v_flex().w_full().flex_none(), card, ..drawer),
-                ..checkout.map(|checkout| div().w_full().flex_none().child(checkout))
+                kids!(vstack().fill_width().fixed(), card, ..drawer),
+                ..checkout.map(|checkout| block().fill_width().fixed().child(checkout))
             ),
-            extent,
-            crate::scroll::still_surface()
+            extent
         )
-        .into_any_element()
+        .widget()
     }
 
     fn render_control_row(
         &mut self,
         subagent: bool,
         turn_running: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let border = cx.theme().border;
-        let divider = move || div().w_px().h(px(16.)).bg(border);
+        let divider = move || block().width(1.).height(16.).background(border);
 
         let compact = self.compact || self.control_row_narrow.get();
 
-        let control_row_base = h_flex().full_min().overflow_hidden().gap_1().items_center();
+        let control_row_base = hstack().full_min().clip().gap(4.0).items_center();
 
         let mic = self
             .motion
             .shown_if(self.motion_key("mic"), !subagent, window, cx)
-            .map(|shown| shown.fold_across_gap(px(4.), self.render_mic_button(cx)));
+            .map(|shown| shown.fold_across_gap(4., self.render_mic_button(cx)));
 
         let attach_shown = !subagent
             && self.interactive(cx)
@@ -1981,7 +1985,7 @@ impl Composer {
             window,
             cx,
         );
-        let leaving_chip = |id: &'static str, label: &gpui::SharedString, cx: &App| {
+        let leaving_chip = |id: &'static str, label: &smol_str::SmolStr, cx: &ClientUi| {
             Button::new(id)
                 .motion(&self.button_motion())
                 .ghost()
@@ -1989,7 +1993,7 @@ impl Composer {
                 .touch(self.compact)
                 .label(label.clone())
                 .muted_fg(cx)
-                .into_any_element()
+                .widget()
         };
         let mut model_picker = self.render_model_picker(cx);
         let model_label = model_picker.as_ref().map(|(label, _)| label.clone());
@@ -2001,10 +2005,10 @@ impl Composer {
                     Some((_, picker)) if !shown.leaving() => picker,
                     _ => leaving_chip("model-picker-leaving", &shown.value, cx),
                 };
-                shown.fold_across(div().min_w(px(MODEL_PICKER_MIN_WIDTH)).child(picker))
+                shown.fold_across(block().min_width(MODEL_PICKER_MIN_WIDTH).child(picker))
             });
         let mut traits_picker = self.render_traits_picker(cx);
-        let leading = || h_flex().grow_clip().gap_1().items_center();
+        let leading = || hstack().grow_clip().gap(4.0).items_center();
         let primary = self
             .motion
             .shown(
@@ -2015,7 +2019,7 @@ impl Composer {
             )
             .map(|shown| {
                 shown.fold_across(
-                    h_flex()
+                    hstack()
                         .clip_min()
                         .justify_end()
                         .child(self.render_send_or_stop(turn_running, window, cx)),
@@ -2024,9 +2028,9 @@ impl Composer {
         let mut reflow_scope = None;
         let control_row = if self.compact {
             let beside = |part: &'static str,
-                          build: &mut dyn FnMut(&mut Context<Self>) -> AnyElement,
-                          window: &mut Window,
-                          cx: &mut Context<Self>| {
+                          build: &mut dyn FnMut(&mut ModelCx<Self>) -> Widget,
+                          window: &mut Surface,
+                          cx: &mut ModelCx<Self>| {
                 self.motion
                     .shown(
                         self.motion_key(format_args!("control-row-{part}")),
@@ -2034,7 +2038,7 @@ impl Composer {
                         window,
                         cx,
                     )
-                    .map(|shown| shown.fold_across_gap(px(4.), div().min_w_0().child(build(cx))))
+                    .map(|shown| shown.fold_across_gap(4., block().min_width(0.0).child(build(cx))))
             };
             let meter = beside("meter", &mut |cx| self.render_context_meter(cx), window, cx);
             let permission = beside(
@@ -2048,10 +2052,8 @@ impl Composer {
                 kids!(
                     leading(),
                     ..attach_menu.map(|shown| {
-                        shown.fold_across_gap(
-                            px(4.),
-                            div().flex_none().child(self.render_attach_menu(cx)),
-                        )
+                        shown
+                            .fold_across_gap(4., block().fixed().child(self.render_attach_menu(cx)))
                     }),
                     ..model_picker,
                     ..self
@@ -2067,7 +2069,7 @@ impl Composer {
                                 Some((_, picker)) if !shown.leaving() => picker,
                                 _ => leaving_chip("traits-chip-leaving", &shown.value, cx),
                             };
-                            shown.fold_across_gap(px(4.), picker)
+                            shown.fold_across_gap(4., picker)
                         }),
                     ..meter,
                     ..permission
@@ -2084,12 +2086,12 @@ impl Composer {
                 window,
                 cx,
             );
-            let gapped = |part: AnyElement| div().flex_none().pl_1().child(part);
+            let gapped = |part: Widget| block().fixed().pad_left(4.0).child(part);
             let fold = |part: &'static str,
                         shown: bool,
-                        build: &mut dyn FnMut(&mut Context<Self>) -> AnyElement,
-                        window: &mut Window,
-                        cx: &mut Context<Self>| {
+                        build: &mut dyn FnMut(&mut ModelCx<Self>) -> Widget,
+                        window: &mut Surface,
+                        cx: &mut ModelCx<Self>| {
                 self.motion
                     .shown(
                         self.motion_key(format_args!("control-row-{part}")),
@@ -2120,7 +2122,7 @@ impl Composer {
             let divider = fold(
                 "divider",
                 !folded && !subagent,
-                &mut |_| divider().into_any_element(),
+                &mut |_| divider().widget(),
                 window,
                 cx,
             );
@@ -2148,11 +2150,16 @@ impl Composer {
                 control_row_base,
                 kids!(
                     kids!(
-                        h_flex().grow_clip().items_center(),
+                        hstack().grow_clip().items_center(),
                         ..attach_menu.map(|shown| {
-                            whole(shown.fold_across(
-                                div().flex_none().pr_1().child(self.render_attach_menu(cx)),
-                            ))
+                            whole(
+                                shown.fold_across(
+                                    block()
+                                        .fixed()
+                                        .pad_right(4.0)
+                                        .child(self.render_attach_menu(cx)),
+                                ),
+                            )
                         }),
                         ..model_picker.map(whole),
                         ..traits.map(whole),
@@ -2172,16 +2179,16 @@ impl Composer {
         };
 
         let narrow_cell = self.control_row_narrow.clone();
-        let composer = cx.entity_id();
-        let control_row = control_row.on_prepaint(move |bounds, window, _| {
-            let narrow = f32::from(bounds.size.width) < CONTROL_ROW_COMPACT_BELOW;
+        let composer = cx.owner_id();
+        let control_row = control_row.on_layout(move |bounds, window, _| {
+            let narrow = bounds.width < CONTROL_ROW_COMPACT_BELOW;
             if narrow_cell.replace(narrow) != narrow {
-                window.on_next_frame(move |_, cx| cx.notify(composer));
+                window.next_frame(move |_, cx| cx.invalidate(composer));
             }
         });
         match reflow_scope {
             Some(reflow) => reflow.render(control_row),
-            None => control_row.into_any_element(),
+            None => control_row.widget(),
         }
     }
 
@@ -2189,12 +2196,12 @@ impl Composer {
         &self,
         subagent: bool,
         desired_placeholder: Cow<'static, str>,
-        suggestion: Option<gpui::SharedString>,
-        control_row: AnyElement,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        let composer = cx.entity();
+        suggestion: Option<smol_str::SmolStr>,
+        control_row: Widget,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
+        let composer = cx.owner();
         let view_only = self.view_only(cx);
         let chip_rows = self.render_chip_rows(window, cx);
         let input = self.input.clone();
@@ -2255,41 +2262,40 @@ impl Composer {
                         )
                         .map(|shown| {
                             let button = self.render_accept_suggestion(&shown.value, cx);
-                            shown.fold_across_gap(px(8.), button)
+                            shown.fold_across_gap(8., button)
                         });
                     layers.push((
                         0,
-                        div()
-                            .w_full()
-                            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                        block()
+                            .fill_width()
+                            .capture_any_mouse_down(cx.handler(|this, _, window, cx| {
                                 let at = this.input.read(cx).cursor();
                                 cx.defer_in(window, move |this, window, cx| {
                                     this.keep_offered_quote(at, window, cx);
                                 });
                             }))
                             .child(
-                                h_flex()
-                                    .w_full()
+                                hstack()
+                                    .fill_width()
                                     .items_start()
                                     .child(
-                                        div()
-                                            .relative()
-                                            .flex_1()
-                                            .min_w_0()
+                                        block()
+                                            .grow()
+                                            .min_width(0.0)
                                             .child(self.field.clone())
                                             .children(written),
                                     )
                                     .children(accept),
                             )
-                            .children(self.render_offered_quote())
-                            .into_any_element(),
+                            .children(self.render_offered_quote(cx))
+                            .widget(),
                     ));
                 }
                 if swap.shows(1) {
                     layers.push((1, self.render_take_row(cx)));
                 }
                 shown.fold(kids!(
-                    v_flex().w_full().pb_1p5(),
+                    vstack().fill_width().pad_bottom(6.0),
                     chip_rows,
                     swap.render(layers),
                     self.render_image_strip(window, cx)
@@ -2299,81 +2305,108 @@ impl Composer {
         let (inset_y, inset_x) = if self.compact { (10., 12.) } else { (12., 14.) };
         let theme = cx.theme();
         let (top, hairline) = (theme.popover, theme.border);
-        let bottom =
-            top.blend(theme.by_mode(theme.foreground.opacity(0.025), gpui::black().opacity(0.04)));
-        let highlight = theme.by_mode(gpui::white().opacity(0.9), gpui::white().opacity(0.06));
-        let highlight = div().fill_abs().rounded(radius - px(1.)).shadow(vec![
-            gpui::BoxShadow::new(px(0.), px(1.), highlight.opacity(frame)).inset(),
-        ]);
+        let bottom = top.blend(theme.by_mode(
+            theme.foreground.opacity(0.025),
+            fuju::Color::BLACK.opacity(0.04),
+        ));
+        let highlight = theme.by_mode(
+            fuju::Color::WHITE.opacity(0.9),
+            fuju::Color::WHITE.opacity(0.06),
+        );
+        let highlight = block()
+            .fill_abs()
+            .round(radius - 1.)
+            .shadow(vec![fuju::BoxShadow {
+                offset: fuju::Point::new(0., 1.),
+                color: highlight.opacity(frame),
+                inset: true,
+                ..Default::default()
+            }]);
         kids!(
-            v_flex()
+            vstack()
                 .dbg(if subagent {
                     "composer-subagent"
                 } else {
                     "composer-card"
                 })
-                .relative()
-                .w_full()
-                .px(px(inset_x))
-                .py(px(inset_y * frame))
-                .rounded(radius)
-                .border_1()
+                .fill_width()
+                .pad_x(inset_x)
+                .pad_y(inset_y * frame)
+                .round(radius)
+                .border(1.)
                 .border_color(hairline.opacity(frame))
-                .bg(gpui::linear_gradient(
-                    180.,
-                    gpui::linear_color_stop(top.opacity(frame), 0.),
-                    gpui::linear_color_stop(bottom.opacity(frame), 1.),
-                ))
+                .gradient(180., top.opacity(frame), bottom.opacity(frame))
                 .shadow(crate::material::composer_shadow(lift, cx))
-                .map(|mut card| {
-                    for shadow in card.style().box_shadow.iter_mut().flatten() {
-                        shadow.color.a *= frame;
+                .map_view(|mut card| {
+                    for shadow in &mut card.style().props.shadows {
+                        shadow.color = shadow.color.opacity(frame);
                     }
                     card
                 })
                 .when(
                     subagent || recording || self.focus_handle.is_focused(window),
-                    |card| card.track_focus(&self.focus_handle),
+                    |card| card.focus_target(&self.focus_handle),
                 )
-                .capture_action(cx.listener(|this, _: &Paste, window, cx| {
-                    if this.interactive(cx) && this.paste_clipboard_image(window, cx) {
+                .capture_action(cx.handler(|this, _: &Paste, window, cx| {
+                    if this.interactive(cx) && this.paste_attachments(window, cx) {
                         cx.stop_propagation();
                     }
                 }))
-                .capture_action(cx.listener(|this, _: &crate::widgets::input::Copy, _, cx| {
+                .capture_action(cx.handler(|this, _: &crate::widgets::input::Copy, _, cx| {
                     if let Some(text) = this.selection_with_machines(cx) {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                        cx.copy_text(text);
                         cx.stop_propagation();
                     }
                 }))
-                .capture_action(cx.listener(|this, _: &Cut, window, cx| {
+                .capture_action(cx.handler(|this, _: &Cut, _window, cx| {
                     if this.interactive(cx)
                         && let Some(text) = this.selection_with_machines(cx)
                     {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-                        this.input
-                            .update(cx, |input, cx| input.replace("", window, cx));
+                        this.input.update(cx, |input, cx| input.cut_as(text, cx));
                         cx.stop_propagation();
                     }
                 }))
-                .capture_action(cx.listener(|this, paste: &BrowserPaste, window, cx| {
-                    if this.interactive(cx) && this.paste_images(&paste.0, window, cx) {
-                        cx.stop_propagation();
-                    }
-                }))
-                .capture_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
-                    let key = ev.keystroke.key.as_str();
+                .on_paste({
+                    let paste = cx.processor(|this, (), window, cx| {
+                        if this.interactive(cx) && this.paste_attachments(window, cx) {
+                            cx.stop_propagation();
+                        }
+                    });
+                    move |window, cx| paste((), window, cx)
+                })
+                .capture_key_down(cx.handler(|this, ev: &fuju::KeyInput, window, cx| {
+                    let key = ev.key.as_str();
                     if this.handle_user_input_digit(ev, window, cx) {
                         cx.stop_propagation();
                         return;
                     }
-                    if key == "escape" && this.stop_dictation(cx) {
+                    if ev.modifiers == Default::default() {
+                        match key {
+                            "Tab" | "ArrowRight" if this.accept_suggestion(window, cx) => {
+                                cx.stop_propagation();
+                                return;
+                            }
+                            "ArrowUp" | "ArrowDown" if this.menu_visible(cx) => {
+                                this.menu_highlight = if key == "ArrowUp" {
+                                    this.menu_highlight.saturating_sub(1)
+                                } else {
+                                    let (rows, _, _) = this.menu_rows(cx);
+                                    (this.menu_highlight + 1).min(rows.len().saturating_sub(1))
+                                };
+                                cx.stop_propagation();
+                                cx.changed();
+                                return;
+                            }
+                            _ => {}
+                        }
+                    }
+                    if key == "Escape" && this.stop_dictation(cx) {
                         cx.stop_propagation();
                         return;
                     }
-                    let steer = ev.keystroke.modifiers == gpui::Modifiers::secondary_key(cx);
-                    if key == "enter"
-                        && (steer || !ev.keystroke.modifiers.modified())
+                    let steer = ev.modifiers == cx.primary_modifier();
+                    if key == "Enter"
+                        && (steer || ev.modifiers == Default::default())
                         && this.focus_handle.is_focused(window)
                         && this.recording_take(cx)
                     {
@@ -2382,50 +2415,24 @@ impl Composer {
                         cx.stop_propagation();
                         return;
                     }
-                    if key == "escape" && this.menu_visible(cx) {
+                    if key == "Escape" && this.menu_visible(cx) {
                         this.menu_dismissed = true;
-                        cx.notify();
+                        cx.changed();
                     }
                 }))
-                .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
-                    if this.accept_suggestion(window, cx) {
-                        cx.stop_propagation();
-                    }
-                }))
-                .capture_action(cx.listener(|this, _: &MoveRight, window, cx| {
-                    if this.accept_suggestion(window, cx) {
-                        cx.stop_propagation();
-                    }
-                }))
-                .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
-                    if this.menu_visible(cx) {
-                        this.menu_highlight = this.menu_highlight.saturating_sub(1);
-                        cx.stop_propagation();
-                        cx.notify();
-                    }
-                }))
-                .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
-                    if this.menu_visible(cx) {
-                        let (rows, _, _) = this.menu_rows(cx);
-                        this.menu_highlight =
-                            (this.menu_highlight + 1).min(rows.len().saturating_sub(1));
-                        cx.stop_propagation();
-                        cx.notify();
-                    }
-                }))
-                .drag_over::<AnyDrag>(clone_move!(composer => move |style, item, window, cx| {
-                    if let Some(thread) = crate::sidebar::thread_carried(item)
-                        && composer.read(cx).thread_for_drop(thread, window, cx).is_some()
-                    {
-                        let accent = cx.theme().primary;
-                        style.border_color(accent).bg(top.blend(accent.opacity(0.08)))
-                    } else {
-                        style
-                    }
-                }))
+                .highlight_drop::<crate::store::ThreadKey>(
+                    clone_move!(composer => move |style, thread, window, cx| {
+                        if composer.read(cx).thread_for_drop(thread, window, cx).is_some(){
+                            let accent = cx.theme().primary;
+                            style.border_color(accent).background(top.blend(accent.opacity(0.08)))
+                        } else {
+                            style
+                        }
+                    })
+                )
                 .on_drop(
-                    move |paths: &ExternalPaths, window: &mut Window, cx: &mut App| {
-                        let paths: Vec<PathBuf> = paths.paths().to_vec();
+                    move |paths: &Vec<PathBuf>, window: &mut Surface, cx: &mut ClientUi| {
+                        let paths = paths.clone();
                         composer.update(cx, |this, cx| {
                             if !this.interactive(cx) {
                                 return;
@@ -2437,16 +2444,16 @@ impl Composer {
                 ),
             highlight,
             ..draft,
-            div().w_full().child(control_row)
+            block().fill_width().child(control_row)
         )
     }
 
     fn render_panels(
         &mut self,
         composer_state: &ComposerState,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Vec<Widget> {
         let approval = composer_state.pending_approval.clone();
         let approval_count = composer_state.pending_approval_count;
         let approval_asker = composer_state.pending_approval_asker.clone();
@@ -2503,9 +2510,9 @@ impl Composer {
         &self,
         composer_state: &ComposerState,
         subagent: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Option<Widget> {
         self.motion
             .shown(
                 self.motion_key("checkout"),
@@ -2526,11 +2533,11 @@ impl Composer {
                     cx,
                 );
                 shown.fold(
-                    div()
+                    block()
                         .dbg("composer-checkout")
-                        .w_full()
-                        .pt_2()
-                        .px_2()
+                        .fill_width()
+                        .pad_top(8.0)
+                        .pad_x(8.0)
                         .child(row),
                 )
             })
@@ -2539,9 +2546,9 @@ impl Composer {
     fn render_settings_drawer(
         &self,
         subagent: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Option<Widget> {
         self.motion
             .shown(
                 self.motion_key("settings-drawer"),
@@ -2551,18 +2558,18 @@ impl Composer {
             )
             .map(|shown| {
                 shown.fold(
-                    h_flex()
+                    hstack()
                         .dbg("composer-settings-drawer")
-                        .mx_2()
-                        .px_1()
-                        .min_w_0()
-                        .gap_1()
+                        .margin_x(8.0)
+                        .pad_x(4.0)
+                        .min_width(0.0)
+                        .gap(4.0)
                         .items_center()
-                        .rounded_b(px(12.))
-                        .border_1()
-                        .border_t_0()
+                        .round_bottom(12.)
+                        .border(1.)
+                        .border_top(0.)
                         .border_color(cx.theme().border)
-                        .bg(cx.theme().muted)
+                        .background(cx.theme().muted)
                         .child(self.render_permission_picker(cx))
                         .spacer()
                         .child(self.render_context_meter(cx)),
@@ -2571,60 +2578,55 @@ impl Composer {
     }
 }
 
-fn draft_has_text(input: &Entity<TextareaState>, cx: &App) -> bool {
+fn draft_has_text(input: &Model<TextareaState>, cx: &ClientUi) -> bool {
     !input.read(cx).value().trim().is_empty()
 }
 
-fn sync_mention_tokens(input: &Entity<TextareaState>, cx: &mut App) {
+fn sync_mention_tokens(input: &Model<TextareaState>, cx: &mut ClientUi) {
     input.update(cx, |state, cx| {
         let text = state.value();
         let selection = state.selected_range();
-        let mut content = gpui_base::input::InputContent::new(text.clone());
+        let mut content = Vec::new();
         for quote in tcode_core::quote::quotes(&text) {
             let inside = |at: usize| quote.range.start < at && at < quote.range.end;
             if inside(selection.start) || inside(selection.end) {
                 continue;
             }
-            let token = gpui_base::input::InlineToken::new(
+            let token = crate::widgets::input::InlineToken::new(
                 quote.source.url(),
                 text[quote.range.clone()].to_string(),
             )
             .with_label(tcode_core::quote::excerpt(&quote.text));
-            if let Ok(next) = content.clone().with_token(quote.range.clone(), token) {
-                content = next;
-            }
+            content.push((quote.range, token));
         }
         for mention in tcode_core::mention::mentions(&text) {
             let inside = |at: usize| mention.range.start < at && at < mention.range.end;
             if inside(selection.start) || inside(selection.end) {
                 continue;
             }
-            let token = gpui_base::input::InlineToken::new(
+            let token = crate::widgets::input::InlineToken::new(
                 mention.target.url(),
                 text[mention.range.clone()].to_string(),
             )
             .with_label(mention.label.clone());
-            match content.clone().with_token(mention.range.clone(), token) {
-                Ok(next) => content = next,
-                Err(_) => continue,
-            }
+            content.push((mention.range, token));
         }
-        let _ = state.set_tokens(content, cx);
+        state.set_tokens(content, cx);
     });
 }
 
 struct ComposerField {
-    composer: gpui::WeakEntity<Composer>,
-    input: Entity<TextareaState>,
+    composer: crate::session::WeakModel<Composer>,
+    input: Model<TextareaState>,
     glide: crate::motion::GlideState,
-    placeholder: gpui::SharedString,
+    placeholder: smol_str::SmolStr,
     offered: bool,
     disabled: bool,
     base_dir: Option<PathBuf>,
 }
 
-impl Render for ComposerField {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for ComposerField {
+    fn view(&mut self, _: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let draft_key = crate::hash_key(&self.input.read(cx).value());
         let placeholder = match self.offered {
             true => Default::default(),
@@ -2637,8 +2639,8 @@ impl Render for ComposerField {
                 .aria_label(self.placeholder.clone())
                 .disabled(self.disabled)
                 .appearance(false)
-                .text_size(px(FIELD_TEXT_SIZE))
-                .line_height(px(FIELD_LINE_HEIGHT))
+                .text_size(FIELD_TEXT_SIZE)
+                .line_height(FIELD_LINE_HEIGHT)
                 .on_token_click({
                     let composer = self.composer.clone();
                     move |click, _, cx| {
@@ -2652,7 +2654,7 @@ impl Render for ComposerField {
                     let base_dir = self.base_dir.clone();
                     let composer = self.composer.clone();
                     move |token, _, cx| {
-                        let id = token.token().id().as_ref();
+                        let id = token.token().id().as_str();
                         if id.starts_with(tcode_core::quote::QUOTE_SCHEME) {
                             let quoted = composer.upgrade().and_then(|composer| {
                                 composer.read(cx).quoted(id, token.token().text())
@@ -2664,8 +2666,8 @@ impl Render for ComposerField {
                                 cx,
                             )
                             .dbg("composer-quote")
-                            .h(token.line_height())
-                            .into_any_element();
+                            .height(token.line_height())
+                            .widget();
                         }
                         let target = MentionRef::parse(token.token().id()).unwrap_or_else(|| {
                             MentionRef::DecodedPath(token.token().id().to_string())
@@ -2682,8 +2684,8 @@ impl Render for ComposerField {
                             cx,
                         )
                         .dbg("composer-mention")
-                        .h(token.line_height())
-                        .max_w(px(crate::mention_chip::MAX_WIDTH).min(token.available_width()));
+                        .height(token.line_height())
+                        .max_width((crate::mention_chip::MAX_WIDTH).min(token.available_width()));
                         crate::widgets::menu::DropdownMenu::dropdown_menu(
                             chip,
                             crate::mention_chip::menu(
@@ -2693,7 +2695,7 @@ impl Render for ComposerField {
                                 conversation,
                             ),
                         )
-                        .into_any_element()
+                        .widget()
                     }
                 }),
         )
@@ -2701,10 +2703,10 @@ impl Render for ComposerField {
     }
 }
 
-const PANEL_SHADOW_ROOM: Pixels = px(4.);
+const PANEL_SHADOW_ROOM: f32 = 4.;
 
-fn column_fold<T>(shown: &crate::motion::Shown<T>, panel: impl IntoElement) -> AnyElement {
-    shown.fold(div().w_full().pb_2().child(panel))
+fn column_fold<T>(shown: &crate::motion::Shown<T>, panel: impl IntoWidget) -> Widget {
+    shown.fold(block().fill_width().pad_bottom(8.0).child(panel))
 }
 
 #[cfg(test)]

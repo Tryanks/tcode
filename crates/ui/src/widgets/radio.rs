@@ -1,27 +1,32 @@
 use crate::dsl::{DbgExt as _, StyledUiExt as _};
-use crate::{theme::ActiveTheme as _, typography::TextRole as _};
-use gpui::{
-    AnyElement, App, ElementId, IntoElement, ParentElement as _, RenderOnce, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder, px,
+use crate::scene::Interactive as _;
+use crate::scene::{
+    Block, Build, Container as _, Control, Decorate as _, IntoWidget, ViewKey, Widget, block,
 };
-use gpui_base::{Radio, RadioGroup, StyledExt as _, v_flex};
+use crate::scene::{hstack, vstack};
+use crate::session::{ClientUi, Surface};
+use crate::{
+    theme::{ActiveTheme as _, Theme},
+    typography::TextRole as _,
+};
+use smol_str::SmolStr;
 use std::rc::Rc;
 
 const INDICATOR: f32 = 16.;
 
-type SelectHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+type SelectHandler = Rc<dyn Fn(&mut Surface, &mut ClientUi)>;
 
 pub struct RadioOption {
-    id: ElementId,
-    title: SharedString,
-    description: Option<SharedString>,
-    badge: Option<AnyElement>,
+    id: ViewKey,
+    title: SmolStr,
+    description: Option<SmolStr>,
+    badge: Option<Widget>,
     selected: bool,
     on_select: Option<SelectHandler>,
 }
 
 impl RadioOption {
-    pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Self {
+    pub fn new(id: impl Into<ViewKey>, title: impl Into<SmolStr>) -> Self {
         Self {
             id: id.into(),
             title: title.into(),
@@ -32,17 +37,14 @@ impl RadioOption {
         }
     }
 
-    crate::builders!(into into => pub description(impl Into<SharedString>));
-    crate::builders!(into into_any_element => pub badge(impl IntoElement));
+    crate::builders!(into into => pub description(impl Into<SmolStr>));
+    crate::builders!(into widget => pub badge(impl IntoWidget));
     crate::builders!(val => pub selected(bool));
-    crate::builders!(rc => pub on_select(impl Fn(&mut Window, &mut App) + 'static));
+    crate::builders!(rc => pub on_select(impl Fn(&mut Surface, &mut ClientUi) + 'static));
 }
 
-impl FluentBuilder for RadioOption {}
-
-#[derive(IntoElement)]
 pub struct RadioList {
-    id: ElementId,
+    id: ViewKey,
     compact: bool,
     disabled: bool,
     flat: bool,
@@ -50,7 +52,7 @@ pub struct RadioList {
 }
 
 impl RadioList {
-    pub fn new(id: impl Into<ElementId>) -> Self {
+    pub fn new(id: impl Into<ViewKey>) -> Self {
         Self {
             id: id.into(),
             compact: false,
@@ -68,11 +70,14 @@ impl RadioList {
     }
 }
 
-impl RenderOnce for RadioList {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl Control for RadioList {
+    fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
         let size = self.options.len();
         let last = size.saturating_sub(1);
-        let mut group = RadioGroup::new(self.id.clone()).w_full();
+        let mut group = vstack()
+            .id(self.id)
+            .role(fuju::Role::RadioGroup)
+            .fill_width();
         for (index, option) in self.options.into_iter().enumerate() {
             let row = option_row(
                 option,
@@ -86,7 +91,7 @@ impl RenderOnce for RadioList {
             group = group.child(row);
             if index != last && !self.flat {
                 group = group.child(crate::material::row_hairline(
-                    px(crate::material::CARD_INSET),
+                    crate::material::CARD_INSET,
                     cx,
                 ));
             }
@@ -95,15 +100,32 @@ impl RenderOnce for RadioList {
     }
 }
 
+pub(crate) fn indicator(theme: &Theme, border: fuju::Color, dot: f32) -> Block {
+    block()
+        .fixed()
+        .size(INDICATOR)
+        .pill()
+        .border(1.)
+        .border_color(border)
+        .background(theme.background)
+        .center()
+        .child(
+            block()
+                .size(INDICATOR / 2. * (0.4 + 0.6 * dot))
+                .pill()
+                .background(theme.primary.opacity(dot)),
+        )
+}
+
 fn option_row(
     option: RadioOption,
     (index, size): (usize, usize),
     compact: bool,
     disabled: bool,
     flat: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> impl IntoElement {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> impl IntoWidget {
     let id = option.id.clone();
     let primary = cx.theme().primary;
     let border = crate::motion::step(
@@ -124,64 +146,54 @@ fn option_row(
     );
     let focus = crate::motion::focus_ring::handle(&id, window, cx);
     let indicator = crate::motion::focus_ring::Ringed::new(
-        div()
-            .flex_none()
-            .size(px(INDICATOR))
-            .rounded_full()
-            .border_1()
-            .border_color(border)
-            .bg(cx.theme().background)
-            .center()
-            .child(
-                div()
-                    .size(px(INDICATOR / 2. * (0.4 + 0.6 * dot)))
-                    .rounded_full()
-                    .bg(primary.opacity(dot)),
-            ),
+        indicator(cx.theme(), border, dot),
         &focus,
-        crate::motion::focus_ring::corners(px(INDICATOR / 2.)),
+        fuju::Corners::all(INDICATOR / 2.),
         cx,
     );
     let on_select = option.on_select.clone();
     let title_line = cx.theme().tokens.typography.md.line_height;
     crate::kids!(
-        Radio::new(id.clone())
+        hstack()
+            .id(id.clone())
+            .role(fuju::Role::RadioButton)
             .dbg(id.to_string())
-            .track_focus(&focus)
+            .when(!disabled, |this| this.focus_target(&focus))
             .checked(option.selected)
             .disabled(disabled)
             .set_position(index + 1, size)
-            .accessibility_label(option.title.clone())
-            .when_some(on_select.filter(|_| !disabled), |radio, handler| {
-                radio.on_change(move |_, _, window, cx| handler(window, cx))
-            })
-            .when_some(
-                option.on_select.filter(|_| option.selected && !disabled),
-                |radio, handler| radio.on_click(move |_, window, cx| handler(window, cx)),
-            )
-            .h_flex()
-            .w_full()
-            .min_h(px(crate::material::TOUCH_TARGET))
-            .px(px(crate::material::CARD_INSET))
-            .py(px(10.))
+            .aria_label(option.title.clone())
+            .when_some(on_select.filter(|_| !disabled), |radio, handler| radio
+                .on_activate(move |_, w, cx| handler(w, cx)))
+            .fill_width()
+            .min_height(crate::material::TOUCH_TARGET)
+            .pad_x(crate::material::CARD_INSET)
+            .pad_y(10.)
             .gap_md(cx)
             .items_start()
-            .relative()
             .when(flat, |row| {
-                row.px_0().py(px(4.)).when(!compact, |row| row.min_h_0())
+                row.pad_x(0.0)
+                    .pad_y(4.)
+                    .when(!compact, |row| row.min_height(0.0))
             })
             .when(!disabled, |row| {
-                row.cursor_pointer().when(!flat, |row| {
-                    row.child(crate::material::row_hover(px(0.), cx))
-                })
+                row.pointer()
+                    .when(!flat, |row| row.child(crate::material::row_hover(0., cx)))
             })
             .when(disabled, |row| row.opacity(0.5)),
-        div().h(title_line).flex().items_center().child(indicator),
+        block()
+            .height(title_line)
+            .horizontal()
+            .items_center()
+            .child(indicator),
         crate::kids!(
-            v_flex().grow_min().gap_0p5(),
+            vstack().grow_min().gap(2.0),
             crate::kids!(
-                gpui_base::h_flex().gap_2().items_center(),
-                div().min_w_0().text_body(compact, cx).child(option.title),
+                crate::scene::hstack().gap(8.0).items_center(),
+                block()
+                    .min_width(0.0)
+                    .text_body(compact, cx)
+                    .child(option.title),
                 ..option.badge
             ),
             ..option

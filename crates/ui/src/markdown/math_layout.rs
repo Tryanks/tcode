@@ -1,32 +1,19 @@
-use super::{
-    inline::{Inline, InlineState},
-    selection::RunOrigin,
-    state::MarkdownState,
-};
+use super::{inline::Inline, selection::RunOrigin, state::MarkdownState};
 use crate::ui_prelude::*;
-use gpui::{GlyphId, Hsla};
+use fuju::Color;
+use fuju::{Point, Verb};
 use latex_rust::{BoxContent, Dim, MathBox};
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Default, Clone)]
-pub(super) struct FormulaSelection(Arc<Mutex<SelectionData>>);
-#[derive(Debug, Default)]
-struct SelectionData {
-    active: bool,
-    glyphs: Vec<Arc<Mutex<InlineState>>>,
-}
+pub(super) struct FormulaSelection(Arc<Mutex<Option<String>>>);
+
 impl FormulaSelection {
-    pub(super) fn set_active(&self, active: bool) {
-        self.0.lock().unwrap().active = active;
+    pub(super) fn clear(&self) {
+        *self.0.lock().unwrap() = None;
     }
     pub(super) fn text(&self) -> Option<String> {
-        let data = self.0.lock().unwrap();
-        data.active.then(|| {
-            data.glyphs
-                .iter()
-                .map(|state| state.lock().unwrap().text.to_string())
-                .collect()
-        })
+        self.0.lock().unwrap().clone()
     }
 }
 
@@ -35,59 +22,53 @@ pub(super) fn em(dim: &Dim) -> f32 {
 }
 
 struct MathCtx<'a> {
-    previous: &'a [Arc<Mutex<InlineState>>],
-    glyphs: &'a mut Vec<Arc<Mutex<InlineState>>>,
-    elements: &'a mut Vec<AnyElement>,
+    glyphs: String,
+    glyph_index: usize,
+    elements: &'a mut Vec<Widget>,
     origin: &'a Option<RunOrigin>,
-    offset: usize,
-    view: &'a Entity<MarkdownState>,
+    view: &'a Model<MarkdownState>,
 }
 
 pub(super) fn render(
     tree: &MathBox,
     selection: &FormulaSelection,
     origin: Option<RunOrigin>,
-    view: &Entity<MarkdownState>,
-    cx: &App,
-) -> AnyElement {
-    let mut glyphs = Vec::new();
+    view: &Model<MarkdownState>,
+    cx: &ClientUi,
+) -> Widget {
     let mut elements = Vec::new();
-    let mut data = selection.0.lock().unwrap();
-    data.active = true;
     let color = crate::theme::ActiveTheme::theme(cx).foreground;
     let mut mctx = MathCtx {
-        previous: &data.glyphs,
-        glyphs: &mut glyphs,
+        glyphs: String::new(),
+        glyph_index: 0,
         elements: &mut elements,
         origin: &origin,
-        offset: 0,
         view,
     };
     mctx.emit(tree, 0., em(&tree.height), color);
-    data.glyphs = glyphs;
-    div()
-        .relative()
-        .flex_none()
-        .w(px(em(&tree.width) * 16.))
-        .h(px(em(&(&tree.height + &tree.depth)) * 16.))
+    *selection.0.lock().unwrap() = Some(mctx.glyphs);
+    block()
+        .fixed()
+        .width(em(&tree.width) * 16.)
+        .height(em(&(&tree.height + &tree.depth)) * 16.)
         .children(elements)
-        .into_any_element()
+        .widget()
 }
 
 impl MathCtx<'_> {
-    fn emit(&mut self, bx: &MathBox, x: f32, parent_baseline: f32, color: Hsla) {
+    fn emit(&mut self, bx: &MathBox, x: f32, parent_baseline: f32, color: Color) {
         let baseline = parent_baseline - em(&bx.shift);
         let width = em(&bx.width) * 16.;
         let height = em(&(&bx.height + &bx.depth)) * 16.;
         let top = (baseline - em(&bx.height)) * 16.;
-        let rect = |color: Hsla| {
-            div()
+        let rect = |color: Color| {
+            block()
                 .absolute()
-                .left(px(x * 16.))
-                .top(px(top))
-                .w(px(width))
-                .h(px(height))
-                .bg(color)
+                .left(x * 16.)
+                .top(top)
+                .width(width)
+                .height(height)
+                .background(color)
         };
         match &bx.content {
             BoxContent::Empty | BoxContent::Kern(_) => {}
@@ -97,43 +78,44 @@ impl MathCtx<'_> {
                 scale,
                 ..
             } => {
-                let ix = self.glyphs.len();
-                let text = ch.to_string();
-                let text_len = text.len();
-                let state = self
-                    .previous
-                    .get(ix)
-                    .filter(|state| state.lock().unwrap().text.as_ref() == text)
-                    .cloned()
-                    .unwrap_or_else(|| InlineState::shared(text.into()));
-                let font_size = px(em(scale) * 16.);
-                let glyph = Inline::new(
-                    ix,
-                    self.view.clone(),
-                    state.clone(),
-                    Vec::new(),
-                    Vec::new(),
-                    Vec::new(),
-                )
-                .origin(self.origin.clone().map(|origin| origin.offset(self.offset)))
-                .math_glyph(GlyphId(*glyph_id as u32), px(em(&bx.height) * 16.));
-                self.offset += text_len;
-                let element = div()
+                let ix = self.glyph_index;
+                self.glyph_index += 1;
+                let font_size = em(scale) * 16.;
+                let glyph = Inline::new(ix, self.view.clone(), ch.to_string()).origin(
+                    self.origin
+                        .clone()
+                        .map(|origin| origin.offset(self.glyphs.len())),
+                );
+                self.glyphs.push(*ch);
+                let outline = outline(*glyph_id, font_size, em(&bx.height) * 16.);
+                let element = block()
                     .absolute()
-                    .left(px(x * 16.))
-                    .top(px(top))
-                    .w(px(width))
-                    .h(px(height))
+                    .left(x * 16.)
+                    .top(top)
+                    .width(width)
+                    .height(height)
                     .font_family(latex_rust::STIX_TWO_MATH_NAME)
                     .text_size(font_size)
-                    .line_height(px(height))
-                    .text_color(color)
+                    .line_height(height)
+                    .ink(if outline.is_some() {
+                        Color::TRANSPARENT
+                    } else {
+                        color
+                    })
                     .child(glyph)
+                    .when_some(outline, |this, path| {
+                        this.child(
+                            crate::scene::canvas(move |canvas| {
+                                canvas.fill_path(path.clone(), color, fuju::FillRule::NonZero)
+                            })
+                            .fill_abs()
+                            .pointer_events(fuju::PointerEvents::None),
+                        )
+                    })
                     .dbg(format!("math-glyph-{ix}"));
-                self.elements.push(element.into_any_element());
-                self.glyphs.push(state);
+                self.elements.push(element.widget());
             }
-            BoxContent::Rule => self.elements.push(rect(color).into_any_element()),
+            BoxContent::Rule => self.elements.push(rect(color).widget()),
             BoxContent::HList(children) => {
                 let mut x = x;
                 for child in children {
@@ -158,7 +140,7 @@ impl MathCtx<'_> {
             }
             BoxContent::Color(c, child) => self.emit(child, x, baseline, to_color(*c)),
             BoxContent::BackColor(c, child) => {
-                self.elements.push(rect(to_color(*c)).into_any_element());
+                self.elements.push(rect(to_color(*c)).widget());
                 self.emit(child, x, baseline, color);
             }
             BoxContent::Frame {
@@ -167,15 +149,15 @@ impl MathCtx<'_> {
                 inner,
             } => {
                 self.elements.push(
-                    div()
+                    block()
                         .absolute()
-                        .left(px(x * 16.))
-                        .top(px(top))
-                        .w(px(width))
-                        .h(px(height))
-                        .border(px(em(thickness) * 16.))
+                        .left(x * 16.)
+                        .top(top)
+                        .width(width)
+                        .height(height)
+                        .border(em(thickness) * 16.)
                         .border_color(stroke.map(to_color).unwrap_or(color))
-                        .into_any_element(),
+                        .widget(),
                 );
                 self.emit(inner, x, baseline, color);
             }
@@ -187,31 +169,79 @@ impl MathCtx<'_> {
                 thickness,
             } => {
                 let (from, to, t) = (
-                    gpui::point(px((x + em(x1)) * 16.), px((baseline - em(y1)) * 16.)),
-                    gpui::point(px((x + em(x2)) * 16.), px((baseline - em(y2)) * 16.)),
-                    px(em(thickness) * 16.),
+                    fuju::Point::new((x + em(x1)) * 16., (baseline - em(y1)) * 16.),
+                    fuju::Point::new((x + em(x2)) * 16., (baseline - em(y2)) * 16.),
+                    (em(thickness) * 16.),
                 );
                 self.elements.push(
-                    gpui::canvas(
-                        |_, _, _| (),
-                        move |bounds, _, window, _| {
-                            let mut path = gpui::PathBuilder::stroke(t);
-                            path.move_to(bounds.origin + from);
-                            path.line_to(bounds.origin + to);
-                            if let Ok(path) = path.build() {
-                                window.paint_path(path, color);
-                            }
-                        },
-                    )
+                    crate::scene::canvas(move |canvas| {
+                        canvas.path(
+                            fuju::Path {
+                                verbs: vec![Verb::Move(from), Verb::Line(to)],
+                            },
+                            color,
+                            t,
+                        )
+                    })
                     .absolute()
-                    .size_full()
-                    .into_any_element(),
+                    .fill()
+                    .widget(),
                 );
             }
         }
     }
 }
-fn to_color(color: latex_rust::Color) -> Hsla {
+struct Outline {
+    path: fuju::Path,
+    baseline: f32,
+    scale: f32,
+}
+
+impl Outline {
+    fn point(&self, x: f32, y: f32) -> Point {
+        Point::new(x * self.scale, self.baseline - y * self.scale)
+    }
+}
+
+impl ttf_parser::OutlineBuilder for Outline {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.path.verbs.push(Verb::Move(self.point(x, y)));
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.path.verbs.push(Verb::Line(self.point(x, y)));
+    }
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        self.path
+            .verbs
+            .push(Verb::Quad(self.point(x1, y1), self.point(x, y)));
+    }
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        self.path.verbs.push(Verb::Cubic(
+            self.point(x1, y1),
+            self.point(x2, y2),
+            self.point(x, y),
+        ));
+    }
+    fn close(&mut self) {
+        self.path.verbs.push(Verb::Close);
+    }
+}
+
+fn outline(id: u16, size: f32, baseline: f32) -> Option<fuju::Path> {
+    static FACE: std::sync::OnceLock<ttf_parser::Face<'static>> = std::sync::OnceLock::new();
+    let face = FACE.get_or_init(|| {
+        ttf_parser::Face::parse(latex_rust::STIX_TWO_MATH_OTF, 0).expect("embedded math font")
+    });
+    let mut outline = Outline {
+        baseline,
+        scale: size / f32::from(face.units_per_em()),
+        path: Default::default(),
+    };
+    face.outline_glyph(ttf_parser::GlyphId(id), &mut outline)?;
+    Some(outline.path)
+}
+
+fn to_color(color: latex_rust::Color) -> Color {
     let [r, g, b, a] = color.to_rgba8();
-    gpui::rgba(u32::from_be_bytes([r, g, b, a])).into()
+    Color::rgba(r, g, b, a)
 }

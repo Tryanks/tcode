@@ -4,11 +4,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use crate::motion::Instant;
 
-use gpui::{
-    AvailableSpace, Bounds, ContentMask, Element, GlobalElementId, InspectorElementId, LayoutId,
-    Size, Style, relative, size,
-};
-
+use fuju::{Element, LayoutChildren, Limits, Size};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum GlideAxes {
     #[default]
@@ -22,23 +18,23 @@ pub(crate) struct GlideState(Rc<RefCell<Glide>>);
 
 #[derive(Default)]
 struct Glide {
-    painted: Option<Size<Pixels>>,
-    content: Option<Size<Pixels>>,
+    painted: Option<Size>,
+
     key: Option<u64>,
-    run: Option<(Size<Pixels>, Instant)>,
+    run: Option<(Size, Instant)>,
 }
 
 impl GlideState {
-    pub(crate) fn keyed(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> Self {
+    pub(crate) fn keyed(id: impl Into<ViewKey>, window: &mut Surface, cx: &mut ClientUi) -> Self {
         window
-            .use_keyed_state(id.into(), cx, |_, _| GlideState::default())
+            .local(id.into(), cx, |_, _| GlideState::default())
             .read(cx)
             .clone()
     }
 
-    pub(crate) fn begin(&self) -> Option<Size<Pixels>> {
-        let mut glide = self.0.borrow_mut();
-        glide.content = None;
+    pub(crate) fn begin(&self) -> Option<Size> {
+        let glide = self.0.borrow_mut();
+
         glide.painted
     }
 
@@ -53,24 +49,25 @@ impl GlideState {
             .is_some_and(|(_, at)| now.saturating_duration_since(at) <= STEP * 2)
     }
 
-    pub(crate) fn toward(&self, key: u64, target: Size<Pixels>, cx: &App) -> Size<Pixels> {
-        let now = cx.background_executor().now();
+    pub(crate) fn start(&self, key: u64, cx: &ClientUi) -> Option<(Size, f32)> {
+        let now = cx.clock().now();
         let mut glide = self.0.borrow_mut();
         glide.retarget(key, now, cx);
-        match glide.run {
-            Some((from, at)) => {
-                let progress =
-                    crate::motion::Curve::STEP.progress(now.saturating_duration_since(at));
-                if progress >= 1. {
-                    glide.run = None;
-                }
-                lerp(from, target, progress, GlideAxes::Both)
-            }
-            None => target,
+        let (from, at) = glide.run?;
+        let progress = crate::motion::Curve::STEP.progress(now.saturating_duration_since(at));
+        if progress >= 1. {
+            glide.run = None;
+            return None;
         }
+        Some((from, progress))
     }
 
-    pub(crate) fn painted_at(&self, painted: Size<Pixels>, window: &mut Window) {
+    pub(crate) fn toward(&self, key: u64, target: Size, cx: &ClientUi) -> Size {
+        self.start(key, cx)
+            .map_or(target, |(from, p)| lerp(from, target, p, GlideAxes::Both))
+    }
+
+    pub(crate) fn painted_at(&self, painted: Size, window: &mut Surface) {
         let mut glide = self.0.borrow_mut();
         glide.painted = Some(painted);
         if glide.run.is_some() {
@@ -80,13 +77,12 @@ impl GlideState {
 }
 
 impl Glide {
-    fn retarget(&mut self, key: u64, now: Instant, cx: &App) {
+    fn retarget(&mut self, key: u64, now: Instant, cx: &ClientUi) {
         if self.key.is_some_and(|seen| seen != key)
             && let Some(painted) = self.painted
             && !cx.reduce_motion()
         {
             self.run = Some((painted, now));
-            self.content = None;
         }
         self.key = Some(key);
         if cx.reduce_motion() {
@@ -95,14 +91,14 @@ impl Glide {
     }
 }
 
-pub(crate) fn size_key(size: Size<Pixels>) -> u64 {
-    (u64::from(f32::from(size.width).to_bits()) << 32) | u64::from(f32::from(size.height).to_bits())
+pub(crate) fn size_key(size: Size) -> u64 {
+    (u64::from(size.width.to_bits()) << 32) | u64::from(size.height.to_bits())
 }
 
-fn lerp(from: Size<Pixels>, to: Size<Pixels>, progress: f32, axes: GlideAxes) -> Size<Pixels> {
+fn lerp(from: Size, to: Size, progress: f32, axes: GlideAxes) -> Size {
     let progress = progress.clamp(0., 1.);
-    let glide = |from: Pixels, to: Pixels| from + (to - from) * progress;
-    size(
+    let glide = |from: f32, to: f32| from + (to - from) * progress;
+    fuju::Size::new(
         if axes == GlideAxes::Height {
             to.width
         } else {
@@ -117,11 +113,11 @@ fn lerp(from: Size<Pixels>, to: Size<Pixels>, progress: f32, axes: GlideAxes) ->
 }
 
 pub(crate) fn glide_keyed(
-    id: impl Into<ElementId>,
+    id: impl Into<ViewKey>,
     change: u64,
-    child: impl IntoElement,
-    window: &mut Window,
-    cx: &mut App,
+    child: impl IntoWidget,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) -> SizeGlide {
     SizeGlide::new(&GlideState::keyed(id, window, cx), child).on_change(change)
 }
@@ -130,18 +126,18 @@ pub(crate) struct SizeGlide {
     state: GlideState,
     axes: GlideAxes,
     key: Option<u64>,
-    owner: Option<(Option<Size<Pixels>>, f32)>,
-    child: AnyElement,
+    owner: Option<(Option<Size>, f32)>,
+    child: Widget,
 }
 
 impl SizeGlide {
-    pub(crate) fn new(state: &GlideState, child: impl IntoElement) -> Self {
+    pub(crate) fn new(state: &GlideState, child: impl IntoWidget) -> Self {
         Self {
             state: state.clone(),
             axes: GlideAxes::Height,
             key: None,
             owner: None,
-            child: child.into_any_element(),
+            child: child.widget(),
         }
     }
 
@@ -155,119 +151,70 @@ impl SizeGlide {
         self
     }
 
-    pub(crate) fn gliding(mut self, from: Option<Size<Pixels>>, progress: f32) -> Self {
+    pub(crate) fn gliding(mut self, from: Option<Size>, progress: f32) -> Self {
         self.owner = Some((from, progress));
         self
     }
 
-    fn glided(&self, cx: &App) -> Option<Size<Pixels>> {
-        let now = cx.background_executor().now();
+    fn run(&self, cx: &ClientUi) -> Option<(Size, f32)> {
+        let now = cx.clock().now();
         let mut glide = self.state.0.borrow_mut();
         if let Some(key) = self.key {
             glide.retarget(key, now, cx);
         }
-        let (from, progress) = match self.owner {
-            Some((from, progress)) => (from?, progress),
-            None => {
-                let (from, at) = glide.run?;
-                let progress =
-                    crate::motion::Curve::STEP.progress(now.saturating_duration_since(at));
-                if progress >= 1. && glide.content.is_some() {
-                    glide.run = None;
-                    return None;
-                }
-                (from, progress)
-            }
-        };
+        if let Some((from, progress)) = self.owner {
+            return (progress < 1.).then_some((from?, progress));
+        }
+        let (from, at) = glide.run?;
+        let progress = crate::motion::Curve::STEP.progress(now.saturating_duration_since(at));
         if progress >= 1. {
+            glide.run = None;
             return None;
         }
-        Some(lerp(
-            from,
-            glide.content.unwrap_or(from),
-            progress,
-            self.axes,
-        ))
+        Some((from, progress))
     }
 }
 
-pub(crate) enum GlideLayout {
-    Plain,
-    Clipped,
+impl crate::scene::Control for SizeGlide {
+    fn compose(self, _: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
+        let run = self.run(cx);
+        let axes = self.axes;
+        let state = self.state;
+        block()
+            .when(axes == GlideAxes::Height, |this| this.fill_width().fixed())
+            .when(run.is_some(), |this| this.clip())
+            .layout_children(Resize { run, axes })
+            .child(self.child)
+            .widget()
+            .positioned(move |at, window, _| state.painted_at(at.bounds().size(), window))
+    }
 }
 
-impl Element for SizeGlide {
-    crate::element_head!(GlideLayout, ());
+struct Resize {
+    run: Option<(Size, f32)>,
+    axes: GlideAxes,
+}
 
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, GlideLayout) {
-        match self.glided(cx) {
-            Some(glided) => {
-                let mut style = Style::default();
-                style.size.width = match self.axes {
-                    GlideAxes::Height => relative(1.).into(),
-                    GlideAxes::Width | GlideAxes::Both => glided.width.into(),
-                };
-                style.size.height = glided.height.into();
-                style.flex_shrink = 0.;
-                (window.request_layout(style, None, cx), GlideLayout::Clipped)
-            }
-            None => (self.child.request_layout(window, cx), GlideLayout::Plain),
+impl Element for Resize {
+    fn layout(&mut self, limits: Limits, children: &mut LayoutChildren) -> Size {
+        let mut content = Size::default();
+        let mut child_limits = Limits::loose(Size::new(f32::INFINITY, f32::INFINITY));
+        if self.axes == GlideAxes::Height {
+            child_limits.min.width = limits.min.width;
+            child_limits.max.width = limits.max.width;
+        } else if self.axes == GlideAxes::Width {
+            child_limits.min.height = limits.min.height;
+            child_limits.max.height = limits.max.height;
         }
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        layout: &mut GlideLayout,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        match layout {
-            GlideLayout::Plain => {
-                self.child.prepaint(window, cx);
-            }
-            GlideLayout::Clipped => {
-                let width = match self.axes {
-                    GlideAxes::Height => AvailableSpace::Definite(bounds.size.width),
-                    GlideAxes::Width | GlideAxes::Both => AvailableSpace::MaxContent,
-                };
-                let content =
-                    self.child
-                        .layout_as_root(size(width, AvailableSpace::MinContent), window, cx);
-                self.state.0.borrow_mut().content = Some(content);
-                window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                    self.child.prepaint_at(bounds.origin, window, cx);
-                });
-            }
+        for i in 0..children.len() {
+            let size = children.measure(i, child_limits);
+            children.place(i, size.into());
+            content.width = content.width.max(size.width);
+            content.height = content.height.max(size.height);
         }
-        self.state.painted_at(bounds.size, window);
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        layout: &mut GlideLayout,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        match layout {
-            GlideLayout::Plain => self.child.paint(window, cx),
-            GlideLayout::Clipped => {
-                window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                    self.child.paint(window, cx);
-                });
-            }
-        }
+        limits.constrain(
+            self.run
+                .map_or(content, |(from, p)| lerp(from, content, p, self.axes)),
+        )
     }
 }

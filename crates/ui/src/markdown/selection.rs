@@ -1,13 +1,10 @@
 use crate::ui_prelude::*;
 use std::{cell::RefCell, ops::RangeInclusive, rc::Rc};
 
-use gpui::{
-    BorderStyle, Bounds, ClipboardItem, Edges, EntityId, FocusHandle, Half as _, Hitbox,
-    HitboxBehavior, LongPressEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PlatformInput, Point, RenderOnce, ScrollDelta, ScrollEvent, TextLayout,
-    TouchPhase, WeakEntity, canvas, point, quad,
-};
-use gpui_base::{GlobalState, SelectionEdge};
+use crate::scene::{Control, PointerButton};
+use crate::session::{Focus, ModelId, WeakModel};
+use crate::touch_selection::SelectionEdge;
+use fuju::{Event, LayoutRef, Point, PointerKind, Rect, Target, Touch};
 
 use super::{
     nodes::{BlockNode, TextPosition, VisibleText},
@@ -91,59 +88,84 @@ impl EntryText for BlockNode {
     }
 }
 
-pub(crate) type EntryNodes = Rc<dyn Fn(RangeInclusive<u64>, &App) -> Vec<(u64, Rc<dyn EntryText>)>>;
+pub(crate) type EntryNodes =
+    Rc<dyn Fn(RangeInclusive<u64>, &ClientUi) -> Vec<(u64, Rc<dyn EntryText>)>>;
 
 pub(crate) struct PaintedRun {
     pub(crate) origin: RunOrigin,
-    pub(crate) text: SharedString,
-    pub(crate) layout: TextLayout,
-    pub(crate) bounds: Bounds<Pixels>,
-    pub(crate) visible: Bounds<Pixels>,
+    pub(crate) text: SmolStr,
+    pub(crate) layout: LayoutRef,
+    pub(crate) at: usize,
 }
 
 #[derive(Clone, Default)]
 pub(crate) struct PaintedRuns(Rc<RefCell<Vec<PaintedRun>>>);
 
 impl PaintedRuns {
-    pub(crate) fn clear(&self) {
-        self.0.borrow_mut().clear();
-    }
-
     pub(crate) fn push(&self, run: PaintedRun) {
-        self.0.borrow_mut().push(run);
+        let mut runs = self.0.borrow_mut();
+        if runs.len() == runs.capacity() {
+            runs.retain(|r| r.layout.attached());
+        }
+        runs.push(run);
     }
 
     pub(crate) fn borrow(&self) -> std::cell::Ref<'_, Vec<PaintedRun>> {
+        self.0.borrow_mut().retain(|r| r.layout.attached());
         self.0.borrow()
     }
 
-    fn char_at(&self, window_point: Point<Pixels>) -> Option<TextPosition> {
-        let runs = self.0.borrow();
-        let run = runs.iter().find(|run| run.bounds.contains(&window_point))?;
-        let offset = run.layout.index_for_position(window_point).ok()?;
-        Some(run.origin.position(offset))
+    fn char_at(&self, point: Point) -> Option<TextPosition> {
+        self.borrow().iter().find_map(|run| {
+            let offset = run.layout.text()?.character_at(point)?;
+            (run.at..run.at + run.text.len())
+                .contains(&offset)
+                .then(|| run.origin.position(offset - run.at))
+        })
     }
 
-    fn position_at(&self, window_point: Point<Pixels>) -> Option<TextPosition> {
-        let runs = self.0.borrow();
-        let distance = |bounds: &Bounds<Pixels>| {
-            let dx = (bounds.left() - window_point.x)
-                .max(window_point.x - bounds.right())
-                .max(px(0.));
-            let dy = (bounds.top() - window_point.y)
-                .max(window_point.y - bounds.bottom())
-                .max(px(0.));
-            dx.as_f32().hypot(dy.as_f32())
-        };
-        let run = runs
+    fn position_at(&self, point: Point) -> Option<TextPosition> {
+        let runs = self.borrow();
+        let (run, bounds, _) = runs
             .iter()
-            .min_by(|a, b| distance(&a.bounds).total_cmp(&distance(&b.bounds)))?;
-        let offset = if window_point.y < run.bounds.top() {
+            .filter_map(|run| {
+                let mut bounds = run.layout.geometry()?.bounds;
+                if let Some(layout) = run.layout.text()
+                    && (run.at != 0
+                        || layout
+                            .layout
+                            .lines
+                            .last()
+                            .is_some_and(|l| l.range.end > run.text.len()))
+                {
+                    bounds = layout
+                        .selection(run.at..run.at + run.text.len())
+                        .min_by(|a, b| {
+                            let distance = |r: &Rect| {
+                                (r.x - point.x)
+                                    .max(point.x - r.right())
+                                    .max(0.)
+                                    .hypot((r.y - point.y).max(point.y - r.bottom()).max(0.))
+                            };
+                            distance(a).total_cmp(&distance(b))
+                        })?;
+                }
+                let dx = (bounds.x - point.x).max(point.x - bounds.right()).max(0.);
+                let dy = (bounds.y - point.y).max(point.y - bounds.bottom()).max(0.);
+                Some((run, bounds, dx.hypot(dy)))
+            })
+            .min_by(|a, b| a.2.total_cmp(&b.2))?;
+        let offset = if point.y < bounds.y {
             0
-        } else if window_point.y >= run.bounds.bottom() {
+        } else if point.y >= bounds.bottom() {
             run.text.len()
         } else {
-            nearest_boundary(&run.text, &run.layout, window_point)
+            run.layout
+                .text()?
+                .hit(point)?
+                .offset
+                .saturating_sub(run.at)
+                .min(run.text.len())
         };
         Some(run.origin.position(offset))
     }
@@ -156,11 +178,11 @@ enum Unit {
 }
 
 #[derive(Default)]
-struct Touch {
+struct SelectionTouch {
     active: bool,
     menu_open: bool,
     panning: bool,
-    dragging: Option<(SelectionEdge, Point<Pixels>)>,
+    dragging: Option<(SelectionEdge, Point)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,28 +200,27 @@ pub struct SelectionDocument {
     unit: Option<(Unit, DocPoint, DocPoint)>,
     entries: EntryNodes,
     frame: Rc<RefCell<Frame>>,
-    touch: Touch,
+    touch: SelectionTouch,
     scrolled: bool,
-    auto_scroll: gpui_base::AutoScroll,
+    auto_scroll: crate::scroll::EdgeScroll,
 }
 
 #[derive(Default)]
 struct Frame {
-    viewport: Option<Bounds<Pixels>>,
+    area: Option<(LayoutRef, Target)>,
     participants: Vec<Participant>,
-    edges: (Option<Bounds<Pixels>>, Option<Bounds<Pixels>>),
 }
 
 struct Participant {
     entry: u64,
-    bounds: Bounds<Pixels>,
-    view: EntityId,
-    focus: FocusHandle,
+    layout: LayoutRef,
+    view: ModelId,
+    focus: Focus,
     runs: PaintedRuns,
 }
 
-impl gpui::EventEmitter<SelectionGesture> for SelectionDocument {}
-impl gpui::EventEmitter<SelectionChanged> for SelectionDocument {}
+impl crate::session::Emits<SelectionGesture> for SelectionDocument {}
+impl crate::session::Emits<SelectionChanged> for SelectionDocument {}
 
 impl SelectionDocument {
     pub(crate) fn new(entries: EntryNodes) -> Self {
@@ -210,7 +231,7 @@ impl SelectionDocument {
             unit: None,
             entries,
             frame: Rc::default(),
-            touch: Touch::default(),
+            touch: SelectionTouch::default(),
             scrolled: false,
             auto_scroll: Default::default(),
         }
@@ -233,17 +254,17 @@ impl SelectionDocument {
         self.gesture.is_none()
     }
 
-    fn pointer_anchor(&self) -> Option<Bounds<Pixels>> {
+    fn pointer_anchor(&self) -> Option<Rect> {
         if self.touch.active || self.scrolled || !self.settled() || !self.has_selection() {
             return None;
         }
-        match self.frame.borrow().edges {
-            (Some(start), Some(end)) => Some(start.union(&end)),
+        match self.edges() {
+            (Some(start), Some(end)) => Some(start.union(end)),
             (edge, None) | (None, edge) => edge,
         }
     }
 
-    pub fn selected_text(&self, cx: &App) -> String {
+    pub fn selected_text(&self, cx: &ClientUi) -> String {
         let Some((start, end)) = self.span() else {
             return String::new();
         };
@@ -267,7 +288,10 @@ impl SelectionDocument {
             .join("\n")
     }
 
-    pub(crate) fn selected_span(&self, cx: &App) -> Option<(u64, std::ops::Range<usize>, String)> {
+    pub(crate) fn selected_span(
+        &self,
+        cx: &ClientUi,
+    ) -> Option<(u64, std::ops::Range<usize>, String)> {
         let (start, end) = self.span()?;
         if start.entry != end.entry {
             return None;
@@ -286,7 +310,7 @@ impl SelectionDocument {
         Some((start.entry, from..from + passage.len(), passage.to_owned()))
     }
 
-    pub fn clear(&mut self, cx: &mut Context<Self>) {
+    pub fn clear(&mut self, cx: &mut ModelCx<Self>) {
         if self.anchor.is_none() && !self.touch.active {
             return;
         }
@@ -294,11 +318,11 @@ impl SelectionDocument {
         self.focus = None;
         self.set_gesture(None, cx);
         self.unit = None;
-        self.touch = Touch::default();
+        self.touch = SelectionTouch::default();
         self.changed(cx);
     }
 
-    pub(crate) fn move_entries(&mut self, by: i64, cx: &mut Context<Self>) {
+    pub(crate) fn move_entries(&mut self, by: i64, cx: &mut ModelCx<Self>) {
         if by == 0 || (self.anchor.is_none() && self.gesture.is_none() && self.unit.is_none()) {
             return;
         }
@@ -326,7 +350,7 @@ impl SelectionDocument {
         }
     }
 
-    pub(crate) fn select_entry(&mut self, entry: u64, cx: &mut Context<Self>) {
+    pub(crate) fn select_entry(&mut self, entry: u64, cx: &mut ModelCx<Self>) {
         let Some((start, end)) = (self.entries)(entry..=entry, cx)
             .into_iter()
             .next()
@@ -376,23 +400,24 @@ impl SelectionDocument {
         )
     }
 
-    fn changed(&self, cx: &mut Context<Self>) {
-        let views: Vec<EntityId> = self
+    fn changed(&self, cx: &mut ModelCx<Self>) {
+        let views: Vec<ModelId> = self
             .frame
             .borrow()
             .participants
             .iter()
+            .filter(|participant| participant.layout.attached())
             .map(|participant| participant.view)
             .collect();
-        let app: &mut App = cx;
+        let app: &mut ClientUi = cx;
         for view in views {
-            app.notify(view);
+            app.invalidate(view);
         }
         cx.emit(SelectionChanged);
-        cx.notify();
+        cx.changed();
     }
 
-    fn set(&mut self, anchor: DocPoint, focus: DocPoint, cx: &mut Context<Self>) {
+    fn set(&mut self, anchor: DocPoint, focus: DocPoint, cx: &mut ModelCx<Self>) {
         if self.anchor.as_ref() == Some(&anchor) && self.focus.as_ref() == Some(&focus) {
             return;
         }
@@ -402,45 +427,45 @@ impl SelectionDocument {
         self.changed(cx);
     }
 
-    fn point_at(&self, window_point: Point<Pixels>) -> Option<DocPoint> {
+    fn point_at(&self, window_point: Point) -> Option<DocPoint> {
         let frame = self.frame.borrow();
+        let participants = || {
+            frame
+                .participants
+                .iter()
+                .filter_map(|p| Some((p, p.layout.geometry()?.bounds)))
+        };
         let y = window_point.y;
-        let on = frame
-            .participants
-            .iter()
-            .find(|p| p.bounds.top() <= y && y < p.bounds.bottom());
-        if let Some(participant) = on
-            && let Some(position) = participant.runs.position_at(window_point)
+        if let Some((p, _)) =
+            participants().find(|(_, bounds)| bounds.y <= y && y < bounds.bottom())
+            && let Some(position) = p.runs.position_at(window_point)
         {
             return Some(DocPoint {
-                entry: participant.entry,
+                entry: p.entry,
                 position,
             });
         }
-        let above = frame
-            .participants
-            .iter()
-            .filter(|p| p.bounds.top() <= y)
-            .max_by_key(|p| p.bounds.bottom().as_f32().to_bits());
-        if let Some(above) = above {
+        if let Some((above, _)) = participants()
+            .filter(|(_, r)| r.y <= y)
+            .max_by(|a, b| a.1.bottom().total_cmp(&b.1.bottom()))
+        {
             return Some(DocPoint {
                 entry: above.entry,
                 position: TextPosition::end(),
             });
         }
-        frame
-            .participants
-            .iter()
-            .min_by_key(|p| p.bounds.top().as_f32().to_bits())
-            .map(|below| DocPoint {
-                entry: below.entry,
+        participants()
+            .min_by(|a, b| a.1.y.total_cmp(&b.1.y))
+            .map(|(p, _)| DocPoint {
+                entry: p.entry,
                 position: TextPosition::start(),
             })
     }
 
-    fn char_at(&self, window_point: Point<Pixels>) -> Option<DocPoint> {
+    fn char_at(&self, window_point: Point) -> Option<DocPoint> {
         let frame = self.frame.borrow();
         frame.participants.iter().find_map(|participant| {
+            participant.layout.geometry()?;
             let position = participant.runs.char_at(window_point)?;
             Some(DocPoint {
                 entry: participant.entry,
@@ -449,14 +474,14 @@ impl SelectionDocument {
         })
     }
 
-    fn segment_text(&self, point: &DocPoint, cx: &App) -> Option<String> {
+    fn segment_text(&self, point: &DocPoint, cx: &ClientUi) -> Option<String> {
         let (_, node) = (self.entries)(point.entry..=point.entry, cx)
             .into_iter()
             .next()?;
         node.segment_text(&point.position.path, point.position.line)
     }
 
-    fn unit_at(&self, unit: Unit, point: &DocPoint, cx: &App) -> Option<(DocPoint, DocPoint)> {
+    fn unit_at(&self, unit: Unit, point: &DocPoint, cx: &ClientUi) -> Option<(DocPoint, DocPoint)> {
         let text = self.segment_text(point, cx)?;
         let range = match unit {
             Unit::Word => word_at(&text, point.position.offset, cx)?,
@@ -472,8 +497,8 @@ impl SelectionDocument {
         Some((at(range.start), at(range.end)))
     }
 
-    fn press(&mut self, point: DocPoint, extend: bool, cx: &mut Context<Self>) {
-        self.touch = Touch::default();
+    fn press(&mut self, point: DocPoint, extend: bool, cx: &mut ModelCx<Self>) {
+        self.touch = SelectionTouch::default();
         if extend && let Some(unit) = self.unit.clone() {
             self.set_gesture(Some(point.clone()), cx);
             self.extend_unit(unit, point, cx);
@@ -488,8 +513,8 @@ impl SelectionDocument {
         self.set(anchor, point, cx);
     }
 
-    fn select_unit(&mut self, unit: Unit, point: &DocPoint, cx: &mut Context<Self>) -> bool {
-        self.touch = Touch::default();
+    fn select_unit(&mut self, unit: Unit, point: &DocPoint, cx: &mut ModelCx<Self>) -> bool {
+        self.touch = SelectionTouch::default();
         self.set_gesture(None, cx);
         let Some((start, end)) = self.unit_at(unit, point, cx) else {
             self.unit = None;
@@ -500,7 +525,7 @@ impl SelectionDocument {
         true
     }
 
-    fn hold_unit(&mut self, cx: &mut Context<Self>) {
+    fn hold_unit(&mut self, cx: &mut ModelCx<Self>) {
         let start = self.unit.as_ref().map(|(_, start, _)| start.clone());
         self.set_gesture(start, cx);
     }
@@ -509,7 +534,7 @@ impl SelectionDocument {
         &mut self,
         (unit, start, end): (Unit, DocPoint, DocPoint),
         point: DocPoint,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let (anchor, focus) = if point < start {
             let edge = self.unit_at(unit, &point, cx).map(|(edge, _)| edge);
@@ -523,7 +548,7 @@ impl SelectionDocument {
         self.set(anchor, focus, cx);
     }
 
-    fn drag(&mut self, point: DocPoint, cx: &mut Context<Self>) {
+    fn drag(&mut self, point: DocPoint, cx: &mut ModelCx<Self>) {
         let Some(anchor) = self.gesture.clone() else {
             return;
         };
@@ -533,11 +558,11 @@ impl SelectionDocument {
         }
     }
 
-    fn release(&mut self, cx: &mut Context<Self>) {
+    fn release(&mut self, cx: &mut ModelCx<Self>) {
         self.set_gesture(None, cx);
     }
 
-    fn set_gesture(&mut self, gesture: Option<DocPoint>, cx: &mut Context<Self>) {
+    fn set_gesture(&mut self, gesture: Option<DocPoint>, cx: &mut ModelCx<Self>) {
         let (held, was_held) = (gesture.is_some(), self.gesture.is_some());
         self.gesture = gesture;
         if !held {
@@ -553,13 +578,13 @@ impl SelectionDocument {
         }
     }
 
-    fn selection_focus(&self) -> Option<FocusHandle> {
+    fn selection_focus(&self) -> Option<Focus> {
         let (start, _) = self.span()?;
         self.frame
             .borrow()
             .participants
             .iter()
-            .find(|p| p.entry == start.entry)
+            .find(|p| p.entry == start.entry && p.layout.attached())
             .map(|p| p.focus.clone())
     }
 
@@ -567,8 +592,7 @@ impl SelectionDocument {
         if !self.touch.active {
             return None;
         }
-        let frame = self.frame.borrow();
-        let (start, end) = frame.edges;
+        let (start, end) = self.edges();
         let fallback = start.or(end)?;
         Some(TouchSelectionLayout {
             start: start.unwrap_or(fallback),
@@ -580,84 +604,85 @@ impl SelectionDocument {
         })
     }
 
-    pub(crate) fn register_edge(
-        &self,
-        entry: u64,
-        origin: &RunOrigin,
-        range: &std::ops::Range<usize>,
-        layout: &TextLayout,
-        visible: Bounds<Pixels>,
-    ) {
-        if !self.touch.active && self.scrolled {
-            return;
-        }
+    fn edges(&self) -> (Option<Rect>, Option<Rect>) {
         let Some((start, end)) = self.span() else {
-            return;
+            return (None, None);
         };
-        let caret = |offset| {
-            layout
-                .position_for_index(offset)
-                .map(|origin| Bounds::new(origin, gpui::size(px(0.), layout.line_height())))
-                .filter(|caret| visible.contains(&caret.center()))
+        let frame = self.frame.borrow();
+        let caret = |point: &DocPoint, at_end: bool| {
+            frame
+                .participants
+                .iter()
+                .filter(|p| p.entry == point.entry && p.layout.attached())
+                .find_map(|p| {
+                    p.runs.borrow().iter().find_map(|run| {
+                        let origin = &run.origin;
+                        let local = point.position.offset.checked_sub(origin.base)?;
+                        if origin.position(local) != point.position
+                            || local > run.text.len()
+                            || (at_end && local == 0)
+                            || (!at_end && local == run.text.len())
+                        {
+                            return None;
+                        }
+                        let layout = run.layout.text()?;
+                        let caret = layout.caret(fuju::TextHit {
+                            offset: run.at + local,
+                            affinity: if at_end {
+                                fuju::Affinity::Upstream
+                            } else {
+                                fuju::Affinity::Downstream
+                            },
+                        });
+                        layout.visible_at(caret.center()).then_some(caret)
+                    })
+                })
         };
-        let mut frame = self.frame.borrow_mut();
-        let point = |offset| DocPoint {
-            entry,
-            position: origin.position(offset),
-        };
-        if point(range.start) == *start {
-            frame.edges.0 = caret(range.start);
-        }
-        if point(range.end) == *end {
-            frame.edges.1 = caret(range.end);
-        }
+        (caret(start, false), caret(end, true))
     }
 
-    pub(crate) fn register_participant(
+    pub(crate) fn participant(
         &self,
         entry: u64,
-        bounds: Bounds<Pixels>,
-        view: EntityId,
-        focus: &FocusHandle,
-        runs: &PaintedRuns,
-    ) {
-        let mut frame = self.frame.borrow_mut();
-        frame.participants.retain(|p| p.view != view);
-        frame.participants.push(Participant {
-            entry,
-            bounds,
-            view,
-            focus: focus.clone(),
-            runs: runs.clone(),
-        });
-    }
-
-    fn begin_frame(&self, viewport: Bounds<Pixels>) {
-        let mut frame = self.frame.borrow_mut();
-        frame.participants.clear();
-        frame.edges = (None, None);
-        frame.viewport = Some(viewport);
+        view: ModelId,
+        focus: Focus,
+        runs: PaintedRuns,
+    ) -> impl FnOnce(LayoutRef, Target) + use<> {
+        let frame = self.frame.clone();
+        move |layout, _| {
+            let mut frame = frame.borrow_mut();
+            frame
+                .participants
+                .retain(|p| p.view != view && p.layout.attached());
+            frame.participants.push(Participant {
+                entry,
+                layout,
+                view,
+                focus,
+                runs,
+            });
+        }
     }
 
     fn touch_drag(
         &mut self,
         edge: SelectionEdge,
-        phase: TouchPhase,
-        position: Point<Pixels>,
-        cx: &mut Context<Self>,
+        phase: Touch,
+        position: Point,
+        cx: &mut ModelCx<Self>,
     ) {
         match phase {
-            TouchPhase::Started => {
+            Touch::Start => {
                 let caret = match edge {
-                    SelectionEdge::Start => self.frame.borrow().edges.0,
-                    SelectionEdge::End => self.frame.borrow().edges.1,
+                    SelectionEdge::Start => self.edges().0,
+                    SelectionEdge::End => self.edges().1,
                 };
                 let offset = caret.map_or(Point::default(), |caret| caret.center() - position);
                 self.touch.dragging = Some((edge, offset));
                 self.unit = None;
-                cx.notify();
+                cx.changed();
             }
-            TouchPhase::Moved => {
+            Touch::Move => {
                 let Some((_, offset)) = self.touch.dragging else {
                     return;
                 };
@@ -673,7 +698,7 @@ impl SelectionDocument {
                     _ => {}
                 }
             }
-            TouchPhase::Ended | TouchPhase::Cancelled => {
+            Touch::End | Touch::Cancel => {
                 self.touch.dragging = None;
                 self.touch.menu_open = true;
                 self.changed(cx);
@@ -682,7 +707,7 @@ impl SelectionDocument {
     }
 }
 
-fn word_at(text: &str, offset: usize, cx: &App) -> Option<std::ops::Range<usize>> {
+fn word_at(text: &str, offset: usize, cx: &ClientUi) -> Option<std::ops::Range<usize>> {
     let offset = floor_boundary(text, offset);
     if offset >= text.len() {
         return None;
@@ -752,20 +777,19 @@ fn floor_boundary(text: &str, offset: usize) -> usize {
     offset
 }
 
-#[derive(IntoElement)]
 pub struct SelectionArea {
-    document: Entity<SelectionDocument>,
-    child: AnyElement,
-    base: gpui::Div,
+    document: Model<SelectionDocument>,
+    child: Widget,
+    base: crate::scene::Block,
     items: Vec<EditMenuItem>,
 }
 
 impl SelectionArea {
-    pub fn new(document: &Entity<SelectionDocument>, child: impl IntoElement) -> Self {
+    pub fn new(document: &Model<SelectionDocument>, child: impl IntoWidget) -> Self {
         Self {
             document: document.clone(),
-            child: child.into_any_element(),
-            base: div(),
+            child: child.widget(),
+            base: block(),
             items: Vec::new(),
         }
     }
@@ -776,39 +800,105 @@ impl SelectionArea {
     }
 }
 
-impl gpui::Styled for SelectionArea {
-    fn style(&mut self) -> &mut gpui::StyleRefinement {
+impl crate::scene::Decorate for SelectionArea {
+    fn style(&mut self) -> &mut crate::scene::Skin {
         self.base.style()
     }
 }
 
-impl RenderOnce for SelectionArea {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl Control for SelectionArea {
+    fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
         let document = self.document;
-        let listener = {
-            let document = document.clone();
-            let prepaint_document = document.clone();
-            canvas(
-                move |bounds, window, cx| {
-                    let viewport = window.content_mask().bounds;
-                    prepaint_document.read(cx).begin_frame(viewport);
-                    window.insert_hitbox(bounds, HitboxBehavior::Normal)
-                },
-                move |_, hitbox, window, _| listen(&document, hitbox, window),
-            )
-            .absolute()
-            .size_full()
-        };
+        let frame = document.read(cx).frame.clone();
+        let area=self.base
+            .bind_layout(move|layout,target|frame.borrow_mut().area=Some((layout,target)))
+            .on_press_outside(clone_move!(document=>move |_,_,cx|{
+                if document.read(cx).touch.active{document.update(cx,|s,cx|s.clear(cx));}
+            }))
+            .on_input(true,clone_move!(document=>move|event,info,window,cx|{
+                match event {
+                    Event::Scroll{..}|Event::Touch{..} if document.read(cx).gesture.is_none()=>{
+                        if !document.read(cx).touch.active {
+                            if document.read(cx).pointer_anchor().is_some(){
+                                document.update(cx, |doc,cx|{doc.scrolled=true;doc.changed(cx);});
+                            }
+                        } else {
+                            let panning=matches!(event,Event::Touch{phase:Touch::Move,..});
+                            if document.read(cx).touch.panning!=panning{
+                                document.update(cx,|doc,cx|{doc.touch.panning=panning;doc.changed(cx);});
+                            }
+                        }
+                    }
+                    Event::PointerMove(_) if document.read(cx).gesture.is_some() && !document.read(cx).touch.active=>{
+                        if cx.has_active_drag(){document.update(cx, |doc,cx|doc.release(cx));}
+                        else{follow(&document,info.position,cx);}
+                    }
+                    Event::PointerUp{button:PointerButton::Primary,..}|Event::PointerCancel if document.read(cx).gesture.is_some()&&!document.read(cx).touch.active=>{
+                        document.update(cx,|doc,cx|doc.release(cx));
+                        focus_selection(&document,window,cx);
+                    }
+                    Event::Touch{phase,..} if document.read(cx).touch.active && document.read(cx).gesture.is_some()=>{
+                        match phase {
+                            Touch::Move=> follow(&document,info.position,cx),
+                            Touch::End|Touch::Cancel=>{
+                                document.update(cx, |doc,cx|{
+                                    doc.set_gesture(None,cx);
+                                    doc.touch.menu_open=true;
+                                    doc.changed(cx);
+                                });
+                                focus_selection(&document,window,cx);
+                            }
+                            Touch::Start=>return,
+                        }
+                        cx.stop_propagation();
+                    }
+                    _=>{}
+                }
+            }))
+            .on_input(false,clone_move!(document=>move |event,info,window,cx|{
+                match event {
+                    Event::PointerDown{button:PointerButton::Primary,..}=>{
+                        if info.pointer==PointerKind::Touch{
+                            document.update(cx, |doc,cx|doc.clear(cx));
+                        }else if info.clicks>1{
+                            let unit=if info.clicks==2{Unit::Word}else{Unit::Line};
+                            if let Some(point)=document.read(cx).char_at(info.position){
+                                document.update(cx,|doc,cx|{
+                                    if doc.select_unit(unit,&point,cx){doc.hold_unit(cx);}
+                                });
+                                focus_selection(&document,window,cx);
+                            }
+                        }else if let Some(point)=document.read(cx).point_at(info.position){
+                            document.update(cx,|doc,cx|doc.press(point,info.modifiers.shift,cx));
+                        }else{
+                            document.update(cx,|doc,cx|doc.clear(cx));
+                        }
+                    }
+                    Event::LongPress{..}=>{
+                        let Some(point)=document.read(cx).char_at(info.position) else{return};
+                        let selected=document.update(cx,|doc,cx|{
+                            if !doc.select_unit(Unit::Word,&point,cx){return false}
+                            let start=doc.span().map(|(start,_)|start.clone());
+                            doc.set_gesture(start,cx);
+                            doc.touch.active=doc.has_selection();
+                            doc.touch.active
+                        });
+                        if selected{
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            cx.haptic(crate::session::Haptic::LongPress);
+                        }
+                    }
+                    _=>{}
+                }
+            }));
         let touch = {
             let source = document.clone();
             let drag = document.clone();
             let copy = document.clone();
             let select_all = document.clone();
             TouchSelectionOverlay::new(
-                (
-                    "document-touch-selection",
-                    document.entity_id().as_u64() as usize,
-                ),
+                ("document-touch-selection", document.id().as_u64() as usize),
                 move |_, cx| source.read(cx).touch_layout(),
             )
             .handles(move |edge, phase, position, _, cx| {
@@ -820,11 +910,11 @@ impl RenderOnce for SelectionArea {
                 EditMenuItem::new("copy", tr_s!("edit_menu.copy"), move |_, cx| {
                     let text = copy.read(cx).selected_text(cx);
                     if !text.is_empty() {
-                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        cx.copy_text(text);
                     }
                     copy.update(cx, |document, cx| {
                         document.touch.menu_open = false;
-                        cx.notify();
+                        cx.changed();
                     });
                 }),
                 EditMenuItem::new("select-all", tr_s!("edit_menu.select_all"), move |_, cx| {
@@ -844,282 +934,83 @@ impl RenderOnce for SelectionArea {
             EditMenu::new(
                 (
                     "document-pointer-selection",
-                    document.entity_id().as_u64() as usize,
+                    document.id().as_u64() as usize,
                 ),
                 anchor,
             )
             .pointer()
             .items(self.items)
         });
-        let follow = {
-            let document = document.clone();
-            let view = window.current_view();
-            canvas(
-                |_, _, _| (),
-                move |_, _, _, cx| {
-                    if document.read(cx).pointer_anchor() != anchor {
-                        cx.notify(view);
-                    }
-                },
-            )
-            .absolute()
-        };
         kids!(
-            self.base.relative().on_action(
-                clone_move!(document => move |_: &gpui_base::input::Copy, _, cx| {
+            area.on_action(
+                clone_move!(document => move |_: &crate::widgets::input::Copy, _, cx| {
                     let text = document.read(cx).selected_text(cx);
                     if text.is_empty() {
                         cx.propagate();
                         return;
                     }
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    cx.copy_text(text);
                 })
             ),
-            listener,
             self.child,
-            follow,
             ..touch,
             ..pointer
         )
     }
 }
 
-fn listen(document: &Entity<SelectionDocument>, hitbox: Hitbox, window: &mut Window) {
-    window.on_mouse_event(
-        clone_move!(document => move |event: &ScrollEvent, phase, _, cx| {
-            if !phase.capture() {
-                return;
-            }
-            if !document.read(cx).touch.active {
-                if document.read(cx).pointer_anchor().is_some() {
-                    document.update(cx, |document, cx| {
-                        document.scrolled = true;
-                        document.changed(cx);
-                    });
-                }
-                return;
-            }
-            let panning = matches!(event.touch_phase, TouchPhase::Started | TouchPhase::Moved);
-            document.update(cx, |document, cx| {
-                if document.touch.panning != panning {
-                    document.touch.panning = panning;
-                    document.changed(cx);
-                }
-            });
-        }),
-    );
-    window.on_mouse_event(
-        clone_move!(document, hitbox => move |event: &MouseDownEvent, phase, window, cx| {
-            if !phase.bubble() || event.button != MouseButton::Left || !hitbox.is_hovered(window) {
-                return;
-            }
-            GlobalState::init(cx);
-            if GlobalState::is_touch_press(cx) {
-                document.update(cx, |document, cx| document.clear(cx));
-                return;
-            }
-            if event.click_count > 1 {
-                let unit = if event.click_count == 2 {
-                    Unit::Word
-                } else {
-                    Unit::Line
-                };
-                if let Some(point) = document.read(cx).char_at(event.position) {
-                    document.update(cx, |document, cx| {
-                        if document.select_unit(unit, &point, cx) {
-                            document.hold_unit(cx);
-                        }
-                    });
-                    focus_selection(&document, window, cx);
-                }
-                return;
-            }
-            let Some(point) = document.read(cx).point_at(event.position) else {
-                document.update(cx, |document, cx| document.clear(cx));
-                return;
-            };
-            document.update(cx, |document, cx| {
-                document.press(point, event.modifiers.shift, cx)
-            });
-        }),
-    );
-    window.on_mouse_event(
-        clone_move!(document => move |event: &MouseMoveEvent, phase, window, cx| {
-            if !phase.capture() || document.read(cx).gesture.is_none() {
-                return;
-            }
-            if event.pressed_button != Some(MouseButton::Left) || cx.has_active_drag() {
-                document.update(cx, |document, cx| document.release(cx));
-                return;
-            }
-            follow(&document, event.position, window, cx);
-        }),
-    );
-    window.on_mouse_event(
-        clone_move!(document => move |event: &MouseUpEvent, phase, window, cx| {
-            if !phase.capture()
-                || event.button != MouseButton::Left
-                || document.read(cx).gesture.is_none()
-            {
-                return;
-            }
-            document.update(cx, |document, cx| document.release(cx));
-            focus_selection(&document, window, cx);
-        }),
-    );
-    window.on_mouse_event(
-        clone_move!(document => move |event: &LongPressEvent, phase, window, cx| {
-            let started = event.phase == TouchPhase::Started;
-            if phase.capture() {
-                if started && !hitbox.is_hovered(window) {
-                    document.update(cx, |document, cx| document.clear(cx));
-                }
-                return;
-            }
-            if started {
-                if window.default_prevented() || !hitbox.is_hovered(window) {
-                    return;
-                }
-                let Some(point) = document.read(cx).char_at(event.start_position) else {
-                    return;
-                };
-                document.update(cx, |document, cx| {
-                    if document.select_unit(Unit::Word, &point, cx) {
-                        let start = document.span().map(|(start, _)| start.clone());
-                        document.set_gesture(start, cx);
-                    }
-                    document.touch.active = document.has_selection();
-                });
-                if document.read(cx).touch.active {
-                    window.capture_long_press(&document);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    crate::haptics::long_press();
-                }
-                return;
-            }
-            if !window.has_long_press_capture(&document) {
-                return;
-            }
-            match event.phase {
-                TouchPhase::Moved => {
-                    if let Some(point) = document.read(cx).point_at(event.position) {
-                        document.update(cx, |document, cx| document.drag(point, cx));
-                    }
-                }
-                _ => {
-                    document.update(cx, |document, cx| {
-                        document.set_gesture(None, cx);
-                        document.touch.menu_open = true;
-                        document.changed(cx);
-                    });
-                    focus_selection(&document, window, cx);
-                }
-            }
-        }),
-    );
-}
-
-fn focus_selection(document: &Entity<SelectionDocument>, window: &mut Window, cx: &mut App) {
+fn focus_selection(document: &Model<SelectionDocument>, window: &mut Surface, cx: &mut ClientUi) {
     if let Some(focus) = document.read(cx).selection_focus() {
         focus.focus(window, cx);
     }
 }
 
-fn follow(
-    document: &Entity<SelectionDocument>,
-    position: Point<Pixels>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    if let Some(point) = document.read(cx).point_at(position) {
-        document.update(cx, |document, cx| document.drag(point, cx));
-    }
-    let handle = window.window_handle();
+fn follow(document: &Model<SelectionDocument>, position: Point, cx: &mut ClientUi) {
     document.update(cx, |document, cx| {
-        let delta = document
+        if let Some(point) = document.point_at(position) {
+            document.drag(point, cx);
+        }
+        let viewport = document
             .frame
             .borrow()
-            .viewport
-            .and_then(|viewport| gpui_base::AutoScroll::compute_delta(position.y, viewport));
-        document
-            .auto_scroll
-            .set(delta, cx, move |delta, document, cx| {
-                let Some(viewport) = document.frame.borrow().viewport else {
-                    return;
-                };
-                let document = cx.weak_entity();
-                cx.defer(move |cx| {
-                    _ = handle.update(cx, |_, window, cx| {
-                        let pointer = window.mouse_position();
-                        window.dispatch_event(
-                            PlatformInput::Scroll(ScrollEvent {
-                                position: clamp_into(pointer, viewport),
-                                delta: ScrollDelta::Pixels(point(px(0.), -delta)),
-                                modifiers: Modifiers::default(),
-                                ..Default::default()
-                            }),
-                            cx,
-                        );
-                        if let Some(document) = document.upgrade()
-                            && let Some(point) = document.read(cx).point_at(pointer)
-                        {
-                            document.update(cx, |document, cx| document.drag(point, cx));
-                        }
-                    });
-                });
-            });
+            .area
+            .as_ref()
+            .and_then(|(area, _)| area.geometry())
+            .map(|g| g.visible);
+        let speed = viewport.and_then(|rect| crate::scroll::EdgeScroll::speed(position.y, rect));
+        document.auto_scroll.pointer = Some(position);
+        document.auto_scroll.set(speed, cx, |delta, document, cx| {
+            let Some(pointer) = document.auto_scroll.pointer else {
+                return;
+            };
+            let Some((layout, target)) = document.frame.borrow().area.clone() else {
+                return;
+            };
+            let Some(area) = layout.geometry() else {
+                document.auto_scroll.stop();
+                return;
+            };
+            let rect = area.visible;
+            if rect.is_empty() {
+                return;
+            }
+            let hit = Point::new(
+                pointer.x.max(rect.x + 1.).min(rect.right() - 1.),
+                pointer.y.max(rect.y + 1.).min(rect.bottom() - 1.),
+            );
+            cx.request(move |_, cx| target.scroll_at(cx, hit, Point::new(0., delta)));
+            if let Some(point) = document.point_at(pointer) {
+                document.drag(point, cx);
+            }
+        });
     });
 }
 
-fn clamp_into(pointer: Point<Pixels>, bounds: Bounds<Pixels>) -> Point<Pixels> {
-    point(
-        pointer
-            .x
-            .max(bounds.left() + px(1.))
-            .min(bounds.right() - px(1.)),
-        pointer
-            .y
-            .max(bounds.top() + px(1.))
-            .min(bounds.bottom() - px(1.)),
-    )
-}
-
-pub(crate) fn nearest_boundary(
-    text: &str,
-    layout: &TextLayout,
-    window_point: Point<Pixels>,
-) -> usize {
-    let offset = match layout.index_for_position(window_point) {
-        Ok(offset) => offset,
-        Err(nearest) => return nearest.min(text.len()),
-    };
-    let Some(next_offset) = text
-        .get(offset..)
-        .and_then(|rest| rest.chars().next())
-        .map(|character| offset + character.len_utf8())
-    else {
-        return offset.min(text.len());
-    };
-    let Some(position) = layout.position_for_index(offset) else {
-        return offset;
-    };
-    let width = layout
-        .position_for_index(next_offset)
-        .filter(|next| next.y == position.y)
-        .map_or_else(|| layout.line_height().half(), |next| next.x - position.x);
-    if window_point.x >= position.x + width.half() {
-        next_offset
-    } else {
-        offset
-    }
-}
-
 pub(crate) fn own_document(
-    state: WeakEntity<MarkdownState>,
-    cx: &mut App,
-) -> Entity<SelectionDocument> {
-    cx.new(|_| {
+    state: WeakModel<MarkdownState>,
+    cx: &mut ClientUi,
+) -> Model<SelectionDocument> {
+    cx.model(|_| {
         SelectionDocument::new(Rc::new(move |range, cx| {
             if !range.contains(&0) {
                 return Vec::new();
@@ -1134,7 +1025,7 @@ pub(crate) fn own_document(
 
 #[derive(Clone)]
 pub(crate) struct Membership {
-    pub(crate) document: Entity<SelectionDocument>,
+    pub(crate) document: Model<SelectionDocument>,
     pub(crate) entry: u64,
 }
 
@@ -1143,24 +1034,9 @@ impl Membership {
         &self,
         origin: &RunOrigin,
         len: usize,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<std::ops::Range<usize>> {
         self.document.read(cx).run_range(self.entry, origin, len)
-    }
-
-    pub(crate) fn register_edge(
-        &self,
-        run: &PaintedRun,
-        selected: &std::ops::Range<usize>,
-        cx: &App,
-    ) {
-        self.document.read(cx).register_edge(
-            self.entry,
-            &run.origin,
-            selected,
-            &run.layout,
-            run.visible,
-        );
     }
 }
 
@@ -1184,80 +1060,13 @@ pub(crate) fn span_in_run(
     (range.start < range.end).then_some(range)
 }
 
-pub(crate) fn paint_selected(
-    selected: &std::ops::Range<usize>,
-    text_layout: &TextLayout,
-    bounds: Bounds<Pixels>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    paint_span(selected, cx.theme().selection, text_layout, bounds, window);
-}
-
-pub(crate) fn paint_span(
-    span: &std::ops::Range<usize>,
-    color: gpui::Hsla,
-    text_layout: &TextLayout,
-    bounds: Bounds<Pixels>,
-    window: &mut Window,
-) {
-    let (Some(start_position), Some(end_position)) = (
-        text_layout.position_for_index(span.start),
-        text_layout.position_for_index(span.end),
-    ) else {
-        return;
-    };
-    let line_height = text_layout.line_height();
-    let paint = |bounds, window: &mut Window| {
-        window.paint_quad(quad(
-            bounds,
-            px(0.),
-            color,
-            Edges::default(),
-            gpui::transparent_black(),
-            BorderStyle::default(),
-        ));
-    };
-    if start_position.y == end_position.y {
-        paint(
-            Bounds::from_corners(
-                start_position,
-                point(end_position.x, end_position.y + line_height),
-            ),
-            window,
-        );
-        return;
-    }
-    paint(
-        Bounds::from_corners(
-            start_position,
-            point(bounds.right(), start_position.y + line_height),
-        ),
-        window,
-    );
-    if end_position.y > start_position.y + line_height {
-        paint(
-            Bounds::from_corners(
-                point(bounds.left(), start_position.y + line_height),
-                point(bounds.right(), end_position.y),
-            ),
-            window,
-        );
-    }
-    paint(
-        Bounds::from_corners(
-            point(bounds.left(), end_position.y),
-            point(end_position.x, end_position.y + line_height),
-        ),
-        window,
-    );
-}
-
 #[cfg(test)]
 mod tests {
     use std::cell::OnceCell;
 
-    use gpui::{Context, Render, TestAppContext, VisualTestContext, size};
+    use crate::scene::Component;
+    use crate::session::ModelCx;
+    use crate::test_frames::Driver;
 
     use super::*;
     use crate::{
@@ -1267,7 +1076,7 @@ mod tests {
 
     use crate::test_frames::{click_draw as tap, draw, long_press_at as long_press};
 
-    fn document_of(markdown: &Entity<MarkdownState>, cx: &App) -> Entity<SelectionDocument> {
+    fn document_of(markdown: &Model<MarkdownState>, cx: &ClientUi) -> Model<SelectionDocument> {
         markdown
             .read(cx)
             .selection
@@ -1277,7 +1086,7 @@ mod tests {
             .clone()
     }
 
-    fn menu_open(markdown: &Entity<MarkdownState>, cx: &mut VisualTestContext) -> Option<bool> {
+    fn menu_open(markdown: &Model<MarkdownState>, cx: &mut Driver) -> Option<bool> {
         cx.update(|_, cx| {
             document_of(markdown, cx)
                 .read(cx)
@@ -1286,42 +1095,38 @@ mod tests {
         })
     }
 
-    fn selected(markdown: &Entity<MarkdownState>, cx: &mut VisualTestContext) -> String {
+    fn selected(markdown: &Model<MarkdownState>, cx: &mut Driver) -> String {
         cx.update(|_, cx| document_of(markdown, cx).read(cx).selected_text(cx))
     }
 
     struct Body {
-        markdown: Entity<MarkdownState>,
+        markdown: Model<MarkdownState>,
     }
 
-    impl Render for Body {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .size_full()
+    impl Component for Body {
+        fn view(&mut self, _: &mut Surface, _: &mut ModelCx<Self>) -> impl IntoWidget {
+            block()
+                .fill()
                 .child(MarkdownView::new(&self.markdown).selectable(true))
         }
     }
 
     fn open_body<'a>(
         text: &str,
-        cx: &'a mut TestAppContext,
-    ) -> (
-        Entity<Body>,
-        Entity<MarkdownState>,
-        &'a mut VisualTestContext,
-    ) {
+        cx: &'a mut Driver,
+    ) -> (Model<Body>, Model<MarkdownState>, &'a mut Driver) {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::markdown::init);
         let text = text.to_string();
         let body = Rc::new(OnceCell::new());
-        let (_, cx) = cx.add_window_view({
+        let (_, cx) = cx.mount({
             let body = body.clone();
             move |window, cx| {
-                let markdown = cx.new(|cx| MarkdownState::new(&text, cx));
-                let view = cx.new(|_| Body { markdown });
+                let markdown = cx.model(|cx| MarkdownState::new(&text, cx));
+                let view = cx.model(|_| Body { markdown });
                 body.set(view.clone()).ok().unwrap();
-                gpui_base::Root::new(view, window, cx)
+                crate::overlay::Root::new(view, window, cx)
             }
         });
         let body = body.get().unwrap().clone();
@@ -1329,10 +1134,9 @@ mod tests {
         (body, markdown, cx)
     }
 
-    #[gpui::test]
-    fn long_press_on_a_message_offers_copy_and_select_all_past_the_viewport(
-        cx: &mut TestAppContext,
-    ) {
+    #[test]
+    fn long_press_on_a_message_offers_copy_and_select_all_past_the_viewport() {
+        let cx = &mut crate::test_frames::Driver::new();
         let paragraphs = (0..40)
             .map(|ix| format!("Paragraph {ix} of the message."))
             .collect::<Vec<_>>();
@@ -1341,73 +1145,71 @@ mod tests {
         let expected =
             paragraphs.join("\n") + "\nfirst line\nsecond line\nname\tvalue\nalpha\tbeta";
         let (_, markdown, cx) = open_body(&text, cx);
-        cx.simulate_resize(size(px(320.), px(120.)));
+        cx.resize(fuju::Size::new(320., 120.));
         draw(cx);
 
-        long_press(cx, point(px(12.), px(8.)));
+        long_press(cx, fuju::Point::new(12., 8.));
         assert_eq!(selected(&markdown, cx), "Paragraph");
-        assert!(cx.debug_bounds("edit-menu-copy").is_some());
-        assert!(cx.debug_bounds("edit-menu-cut").is_none());
-        assert!(cx.debug_bounds("edit-menu-paste").is_none());
+        assert!(cx.bounds("edit-menu-copy").is_some());
+        assert!(cx.bounds("edit-menu-cut").is_none());
+        assert!(cx.bounds("edit-menu-paste").is_none());
 
         tap(cx, "edit-menu-select-all");
         assert_eq!(selected(&markdown, cx), expected);
         tap(cx, "edit-menu-copy");
-        assert_eq!(
-            cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
-            Some(expected)
-        );
-        assert!(cx.debug_bounds("edit-menu").is_none());
+        assert_eq!(cx.clipboard_text(), Some(expected));
+        assert!(cx.bounds("edit-menu").is_none());
     }
 
     struct Page {
-        markdown: Entity<MarkdownState>,
-        textarea: Entity<TextareaState>,
+        markdown: Model<MarkdownState>,
+        textarea: Model<TextareaState>,
     }
 
-    impl Render for Page {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .size_full()
+    impl Component for Page {
+        fn view(&mut self, _: &mut Surface, _: &mut ModelCx<Self>) -> impl IntoWidget {
+            block()
+                .fill()
                 .child(
-                    div()
-                        .h(px(60.))
+                    block()
+                        .height(60.)
                         .child(MarkdownView::new(&self.markdown).selectable(true)),
                 )
-                .child(div().h(px(100.)))
-                .child(div().h(px(60.)).child(Textarea::new(&self.textarea)))
+                .child(block().height(100.))
+                .child(block().height(60.).child(Textarea::new(&self.textarea)))
         }
     }
 
-    #[gpui::test]
-    fn one_touch_selection_at_a_time_between_a_message_and_the_composer(cx: &mut TestAppContext) {
+    #[test]
+    fn one_touch_selection_at_a_time_between_a_message_and_the_composer() {
+        let cx = &mut crate::test_frames::Driver::new();
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::markdown::init);
         let page = Rc::new(OnceCell::new());
-        let (_, cx) = cx.add_window_view({
+        let (_, cx) = cx.mount({
             let page = page.clone();
             move |window, cx| {
                 let textarea =
-                    cx.new(|cx| TextareaState::new(window, cx).default_value("draft text"));
-                let markdown = cx.new(|cx| MarkdownState::new("quick select value", cx));
-                let view = cx.new(|_| Page { markdown, textarea });
+                    cx.model(|cx| TextareaState::new(window, cx).default_value("draft text"));
+                let markdown = cx.model(|cx| MarkdownState::new("quick select value", cx));
+                let view = cx.model(|_| Page { markdown, textarea });
                 page.set(view.clone()).ok().unwrap();
-                gpui_base::Root::new(view, window, cx)
+                crate::overlay::Root::new(view, window, cx)
             }
         });
         let (markdown, textarea) = page
             .get()
             .unwrap()
             .read_with(cx, |page, _| (page.markdown.clone(), page.textarea.clone()));
-        cx.simulate_resize(size(px(320.), px(400.)));
+        cx.resize(fuju::Size::new(320., 400.));
         draw(cx);
 
-        long_press(cx, point(px(12.), px(8.)));
+        long_press(cx, fuju::Point::new(12., 8.));
         assert_eq!(menu_open(&markdown, cx), Some(true));
 
-        assert!(cx.debug_bounds("edit-menu-copy").is_some());
-        assert!(cx.debug_bounds("edit-menu-cut").is_none());
+        assert!(cx.bounds("edit-menu-copy").is_some());
+        assert!(cx.bounds("edit-menu-cut").is_none());
 
         let draft = textarea.read_with(cx, |state, _| state.range_to_bounds(&(0..1)).unwrap());
         long_press(cx, draft.center());
@@ -1416,33 +1218,26 @@ mod tests {
             textarea.read_with(cx, |state, _| state.selected_text().to_string()),
             "draft"
         );
-        assert!(cx.debug_bounds("edit-menu-cut").is_some());
+        assert!(cx.bounds("edit-menu-cut").is_some());
 
-        long_press(cx, point(px(12.), px(8.)));
+        long_press(cx, fuju::Point::new(12., 8.));
         assert_eq!(menu_open(&markdown, cx), Some(true));
-        assert!(cx.debug_bounds("edit-menu-copy").is_some());
-        assert!(cx.debug_bounds("edit-menu-cut").is_none());
+        assert!(cx.bounds("edit-menu-copy").is_some());
+        assert!(cx.bounds("edit-menu-cut").is_none());
     }
 
-    #[gpui::test]
-    fn long_press_on_a_link_offers_its_menu_on_a_phone(cx: &mut TestAppContext) {
+    #[test]
+    fn long_press_on_a_link_offers_its_menu_on_a_phone() {
+        let cx = &mut crate::test_frames::Driver::new();
         let (_, markdown, cx) = open_body("Alpha beta\n\n[click](https://example.com)", cx);
         cx.update(|_, cx| {
             crate::window_seam::force_mobile_layout(cx);
             crate::widgets::menu::init(cx);
         });
-        cx.simulate_resize(size(px(360.), px(640.)));
+        cx.resize(fuju::Size::new(360., 640.));
         draw(cx);
-        let (text, link) = cx.update(|_, cx| {
-            let state = markdown.read(cx);
-            let text = state.list_state.bounds_for_item(0).unwrap();
-            let link = state.list_state.bounds_for_item(1).unwrap();
-            (
-                point(px(5.), text.center().y),
-                point(px(5.), link.center().y),
-            )
-        });
-
+        let text = fuju::Point::new(5., cx.bounds("markdown-block-0").unwrap().center().y);
+        let link = fuju::Point::new(5., cx.bounds("markdown-block-1").unwrap().center().y);
         long_press(cx, link);
         assert_eq!(selected(&markdown, cx), "");
         tap(cx, "menu-item-0");
@@ -1450,6 +1245,6 @@ mod tests {
 
         long_press(cx, text);
         assert_eq!(selected(&markdown, cx), "Alpha");
-        assert!(cx.debug_bounds("menu-item-0").is_none());
+        assert!(cx.bounds("menu-item-0").is_none());
     }
 }

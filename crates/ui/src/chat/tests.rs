@@ -1,9 +1,10 @@
 use super::ChatView;
+use crate::session::Model;
 use crate::store::WorkspaceStore;
 use crate::test_client::{LiveHost, ScriptedHost};
+use crate::test_frames::Driver;
 use crate::test_frames::{draw, draw_settled};
 use crate::window_state::WindowState;
-use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use std::sync::{Arc, atomic::AtomicU64};
 use tcode_core::session::{EntryContent, StoredEvent, Timeline, TimelineEntry, TurnMeta};
 use tcode_protocol::{Command, Query, QueryResponse, ServerEvent, SessionStatus, Topic};
@@ -14,9 +15,10 @@ pub(in crate::chat) use crate::chat::model::tests::{
 
 pub(in crate::chat) static NEXT_RESIDENCY_TEST_ID: AtomicU64 = AtomicU64::new(0);
 
-#[gpui::test]
-fn a_compact_composer_shows_effort_approval_and_context(cx: &mut TestAppContext) {
-    use gpui::px;
+#[test]
+fn a_compact_composer_shows_effort_approval_and_context() {
+    let cx = &mut crate::test_frames::Driver::new();
+
     let mut timeline = synthetic_markdown_timeline(1);
     timeline.usage = Some(agent::TokenUsage {
         used_tokens: Some(100_000),
@@ -27,7 +29,7 @@ fn a_compact_composer_shows_effort_approval_and_context(cx: &mut TestAppContext)
     meta.provider = agent::ProviderKind::Codex;
     meta.model = Some("effort-layout".into());
     let session_id = meta.id.clone();
-    cx.update(crate::markdown::init);
+    cx.with_client(crate::markdown::init);
     let mut host = LiveHost::bare(cx, "chat-residency-test", |disk, _| {
         disk.save_models(
             agent::ProviderKind::Codex,
@@ -76,7 +78,7 @@ fn a_compact_composer_shows_effort_approval_and_context(cx: &mut TestAppContext)
             !store.chat_loading_for(store.sole_thread().as_deref(), cx)
         })
     });
-    let window_state = cx.new(|_| WindowState::default().with_compact(true));
+    let window_state = cx.model(|_| WindowState::default().with_compact(true));
     let (_view, cx) = crate::chat::tests::add_chat_window(cx, |window, cx| {
         ChatView::new(
             store.clone(),
@@ -86,7 +88,7 @@ fn a_compact_composer_shows_effort_approval_and_context(cx: &mut TestAppContext)
             cx,
         )
     });
-    cx.simulate_resize(gpui::size(px(393.), px(852.)));
+    cx.resize(fuju::Size::new(393., 852.));
     draw_settled(cx);
     for (selector, what) in [
         ("permission-chip", "approval option"),
@@ -94,30 +96,30 @@ fn a_compact_composer_shows_effort_approval_and_context(cx: &mut TestAppContext)
         ("context-meter", "compact context meter"),
         ("composer-settings-drawer", "attached settings drawer"),
     ] {
-        assert!(cx.debug_bounds(selector).is_some(), "{what}");
+        assert!(cx.bounds(selector).is_some(), "{what}");
     }
     host.shutdown(cx);
 }
 
 pub(crate) fn add_chat_window(
-    cx: &mut TestAppContext,
-    build: impl FnOnce(&mut gpui::Window, &mut gpui::Context<ChatView>) -> ChatView,
-) -> (Entity<ChatView>, &mut gpui::VisualTestContext) {
+    cx: &mut Driver,
+    build: impl FnOnce(&mut crate::session::Surface, &mut crate::session::ModelCx<ChatView>) -> ChatView,
+) -> (Model<ChatView>, &mut crate::test_frames::Driver) {
     struct Framed {
-        chat: Entity<ChatView>,
-        frame: Entity<super::ChatFrame>,
+        chat: Model<ChatView>,
+        frame: Model<super::ChatFrame>,
     }
-    impl gpui::Render for Framed {
-        fn render(
+    impl crate::scene::Component for Framed {
+        fn view(
             &mut self,
-            _: &mut gpui::Window,
-            _: &mut gpui::Context<Self>,
-        ) -> impl gpui::IntoElement {
+            _: &mut crate::session::Surface,
+            _: &mut crate::session::ModelCx<Self>,
+        ) -> impl crate::scene::IntoWidget {
             self.frame.clone()
         }
     }
-    let (root, cx) = cx.add_window_view(|window, cx| {
-        let chat = cx.new(|cx| build(window, cx));
+    let (root, cx) = cx.mount(|window, cx| {
+        let chat = cx.model(|cx| build(window, cx));
         let frame = chat.read(cx).frame();
         Framed { chat, frame }
     });
@@ -126,15 +128,15 @@ pub(crate) fn add_chat_window(
 }
 
 pub(crate) fn add_chat_window_hosting_dialogs(
-    cx: &mut TestAppContext,
-    build: impl FnOnce(&mut gpui::Window, &mut gpui::Context<ChatView>) -> ChatView,
-) -> (Entity<ChatView>, &mut gpui::VisualTestContext) {
+    cx: &mut Driver,
+    build: impl FnOnce(&mut crate::session::Surface, &mut crate::session::ModelCx<ChatView>) -> ChatView,
+) -> (Model<ChatView>, &mut crate::test_frames::Driver) {
     let mut chat = None;
-    let (_root, cx) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| build(window, cx));
+    let (_root, cx) = cx.mount(|window, cx| {
+        let view = cx.model(|cx| build(window, cx));
         let frame = view.read(cx).frame();
         chat = Some(view);
-        gpui_base::Root::new(frame, window, cx)
+        crate::overlay::Root::new(frame, window, cx)
     });
     (chat.expect("the chat is built"), cx)
 }
@@ -155,10 +157,10 @@ pub(crate) fn command_with_output(id: &str) -> Arc<TimelineEntry> {
 }
 
 pub(in crate::chat) fn command_open(
-    cx: &mut gpui::VisualTestContext,
+    cx: &mut crate::test_frames::Driver,
     id: &str,
-) -> Option<gpui::Bounds<gpui::Pixels>> {
-    cx.debug_bounds(format!("command-output-{id}").leak())
+) -> Option<fuju::Rect> {
+    cx.bounds(&format!("command-output-{id}"))
 }
 
 pub(in crate::chat) fn at_turn(mut entry: Arc<TimelineEntry>, turn: usize) -> Arc<TimelineEntry> {
@@ -202,12 +204,12 @@ pub(in crate::chat) fn single_assistant_timeline(id: &str, text: &str) -> Timeli
 }
 
 pub(in crate::chat) fn seed_chat(
-    cx: &mut TestAppContext,
+    cx: &mut Driver,
     timeline: Timeline,
-) -> (Entity<WorkspaceStore>, Entity<WindowState>, String) {
+) -> (Model<WorkspaceStore>, Model<WindowState>, String) {
     let (store, window_state, session_id, live, _) =
         seed_chat_scripted(cx, log_of(&timeline), false, None, false);
-    cx.on_quit(move || drop(live));
+    cx.keep(live);
     (store, window_state, session_id)
 }
 
@@ -331,15 +333,15 @@ pub(crate) fn record_thread(
 }
 
 pub(crate) struct RunningThread {
-    pub(crate) store: Entity<WorkspaceStore>,
+    pub(crate) store: Model<WorkspaceStore>,
     pub(crate) session_id: String,
     pub(crate) provider: ScriptedHandles,
 }
 
-pub(in crate::chat) fn live_turn(cx: &mut TestAppContext) -> (LiveHost, String, ScriptedHandles) {
+pub(in crate::chat) fn live_turn(cx: &mut Driver) -> (LiveHost, String, ScriptedHandles) {
     let meta = thread_meta(None);
     let scripts = tcode_runtime::app::Scripts::default();
-    cx.update(crate::markdown::init);
+    cx.with_client(crate::markdown::init);
     let mut live = LiveHost::with_services(
         cx,
         "chat-residency-test",
@@ -361,10 +363,10 @@ pub(in crate::chat) fn live_turn(cx: &mut TestAppContext) -> (LiveHost, String, 
 }
 
 pub(in crate::chat) fn show_thread(
-    store: &Entity<WorkspaceStore>,
+    store: &Model<WorkspaceStore>,
     driver: &mut crate::store::tests::LocalHostDriver,
     thread: &str,
-    cx: &mut TestAppContext,
+    cx: &mut Driver,
 ) {
     store.update(cx, |store, cx| store.show_alone(thread.to_owned(), cx));
     driver.wait_until(cx, "selected conversation", |cx| {
@@ -373,25 +375,25 @@ pub(in crate::chat) fn show_thread(
 }
 
 pub(in crate::chat) fn open_shown<'a>(
-    store: &Entity<WorkspaceStore>,
+    store: &Model<WorkspaceStore>,
     thread: &str,
-    size: gpui::Size<gpui::Pixels>,
-    cx: &'a mut TestAppContext,
-) -> (Entity<ChatView>, &'a mut VisualTestContext) {
+    size: fuju::Size,
+    cx: &'a mut Driver,
+) -> (Model<ChatView>, &'a mut Driver) {
     let store = store.clone();
-    cx.update(|cx| cx.set_reduce_motion(true));
-    let window_state = cx.new(|_| WindowState::default());
+    cx.set_reduce_motion(true);
+    let window_state = cx.model(|_| WindowState::default());
     let (chat, cx) = add_chat_window(cx, |window, cx| {
         ChatView::new(store, window_state, Some(thread.to_owned()), window, cx)
     });
-    cx.simulate_resize(size);
+    cx.resize(size);
     (chat, cx)
 }
 
 pub(crate) fn running_thread(
-    cx: &mut TestAppContext,
+    cx: &mut Driver,
     events: Vec<agent::AgentEvent>,
-    arrived: impl Fn(&WorkspaceStore, &gpui::App) -> bool,
+    arrived: impl Fn(&WorkspaceStore, &crate::session::ClientUi) -> bool,
 ) -> RunningThread {
     let (mut live, session_id, provider) = live_turn(cx);
     let store = live.store.clone();
@@ -406,7 +408,7 @@ pub(crate) fn running_thread(
                     .is_some_and(|status| status.activity.turn_running)
         })
     });
-    cx.on_quit(move || drop(live));
+    cx.keep(live);
     RunningThread {
         store,
         session_id,
@@ -419,7 +421,7 @@ pub(crate) fn scripted_turn(
     driver: &mut crate::store::tests::LocalHostDriver,
     thread: &str,
     provider: agent::ProviderKind,
-    cx: &mut TestAppContext,
+    cx: &mut Driver,
 ) -> ScriptedHandles {
     let scripted = scripts.script(provider);
     let handles = (scripted.commands.clone(), scripted.events.clone());
@@ -443,7 +445,7 @@ pub(crate) fn scripted_turn(
 }
 
 pub(crate) fn seeded_store(
-    cx: &mut TestAppContext,
+    cx: &mut Driver,
     log: impl IntoIterator<Item = agent::AgentEvent>,
     paged: bool,
     provider: Option<agent::ProviderKind>,
@@ -454,7 +456,7 @@ pub(crate) fn seeded_store(
         message: "short".into(),
     });
     let log: Vec<_> = warnings.chain(log).collect();
-    cx.update(crate::markdown::init);
+    cx.with_client(crate::markdown::init);
     let live = LiveHost::with_services(
         cx,
         "chat-residency-test",
@@ -468,14 +470,14 @@ pub(crate) fn seeded_store(
 }
 
 pub(in crate::chat) fn seeded_chat_host_on(
-    cx: &mut TestAppContext,
+    cx: &mut Driver,
     log: Vec<agent::AgentEvent>,
     paged: bool,
     provider: Option<agent::ProviderKind>,
     launcher: tcode_runtime::app::ProviderLauncher,
 ) -> (tcode_runtime::pipe::SpawnedHost, String) {
-    cx.update(crate::test_client::init);
-    cx.update(crate::markdown::init);
+    cx.with_client(crate::test_client::init);
+    cx.with_client(crate::markdown::init);
     let store = tcode_services::store::SessionStore::open_at(crate::store::tests::scratch_root(
         "chat-residency-test",
     ))
@@ -497,7 +499,7 @@ pub(in crate::chat) fn seeded_chat_host_on(
 }
 
 pub(in crate::chat) struct TwoThreads {
-    pub(in crate::chat) store: Entity<WorkspaceStore>,
+    pub(in crate::chat) store: Model<WorkspaceStore>,
     pub(in crate::chat) live: LiveHost,
     pub(in crate::chat) scripts: tcode_runtime::app::Scripts,
     pub(in crate::chat) first: String,
@@ -505,13 +507,13 @@ pub(in crate::chat) struct TwoThreads {
 }
 
 pub(in crate::chat) fn seed_two_threads(
-    cx: &mut TestAppContext,
+    cx: &mut Driver,
     first: Timeline,
     second: Timeline,
 ) -> TwoThreads {
     let (first_meta, second_meta) = (thread_meta(None), thread_meta(None));
     let scripts = tcode_runtime::app::Scripts::default();
-    cx.update(crate::markdown::init);
+    cx.with_client(crate::markdown::init);
     let mut live = LiveHost::with_services(
         cx,
         "chat-residency-test",
@@ -543,9 +545,9 @@ pub(in crate::chat) fn seed_two_threads(
 impl TwoThreads {
     pub(in crate::chat) fn bind(
         &mut self,
-        chat: &Entity<ChatView>,
+        chat: &Model<ChatView>,
         thread: &str,
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut crate::test_frames::Driver,
     ) {
         let store = self.store.clone();
         store.update(cx, |store, cx| store.show_alone(thread.to_string(), cx));
@@ -560,7 +562,7 @@ impl TwoThreads {
             });
     }
 
-    pub(in crate::chat) fn shutdown(self, cx: &mut gpui::VisualTestContext) {
+    pub(in crate::chat) fn shutdown(self, cx: &mut crate::test_frames::Driver) {
         self.live.shutdown(cx);
     }
 }
@@ -571,14 +573,14 @@ pub(crate) type ScriptedHandles = (
 );
 
 pub(in crate::chat) fn seed_chat_scripted(
-    cx: &mut TestAppContext,
+    cx: &mut Driver,
     log: Vec<agent::AgentEvent>,
     paged: bool,
     provider: Option<agent::ProviderKind>,
     script: bool,
 ) -> (
-    Entity<WorkspaceStore>,
-    Entity<WindowState>,
+    Model<WorkspaceStore>,
+    Model<WindowState>,
     String,
     LiveHost,
     Option<ScriptedHandles>,
@@ -609,19 +611,21 @@ pub(in crate::chat) fn seed_chat_scripted(
     store.update(cx, |store, cx| store.show_alone(session_id.clone(), cx));
     live.wait_until(cx, "selected conversation", |cx| {
         store.read_with(cx, |store, cx| {
-            !store.chat_loading_for(store.sole_thread().as_deref(), cx)
-                && store
-                    .chat_git_controls_for(store.sole_thread().as_deref(), cx)
-                    .is_some()
+            let thread = store.sole_thread();
+            let id = thread.as_deref();
+            if let Some(error) = store.chat_git_error_for(id, cx) {
+                panic!("could not load the chat's Git controls: {error}");
+            }
+            !store.chat_loading_for(id, cx) && store.chat_git_controls_for(id, cx).is_some()
         })
     });
-    let window_state = cx.new(|_| WindowState::default());
+    let window_state = cx.model(|_| WindowState::default());
     (store, window_state, session_id, live, scripted)
 }
 
 pub(in crate::chat) struct ScriptedThread {
     pub(in crate::chat) host: ScriptedHost,
-    pub(in crate::chat) store: Entity<WorkspaceStore>,
+    pub(in crate::chat) store: Model<WorkspaceStore>,
     pub(in crate::chat) records: Vec<StoredEvent>,
     pub(in crate::chat) held_from: usize,
     pub(in crate::chat) status: SessionStatus,
@@ -655,13 +659,13 @@ pub(in crate::chat) fn qa_turns(count: usize, repeat: usize) -> Vec<agent::Agent
 
 impl ScriptedThread {
     pub(in crate::chat) fn new(
-        cx: &mut TestAppContext,
+        cx: &mut Driver,
         events: Vec<agent::AgentEvent>,
         held_from: usize,
         running: bool,
     ) -> Self {
         let host = ScriptedHost::local(cx);
-        cx.update(crate::markdown::init);
+        cx.with_client(crate::markdown::init);
         let mut status = crate::store::tests::draft_status();
         status.session_id = THREAD.into();
         status.draft = false;
@@ -779,14 +783,14 @@ impl ScriptedThread {
         Some(before)
     }
 
-    pub(in crate::chat) fn settle_pages(&mut self, cx: &mut VisualTestContext) {
+    pub(in crate::chat) fn settle_pages(&mut self, cx: &mut Driver) {
         let pages = std::iter::from_fn(|| {
-            cx.run_until_parked();
+            cx.flush();
             draw(cx);
-            cx.update(|window, cx| window.simulate_next_frame(cx));
-            cx.run_until_parked();
+            cx.frame();
+            cx.flush();
             let before = self.answer_page(8)?;
-            cx.run_until_parked();
+            cx.flush();
             Some(before)
         })
         .take(100)
@@ -794,28 +798,28 @@ impl ScriptedThread {
         assert!(pages < 100, "the prefetch settles");
     }
 
-    pub(in crate::chat) fn deliver(&self, cx: &mut VisualTestContext) {
-        cx.run_until_parked();
+    pub(in crate::chat) fn deliver(&self, cx: &mut Driver) {
+        cx.flush();
     }
 
     pub(in crate::chat) fn open<'a>(
         &self,
-        cx: &'a mut TestAppContext,
-    ) -> (Entity<ChatView>, &'a mut VisualTestContext) {
-        self.open_at(gpui::size(gpui::px(1_024.), gpui::px(700.)), cx)
+        cx: &'a mut Driver,
+    ) -> (Model<ChatView>, &'a mut Driver) {
+        self.open_at(fuju::Size::new(1_024., 700.), cx)
     }
 
     pub(in crate::chat) fn open_at<'a>(
         &self,
-        size: gpui::Size<gpui::Pixels>,
-        cx: &'a mut TestAppContext,
-    ) -> (Entity<ChatView>, &'a mut VisualTestContext) {
+        size: fuju::Size,
+        cx: &'a mut Driver,
+    ) -> (Model<ChatView>, &'a mut Driver) {
         let store = self.store.clone();
-        let window_state = cx.new(|_| WindowState::default());
+        let window_state = cx.model(|_| WindowState::default());
         let (view, cx) = crate::chat::tests::add_chat_window(cx, |window, cx| {
             ChatView::new(store, window_state, Some(THREAD.to_owned()), window, cx)
         });
-        cx.simulate_resize(size);
+        cx.resize(size);
         (view, cx)
     }
 }

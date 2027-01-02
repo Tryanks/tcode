@@ -1,7 +1,7 @@
+use crate::scene::Decorate as _;
 use crate::ui_prelude::*;
 use agent::{ItemStatus, ProviderKind};
-use gpui::Role;
-use gpui_base::StyledExt as _;
+use fuju::Role;
 use std::rc::Rc;
 use tcode_core::mention::MentionRef;
 use tcode_core::session::TimelineEntry;
@@ -71,7 +71,7 @@ impl TimelineView {
     pub(in crate::chat) fn thread_card(
         &self,
         entry: &TimelineEntry,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<ThreadCard> {
         let mut copy = Vec::new();
         Some(match tools::subagent::card(entry)? {
@@ -190,7 +190,7 @@ impl TimelineView {
         })
     }
 
-    fn moved_away(&self, thread: Option<&str>, cx: &App) -> Option<String> {
+    fn moved_away(&self, thread: Option<&str>, cx: &ClientUi) -> Option<String> {
         let (thread, lead) = (thread?, self.session_id.as_deref()?);
         self.workspace_store
             .read(cx)
@@ -201,7 +201,7 @@ impl TimelineView {
             .map(|child| child.machine.clone())
     }
 
-    fn machine_card(&self, start: tools::threads::Start<'_>, cx: &App) -> Option<ThreadCard> {
+    fn machine_card(&self, start: tools::threads::Start<'_>, cx: &ClientUi) -> Option<ThreadCard> {
         let mut copy = Vec::new();
         let machine = crate::machines::machine(start.machine?, cx);
         let there = machine.store.as_ref().map(|store| store.read(cx));
@@ -295,14 +295,14 @@ impl TimelineView {
         &mut self,
         turn: usize,
         entry: &TimelineEntry,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let Some(card) = self.thread_card(entry, cx) else {
             return crate::empty();
         };
         let id = entry.id.clone();
-        let radius = px(event_card::RADIUS);
+        let radius = event_card::RADIUS;
         let icon = match &card.mark {
             Mark::Bot => Icon::new(IconName::Bot),
             Mark::Profile(provider, profile) => crate::provider_card::profile_glyph(
@@ -336,49 +336,49 @@ impl TimelineView {
             event_card::comment_header(cx),
             event_card::avatar(icon, cx),
             kids!(
-                h_flex().grow_min().gap_1p5().items_center(),
-                div()
-                    .min_w_0()
-                    .flex_shrink_1()
+                hstack().grow_min().gap(6.0).items_center(),
+                block()
+                    .min_width(0.0)
+                    .flex_shrink(1.)
                     .text_token(&theme.tokens.typography.sm)
                     .font_medium()
                     .child(fade_text(card.title)),
                 ..card
                     .machine
-                    .map(|machine| crate::material::chip(machine, cx).flex_none()),
+                    .map(|machine| crate::material::chip(machine, cx).fixed()),
                 ..card.provider.map(|provider| {
-                    div()
-                        .min_w_0()
-                        .flex_shrink_1()
-                        .text_color(theme.muted_foreground)
+                    block()
+                        .min_width(0.0)
+                        .flex_shrink(1.)
+                        .ink(theme.muted_foreground)
                         .child(fade_text(provider))
                 })
             ),
-            div()
-                .flex_none()
+            block()
+                .fixed()
                 .dbg(format!("thread-card-status-{id}"))
                 .child(status),
             ..action
         );
         let failure = card.failure.map(|line| {
             event_card::under_header(event_card::Beat::Body).child(
-                div()
+                block()
                     .clip_min()
                     .text_token(&theme.tokens.typography.sm)
                     .font_family(theme.mono_font_family.clone())
-                    .text_color(theme.danger_foreground)
+                    .ink(theme.danger_foreground)
                     .dbg(format!("thread-card-failure-{id}"))
                     .child(fade_text(line)),
             )
         });
         let notes = (!card.notes.is_empty()).then(|| {
             event_card::under_header(event_card::Beat::Body).child(
-                div()
-                    .min_w_0()
+                block()
+                    .min_width(0.0)
                     .text_token(&theme.tokens.typography.sm)
-                    .text_color(theme.muted_foreground)
+                    .ink(theme.muted_foreground)
                     .dbg(format!("thread-card-notes-{id}"))
-                    .children(card.notes.iter().map(|note| div().child(note.clone()))),
+                    .children(card.notes.iter().map(|note| block().child(note.clone()))),
             )
         });
         let layer = card.opens.is_some().then(|| {
@@ -390,7 +390,7 @@ impl TimelineView {
                 .child(self.thread_brief(turn, &id, brief, window, cx))
         });
         let surface = kids!(
-            event_card::comment_card(cx).relative(),
+            event_card::comment_card(cx),
             ..layer,
             header,
             ..failure,
@@ -412,9 +412,9 @@ impl TimelineView {
                 )
                 .dbg(format!("thread-card-{id}"))
                 .with_text_tooltip(tr!("tools.open_thread"))
-                .rounded(radius)
-                .cursor_pointer()
-                .on_click(move |_, window, cx| match &opens {
+                .round(radius)
+                .pointer()
+                .on_activate(move |_, window, cx| match &opens {
                     Opens::Agent(child) => crate::agents_panel::open_agent(
                         &store,
                         child.clone(),
@@ -433,27 +433,24 @@ impl TimelineView {
                         crate::machines::open_thread(machine, thread, None, window, cx);
                     }
                 })
-                .into_any_element()
+                .widget()
             }
-            None => surface.dbg(format!("thread-card-{id}")).into_any_element(),
+            None => surface.dbg(format!("thread-card-{id}")).widget(),
         };
         let copy = card.copy;
-        let surface = h_flex()
+        let surface = hstack()
             .id(ss!("thread-card-menu-{id}"))
-            .w_full()
+            .fill_width()
             .child(surface)
             .context_menu(move |menu, _, _| {
                 copy.iter()
                     .cloned()
                     .fold(menu, |menu, (label, text)| menu.menu(label, CopyText(text)))
             })
-            .into_any_element();
+            .widget();
         let surface = self.ringed_when_located(&id, radius, surface, window, cx);
         match card.opens {
-            Some(Opens::Agent(_)) => self
-                .side_origins
-                .mark(origin, radius, surface)
-                .into_any_element(),
+            Some(Opens::Agent(_)) => self.side_origins.mark(origin, radius, surface).widget(),
             _ => surface,
         }
     }
@@ -463,36 +460,38 @@ impl TimelineView {
         turn: usize,
         id: &str,
         brief: Brief,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let key = format!("thread-brief-{id}");
         let footer_key = format!("thread-brief-footer-{id}");
         let expanded = self.expanded.contains(&key);
         let footer_expanded = self.expanded.contains(&footer_key);
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let label: SharedString = tr!("chat.brief").into();
-        let timeline = cx.weak_entity();
+        let label: SmolStr = tr!("chat.brief").into();
+        let timeline = cx.weak();
         let toggle = move |key: String| -> event_card::Toggle {
             let timeline = timeline.clone();
-            Rc::new(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
-                cx.stop_propagation();
-                let _ = timeline.update(cx, |this, cx| this.toggle_expanded(turn, &key, cx));
-            })
+            Rc::new(
+                move |_: &crate::scene::Activation, _: &mut Surface, cx: &mut ClientUi| {
+                    cx.stop_propagation();
+                    let _ = timeline.update(cx, |this, cx| this.toggle_expanded(turn, &key, cx));
+                },
+            )
         };
         let preview = (!expanded).then(|| {
-            div()
-                .min_w_0()
-                .flex_shrink_1()
+            block()
+                .min_width(0.0)
+                .flex_shrink(1.)
                 .text_body(false, cx)
-                .text_color(theme.foreground)
+                .ink(theme.foreground)
                 .child(fade_text(one_line(&brief.text)))
         });
         let on_toggle = toggle(key.clone());
         let row = kids!(
             crate::material::accessible_clickable(
-                h_flex(),
+                hstack(),
                 ss!("{key}-toggle"),
                 Role::Button,
                 label.clone(),
@@ -501,15 +500,11 @@ impl TimelineView {
             .aria_expanded(expanded)
             .dbg(key.clone())
             .full_min()
-            .gap_1p5()
+            .gap(6.0)
             .items_center()
-            .cursor_pointer()
-            .on_click(move |event, window, cx| on_toggle(event, window, cx)),
-            div()
-                .flex_none()
-                .text_xs_tok(cx)
-                .text_color(muted)
-                .child(label),
+            .pointer()
+            .on_activate(move |event, window, cx| on_toggle(event, window, cx)),
+            block().fixed().text_xs_tok(cx).ink(muted).child(label),
             ..preview,
             crate::widgets::Chevron::owned_icon(
                 &self.motion,
@@ -518,9 +513,9 @@ impl TimelineView {
                 window,
                 cx,
             )
-            .flex_none()
-            .size(px(13.))
-            .text_color(muted)
+            .fixed()
+            .size(13.)
+            .ink(muted)
         );
         let footer = brief.footer.map(|footer| Fold {
             key: footer_key.clone(),
@@ -534,19 +529,19 @@ impl TimelineView {
         let body = self
             .motion
             .fold_if(key.clone(), expanded, window, cx, move |window, cx| {
-                let state = window.use_keyed_state(ss!("{key}-markdown"), cx, |_, cx| {
+                let state = window.local(ss!("{key}-markdown"), cx, |_, cx| {
                     crate::markdown::MarkdownState::new(&text, cx)
                 });
                 state.update(cx, |state, cx| state.set_text(&text, cx));
                 kids!(
-                    v_flex()
-                        .w_full()
-                        .pt(event_card::Beat::Fold.space())
-                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()),
-                    div()
-                        .w_full()
+                    vstack()
+                        .fill_width()
+                        .pad_top(event_card::Beat::Fold.space())
+                        .stop_press(),
+                    block()
+                        .fill_width()
                         .text_body(false, cx)
-                        .text_color(cx.theme().foreground)
+                        .ink(cx.theme().foreground)
                         .child(
                             crate::markdown::MarkdownView::new(&state)
                                 .selectable(true)
@@ -554,13 +549,13 @@ impl TimelineView {
                                 .image_host(image_host)
                         ),
                     ..footer.map(|footer| {
-                        div()
-                            .w_full()
-                            .pt(event_card::Beat::Meta.space())
+                        block()
+                            .fill_width()
+                            .pad_top(event_card::Beat::Meta.space())
                             .child(appended_footer(footer, &motion, window, cx))
                     })
                 )
             });
-        kids!(v_flex().w_full(), row, ..body).into_any_element()
+        kids!(vstack().fill_width(), row, ..body).widget()
     }
 }

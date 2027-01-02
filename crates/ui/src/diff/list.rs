@@ -5,14 +5,15 @@ use std::path::Path;
 use std::rc::Rc;
 
 use crate::material::{self, StatusTone};
+use crate::scene::RichText;
+use crate::scene::list;
+use crate::scene::{Decorate as _, Interactive as _};
+use crate::scene::{ListPosition, Pointer, PointerButton, RowList, Scroller};
+use crate::session::Focus;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText, PopupMenu};
 use crate::workspace_walk::relativize_to_workspace;
 use agent::FileChangeKind;
-use gpui::{
-    ClipboardItem, FocusHandle, Hsla, ListAlignment, ListOffset, ListState, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollHandle, StyledText, canvas, list,
-};
-use gpui_base::{InteractiveElementExt as _, StyledExt as _};
+use fuju::Color;
 use tcode_core::session::ReviewSide;
 
 use super::model::{ExpandDir, FileNotice, PairedRow, RenderedFile, display_columns};
@@ -89,26 +90,30 @@ pub(crate) struct DiffList {
     pub(crate) unified_items: Vec<DiffListItem>,
     pub(crate) split_items: Vec<DiffListItem>,
     width_candidates: Vec<String>,
-    pub(crate) unified_list: ListState,
-    pub(crate) split_list: ListState,
+    pub(crate) unified_list: RowList,
+    pub(crate) split_list: RowList,
     unified_scroll: crate::motion::ListScroll,
     split_scroll: crate::motion::ListScroll,
     unified_motion: RowMotion,
     split_motion: RowMotion,
     pub(crate) selection: Option<LineSelection>,
     line_drag: Option<bool>,
-    drag_scroll: gpui_base::AutoScroll,
-    horizontal: ScrollHandle,
-    focus: FocusHandle,
+    drag_scroll: crate::scroll::EdgeScroll,
+    horizontal: Scroller,
+    focus: Focus,
 }
 
 impl DiffList {
-    pub(crate) fn new(files: Vec<RenderedFile>, layouts: Vec<FileLayout>, cx: &mut App) -> Self {
+    pub(crate) fn new(
+        files: Vec<RenderedFile>,
+        layouts: Vec<FileLayout>,
+        cx: &mut ClientUi,
+    ) -> Self {
         let items = build_list_items_with(&files, &layouts);
         let width_candidates = width_candidates(&files);
         Self {
-            unified_list: ListState::new(items.unified.len(), ListAlignment::Top, px(180.)),
-            split_list: ListState::new(items.split.len(), ListAlignment::Top, px(180.)),
+            unified_list: RowList::new(items.unified.len(), 180.),
+            split_list: RowList::new(items.split.len(), 180.),
             unified_scroll: Default::default(),
             split_scroll: Default::default(),
             unified_motion: RowMotion::new(&files, &items.unified),
@@ -120,8 +125,8 @@ impl DiffList {
             width_candidates,
             selection: None,
             line_drag: None,
-            drag_scroll: gpui_base::AutoScroll::default(),
-            horizontal: ScrollHandle::new(),
+            drag_scroll: crate::scroll::EdgeScroll::default(),
+            horizontal: Scroller::new(),
             focus: cx.focus_handle().tab_stop(true),
         }
     }
@@ -165,8 +170,8 @@ impl DiffList {
         ];
         let items = build_list_items_with(&files, &[]);
         self.width_candidates = width_candidates(&files);
-        self.unified_list = ListState::new(items.unified.len(), ListAlignment::Top, px(180.));
-        self.split_list = ListState::new(items.split.len(), ListAlignment::Top, px(180.));
+        self.unified_list = RowList::new(items.unified.len(), 180.);
+        self.split_list = RowList::new(items.split.len(), 180.);
         self.unified_scroll.cancel();
         self.split_scroll.cancel();
         self.unified_motion = RowMotion::new(&files, &items.unified);
@@ -180,7 +185,7 @@ impl DiffList {
             (&anchors[1], &self.split_items, &self.split_list),
         ] {
             if let Some(anchor) = anchor {
-                state.scroll_to(anchor.locate(&self.files, items));
+                state.restore(anchor.locate(&self.files, items));
             }
         }
         self.remap_selection();
@@ -241,7 +246,7 @@ impl DiffList {
         self.split_list.remeasure();
     }
 
-    pub(crate) fn scroll_to_file(&self, file: usize, cx: &App) {
+    pub(crate) fn scroll_to_file(&self, file: usize, cx: &ClientUi) {
         for split in [false, true] {
             let items = if split {
                 &self.split_items
@@ -257,14 +262,11 @@ impl DiffList {
         }
     }
 
-    pub(crate) fn glide_to(&self, split: bool, index: usize, cx: &App) {
+    pub(crate) fn glide_to(&self, split: bool, index: usize, cx: &ClientUi) {
         let (list, scroll) = self.scrolled(split);
         scroll.scroll_to(
             list,
-            crate::motion::ScrollTarget::Row(ListOffset {
-                item_ix: index,
-                offset_in_item: px(0.),
-            }),
+            crate::motion::ScrollTarget::Row(ListPosition { index, offset: 0. }),
             cx,
         );
     }
@@ -277,7 +279,7 @@ impl DiffList {
         }
     }
 
-    fn scrolled(&self, split: bool) -> (&ListState, &crate::motion::ListScroll) {
+    fn scrolled(&self, split: bool) -> (&RowList, &crate::motion::ListScroll) {
         if split {
             (&self.split_list, &self.split_scroll)
         } else {
@@ -291,9 +293,7 @@ impl DiffList {
         } else {
             (&self.unified_items, &self.unified_list)
         };
-        items
-            .get(state.logical_scroll_top().item_ix)
-            .map(DiffListItem::file)
+        items.get(state.top().index).map(DiffListItem::file)
     }
 
     pub(crate) fn select_line(
@@ -327,8 +327,8 @@ impl DiffList {
         self.remeasure();
     }
 
-    fn drag_scroll_tick(&mut self, split: bool, delta: gpui::Pixels) {
-        let Some(pointer) = self.drag_scroll.last_drag_position else {
+    fn drag_scroll_tick(&mut self, split: bool, delta: f32) {
+        let Some(pointer) = self.drag_scroll.pointer else {
             return;
         };
         let at_edge = self.selected_side_line_at(split, pointer.y);
@@ -341,23 +341,22 @@ impl DiffList {
     fn selected_side_line_at(
         &self,
         split: bool,
-        y: gpui::Pixels,
+        y: f32,
     ) -> Option<(String, usize, u32, ReviewSide)> {
         let selection = self.selection.as_ref()?;
         let side = selection.side;
         let (state, _) = self.scrolled(split);
-        let viewport = state.viewport_bounds();
-        let y = y.clamp(viewport.top() + px(1.), viewport.bottom() - px(1.));
+        let viewport = state.viewport();
+        let y = y.clamp(viewport.y + 1., viewport.bottom() - 1.);
         let items = if split {
             &self.split_items
         } else {
             &self.unified_items
         };
-        let (ix, bounds) = (state.logical_scroll_top().item_ix..items.len())
+        let (ix, bounds) = (state.top().index..items.len())
             .map_while(|ix| Some((ix, state.bounds_for_item(ix)?)))
             .find(|(_, bounds)| bounds.bottom() > y)?;
-        let &DiffListItem::Code { file, left, right } =
-            items.get(ix).filter(|_| bounds.top() <= y)?
+        let &DiffListItem::Code { file, left, right } = items.get(ix).filter(|_| bounds.y <= y)?
         else {
             return None;
         };
@@ -411,7 +410,8 @@ pub(crate) enum GapState {
     Fixed(Option<String>),
 }
 
-pub(crate) type FileMenu = Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
+pub(crate) type FileMenu =
+    Rc<dyn Fn(PopupMenu, &mut Surface, &mut ModelCx<PopupMenu>) -> PopupMenu>;
 
 pub(crate) trait DiffListHost: Sized + 'static {
     fn diff_list(&self) -> Option<&DiffList>;
@@ -421,9 +421,9 @@ pub(crate) trait DiffListHost: Sized + 'static {
         file: usize,
         lines: Range<u32>,
         direction: ExpandDir,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     );
-    fn file_menu(&self, file: usize, cx: &App) -> FileMenu;
+    fn file_menu(&self, file: usize, cx: &ClientUi) -> FileMenu;
 
     fn gap_state(&self, _file: usize, expandable: bool) -> GapState {
         if expandable {
@@ -432,40 +432,40 @@ pub(crate) trait DiffListHost: Sized + 'static {
             GapState::Fixed(None)
         }
     }
-    fn header_title(&self, file: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn header_title(&self, file: usize, cx: &mut ModelCx<Self>) -> Widget {
         let path = self
             .diff_list()
             .and_then(|list| list.files.get(file))
             .map(|file| file.path.clone())
             .unwrap_or_default();
-        div()
+        block()
             .clip_min()
             .text_body(false, cx)
             .font_medium()
             .fg(cx)
             .child(fade_text(path))
-            .into_any_element()
+            .widget()
     }
-    fn header_leading(&self, _file: usize, _cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn header_leading(&self, _file: usize, _cx: &mut ModelCx<Self>) -> Option<Widget> {
         None
     }
-    fn header_note(&self, _file: usize, _cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn header_note(&self, _file: usize, _cx: &mut ModelCx<Self>) -> Option<Widget> {
         None
     }
-    fn header_trailing(&self, _file: usize, _cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn header_trailing(&self, _file: usize, _cx: &mut ModelCx<Self>) -> Option<Widget> {
         None
     }
-    fn header_clicked(&mut self, _file: usize, _cx: &mut Context<Self>) {}
+    fn header_clicked(&mut self, _file: usize, _cx: &mut ModelCx<Self>) {}
     fn row_extras(
         &self,
         _file: usize,
         _old: Option<u32>,
         _new: Option<u32>,
-        _cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+        _cx: &mut ModelCx<Self>,
+    ) -> Vec<Widget> {
         Vec::new()
     }
-    fn notice(&self, file: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn notice(&self, file: usize, cx: &mut ModelCx<Self>) -> Widget {
         let notice = self
             .diff_list()
             .and_then(|list| list.files.get(file))
@@ -475,23 +475,23 @@ pub(crate) trait DiffListHost: Sized + 'static {
             Some(FileNotice::Empty) => t!("empty_file"),
             _ => t!("no_text"),
         };
-        render_notice(message.into_owned(), cx).into_any_element()
+        render_notice(message.into_owned(), cx).widget()
     }
-    fn review_comment_menu(&self, _cx: &App) -> Option<(bool, gpui::SharedString)> {
+    fn review_comment_menu(&self, _cx: &ClientUi) -> Option<(bool, smol_str::SmolStr)> {
         None
     }
 }
 
 pub(crate) fn selection_row(
     id: &'static str,
-    label: gpui::SharedString,
-    disabled: Option<gpui::SharedString>,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> AnyElement {
+    label: smol_str::SmolStr,
+    disabled: Option<smol_str::SmolStr>,
+    on_click: impl Fn(&crate::scene::Activation, &mut Surface, &mut ClientUi) + 'static,
+    cx: &ClientUi,
+) -> Widget {
     material::card(cx)
-        .flex_row()
-        .min_w_full()
+        .horizontal()
+        .min_width(crate::scene::fraction(1.))
         .font_family(cx.theme().font_family.clone())
         .child(
             Button::new(id)
@@ -499,9 +499,9 @@ pub(crate) fn selection_row(
                 .label(label)
                 .disabled(disabled.is_some())
                 .when_some(disabled, |button, reason| button.tooltip(reason))
-                .on_click(on_click),
+                .on_activate(on_click),
         )
-        .into_any_element()
+        .widget()
 }
 
 pub(crate) fn render_list<H: DiffListHost>(
@@ -509,9 +509,9 @@ pub(crate) fn render_list<H: DiffListHost>(
     id: &'static str,
     split: bool,
     wrap: bool,
-    window: &mut Window,
-    cx: &mut Context<H>,
-) -> AnyElement {
+    window: &mut Surface,
+    cx: &mut ModelCx<H>,
+) -> Widget {
     crate::motion::CrossFade::binary(ss!("{id}-layout"), split, window, cx)
         .fill()
         .render_pair(
@@ -519,16 +519,16 @@ pub(crate) fn render_list<H: DiffListHost>(
             cx,
             |window, cx| {
                 let list = render_layout(host, id, false, wrap, split, window, cx);
-                v_flex().size_full().child(list).into_any_element()
+                vstack().fill().child(list).widget()
             },
             |window, cx| {
                 let list = render_layout(host, id, true, wrap, !split, window, cx);
-                v_flex().size_full().child(list).into_any_element()
+                vstack().fill().child(list).widget()
             },
         )
         .grow_min_h()
-        .w_full()
-        .into_any_element()
+        .fill_width()
+        .widget()
 }
 
 fn render_layout<H: DiffListHost>(
@@ -537,9 +537,9 @@ fn render_layout<H: DiffListHost>(
     split: bool,
     wrap: bool,
     leaving: bool,
-    window: &mut Window,
-    cx: &mut Context<H>,
-) -> AnyElement {
+    window: &mut Surface,
+    cx: &mut ModelCx<H>,
+) -> Widget {
     let Some(diff) = host.diff_list() else {
         return crate::empty();
     };
@@ -548,120 +548,121 @@ fn render_layout<H: DiffListHost>(
     scroll.step(&list_state, window, cx);
     diff.motion(split).stamp(&list_state, window, cx);
     let content_width = if wrap {
-        px(0.)
+        0.
     } else {
         measure_content_width(&diff.width_candidates, split, window, cx)
     };
     let horizontal = diff.horizontal.clone();
-    let shown = (horizontal.bounds().size.width, horizontal.offset().x);
-    let entity = cx.entity();
-    let drag_host = entity.clone();
-    let scope = u64::from(f32::from(shown.0).to_bits());
+    let shown = (horizontal.bounds().width, horizontal.offset().x);
+    let entity = cx.owner();
+
+    let scope = u64::from(shown.0.to_bits());
     let mut rows = list(list_state.clone(), move |index, window, cx| {
         entity.update(cx, |host, cx| {
             render_item(host, index, split, wrap, scope, window, cx)
         })
     })
     .grow_min_h()
-    .h_full();
+    .fill_height();
     if wrap {
-        rows = rows.w_full();
+        rows = rows.fill_width();
     } else {
-        rows = rows.min_w(content_width);
+        rows = rows.min_width(content_width);
     }
     let viewport = kids!(
-        div()
+        block()
             .id(id)
             .text_size(cx.theme().tokens.typography.mono_md.size)
             .mono(cx)
             .dbg(id)
-            .key_context("TcodeDiff")
-            .when(!leaving, |list| list.track_focus(&diff.focus))
-            .on_action(cx.listener(|host, _: &gpui_base::input::Copy, _, cx| {
+            .shortcuts("TcodeDiff")
+            .when(!leaving, |list| list.focus_target(&diff.focus))
+            .on_action(cx.handler(|host, _: &crate::widgets::input::Copy, _, cx| {
                 if let Some(list) = host.diff_list()
                     && list.selection.is_some()
                 {
-                    cx.write_to_clipboard(ClipboardItem::new_string(list.selected_lines()));
+                    cx.copy_text(list.selected_lines());
                 } else {
                     cx.propagate();
                 }
             }))
             .grow_min_h()
+            .on_input(false, cx_drag(cx, split))
             .overflow_x_scroll()
-            .when(!leaving, |list| list.track_scroll(&diff.horizontal))
-            .lock_scroll_axis(),
-        crate::scroll::page_viewport("diff-body-bounce", &list_state, rows,),
-        canvas(
-            move |_, window, _| {
-                if (horizontal.bounds().size.width, horizontal.offset().x) != shown {
-                    window.request_animation_frame();
-                }
-            },
-            move |_, _, window, _| listen_for_line_drag(drag_host, split, window),
-        )
-        .fill_abs()
+            .when(!leaving, |list| list.track_scroll(&diff.horizontal)),
+        crate::scroll::page_viewport("diff-body-bounce", &list_state, rows)
     );
-    crate::scroll::report_room(&diff.horizontal, viewport).into_any_element()
+    viewport.widget()
 }
 
-fn listen_for_line_drag<H: DiffListHost>(host: Entity<H>, split: bool, window: &mut Window) {
-    let dragging = move |host: &Entity<H>, cx: &App| {
-        host.read(cx)
+fn cx_drag<H: DiffListHost>(
+    cx: &ModelCx<H>,
+    split: bool,
+) -> impl Fn(&fuju::Event, fuju::EventInfo, &mut Surface, &mut ClientUi) + use<H> {
+    let host = cx.weak();
+    move |event, info, _, cx| {
+        let Some(host) = host.upgrade() else {
+            return;
+        };
+        if !host
+            .read(cx)
             .diff_list()
             .is_some_and(|list| list.line_drag == Some(split))
-    };
-    window.on_mouse_event(
-        clone_move!(host => move |event: &MouseMoveEvent, phase, _, cx| {
-            if !phase.capture() || !dragging(&host, cx) {
-                return;
+        {
+            return;
+        }
+        match event {
+            fuju::Event::PointerDown {
+                button: PointerButton::Primary,
+                ..
+            } => cx.capture_pointer(),
+            fuju::Event::PointerMove(_) if info.pressed => {
+                let position = info.position;
+                host.update(cx, |host, cx| {
+                    let Some(list) = host.diff_list_mut() else {
+                        return;
+                    };
+                    if let Some((path, row, line, side)) =
+                        list.selected_side_line_at(split, position.y)
+                        && list
+                            .selection
+                            .as_ref()
+                            .is_some_and(|selection| selection.row_end != row)
+                    {
+                        list.select_line(path, row, line, side, true);
+                        cx.changed();
+                    }
+                    let viewport = list.scrolled(split).0.viewport();
+                    let delta = crate::scroll::EdgeScroll::speed(position.y, viewport);
+                    list.drag_scroll.pointer = Some(position);
+                    list.drag_scroll
+                        .set(delta, cx, move |delta, host: &mut H, cx| {
+                            if let Some(list) = host.diff_list_mut() {
+                                list.drag_scroll_tick(split, delta);
+                                cx.changed();
+                            }
+                        });
+                });
             }
-            host.update(cx, |host, cx| {
-                let Some(list) = host.diff_list_mut() else {
-                    return;
-                };
-                if event.pressed_button != Some(MouseButton::Left) {
-                    list.end_line_drag();
-                    return;
-                }
-                if let Some((path, row, line, side)) =
-                    list.selected_side_line_at(split, event.position.y)
-                    && list
-                        .selection
-                        .as_ref()
-                        .is_some_and(|selection| selection.row_end != row)
-                {
-                    list.select_line(path, row, line, side, true);
-                    cx.notify();
-                }
-                let viewport = list.scrolled(split).0.viewport_bounds();
-                let delta = gpui_base::AutoScroll::compute_delta(event.position.y, viewport);
-                list.drag_scroll.last_drag_position = Some(event.position);
-                list.drag_scroll
-                    .set(delta, cx, move |delta, host: &mut H, cx| {
-                        if let Some(list) = host.diff_list_mut() {
-                            list.drag_scroll_tick(split, delta);
-                            cx.notify();
-                        }
-                    });
-            });
-        }),
-    );
-    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-        if phase.capture() && event.button == MouseButton::Left && dragging(&host, cx) {
-            host.update(cx, |host, _| {
+            fuju::Event::PointerCancel
+            | fuju::Event::PointerUp {
+                button: PointerButton::Primary,
+                ..
+            } => host.update(cx, |host, _| {
                 if let Some(list) = host.diff_list_mut() {
                     list.end_line_drag();
                 }
-            });
+            }),
+            _ => {}
         }
-    });
+    }
 }
 
 struct RowAnchor {
     path: String,
     lines: Option<(Option<u32>, Option<u32>)>,
-    offset: gpui::Pixels,
-    item_ix: usize,
+    offset: f32,
+    index: usize,
 }
 
 fn code_lines(file: &RenderedFile, item: &DiffListItem) -> Option<(Option<u32>, Option<u32>)> {
@@ -677,39 +678,36 @@ fn code_lines(file: &RenderedFile, item: &DiffListItem) -> Option<(Option<u32>, 
 fn row_anchor(
     files: &[RenderedFile],
     items: &[DiffListItem],
-    state: &ListState,
+    state: &RowList,
 ) -> Option<RowAnchor> {
-    let top = state.logical_scroll_top();
-    let item = items.get(top.item_ix)?;
+    let top = state.top();
+    let item = items.get(top.index)?;
     let file_ix = item.file();
     let file = files.get(file_ix)?;
     let (lines, offset) = match item {
-        DiffListItem::Header(_) => (None, top.offset_in_item),
-        DiffListItem::Code { .. } => (code_lines(file, item), top.offset_in_item),
+        DiffListItem::Header(_) => (None, top.offset),
+        DiffListItem::Code { .. } => (code_lines(file, item), top.offset),
         _ => (
-            items[top.item_ix..]
+            items[top.index..]
                 .iter()
                 .take_while(|item| item.file() == file_ix)
                 .find_map(|item| code_lines(file, item)),
-            px(0.),
+            0.,
         ),
     };
     Some(RowAnchor {
         path: file.path.clone(),
         lines,
         offset,
-        item_ix: top.item_ix,
+        index: top.index,
     })
 }
 
 impl RowAnchor {
-    fn locate(&self, files: &[RenderedFile], items: &[DiffListItem]) -> ListOffset {
-        let at = |item_ix, offset_in_item| ListOffset {
-            item_ix,
-            offset_in_item,
-        };
+    fn locate(&self, files: &[RenderedFile], items: &[DiffListItem]) -> ListPosition {
+        let at = |index, offset| ListPosition { index, offset };
         let Some(file_ix) = files.iter().position(|file| file.path == self.path) else {
-            return at(self.item_ix, px(0.));
+            return at(self.index, 0.);
         };
         let file = &files[file_ix];
         let rows = || {
@@ -721,13 +719,13 @@ impl RowAnchor {
         let header = rows()
             .find(|(_, item)| matches!(item, DiffListItem::Header(_)))
             .map(|(ix, _)| ix)
-            .unwrap_or(self.item_ix);
+            .unwrap_or(self.index);
         let Some((old, new)) = self.lines else {
             return at(header, self.offset);
         };
         let key = |lines: (Option<u32>, Option<u32>)| if new.is_some() { lines.1 } else { lines.0 };
         let Some(wanted) = new.or(old) else {
-            return at(header, px(0.));
+            return at(header, 0.);
         };
         let line_of = |item: &DiffListItem| code_lines(file, item).and_then(key);
         if let Some((ix, _)) = rows().find(|(_, item)| line_of(item) == Some(wanted)) {
@@ -735,11 +733,11 @@ impl RowAnchor {
         }
         rows()
             .find(|(_, item)| line_of(item).is_some_and(|line| line > wanted))
-            .map_or(at(header, px(0.)), |(ix, _)| at(ix, px(0.)))
+            .map_or(at(header, 0.), |(ix, _)| at(ix, 0.))
     }
 }
 
-pub(crate) fn reconcile_rows<T: PartialEq>(state: &ListState, old: &[T], new: &[T]) {
+pub(crate) fn reconcile_rows<T: PartialEq>(state: &RowList, old: &[T], new: &[T]) {
     let prefix = old
         .iter()
         .zip(new)
@@ -752,7 +750,7 @@ pub(crate) fn reconcile_rows<T: PartialEq>(state: &ListState, old: &[T], new: &[
         .take_while(|(old, new)| old == new)
         .count();
     if prefix == old.len() && prefix == new.len() {
-        state.remeasure_items(0..new.len());
+        state.remeasure_rows(0..new.len());
     } else {
         state.splice(prefix..old.len() - suffix, new.len() - prefix - suffix);
     }
@@ -784,39 +782,23 @@ fn width_candidates(files: &[RenderedFile]) -> Vec<String> {
 fn measure_content_width(
     candidates: &[String],
     split: bool,
-    window: &mut Window,
-    cx: &App,
-) -> gpui::Pixels {
-    let font = gpui::Font {
-        family: cx.theme().mono_font_family.clone(),
+    window: &mut Surface,
+    cx: &ClientUi,
+) -> f32 {
+    let font = fuju::Font {
+        family: cx.theme().mono_font_family.as_str().into(),
+        size: cx.theme().tokens.typography.mono_md.size,
         fallbacks: crate::i18n::cjk_font_fallbacks(),
         ..Default::default()
     };
     let width = candidates
         .iter()
-        .map(|text| {
-            window
-                .text_system()
-                .shape_line(
-                    text.clone().into(),
-                    cx.theme().tokens.typography.mono_md.size,
-                    &[gpui::TextRun {
-                        len: text.len(),
-                        font: font.clone(),
-                        color: cx.theme().foreground,
-                        background_color: None,
-                        underline: None,
-                        strikethrough: None,
-                    }],
-                    None,
-                )
-                .width
-        })
-        .fold(px(0.), gpui::Pixels::max);
+        .map(|text| window.fonts.measure(text, &font).width)
+        .fold(0., f32::max);
     if split {
-        (width + px(58.)) * 2. + px(1.)
+        (width + 58.) * 2. + 1.
     } else {
-        width + px(106.)
+        width + 106.
     }
 }
 
@@ -826,9 +808,9 @@ fn render_item<H: DiffListHost>(
     split: bool,
     wrap: bool,
     scope: u64,
-    window: &mut Window,
-    cx: &mut Context<H>,
-) -> AnyElement {
+    window: &mut Surface,
+    cx: &mut ModelCx<H>,
+) -> Widget {
     let Some(diff) = host.diff_list() else {
         return crate::empty();
     };
@@ -862,22 +844,22 @@ fn render_row<H: DiffListHost>(
     split: bool,
     wrap: bool,
     glide: Option<(u64, u64)>,
-    cx: &mut Context<H>,
-) -> (AnyElement, bool) {
+    cx: &mut ModelCx<H>,
+) -> (Widget, bool) {
     let Some(diff) = host.diff_list() else {
         return (crate::empty(), false);
     };
     let row = match item {
         DiffListItem::Header(file) => render_file_header(host, *file, cx),
         DiffListItem::Notice(file) => host.notice(*file, cx),
-        DiffListItem::Hunk { file, hunk } => div()
-            .min_w_full()
-            .px_3()
-            .py_1()
+        DiffListItem::Hunk { file, hunk } => block()
+            .min_width(crate::scene::fraction(1.))
+            .pad_x(12.0)
+            .pad_y(4.0)
             .text_secondary(false, cx)
-            .bg(cx.theme().muted.opacity(0.45))
+            .background(cx.theme().muted.opacity(0.45))
             .child(diff.files[*file].hunks[*hunk].header.clone())
-            .into_any_element(),
+            .widget(),
         DiffListItem::Fold {
             file,
             new_lines,
@@ -921,16 +903,16 @@ fn render_row<H: DiffListHost>(
             if extras.is_empty() {
                 return (rendered, false);
             }
-            let extras = v_flex().w_full().children(extras);
+            let extras = vstack().fill_width().children(extras);
             let extras = match glide {
                 Some((key, scope)) => {
                     RowGlide::new(("diff-row-extras", key), Glide::Height { scope }, extras)
-                        .into_any_element()
+                        .widget()
                 }
-                None => extras.into_any_element(),
+                None => extras.widget(),
             };
             return (
-                kids!(v_flex().w_full(), rendered, extras).into_any_element(),
+                kids!(vstack().fill_width(), rendered, extras).widget(),
                 true,
             );
         }
@@ -958,20 +940,19 @@ impl RowMotion {
         files: &[RenderedFile],
         old: &[DiffListItem],
         new: &[DiffListItem],
-        list: &ListState,
+        list: &RowList,
     ) {
         let keys = row_keys(files, new, old, &self.keys);
-        let top = list.logical_scroll_top();
-        let viewport = list.viewport_bounds();
+        let top = list.top();
+        let viewport = list.viewport();
         let in_view = |index: usize| {
-            list.bounds_for_item(index).is_some_and(|bounds| {
-                bounds.top() < viewport.bottom() && bounds.bottom() >= viewport.top()
-            })
+            list.bounds_for_item(index)
+                .is_some_and(|bounds| bounds.y < viewport.bottom() && bounds.bottom() >= viewport.y)
         };
-        let shown = (top.item_ix..old.len())
+        let shown = (top.index..old.len())
             .take_while(|index| in_view(*index))
             .count();
-        let reach = top.item_ix..top.item_ix + shown;
+        let reach = top.index..top.index + shown;
         let mut changed = changes(&self.keys, &keys);
         changed.arrived.retain(|(index, _)| reach.contains(index));
         changed.left.retain(|(index, _)| in_view(*index));
@@ -988,8 +969,8 @@ impl RowMotion {
         self.keys = keys;
     }
 
-    fn stamp(&self, list: &ListState, window: &mut Window, cx: &App) {
-        let now = cx.background_executor().now();
+    fn stamp(&self, list: &RowList, window: &mut Surface, cx: &ClientUi) {
+        let now = cx.clock().now();
         if let Some((arrived, left)) = self.pending.borrow_mut().take()
             && !cx.reduce_motion()
         {
@@ -1061,15 +1042,11 @@ pub(crate) fn kind_tone(kind: FileChangeKind) -> Option<StatusTone> {
     }
 }
 
-pub(crate) fn kind_rail(kind: FileChangeKind, cx: &App) -> Option<Hsla> {
+pub(crate) fn kind_rail(kind: FileChangeKind, cx: &ClientUi) -> Option<Color> {
     kind_tone(kind).map(|tone| tone.mark(cx))
 }
 
-fn render_file_header<H: DiffListHost>(
-    host: &H,
-    file_index: usize,
-    cx: &mut Context<H>,
-) -> AnyElement {
+fn render_file_header<H: DiffListHost>(host: &H, file_index: usize, cx: &mut ModelCx<H>) -> Widget {
     let Some(file) = host.diff_list().and_then(|list| list.files.get(file_index)) else {
         return crate::empty();
     };
@@ -1082,50 +1059,46 @@ fn render_file_header<H: DiffListHost>(
         FileChangeKind::Changed => Some((t!("changed"), muted)),
         FileChangeKind::Modify => None,
     };
-    let (viewport_width, scrolled) = host.diff_list().map_or((px(0.), px(0.)), |list| {
-        (
-            list.horizontal.bounds().size.width,
-            -list.horizontal.offset().x,
-        )
+    let (viewport_width, scrolled) = host.diff_list().map_or((0., 0.), |list| {
+        (list.horizontal.bounds().width, list.horizontal.offset().x)
     });
     let menu = host.file_menu(file_index, cx);
     let header = kids!(
         kids!(
             material::card_secondary(cx)
-                .flex_row()
+                .horizontal()
                 .id(("diff-file-header", file_index))
-                .map(|header| {
-                    if viewport_width > px(0.) {
-                        header.w(viewport_width).ml(scrolled)
+                .map_view(|header| {
+                    if viewport_width > 0. {
+                        header.width(viewport_width).margin_left(scrolled)
                     } else {
-                        header.min_w_full()
+                        header.min_width(crate::scene::fraction(1.))
                     }
                 })
                 .items_center()
-                .relative()
                 .when_some(kind_rail(kind, cx), |this, color| {
                     this.child(
-                        div()
+                        block()
                             .absolute()
-                            .left(px(0.))
-                            .top(px(6.))
-                            .bottom(px(6.))
-                            .w(px(2.))
-                            .rounded_full()
-                            .bg(color),
+                            .left(0.)
+                            .top(6.)
+                            .bottom(6.)
+                            .width(2.)
+                            .pill()
+                            .background(color),
                     )
                 })
                 .font_family(cx.theme().font_family.clone()),
             ..host.header_leading(file_index, cx),
-            Icon::new(IconName::File).text_color(muted),
+            Icon::new(IconName::File).ink(muted),
             host.header_title(file_index, cx)
         )
         .when_some(kind_label, |this, (label, foreground)| {
             this.child(
-                div()
-                    .flex_none()
+                block()
+                    .fixed()
                     .text_secondary(false, cx)
-                    .text_color(foreground)
+                    .ink(foreground)
                     .child(fade_text(label)),
             )
         })
@@ -1136,10 +1109,13 @@ fn render_file_header<H: DiffListHost>(
             .map(|(added, removed)| super::line_stats(added, removed, false, false, cx)),
         ..host.header_trailing(file_index, cx)
     )
-    .on_click(cx.listener(move |host, _, _, cx| host.header_clicked(file_index, cx)))
+    .on_activate(cx.handler(move |host, _, _, cx| host.header_clicked(file_index, cx)))
     .context_menu(move |popup, window, cx| (menu)(popup, window, cx))
     .touch(crate::window_seam::is_mobile(cx));
-    div().min_w_full().child(header).into_any_element()
+    block()
+        .min_width(crate::scene::fraction(1.))
+        .child(header)
+        .widget()
 }
 
 fn render_gap<H: DiffListHost>(
@@ -1148,14 +1124,14 @@ fn render_gap<H: DiffListHost>(
     count: u32,
     new_lines: Range<u32>,
     expandable: bool,
-    cx: &mut Context<H>,
-) -> AnyElement {
-    let row = h_flex()
-        .min_w_full()
-        .h(px(24.))
-        .px_3()
+    cx: &mut ModelCx<H>,
+) -> Widget {
+    let row = hstack()
+        .min_width(crate::scene::fraction(1.))
+        .height(24.)
+        .pad_x(12.0)
         .items_center()
-        .bg(cx.theme().muted)
+        .background(cx.theme().muted)
         .text_secondary(false, cx)
         .font_family(cx.theme().font_family.clone());
     let label = t!("unmodified_lines", count = count);
@@ -1166,64 +1142,67 @@ fn render_gap<H: DiffListHost>(
             return row
                 .child(crate::motion::Sampled::new(move |window, cx| {
                     let shown = crate::motion::appear(id, true, window, cx).progress;
-                    div()
+                    block()
                         .opacity(shown)
                         .child(fade_text(tr!("pull_requests.files.loading_lines")))
-                        .into_any_element()
+                        .widget()
                 }))
-                .into_any_element();
+                .widget();
         }
         GapState::Fixed(reason) => {
             let start = new_lines.start;
             return row
                 .child(
-                    div()
+                    block()
                         .id(("diff-gap-fixed", file_index * 100_000 + start as usize))
                         .child(fade_text(label))
                         .when_some(reason, |this, reason| this.with_text_tooltip(reason)),
                 )
-                .into_any_element();
+                .widget();
         }
     }
     let start = new_lines.start;
     let up_lines = new_lines.clone();
     let all_lines = new_lines.clone();
     kids!(
-        row.gap_1(),
+        row.gap(4.0),
         Button::new(format!("diff-gap-up-{file_index}-{start}"))
             .ghost_sm_compact()
             .icon(IconName::ChevronUp)
             .tooltip(t!("expand_gap_up"))
-            .on_click(cx.listener(move |host, _, _, cx| {
+            .on_activate(cx.handler(move |host, _, _, cx| {
                 host.expand_gap(file_index, up_lines.clone(), ExpandDir::Up, cx);
             })),
         Button::new(format!("diff-gap-all-{file_index}-{start}"))
             .ghost_sm_compact()
             .label(label)
             .tooltip(t!("expand_gap_all"))
-            .on_click(cx.listener(move |host, _, _, cx| {
+            .on_activate(cx.handler(move |host, _, _, cx| {
                 host.expand_gap(file_index, all_lines.clone(), ExpandDir::All, cx);
             })),
         Button::new(format!("diff-gap-down-{file_index}-{start}"))
             .ghost_sm_compact()
             .icon(IconName::ChevronDown)
             .tooltip(t!("expand_gap_down"))
-            .on_click(cx.listener(move |host, _, _, cx| {
+            .on_activate(cx.handler(move |host, _, _, cx| {
                 host.expand_gap(file_index, new_lines.clone(), ExpandDir::Down, cx);
             }))
     )
-    .into_any_element()
+    .widget()
 }
 
-pub(crate) fn render_notice(message: impl Into<gpui::SharedString>, cx: &App) -> gpui::Div {
+pub(crate) fn render_notice(
+    message: impl Into<smol_str::SmolStr>,
+    cx: &ClientUi,
+) -> crate::scene::Block {
     kids!(
         material::notice(StatusTone::Warning, cx)
             .items_start()
             .text_xs_tok(cx)
-            .text_color(cx.theme().warning_foreground)
+            .ink(cx.theme().warning_foreground)
             .font_family(cx.theme().font_family.clone()),
-        div().flex_none().child(Icon::new(IconName::TriangleAlert)),
-        div().grow_min().child(message.into())
+        block().fixed().child(Icon::new(IconName::TriangleAlert)),
+        block().grow_min().child(message.into())
     )
 }
 
@@ -1232,15 +1211,15 @@ fn render_split_row<H: DiffListHost>(
     file: &RenderedFile,
     pair: PairedRow,
     wrap: bool,
-    cx: &mut Context<H>,
-) -> AnyElement {
+    cx: &mut ModelCx<H>,
+) -> Widget {
     let paired_as_context = pair
         .left
         .zip(pair.right)
         .is_some_and(|(left, right)| file.all_rows[left].text == file.all_rows[right].text);
-    let cell = |row_index: Option<usize>, side: ReviewSide, cx: &mut Context<H>| {
+    let cell = |row_index: Option<usize>, side: ReviewSide, cx: &mut ModelCx<H>| {
         let Some(index) = row_index else {
-            return div().grow_min().min_h(px(18.)).into_any_element();
+            return block().grow_min().min_height(18.).widget();
         };
         render_code_row(
             host,
@@ -1257,12 +1236,12 @@ fn render_split_row<H: DiffListHost>(
         )
     };
     kids!(
-        h_flex().w_full().items_stretch(),
+        hstack().fill_width().items_stretch(),
         cell(pair.left, ReviewSide::Old, cx),
-        div().w_px().bg(cx.theme().border.opacity(0.)),
+        block().width(1.).background(cx.theme().border.opacity(0.)),
         cell(pair.right, ReviewSide::New, cx)
     )
-    .into_any_element()
+    .widget()
 }
 
 fn render_code_row<H: DiffListHost>(
@@ -1272,8 +1251,8 @@ fn render_code_row<H: DiffListHost>(
     kind: RowKind,
     split_side: Option<ReviewSide>,
     wrap: bool,
-    cx: &mut Context<H>,
-) -> AnyElement {
+    cx: &mut ModelCx<H>,
+) -> Widget {
     let row = &file.all_rows[row_index];
     let (bg, accent) = match kind {
         RowKind::Added => (Some(cx.theme().success_subtle), Some(cx.theme().success)),
@@ -1281,7 +1260,7 @@ fn render_code_row<H: DiffListHost>(
         RowKind::Context => (None, None),
     };
     let split = split_side.is_some();
-    let gutter = |side: ReviewSide, cx: &mut Context<H>| {
+    let gutter = |side: ReviewSide, cx: &mut ModelCx<H>| {
         let line = match side {
             ReviewSide::Old => row.old,
             ReviewSide::New => row.new,
@@ -1292,28 +1271,28 @@ fn render_code_row<H: DiffListHost>(
             ReviewSide::Old => "old",
             ReviewSide::New => "new",
         };
-        div()
+        block()
             .dbg(format!(
                 "diff-line-{side_name}-{path}-{}",
                 line.unwrap_or(0)
             ))
-            .flex_none()
-            .w(px(if split { 42. } else { 44. }))
-            .px_1()
+            .fixed()
+            .width(if split { 42. } else { 44. })
+            .pad_x(4.0)
             .text_right()
-            .text_size(px(11.))
+            .text_size(11.)
             .muted_fg(cx)
             .child(line.map(|value| value.to_string()).unwrap_or_default())
-            .cursor_pointer()
+            .pointer()
             .when_some(line, |gutter, line| {
-                gutter.on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |host, _: &MouseDownEvent, _, cx| {
+                gutter.on_press(
+                    PointerButton::Primary,
+                    cx.handler(move |host, _: &Pointer, _, cx| {
                         if let Some(list) = host.diff_list_mut() {
                             list.select_line(file_down.clone(), row_index, line, side, false);
                             list.line_drag = Some(split);
                         }
-                        cx.notify();
+                        cx.changed();
                     }),
                 )
             })
@@ -1325,24 +1304,24 @@ fn render_code_row<H: DiffListHost>(
     } else {
         (&row.text, &row.runs)
     };
-    let code = div()
-        .flex_1()
-        .px_2()
+    let code = block()
+        .grow()
+        .pad_x(8.0)
         .fg(cx)
-        .child(StyledText::new(text.clone()).with_highlights(runs.iter().cloned()))
-        .when(split || wrap, |code| code.min_w_0())
-        .when(!wrap, |code| code.whitespace_nowrap());
-    let mut cell = h_flex()
-        .min_h(px(18.))
+        .child(RichText::new(text.clone()).with_highlights(runs.iter().cloned()))
+        .when(split || wrap, |code| code.min_width(0.0))
+        .when(!wrap, |code| code.single_line());
+    let mut cell = hstack()
+        .min_height(18.)
         .items_start()
-        .when_some(bg, |cell, color| cell.bg(color));
+        .when_some(bg, |cell, color| cell.background(color));
     if let Some(side) = split_side {
         cell = cell.grow_min().child(gutter(side, cx));
     } else {
         cell = kids!(
-            cell.w_full()
-                .border_l_2()
-                .border_color(accent.unwrap_or(gpui::transparent_black())),
+            cell.fill_width()
+                .border_left(2.)
+                .border_color(accent.unwrap_or(fuju::Color::TRANSPARENT)),
             gutter(ReviewSide::Old, cx),
             gutter(ReviewSide::New, cx)
         );
@@ -1376,16 +1355,20 @@ fn render_code_row<H: DiffListHost>(
                 selected_here && enabled,
             )
         })
-        .into_any_element()
+        .widget()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::diff::model::{DiffColors, FileDiffInput, build_file};
-    use gpui::{AppContext as _, HighlightStyle, Render, TestAppContext};
+    use crate::scene::Component;
+    use crate::scene::RunStyle;
 
-    struct Viewer(DiffList, gpui::Entity<crate::widgets::input::InputState>);
+    struct Viewer(
+        DiffList,
+        crate::session::Model<crate::widgets::input::InputState>,
+    );
 
     impl DiffListHost for Viewer {
         fn diff_list(&self) -> Option<&DiffList> {
@@ -1399,12 +1382,12 @@ mod tests {
             file: usize,
             lines: Range<u32>,
             direction: ExpandDir,
-            cx: &mut Context<Self>,
+            cx: &mut ModelCx<Self>,
         ) {
             self.0.expand(file, lines, direction);
-            cx.notify();
+            cx.changed();
         }
-        fn file_menu(&self, _: usize, _: &App) -> FileMenu {
+        fn file_menu(&self, _: usize, _: &ClientUi) -> FileMenu {
             Rc::new(|menu, _, _| menu)
         }
         fn row_extras(
@@ -1412,15 +1395,15 @@ mod tests {
             _: usize,
             _: Option<u32>,
             new: Option<u32>,
-            _: &mut Context<Self>,
-        ) -> Vec<AnyElement> {
+            _: &mut ModelCx<Self>,
+        ) -> Vec<Widget> {
             if new == Some(1) {
                 vec![
-                    div()
-                        .debug_selector(|| "review-editor".into())
-                        .h(px(40.))
+                    block()
+                        .test_id(|| "review-editor".into())
+                        .height(40.)
                         .child(crate::widgets::input::Input::new(&self.1))
-                        .into_any_element(),
+                        .widget(),
                 ]
             } else {
                 Vec::new()
@@ -1428,13 +1411,12 @@ mod tests {
         }
     }
 
-    impl Render for Viewer {
-        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .w(px(600.))
-                .h(px(250.))
-                .flex()
-                .flex_col()
+    impl Component for Viewer {
+        fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
+            block()
+                .width(600.)
+                .height(250.)
+                .vertical()
                 .child(render_list(self, "copy-diff", true, true, window, cx))
         }
     }
@@ -1451,8 +1433,8 @@ mod tests {
         fn diff_list_mut(&mut self) -> Option<&mut DiffList> {
             Some(&mut self.list)
         }
-        fn expand_gap(&mut self, _: usize, _: Range<u32>, _: ExpandDir, _: &mut Context<Self>) {}
-        fn file_menu(&self, _: usize, _: &App) -> FileMenu {
+        fn expand_gap(&mut self, _: usize, _: Range<u32>, _: ExpandDir, _: &mut ModelCx<Self>) {}
+        fn file_menu(&self, _: usize, _: &ClientUi) -> FileMenu {
             Rc::new(|menu, _, _| menu)
         }
         fn row_extras(
@@ -1460,22 +1442,21 @@ mod tests {
             file: usize,
             _: Option<u32>,
             new: Option<u32>,
-            _: &mut Context<Self>,
-        ) -> Vec<AnyElement> {
+            _: &mut ModelCx<Self>,
+        ) -> Vec<Widget> {
             (self.card == Some(file) && new == Some(2))
-                .then(|| div().h(px(80.)).into_any_element())
+                .then(|| block().height(80.).widget())
                 .into_iter()
                 .collect()
         }
     }
 
-    impl Render for Reviewed {
-        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .w(px(600.))
-                .h(px(600.))
-                .flex()
-                .flex_col()
+    impl Component for Reviewed {
+        fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
+            block()
+                .width(600.)
+                .height(600.)
+                .vertical()
                 .child(render_list(self, "reviewed-diff", false, true, window, cx))
         }
     }
@@ -1493,25 +1474,24 @@ mod tests {
             },
             path.into(),
             "rust",
-            &crate::highlight::HighlightTheme::dark(gpui::white()),
+            &crate::highlight::HighlightTheme::dark(fuju::Color::WHITE),
             &DiffColors {
-                added_word_bg: gpui::green(),
-                removed_word_bg: gpui::red(),
+                added_word_bg: fuju::Color::GREEN,
+                removed_word_bg: fuju::Color::RED,
             },
-            &HighlightStyle::default(),
+            &RunStyle::default(),
         )
     }
 
-    #[gpui::test]
-    fn the_row_the_reader_is_at_stays_put_when_a_card_opens_above_or_below(
-        cx: &mut TestAppContext,
-    ) {
-        cx.update(crate::test_client::init);
+    #[test]
+    fn the_row_the_reader_is_at_stays_put_when_a_card_opens_above_or_below() {
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
         let files = ["a.rs", "b.rs", "c.rs", "d.rs", "e.rs", "f.rs"]
             .into_iter()
             .map(changed_file)
             .collect();
-        let (viewer, cx) = cx.add_window_view(|_, cx| Reviewed {
+        let (viewer, cx) = cx.mount(|_, cx| Reviewed {
             list: DiffList::new(files, Vec::new(), cx),
             card: None,
         });
@@ -1523,23 +1503,23 @@ mod tests {
                 .iter()
                 .position(|item| matches!(item, DiffListItem::Header(2)))
                 .expect("c.rs has a header");
-            viewer.list.unified_list.scroll_to(ListOffset {
-                item_ix: header,
-                offset_in_item: px(0.),
+            viewer.list.unified_list.restore(ListPosition {
+                index: header,
+                offset: 0.,
             });
-            cx.notify();
+            cx.changed();
         });
         crate::test_frames::draw_settled(cx);
-        let reader = |cx: &mut gpui::VisualTestContext| {
-            cx.debug_bounds("diff-line-new-c.rs-1")
+        let reader = |cx: &mut crate::test_frames::Driver| {
+            cx.bounds("diff-line-new-c.rs-1")
                 .expect("the reader's row is on screen")
-                .top()
+                .y
         };
         let at = reader(cx);
         for card in [Some(0), Some(2)] {
             viewer.update(cx, |viewer, cx| {
                 viewer.card = card;
-                cx.notify();
+                cx.changed();
             });
             crate::test_frames::draw_settled(cx);
             assert_eq!(
@@ -1550,10 +1530,11 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn wrapped_split_keeps_columns_visible_and_copies_original_text(cx: &mut TestAppContext) {
-        cx.update(crate::test_client::init);
-        cx.update(crate::shortcut::init);
+    #[test]
+    fn wrapped_split_keeps_columns_visible_and_copies_original_text() {
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::shortcut::init);
         for (old, new, ignore_whitespace) in [
             ("let 名 = 1;\n", "let 名\t= 2;\n", false),
             ("let 名 = 1;\n", "let  名\t=1;\n", true),
@@ -1563,7 +1544,7 @@ mod tests {
                 false,
             ),
         ] {
-            let (viewer, cx) = cx.add_window_view(|window, cx| {
+            let (viewer, cx) = cx.mount(|window, cx| {
                 let file = build_file(
                     &FileDiffInput {
                         path: "copy.rs",
@@ -1576,39 +1557,39 @@ mod tests {
                     },
                     "copy.rs".into(),
                     "rust",
-                    &crate::highlight::HighlightTheme::dark(gpui::white()),
+                    &crate::highlight::HighlightTheme::dark(fuju::Color::WHITE),
                     &DiffColors {
-                        added_word_bg: gpui::green(),
-                        removed_word_bg: gpui::red(),
+                        added_word_bg: fuju::Color::GREEN,
+                        removed_word_bg: fuju::Color::RED,
                     },
-                    &HighlightStyle::default(),
+                    &RunStyle::default(),
                 );
-                let input = cx.new(|cx| crate::widgets::input::InputState::new(window, cx));
+                let input = cx.model(|cx| crate::widgets::input::InputState::new(window, cx));
                 Viewer(DiffList::new(vec![file], Vec::new(), cx), input)
             });
-            cx.update(|window, cx| window.draw(cx).clear(cx));
+            crate::test_frames::draw(cx);
             for (selector, source) in [
                 ("diff-line-old-copy.rs-1", old),
                 ("diff-line-new-copy.rs-1", new),
             ] {
-                let line = cx.debug_bounds(selector).expect("source-side gutter");
-                cx.simulate_click(line.center(), gpui::Modifiers::default());
-                cx.run_until_parked();
+                let line = cx.bounds(selector).expect("source-side gutter");
+                cx.click_at(line.center(), fuju::Modifiers::default());
+                cx.flush();
                 #[cfg(target_os = "macos")]
-                cx.simulate_keystrokes("cmd-c");
+                cx.keys("cmd-c");
                 #[cfg(not(target_os = "macos"))]
-                cx.simulate_keystrokes("ctrl-c");
+                cx.keys("ctrl-c");
                 assert_eq!(
-                    cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+                    cx.clipboard_text(),
                     Some(source.trim_end_matches('\n').into())
                 );
             }
-            cx.update(|window, cx| window.draw(cx).clear(cx));
+            crate::test_frames::draw(cx);
             let editor = cx
-                .debug_bounds("review-editor")
+                .bounds("review-editor")
                 .expect("line-anchored review input");
-            cx.simulate_click(editor.center(), gpui::Modifiers::default());
-            cx.simulate_input("Review text");
+            cx.click_at(editor.center(), fuju::Modifiers::default());
+            cx.type_text("Review text");
             assert_eq!(
                 viewer.read_with(cx, |viewer, cx| viewer.1.read(cx).value()),
                 "Review text"

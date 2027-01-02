@@ -1,51 +1,44 @@
 use crate::motion::Instant;
 use std::collections::{HashSet, VecDeque};
-use std::f32::consts::TAU;
+
 use std::time::Duration;
 
 use super::arrange::DragAction;
 use super::*;
 use crate::edge_back::{EDGE_WIDTH, SETTLE};
-use gpui::{
-    Bounds, DispatchPhase, HitboxBehavior, Point, ScrollDelta, ScrollEvent, SpringConfig,
-    SpringState, TouchDragEvent, TouchPhase, Transformation, canvas, size,
-};
+use crate::motion::owned::SpringState;
+use fuju::{Point, Rect, Touch};
 
 const SPEED_WINDOW: Duration = Duration::from_millis(40);
 const STOPPED: Duration = Duration::from_millis(40);
 const SHORTEST_SPAN: Duration = Duration::from_millis(4);
 const PROJECTION: f32 = 0.12;
-const SHORTEST_FLICK: Pixels = px(32.);
+const SHORTEST_FLICK: f32 = 32.;
 const RETURNING: f32 = 100.;
 const BAND_STIFFNESS: f32 = 0.55;
-const WRONG_WAY: Pixels = px(72.);
-const BOUNCE: Pixels = px(8.);
-const LANDED: Pixels = px(8.);
+const WRONG_WAY: f32 = 72.;
+const BOUNCE: f32 = 8.;
+const LANDED: f32 = 8.;
 const AT_REST: f32 = 0.5;
 const FLIGHT_STEP: Duration = Duration::from_millis(4);
 
-fn spring() -> SpringConfig {
-    let frequency = TAU / SETTLE.as_secs_f32();
-    SpringConfig::new(frequency * frequency, 2. * frequency, 1.)
-}
-
-fn action_width(width: Pixels) -> Pixels {
+fn action_width(width: f32) -> f32 {
     width / 3.
 }
 
-fn rubber(distance: Pixels, extent: Pixels) -> Pixels {
-    let extent = extent.max(px(1.));
+fn rubber(distance: f32, extent: f32) -> f32 {
+    let extent = extent.max(1.);
     extent * (1. - 1. / (distance / extent * BAND_STIFFNESS + 1.))
 }
 
-fn unrubber(shown: Pixels, extent: Pixels) -> Pixels {
-    let extent = extent.max(px(1.));
+fn unrubber(shown: f32, extent: f32) -> f32 {
+    let extent = extent.max(1.);
     let shown = shown.min(extent * 0.99);
     extent / BAND_STIFFNESS * (shown / (extent - shown))
 }
 
-fn banded(travel: Pixels, reach: Pixels, width: Pixels) -> Pixels {
-    if travel < px(0.) {
+fn banded(travel: f32, reach: f32, width: f32) -> f32 {
+    if travel < 0. {
         -rubber(-travel, WRONG_WAY)
     } else if travel <= reach {
         travel
@@ -54,19 +47,19 @@ fn banded(travel: Pixels, reach: Pixels, width: Pixels) -> Pixels {
     }
 }
 
-fn commits(offset: Pixels, speed: f32, width: Pixels) -> bool {
+fn commits(offset: f32, speed: f32, width: f32) -> bool {
     speed > -RETURNING
         && offset >= SHORTEST_FLICK
-        && offset + px(speed.max(0.) * PROJECTION) >= action_width(width)
+        && offset + (speed.max(0.) * PROJECTION) >= action_width(width)
 }
 
 #[derive(Default)]
 struct FingerSpeed {
-    samples: VecDeque<(Instant, Pixels)>,
+    samples: VecDeque<(Instant, f32)>,
 }
 
 impl FingerSpeed {
-    fn push(&mut self, at: Instant, travel: Pixels) {
+    fn push(&mut self, at: Instant, travel: f32) {
         self.samples.push_back((at, travel));
         while self
             .samples
@@ -95,40 +88,40 @@ impl FingerSpeed {
         if span < SHORTEST_SPAN {
             return 0.;
         }
-        f32::from(travel - from) / span.as_secs_f32()
+        (travel - from) / span.as_secs_f32()
     }
 }
 
 struct Drag {
-    start: Pixels,
-    reach: Pixels,
-    moved: Pixels,
+    start: f32,
+    reach: f32,
+    moved: f32,
     speed: FingerSpeed,
     felt: bool,
 }
 
 impl Drag {
-    fn from(offset: Pixels, width: Pixels) -> Self {
+    fn from(offset: f32, width: f32) -> Self {
         Self {
-            start: if offset < px(0.) {
+            start: if offset < 0. {
                 -unrubber(-offset, WRONG_WAY)
             } else {
                 offset
             },
             reach: action_width(width).max(offset).min(width),
-            moved: px(0.),
+            moved: 0.,
             speed: FingerSpeed::default(),
             felt: false,
         }
     }
 
-    fn offset(&self, width: Pixels) -> Pixels {
+    fn offset(&self, width: f32) -> f32 {
         banded(self.start + self.moved, self.reach, width).min(width)
     }
 
-    fn give(&self, width: Pixels) -> f32 {
+    fn give(&self, width: f32) -> f32 {
         let travel = self.start + self.moved;
-        (banded(travel + px(1.), self.reach, width) - banded(travel, self.reach, width)) / px(1.)
+        (banded(travel + 1., self.reach, width) - banded(travel, self.reach, width)) / 1.
     }
 }
 
@@ -137,11 +130,11 @@ pub(super) struct Flight {
     from: SpringState,
     target: f32,
     at: Instant,
-    width: Pixels,
+    width: f32,
 }
 
 impl Flight {
-    fn new(from: SpringState, target: f32, width: Pixels, at: Instant, cx: &App) -> Self {
+    fn new(from: SpringState, target: f32, width: f32, at: Instant, cx: &ClientUi) -> Self {
         let from = if cx.reduce_motion() {
             SpringState {
                 position: target,
@@ -158,8 +151,8 @@ impl Flight {
         }
     }
 
-    fn resting(offset: Pixels, width: Pixels, at: Instant) -> Self {
-        let position = f32::from(offset);
+    fn resting(offset: f32, width: f32, at: Instant) -> Self {
+        let position = offset;
         Self {
             from: SpringState {
                 position,
@@ -173,12 +166,12 @@ impl Flight {
 
     fn state(&self, now: Instant) -> SpringState {
         let elapsed = now.saturating_duration_since(self.at).as_secs_f32();
-        spring().step(self.from, self.target, elapsed)
+        self.from.advance(self.target, SETTLE, elapsed)
     }
 
-    fn offset(&self, now: Instant) -> Pixels {
-        let position = px(self.state(now).position);
-        if position < px(0.) && self.from.position >= 0. {
+    fn offset(&self, now: Instant) -> f32 {
+        let position = self.state(now).position;
+        if position < 0. && self.from.position >= 0. {
             -rubber(-position, BOUNCE)
         } else {
             position
@@ -186,15 +179,17 @@ impl Flight {
     }
 
     fn at_rest(&self, now: Instant) -> bool {
-        spring().is_settled(self.state(now), self.target, AT_REST)
+        self.state(now).settled(self.target, AT_REST)
     }
 
     fn lands_after(&self) -> Duration {
         (0..128u32)
             .map(|step| FLIGHT_STEP * step)
             .find(|elapsed| {
-                let state = spring().step(self.from, self.target, elapsed.as_secs_f32());
-                px(state.position) >= px(self.target) - LANDED
+                let state = self
+                    .from
+                    .advance(self.target, SETTLE, elapsed.as_secs_f32());
+                state.position >= self.target - LANDED
             })
             .unwrap_or(FLIGHT_STEP * 128)
     }
@@ -208,9 +203,9 @@ enum Motion {
 
 pub(super) struct RowSwipe {
     thread: ThreadKey,
-    width: Pixels,
+    width: f32,
     action: Option<DragAction>,
-    finger: Option<Point<Pixels>>,
+    finger: Option<Point>,
     motion: Motion,
 }
 
@@ -218,14 +213,14 @@ impl RowSwipe {
     fn state(&self, now: Instant) -> SpringState {
         match &self.motion {
             Motion::Dragged(drag) => SpringState {
-                position: f32::from(drag.offset(self.width)),
+                position: drag.offset(self.width),
                 velocity: drag.speed.at(now) * drag.give(self.width),
             },
             Motion::Home(flight) | Motion::Off { flight, .. } => flight.state(now),
         }
     }
 
-    fn offset(&self, now: Instant) -> Pixels {
+    fn offset(&self, now: Instant) -> f32 {
         match &self.motion {
             Motion::Dragged(drag) => drag.offset(self.width),
             Motion::Home(flight) | Motion::Off { flight, .. } => flight.offset(now),
@@ -251,11 +246,11 @@ impl RowSwipe {
         self.action == Some(DragAction::Unsettle)
     }
 
-    fn send_home(&mut self, now: Instant, cx: &App) {
+    fn send_home(&mut self, now: Instant, cx: &ClientUi) {
         self.motion = Motion::Home(Flight::new(self.state(now), 0., self.width, now, cx));
     }
 
-    fn take(&mut self, finger: Point<Pixels>, now: Instant) {
+    fn take(&mut self, finger: Point, now: Instant) {
         let offset = self.offset(now);
         self.finger = Some(finger);
         let mut drag = Drag::from(offset, self.width);
@@ -263,7 +258,7 @@ impl RowSwipe {
         self.motion = Motion::Dragged(drag);
     }
 
-    fn follow(&mut self, moved: Pixels, sampled: bool, now: Instant) {
+    fn follow(&mut self, moved: f32, sampled: bool, now: Instant, cx: &ClientUi) {
         let Motion::Dragged(drag) = &mut self.motion else {
             return;
         };
@@ -271,39 +266,32 @@ impl RowSwipe {
         if sampled {
             drag.speed.push(now, moved);
         }
-        self.feel();
+        self.feel(cx);
     }
 
-    fn shows(&mut self, action: Option<DragAction>, now: Instant, cx: &App) {
+    fn shows(&mut self, action: Option<DragAction>, now: Instant, cx: &ClientUi) {
         let was = std::mem::replace(&mut self.action, action);
         match self.motion {
             Motion::Off { sent: false, .. } if was != action => self.send_home(now, cx),
-            Motion::Dragged(_) => self.feel(),
+            Motion::Dragged(_) => self.feel(cx),
             _ => {}
         }
     }
 
-    fn feel(&mut self) {
+    fn feel(&mut self, cx: &ClientUi) {
         let (width, acts) = (self.width, self.action.is_some());
         let Motion::Dragged(drag) = &mut self.motion else {
             return;
         };
         let past = drag.offset(width) >= action_width(width);
         if past && acts && !drag.felt {
-            crate::haptics::threshold();
+            cx.haptic(crate::session::Haptic::Threshold);
             drag.felt = true;
         } else if !past && drag.felt {
             if acts {
-                crate::haptics::threshold();
+                cx.haptic(crate::session::Haptic::Threshold);
             }
             drag.felt = false;
-        }
-    }
-
-    fn moved(&self) -> Pixels {
-        match &self.motion {
-            Motion::Dragged(drag) => drag.moved,
-            _ => px(0.),
         }
     }
 }
@@ -311,9 +299,7 @@ impl RowSwipe {
 #[derive(Default)]
 pub(super) struct RowSwipes {
     rows: Vec<RowSwipe>,
-    catching_fling: Option<Point<Pixels>>,
-    idle_pan: Option<Point<Pixels>>,
-    caught: Option<Point<Pixels>>,
+    pending: Option<Point>,
 }
 
 impl RowSwipes {
@@ -321,7 +307,7 @@ impl RowSwipes {
         self.rows.iter_mut().find(|swipe| swipe.thread == *thread)
     }
 
-    fn drop_lost_fingers(&mut self, now: Instant, cx: &App) {
+    fn drop_lost_fingers(&mut self, now: Instant, cx: &ClientUi) {
         for swipe in &mut self.rows {
             if swipe.finger.take().is_some() && matches!(swipe.motion, Motion::Dragged(_)) {
                 swipe.send_home(now, cx);
@@ -329,11 +315,11 @@ impl RowSwipes {
         }
     }
 
-    pub(super) fn flight_of(&self, row: Option<&CompactListRow>, cx: &App) -> Option<Flight> {
+    pub(super) fn flight_of(&self, row: Option<&CompactListRow>, cx: &ClientUi) -> Option<Flight> {
         let Some(CompactListRow::Thread(row)) = row else {
             return None;
         };
-        let now = cx.background_executor().now();
+        let now = cx.clock().now();
         self.rows
             .iter()
             .find(|swipe| swipe.thread == row.state.thread)
@@ -346,7 +332,7 @@ struct SwipeRow {
     thread: ThreadKey,
     action: Option<DragAction>,
     can_swipe: bool,
-    bounds: Bounds<Pixels>,
+    bounds: Rect,
 }
 
 fn can_swipe(row: &CompactThreadRow, renaming: Option<&ThreadKey>, view_only: bool) -> bool {
@@ -368,7 +354,7 @@ fn action(row: &CompactThreadRow) -> Option<DragAction> {
 #[derive(Clone, PartialEq)]
 enum Uncovered {
     Action(DragAction),
-    Busy(SharedString, row::StatusKind),
+    Busy(SmolStr, row::StatusKind),
 }
 
 impl Uncovered {
@@ -393,7 +379,7 @@ impl Uncovered {
         )
     }
 
-    fn label(&self) -> SharedString {
+    fn label(&self) -> SmolStr {
         match self {
             Self::Action(action) => action.label().into(),
             Self::Busy(label, _) => label.clone(),
@@ -407,7 +393,7 @@ impl Uncovered {
         }
     }
 
-    fn colors(&self, cx: &App) -> (gpui::Hsla, gpui::Hsla) {
+    fn colors(&self, cx: &ClientUi) -> (fuju::Color, fuju::Color) {
         match self {
             Self::Action(DragAction::Settle) => {
                 (cx.theme().success_subtle, cx.theme().success_foreground)
@@ -423,71 +409,68 @@ impl Uncovered {
 
 #[allow(clippy::too_many_arguments)]
 fn swiped_surface(
-    container: gpui::Div,
+    container: crate::scene::Block,
     id: &str,
     uncovered: Uncovered,
-    offset: Pixels,
-    width: Pixels,
-    content: gpui::AnyElement,
-    window: &mut Window,
-    cx: &mut App,
-) -> gpui::AnyElement {
-    let reveal = (offset / action_width(width).max(px(1.))).clamp(0., 1.);
+    offset: f32,
+    width: f32,
+    content: crate::scene::Widget,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> crate::scene::Widget {
+    let reveal = (offset / action_width(width).max(1.)).clamp(0., 1.);
     let scale = 0.6 + 0.4 * reveal;
-    let under = (offset > px(0.)).then(|| {
+    let under = (offset > 0.).then(|| {
         let key = ss!("row-swipe-{id}");
         let fill = crate::motion::step((key.clone(), "fill"), uncovered.colors(cx).0, window, cx);
         let id = id.to_owned();
         let shown = crate::motion::cross_fade_part(
-            (gpui::ElementId::from(key), "uncovered"),
+            (crate::scene::ViewKey::from(key), "uncovered"),
             uncovered,
             window,
             cx,
             move |uncovered, _, cx| {
                 let label = uncovered.label();
-                h_flex()
-                    .debug_selector(|| format!("row-swipe-shows-{label}-{id}"))
+                hstack()
+                    .test_id(|| format!("row-swipe-shows-{label}-{id}"))
                     .items_center()
                     .gap_xs(cx)
-                    .text_color(uncovered.colors(cx).1)
+                    .ink(uncovered.colors(cx).1)
                     .when_some(uncovered.icon(), |part, icon| {
-                        part.child(
-                            Icon::new(icon).transform(Transformation::scale(size(scale, scale))),
-                        )
+                        part.child(Icon::new(icon).transform(fuju::Affine::scale(scale, scale)))
                     })
                     .child(fade_text(label))
-                    .into_any_element()
+                    .widget()
             },
         );
-        h_flex()
+        hstack()
             .fill_abs()
             .justify_end()
             .items_center()
-            .px(px(COMPACT_PAGE_INSET))
-            .bg(fill)
+            .pad_x(COMPACT_PAGE_INSET)
+            .background(fill)
             .text_body(true, cx)
-            .child(div().opacity(reveal).child(shown))
+            .child(block().opacity(reveal).child(shown))
     });
     container
         .children(under)
         .child(
-            div()
-                .relative()
+            block()
                 .left(-offset)
-                .bg(crate::material::content_surface(cx))
+                .background(crate::material::content_surface(cx))
                 .child(content),
         )
-        .into_any_element()
+        .widget()
 }
 
 impl SessionsSidebar {
     pub(super) fn swipeable_row(
         &mut self,
         row: &CompactThreadRow,
-        content: gpui::AnyElement,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+        content: crate::scene::Widget,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Widget {
         let thread = row.state.thread.clone();
         let uncovered = Uncovered::of(row);
         let action = action(row);
@@ -496,66 +479,40 @@ impl SessionsSidebar {
             .store_of(&thread.host)
             .is_some_and(|store| store.read(cx).view_only());
         let can_swipe = can_swipe(row, renaming, view_only);
-        let now = cx.background_executor().now();
+        let now = cx.clock().now();
         let swipe = self.row_swipes.row(&thread);
         let (offset, width) = swipe
             .as_ref()
-            .map_or((px(0.), px(0.)), |swipe| (swipe.offset(now), swipe.width));
+            .map_or((0., 0.), |swipe| (swipe.offset(now), swipe.width));
         if swipe
             .is_some_and(|swipe| !matches!(swipe.motion, Motion::Dragged(_)) && !swipe.at_rest(now))
         {
             window.request_animation_frame();
         }
-        let sidebar = cx.entity().downgrade();
+        let sidebar = cx.owner().downgrade();
         let surface_id = row.state.name.clone();
         swiped_surface(
-            div().relative().w_full().overflow_hidden().child(
-                canvas(
-                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                    move |bounds, hitbox, window, _| {
+            block()
+                .fill_width()
+                .clip()
+                .on_input(true, move |event, info, window, cx| {
+                    if let fuju::Event::Pan {
+                        phase,
+                        origin,
+                        travel,
+                    } = *event
+                    {
                         let row = SwipeRow {
-                            thread,
+                            thread: thread.clone(),
                             action,
                             can_swipe,
-                            bounds,
+                            bounds: info.bounds,
                         };
-                        window.on_mouse_event({
-                            let (row, sidebar, hitbox) =
-                                (row.clone(), sidebar.clone(), hitbox.clone());
-                            move |event: &ScrollEvent, phase, window, cx| {
-                                if phase != DispatchPhase::Capture {
-                                    return;
-                                }
-                                let ScrollDelta::Pixels(delta) = event.delta else {
-                                    return;
-                                };
-                                let over = row.bounds.contains(&event.position)
-                                    && hitbox.should_handle_scroll(window);
-                                let Some(sidebar) = sidebar.upgrade() else {
-                                    return;
-                                };
-                                sidebar.update(cx, |this, cx| {
-                                    this.on_row_pan(&row, event, delta, over, window, cx);
-                                });
-                            }
+                        let _ = sidebar.update(cx, |this, cx| {
+                            this.on_row_pan(&row, phase, origin, travel, window, cx)
                         });
-                        window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
-                            if phase != DispatchPhase::Capture {
-                                return;
-                            }
-                            let over = row.bounds.contains(&event.start_position)
-                                && hitbox.should_handle_scroll(window);
-                            let Some(sidebar) = sidebar.upgrade() else {
-                                return;
-                            };
-                            sidebar.update(cx, |this, cx| {
-                                this.on_row_touch(&row, event, over, window, cx);
-                            });
-                        });
-                    },
-                )
-                .fill_abs(),
-            ),
+                    }
+                }),
             &surface_id,
             uncovered,
             offset,
@@ -570,15 +527,15 @@ impl SessionsSidebar {
         &mut self,
         row: &CompactListRow,
         flight: Option<Flight>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Widget {
         match (row, flight) {
             (CompactListRow::Thread(thread), Some(flight)) => {
                 let content = self.compact_thread_content(thread, window, cx);
-                let offset = flight.offset(cx.background_executor().now());
+                let offset = flight.offset(cx.clock().now());
                 swiped_surface(
-                    div().relative().w_full().overflow_hidden(),
+                    block().fill_width().clip(),
                     &thread.state.name,
                     Uncovered::of(thread),
                     offset,
@@ -595,121 +552,60 @@ impl SessionsSidebar {
     fn on_row_pan(
         &mut self,
         row: &SwipeRow,
-        event: &ScrollEvent,
-        delta: Point<Pixels>,
-        over: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        phase: Touch,
+        origin: Point,
+        travel: Point,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
-        if self.row_swipes.catching_fling == Some(event.position) {
-            cx.stop_propagation();
-            return;
-        }
-        let now = cx.background_executor().now();
-        let ended = matches!(event.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled);
-        let begins = if event.touch_phase == TouchPhase::Started {
+        let now = cx.clock().now();
+        let ended = matches!(phase, Touch::End | Touch::Cancel);
+        if phase == Touch::Start {
             self.row_swipes.drop_lost_fingers(now, cx);
-            if over && delta == Point::default() {
-                self.row_swipes.caught = Some(event.position);
+            self.row_swipes.pending = row.can_swipe.then_some(origin);
+            if let Some(swipe) = self.row_swipes.row(&row.thread)
+                && !swipe.sent()
+                && !matches!(swipe.motion, Motion::Dragged(_))
+                && !swipe.at_rest(now)
+            {
+                swipe.take(origin, now);
+                self.row_swipes.pending = None;
             }
-            over
-        } else if self.row_swipes.caught == Some(event.position)
-            && (ended || (over && delta != Point::default()))
+        }
+        if self.row_swipes.pending == Some(origin)
+            && (ended || travel.x.hypot(travel.y) > fuju::GestureSettings::default().touch_slop)
         {
-            self.row_swipes.caught = None;
-            !ended
-        } else {
-            false
-        };
-        if begins {
-            let inward_from_edge =
-                delta.x > px(0.) && event.position.x - row.bounds.left() <= EDGE_WIDTH;
-            if delta.x != px(0.) && delta.y == px(0.) {
-                if row.can_swipe && !inward_from_edge {
-                    self.take_row(row, event.position, now);
-                } else {
-                    self.row_swipes.idle_pan = Some(event.position);
-                }
-            }
-        } else if self.row_swipes.idle_pan == Some(event.position) && ended {
-            self.row_swipes.idle_pan = None;
-            if event.touch_phase == TouchPhase::Ended {
-                self.catch_row_fling(event.position, window, cx);
+            self.row_swipes.pending = None;
+            let back = travel.x > 0. && origin.x - row.bounds.x <= EDGE_WIDTH;
+            if !ended && !back && row.can_swipe && travel.x.abs() > travel.y.abs() {
+                self.take_row(row, origin, now);
             }
         }
         let Some(index) = self
             .row_swipes
             .rows
             .iter()
-            .position(|swipe| swipe.finger == Some(event.position))
+            .position(|s| s.thread == row.thread && s.finger == Some(origin))
         else {
             return;
         };
-        cx.stop_propagation();
-        let swipe = &mut self.row_swipes.rows[index];
-        let moved = swipe.moved() - delta.x;
-        swipe.follow(moved, !ended && delta.x != px(0.), now);
+        self.row_swipes.rows[index].follow(-travel.x, !ended, now, cx);
         if ended {
-            self.let_go_of_row(index, event.touch_phase == TouchPhase::Ended, window, cx);
+            self.let_go_of_row(index, phase == Touch::End, window, cx);
         }
-        if event.touch_phase == TouchPhase::Ended {
-            self.catch_row_fling(event.position, window, cx);
-        }
-        cx.notify();
+        cx.stop_propagation();
+        cx.changed();
     }
 
-    fn on_row_touch(
-        &mut self,
-        row: &SwipeRow,
-        event: &TouchDragEvent,
-        over: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.row_swipes.catching_fling.is_some() {
-            return;
-        }
-        let now = cx.background_executor().now();
-        if event.phase == TouchPhase::Started {
-            self.row_swipes.drop_lost_fingers(now, cx);
-            let flying = self.row_swipes.row(&row.thread).filter(|swipe| {
-                !swipe.sent() && !matches!(swipe.motion, Motion::Dragged(_)) && !swipe.at_rest(now)
-            });
-            if let Some(swipe) = flying.filter(|_| over) {
-                swipe.take(event.start_position, now);
-                window.prevent_default();
-                cx.stop_propagation();
-                cx.notify();
-            }
-            return;
-        }
-        let Some(index) = self
-            .row_swipes
-            .rows
-            .iter()
-            .position(|swipe| swipe.finger == Some(event.start_position))
-        else {
-            return;
-        };
-        cx.stop_propagation();
-        let moved = event.start_position.x - event.position.x;
-        let ended = matches!(event.phase, TouchPhase::Ended | TouchPhase::Cancelled);
-        self.row_swipes.rows[index].follow(moved, !ended, now);
-        if ended {
-            self.let_go_of_row(index, event.phase == TouchPhase::Ended, window, cx);
-        }
-        cx.notify();
-    }
-
-    fn take_row(&mut self, row: &SwipeRow, finger: Point<Pixels>, now: Instant) {
+    fn take_row(&mut self, row: &SwipeRow, finger: Point, now: Instant) {
         let swipes = &mut self.row_swipes;
         if swipes.row(&row.thread).is_none() {
             swipes.rows.push(RowSwipe {
                 thread: row.thread.clone(),
-                width: row.bounds.size.width,
+                width: row.bounds.width,
                 action: row.action,
                 finger: None,
-                motion: Motion::Dragged(Drag::from(px(0.), row.bounds.size.width)),
+                motion: Motion::Dragged(Drag::from(0., row.bounds.width)),
             });
         }
         if let Some(swipe) = swipes.row(&row.thread) {
@@ -722,10 +618,10 @@ impl SessionsSidebar {
         &mut self,
         index: usize,
         ended: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
-        let now = cx.background_executor().now();
+        let now = cx.clock().now();
         let swipe = &mut self.row_swipes.rows[index];
         swipe.finger = None;
         let Motion::Dragged(drag) = &swipe.motion else {
@@ -738,13 +634,7 @@ impl SessionsSidebar {
             swipe.send_home(now, cx);
             return;
         }
-        let flight = Flight::new(
-            swipe.state(now),
-            f32::from(swipe.width),
-            swipe.width,
-            now,
-            cx,
-        );
+        let flight = Flight::new(swipe.state(now), swipe.width, swipe.width, now, cx);
         swipe.motion = Motion::Off {
             flight,
             sent: false,
@@ -756,7 +646,7 @@ impl SessionsSidebar {
             return;
         }
         cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(lands_after).await;
+            cx.clock().sleep(lands_after).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.send_swiped_row(&thread, flight.at, window, cx);
             });
@@ -768,8 +658,8 @@ impl SessionsSidebar {
         &mut self,
         thread: &ThreadKey,
         flown_at: Instant,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(swipe) = self.row_swipes.row(thread) else {
             return;
@@ -793,21 +683,7 @@ impl SessionsSidebar {
         } else {
             self.settle_thread(thread, window, cx);
         }
-        cx.notify();
-    }
-
-    fn catch_row_fling(
-        &mut self,
-        origin: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.row_swipes.catching_fling = Some(origin);
-        crate::edge_back::catch_fling(origin, window, cx);
-        let sidebar = cx.entity().downgrade();
-        window.defer(cx, move |_, cx| {
-            let _ = sidebar.update(cx, |this, _| this.row_swipes.catching_fling = None);
-        });
+        cx.changed();
     }
 
     pub(super) fn row_swipe_refused(&mut self, thread: &ThreadKey) {
@@ -817,7 +693,7 @@ impl SessionsSidebar {
         self.compact_model_dirty = true;
     }
 
-    fn unmoved(&self, swipe: &RowSwipe, cx: &App) -> bool {
+    fn unmoved(&self, swipe: &RowSwipe, cx: &ClientUi) -> bool {
         self.store_of(&swipe.thread.host).is_some_and(|store| {
             store
                 .read(cx)
@@ -826,7 +702,7 @@ impl SessionsSidebar {
         })
     }
 
-    pub(super) fn swiped_off(&self, cx: &App) -> HashSet<ThreadKey> {
+    pub(super) fn swiped_off(&self, cx: &ClientUi) -> HashSet<ThreadKey> {
         self.row_swipes
             .rows
             .iter()
@@ -835,8 +711,8 @@ impl SessionsSidebar {
             .collect()
     }
 
-    pub(super) fn reconcile_row_swipes(&mut self, rows: &[CompactListRow], cx: &App) {
-        let now = cx.background_executor().now();
+    pub(super) fn reconcile_row_swipes(&mut self, rows: &[CompactListRow], cx: &ClientUi) {
+        let now = cx.clock().now();
         let mut swipes = std::mem::take(&mut self.row_swipes.rows);
         let renaming = self.renaming.as_ref().map(|rename| &rename.thread);
         swipes.retain_mut(|swipe| {
@@ -851,7 +727,7 @@ impl SessionsSidebar {
                 _ => None,
             });
             match row.filter(|_| !loading) {
-                None => swipe.motion = Motion::Home(Flight::resting(px(0.), swipe.width, now)),
+                None => swipe.motion = Motion::Home(Flight::resting(0., swipe.width, now)),
                 Some(row)
                     if !can_swipe(
                         row,
@@ -869,8 +745,8 @@ impl SessionsSidebar {
         self.row_swipes.rows = swipes;
     }
 
-    pub(super) fn tidy_row_swipes(&mut self, cx: &App) {
-        let now = cx.background_executor().now();
+    pub(super) fn tidy_row_swipes(&mut self, cx: &ClientUi) {
+        let now = cx.clock().now();
         self.row_swipes
             .rows
             .retain(|swipe| swipe.finger.is_some() || !swipe.at_rest(now));

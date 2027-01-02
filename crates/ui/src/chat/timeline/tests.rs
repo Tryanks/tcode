@@ -2,13 +2,15 @@ use super::*;
 use crate::chat::tests::*;
 use crate::test_frames::{click, draw, draw_settled};
 use agent::ItemStatus;
-use gpui::TestAppContext;
 use std::sync::atomic::Ordering;
 use tcode_core::session::TurnMeta;
 
-#[gpui::test]
-fn a_paused_reader_on_the_live_window_stays_put_as_it_folds(cx: &mut TestAppContext) {
-    use gpui::{ListOffset, Modifiers, VisualTestContext, px};
+#[test]
+fn a_paused_reader_on_the_live_window_stays_put_as_it_folds() {
+    let cx = &mut crate::test_frames::Driver::new();
+    use crate::scene::ListPosition;
+    use crate::test_frames::Driver;
+    use fuju::Modifiers;
     use tcode_core::session::SteeringStatus;
 
     let tool = |id: &str| {
@@ -46,20 +48,20 @@ fn a_paused_reader_on_the_live_window_stays_put_as_it_folds(cx: &mut TestAppCont
     }
 
     let mut thread = ScriptedThread::new(cx, log_of(&timeline), 0, true);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let (view, cx) = thread.open(cx);
-    let cx: &mut VisualTestContext = cx;
+    let cx: &mut Driver = cx;
     thread.deliver(cx);
     draw_settled(cx);
     view.update(cx, |chat, cx| {
-        chat.list_state.scroll_to(ListOffset::default());
-        cx.notify();
+        chat.list_state.restore(ListPosition::default());
+        cx.changed();
     });
     draw_settled(cx);
     let header = cx
-        .debug_bounds("worklog-header-0-tool-0")
+        .bounds("worklog-header-0-tool-0")
         .expect("collapsed work log");
-    cx.simulate_click(header.center(), Modifiers::default());
+    cx.click_at(header.center(), Modifiers::default());
     draw_settled(cx);
     view.read_with(cx, |chat, _| chat.timeline())
         .update(cx, |chat, cx| {
@@ -68,23 +70,20 @@ fn a_paused_reader_on_the_live_window_stays_put_as_it_folds(cx: &mut TestAppCont
                 .iter()
                 .position(|row| row.part == RowPart::WorkLogLive)
                 .expect("an expanded live work log");
-            chat.list_state.scroll_to(ListOffset {
-                item_ix: live,
-                offset_in_item: px(70.),
+            chat.list_state.restore(ListPosition {
+                index: live,
+                offset: 70.,
             });
-            cx.notify();
+            cx.changed();
         });
     draw_settled(cx);
     let reading = cx
-        .debug_bounds("activity-row-tool-18")
+        .bounds("activity-row-tool-18")
         .expect("the activity under the reader")
-        .top();
-    let top = |cx: &mut VisualTestContext| {
-        cx.debug_bounds("activity-row-tool-18")
-            .map(|bounds| bounds.top())
-    };
+        .y;
+    let top = |cx: &mut Driver| cx.bounds("activity-row-tool-18").map(|bounds| bounds.y);
 
-    let update = |thread: &mut ScriptedThread, events, cx: &mut VisualTestContext| {
+    let update = |thread: &mut ScriptedThread, events, cx: &mut Driver| {
         thread.send_window(events);
         thread.deliver(cx);
         draw_settled(cx);
@@ -126,9 +125,10 @@ fn a_paused_reader_on_the_live_window_stays_put_as_it_folds(cx: &mut TestAppCont
     );
 }
 
-#[gpui::test]
-fn an_anchor_link_opens_its_thread_at_the_anchored_turn(cx: &mut TestAppContext) {
-    use gpui::{VisualTestContext, px, size};
+#[test]
+fn an_anchor_link_opens_its_thread_at_the_anchored_turn() {
+    let cx = &mut crate::test_frames::Driver::new();
+    use crate::test_frames::Driver;
 
     const TURNS: u64 = 12;
     const DELTAS: u64 = 40;
@@ -178,7 +178,7 @@ fn an_anchor_link_opens_its_thread_at_the_anchored_turn(cx: &mut TestAppContext)
     };
     let rows = events.len() as u64;
     let (mut live, session_id) = seeded_store(cx, events, false, None, Default::default());
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let store = live.store.clone();
     let link = live.driver.link.clone();
     let page = live.driver.await_with_events(
@@ -196,7 +196,7 @@ fn an_anchor_link_opens_its_thread_at_the_anchored_turn(cx: &mut TestAppContext)
         ),
         "the recorded events are the log's only rows: {page:?}"
     );
-    let window_state = cx.new(|_| WindowState::default());
+    let window_state = cx.model(|_| WindowState::default());
     let (chat, cx) = crate::chat::tests::add_chat_window(cx, |window, cx| {
         ChatView::new(
             store.clone(),
@@ -206,18 +206,18 @@ fn an_anchor_link_opens_its_thread_at_the_anchored_turn(cx: &mut TestAppContext)
             cx,
         )
     });
-    let cx: &mut VisualTestContext = cx;
-    cx.simulate_resize(size(px(1_024.), px(700.)));
+    let cx: &mut Driver = cx;
+    cx.resize(fuju::Size::new(1_024., 700.));
     chat.update(cx, |chat, cx| {
         chat.set_session(Some(session_id.clone()), cx)
     });
 
-    let opened = |cx: &mut VisualTestContext| {
+    let opened = |cx: &mut Driver| {
         let view = chat.clone();
         let (row, highlighted, first) =
             view.read_with(cx, |chat, _| chat.timeline())
                 .read_with(cx, |chat, cx| {
-                    let row = chat.list_state.logical_scroll_top().item_ix;
+                    let row = chat.list_state.top().index;
                     (
                         chat.rows.get(row).map(|row| row.turn),
                         chat.highlighted_turn,
@@ -262,9 +262,50 @@ fn an_anchor_link_opens_its_thread_at_the_anchored_turn(cx: &mut TestAppContext)
     live.shutdown(cx);
 }
 
-#[gpui::test]
-fn a_streaming_reply_is_followed_until_the_reader_scrolls_up(cx: &mut TestAppContext) {
-    use gpui::{VisualTestContext, px};
+#[test]
+fn a_new_paragraph_glides_into_the_followed_reply() {
+    use agent::test_support::{ev, item};
+
+    let driver = &mut crate::test_frames::Driver::new();
+    let mut events = qa_turns(18, 1);
+    events.extend([
+        ev::turn_started("live"),
+        ev::user("last", "Continue"),
+        ev::started(item::assistant("reply", "First paragraph.")),
+    ]);
+    let mut thread = ScriptedThread::new(driver, events, 0, true);
+    driver.set_reduce_motion(false);
+    let (view, cx) = thread.open(driver);
+    thread.deliver(cx);
+    draw_settled(cx);
+    let list = view.read_with(cx, |chat, _| chat.list_state.clone());
+    let height = || list.bounds_for_item(list.len() - 1).unwrap().height;
+    let start = height();
+    thread.stream(vec![ev::delta(
+        "reply",
+        agent::DeltaKind::AssistantText,
+        "\n\nSecond paragraph.",
+    )]);
+    thread.deliver(cx);
+    let frames = (0..30)
+        .map(|_| {
+            cx.frame();
+            height()
+        })
+        .collect::<Vec<_>>();
+    let end = height();
+    assert!(
+        frames.iter().any(|&h| start < h && h < end),
+        "{start} -> {frames:?}"
+    );
+    assert!(list.following());
+    assert_eq!(list.offset(), list.limit());
+}
+
+#[test]
+fn a_streaming_reply_is_followed_until_the_reader_scrolls_up() {
+    let cx = &mut crate::test_frames::Driver::new();
+    use crate::test_frames::Driver;
 
     let user = |turn: usize| {
         agent::AgentEvent::ItemCompleted(agent::ThreadItem {
@@ -313,20 +354,17 @@ fn a_streaming_reply_is_followed_until_the_reader_scrolls_up(cx: &mut TestAppCon
         }),
     ]);
     let mut thread = ScriptedThread::new(cx, events, 0, true);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let (view, cx) = thread.open(cx);
-    let cx: &mut VisualTestContext = cx;
+    let cx: &mut Driver = cx;
     thread.deliver(cx);
     draw_settled(cx);
     let list = view.read_with(cx, |chat, _| chat.list_state.clone());
-    assert!(list.is_following_tail());
-    assert!(
-        list.max_offset_for_scrollbar().y > list.viewport_bounds().size.height,
-        "the thread scrolls"
-    );
+    assert!(list.following());
+    assert!(list.limit() > list.viewport().height, "the thread scrolls");
 
     let store = thread.store.clone();
-    let streamed = |cx: &TestAppContext| {
+    let streamed = |cx: &Driver| {
         store.read_with(cx, |store, cx| {
             store
                 .with_timeline_for(
@@ -348,7 +386,7 @@ fn a_streaming_reply_is_followed_until_the_reader_scrolls_up(cx: &mut TestAppCon
                 .unwrap_or(0)
         })
     };
-    let mut stream = |delta: usize, cx: &mut VisualTestContext| {
+    let mut stream = |delta: usize, cx: &mut Driver| {
         let before = streamed(cx);
         thread.stream(vec![agent::AgentEvent::Delta {
             item_id: "streaming".into(),
@@ -361,46 +399,43 @@ fn a_streaming_reply_is_followed_until_the_reader_scrolls_up(cx: &mut TestAppCon
     };
     for delta in 0..12 {
         stream(delta, cx);
-        assert!(list.is_following_tail(), "delta {delta} paused following");
+        assert!(list.following(), "delta {delta} paused following");
     }
 
-    let scroll = |delta: f32, phase: gpui::TouchPhase, cx: &mut VisualTestContext| {
-        cx.simulate_event(gpui::ScrollEvent {
-            position: list.viewport_bounds().center(),
-            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(delta))),
-            touch_phase: phase,
-            ..Default::default()
-        });
+    let scroll = |delta: f32, phase: fuju::Touch, cx: &mut Driver| {
+        cx.wheel(
+            list.viewport().center(),
+            fuju::Point::new(0., -delta),
+            Some(phase),
+        );
         draw_settled(cx);
     };
-    scroll(0., gpui::TouchPhase::Started, cx);
+    scroll(0., fuju::Touch::Start, cx);
     for delta in 12..18 {
         stream(delta, cx);
-        scroll(0.5, gpui::TouchPhase::Moved, cx);
+        scroll(0.5, fuju::Touch::Move, cx);
     }
-    scroll(0., gpui::TouchPhase::Ended, cx);
-    let read = list.scroll_px_offset_for_scrollbar().y;
+    scroll(0., fuju::Touch::End, cx);
+    let read = -list.offset();
     assert!(
-        !list.is_following_tail(),
+        !list.following(),
         "six packets of half a pixel left the reader following"
     );
     for delta in 18..24 {
         stream(delta, cx);
-        assert!(!list.is_following_tail(), "delta {delta} resumed following");
-        assert_eq!(
-            list.scroll_px_offset_for_scrollbar().y,
-            read,
-            "delta {delta} moved the reader"
-        );
+        assert!(!list.following(), "delta {delta} resumed following");
+        assert_eq!(-list.offset(), read, "delta {delta} moved the reader");
     }
-    scroll(-100_000., gpui::TouchPhase::Moved, cx);
+    scroll(-100_000., fuju::Touch::Move, cx);
     stream(24, cx);
-    assert!(list.is_following_tail());
+    assert!(list.following());
 }
 
-#[gpui::test]
-fn scroll_pill_over_inline_image_does_not_open_lightbox(cx: &mut TestAppContext) {
-    use gpui::{Modifiers, MouseButton, ScrollDelta, ScrollEvent, TouchPhase, point, px};
+#[test]
+fn scroll_pill_over_inline_image_does_not_open_lightbox() {
+    let cx = &mut crate::test_frames::Driver::new();
+    use crate::scene::PointerButton;
+    use fuju::{Modifiers, Touch};
 
     let path = std::env::temp_dir().join(format!(
         "tcode-pill-image-{}-{}.png",
@@ -418,24 +453,21 @@ fn scroll_pill_over_inline_image_does_not_open_lightbox(cx: &mut TestAppContext)
     ));
     let (store, window_state, session_id, mut live, _) =
         seed_chat_scripted(cx, log_of(&timeline), false, None, false);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     struct LoadedImageChat {
-        chat: Entity<ChatView>,
-        sources: Vec<gpui::ImageSource>,
+        chat: Model<ChatView>,
+        sources: Vec<crate::scene::PictureSource>,
         ready: std::rc::Rc<std::cell::Cell<bool>>,
     }
-    impl gpui::Render for LoadedImageChat {
-        fn render(
+    impl crate::scene::Component for LoadedImageChat {
+        fn view(
             &mut self,
-            window: &mut gpui::Window,
-            cx: &mut gpui::Context<Self>,
-        ) -> impl gpui::IntoElement {
+            window: &mut crate::session::Surface,
+            cx: &mut crate::session::ModelCx<Self>,
+        ) -> impl crate::scene::IntoWidget {
             let mut loaded = true;
             for source in &self.sources {
-                let gpui::ImageSource::Custom(load) = source else {
-                    unreachable!("host images load through the query plane");
-                };
-                match load(window, cx) {
+                match source.resolve(window, cx) {
                     Some(Ok(_)) => {}
                     Some(Err(error)) => panic!("inline host image load failed: {error:?}"),
                     None => loaded = false,
@@ -452,8 +484,9 @@ fn scroll_pill_over_inline_image_does_not_open_lightbox(cx: &mut TestAppContext)
         crate::store::MAX_PREVIEW_PIXELS as f32,
         false,
     )];
-    let (root, cx) = cx.add_window_view(|window, cx| {
-        let chat = cx.new(|cx| {
+    let mut view = None;
+    let (_, cx) = cx.mount(|window, cx| {
+        let chat = cx.model(|cx| {
             ChatView::new(
                 store.clone(),
                 window_state,
@@ -462,73 +495,64 @@ fn scroll_pill_over_inline_image_does_not_open_lightbox(cx: &mut TestAppContext)
                 cx,
             )
         });
-        let surface = cx.new(|_| LoadedImageChat {
+        view = Some(chat.clone());
+        let surface = cx.model(|_| LoadedImageChat {
             chat,
             sources: image_sources,
             ready: ready.clone(),
         });
-        gpui_base::Root::new(surface, window, cx)
+        crate::overlay::Root::new(surface, window, cx)
     });
-    let view = root.read_with(cx, |root, cx| {
-        root.view()
-            .clone()
-            .downcast::<LoadedImageChat>()
-            .unwrap()
-            .read(cx)
-            .chat
-            .clone()
-    });
-    cx.simulate_resize(gpui::size(px(393.), px(600.)));
+    let view = view.unwrap();
+    cx.resize(fuju::Size::new(393., 600.));
     live.driver
         .settle_until(cx, "the inline host image to load", |_| ready.get());
     let list = view.read_with(cx, |chat, _| chat.list_state.clone());
-    let row = cx.debug_bounds("timeline-row-2").unwrap_or_else(|| {
+    let row = cx.bounds("timeline-row-2").unwrap_or_else(|| {
         panic!(
             "last assistant row: selected={:?}, list_items={}",
             store.read_with(cx, |store, _| store.sole_thread()),
-            list.item_count()
+            list.len()
         )
     });
-    cx.simulate_event(ScrollEvent {
-        position: list.viewport_bounds().center(),
-        delta: ScrollDelta::Pixels(point(px(0.), list.viewport_bounds().top() - row.top())),
-        touch_phase: TouchPhase::Moved,
-        ..Default::default()
-    });
+    cx.wheel(
+        list.viewport().center(),
+        fuju::Point::new(0., -(list.viewport().y - row.y)),
+        Some(Touch::Move),
+    );
     draw_settled(cx);
-    let pill = cx
-        .debug_bounds("scroll-to-end")
-        .expect("pill above the image");
-    let click = |position, cx: &mut gpui::VisualTestContext| {
-        cx.simulate_mouse_move(position, None, Modifiers::default());
-        cx.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
-        cx.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    let pill = cx.bounds("scroll-to-end").expect("pill above the image");
+    let click = |position, cx: &mut crate::test_frames::Driver| {
+        cx.move_to(position, Modifiers::default());
+        cx.press(position, PointerButton::Primary, Modifiers::default());
+        cx.release(position, PointerButton::Primary, Modifiers::default());
         draw_settled(cx);
     };
-    click(point(pill.center().x, pill.top() - px(40.)), cx);
+    click(fuju::Point::new(pill.center().x, pill.y - 40.), cx);
     live.driver
         .settle_until(cx, "the exposed image's explicit read", |cx| {
-            cx.debug_bounds("image-viewer-image").is_some()
+            cx.bounds("image-viewer-image").is_some()
         });
-    cx.simulate_keystrokes("escape");
+    cx.keys("escape");
     draw_settled(cx);
-    assert!(cx.debug_bounds("image-viewer-image").is_none());
-    assert!(!list.is_following_tail());
+    assert!(cx.bounds("image-viewer-image").is_none());
+    assert!(!list.following());
 
-    let pill = cx.debug_bounds("scroll-to-end").unwrap();
+    let pill = cx.bounds("scroll-to-end").unwrap();
     click(pill.center(), cx);
-    assert!(list.is_following_tail(), "pill click must reach the tail");
+    assert!(list.following(), "pill click must reach the tail");
     assert!(
-        cx.debug_bounds("image-viewer-image").is_none(),
+        cx.bounds("image-viewer-image").is_none(),
         "pill click opened the image underneath"
     );
     live.shutdown(cx);
     std::fs::remove_file(path).unwrap();
 }
 
-#[gpui::test]
-fn a_message_sent_from_behind_the_end_brings_the_conversation_there(cx: &mut TestAppContext) {
-    use gpui::{Modifiers, point, px};
+#[test]
+fn a_message_sent_from_behind_the_end_brings_the_conversation_there() {
+    let cx = &mut crate::test_frames::Driver::new();
+    use fuju::Modifiers;
     use tcode_protocol::{ClientPayload, Command};
 
     #[derive(Clone, Copy, Debug, PartialEq)]
@@ -545,7 +569,7 @@ fn a_message_sent_from_behind_the_end_brings_the_conversation_there(cx: &mut Tes
             Some(agent::ProviderKind::ClaudeCode),
             tcode_runtime::app::scripted_provider(agent::ProviderKind::ClaudeCode).launcher,
         );
-        cx.update(|cx| cx.set_reduce_motion(true));
+        cx.set_reduce_motion(true);
         let sender: tcode_client::outgoing::Outgoing = if case == Outcome::Refused {
             let (to_proxy, proxy) = async_channel::unbounded::<String>();
             let to_host = host.to_host.clone();
@@ -571,7 +595,7 @@ fn a_message_sent_from_behind_the_end_brings_the_conversation_there(cx: &mut Tes
         let mut driver = crate::store::tests::LocalHostDriver::from_link(
             tcode_client::HostLink::new(sender, host.from_host.clone()),
         );
-        let store = cx.new(|cx| {
+        let store = cx.model(|cx| {
             WorkspaceStore::new_attached(
                 driver.link.clone(),
                 crate::store::WorkspaceAttachment::Local,
@@ -597,7 +621,7 @@ fn a_message_sent_from_behind_the_end_brings_the_conversation_there(cx: &mut Tes
                 !store.chat_loading_for(store.sole_thread().as_deref(), cx)
             })
         });
-        let window_state = cx.new(|_| WindowState::default());
+        let window_state = cx.model(|_| WindowState::default());
         let (view, cx) = crate::chat::tests::add_chat_window(cx, |window, cx| {
             ChatView::new(
                 store.clone(),
@@ -607,33 +631,25 @@ fn a_message_sent_from_behind_the_end_brings_the_conversation_there(cx: &mut Tes
                 cx,
             )
         });
-        cx.simulate_resize(gpui::size(px(800.), px(700.)));
+        cx.resize(fuju::Size::new(800., 700.));
         draw_settled(cx);
         let list = view.read_with(cx, |chat, _| chat.list_state.clone());
-        let height = list.viewport_bounds().size.height;
-        let center = list.viewport_bounds().center();
-        cx.simulate_mouse_move(center, None, Modifiers::default());
-        for (phase, delta) in [
-            (gpui::TouchPhase::Started, px(0.)),
-            (gpui::TouchPhase::Moved, height * 1.5),
-        ] {
-            cx.simulate_event(gpui::ScrollEvent {
-                position: center,
-                delta: gpui::ScrollDelta::Pixels(point(px(0.), delta)),
-                touch_phase: phase,
-                ..Default::default()
-            });
+        let height = list.viewport().height;
+        let center = list.viewport().center();
+        cx.move_to(center, Modifiers::default());
+        for (phase, delta) in [(fuju::Touch::Start, 0.), (fuju::Touch::Move, height * 1.5)] {
+            cx.wheel(center, fuju::Point::new(0., -delta), Some(phase));
         }
         draw_settled(cx);
-        assert!(!list.is_following_tail());
-        let offset = || -list.scroll_px_offset_for_scrollbar().y;
+        assert!(!list.following());
+        let offset = || list.offset();
         let away = offset();
 
         view.update_in(cx, |chat, window, cx| chat.focus_composer(window, cx));
-        cx.simulate_input("Where were we?");
+        cx.type_text("Where were we?");
         draw(cx);
-        let send = cx.debug_bounds("send-message").expect("send button");
-        cx.simulate_click(send.center(), Modifiers::default());
+        let send = cx.bounds("send-message").expect("send button");
+        cx.click_at(send.center(), Modifiers::default());
         assert!(driver.link.pending_commands().iter().any(|(_, command)| {
             matches!(command, Command::SendTurn { session_id: target, .. } if target == &session_id)
         }), "the click sent the message for {case:?}");
@@ -648,11 +664,11 @@ fn a_message_sent_from_behind_the_end_brings_the_conversation_there(cx: &mut Tes
         });
         draw_settled(cx);
         if case == Outcome::Delivered {
-            assert!(list.is_following_tail(), "the send left the reader behind");
+            assert!(list.following(), "the send left the reader behind");
         } else {
-            assert!(!list.is_following_tail(), "{case:?} moved the reader");
+            assert!(!list.following(), "{case:?} moved the reader");
             assert!(
-                (offset() - away).abs() <= px(1.),
+                (offset() - away).abs() <= 1.,
                 "{case:?} moved the reader: {away:?} -> {:?}",
                 offset()
             );
@@ -661,126 +677,114 @@ fn a_message_sent_from_behind_the_end_brings_the_conversation_there(cx: &mut Tes
     }
 }
 
-#[gpui::test]
-fn jump_to_latest_shows_behind_the_end_and_the_reader_keeps_their_place(cx: &mut TestAppContext) {
-    use gpui::{Context, IntoElement, Render, VisualTestContext, Window, point, px};
+#[test]
+fn jump_to_latest_shows_behind_the_end_and_the_reader_keeps_their_place() {
+    let cx = &mut crate::test_frames::Driver::new();
+    use crate::scene::{Component, IntoWidget};
+    use crate::session::{ModelCx, Surface};
+    use crate::test_frames::Driver;
 
-    struct TouchChat(Entity<ChatView>);
-    impl Render for TouchChat {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    struct TouchChat(Model<ChatView>);
+    impl Component for TouchChat {
+        fn view(&mut self, _: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
             self.0.read(cx).frame()
         }
     }
     const RECORDS: usize = 5;
     let log = |turns: usize| log_of(&synthetic_markdown_timeline(turns));
     let mut thread = ScriptedThread::new(cx, log(50), 25 * RECORDS, false);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let store = thread.store.clone();
-    let window_state = cx.new(|_| WindowState::default());
-    let (root, cx) = cx.add_window_view(|window, cx| {
+    let window_state = cx.model(|_| WindowState::default());
+    let (root, cx) = cx.mount(|window, cx| {
         TouchChat(
-            cx.new(|cx| ChatView::new(store, window_state, Some(THREAD.to_owned()), window, cx)),
+            cx.model(|cx| ChatView::new(store, window_state, Some(THREAD.to_owned()), window, cx)),
         )
     });
     thread.deliver(cx);
     let view = root.read_with(cx, |root, _| root.0.clone());
-    cx.simulate_resize(gpui::size(px(393.), px(852.)));
+    cx.resize(fuju::Size::new(393., 852.));
     draw_settled(cx);
     let list = view.read_with(cx, |chat, _| chat.list_state.clone());
-    let height = list.viewport_bounds().size.height;
-    assert!(height > px(0.));
-    assert!(cx.debug_bounds("scroll-to-end").is_none());
-    let scroll = |distance, phase, cx: &mut VisualTestContext| {
-        cx.simulate_event(gpui::ScrollEvent {
-            position: list.viewport_bounds().center(),
-            delta: gpui::ScrollDelta::Pixels(point(px(0.), distance)),
-            touch_phase: phase,
-            ..Default::default()
-        });
+    let height = list.viewport().height;
+    assert!(height > 0.);
+    assert!(cx.bounds("scroll-to-end").is_none());
+    let scroll = |distance: f32, phase, cx: &mut Driver| {
+        cx.wheel(
+            list.viewport().center(),
+            fuju::Point::new(0., -distance),
+            Some(phase),
+        );
         draw_settled(cx);
     };
-    scroll(height * 3., gpui::TouchPhase::Moved, cx);
+    scroll(height * 3., fuju::Touch::Move, cx);
     assert!(
-        cx.debug_bounds("scroll-to-end").is_some(),
+        cx.bounds("scroll-to-end").is_some(),
         "jump to latest must appear three screens above the tail (position {:?}, end {:?})",
-        list.logical_scroll_top(),
-        list.is_scrolled_to_end()
+        list.top(),
+        list.at_end()
     );
-    assert!(!list.is_following_tail());
-    scroll(
-        list.logical_scroll_top().offset_in_item - px(7.),
-        gpui::TouchPhase::Moved,
-        cx,
-    );
-    let before = list.logical_scroll_top();
-    assert!(before.item_ix > 0);
-    assert_eq!(before.offset_in_item, px(7.));
+    assert!(!list.following());
+    scroll(list.top().offset - 7., fuju::Touch::Move, cx);
+    let before = list.top();
+    assert!(before.index > 0);
+    assert_eq!(before.offset, 7.);
     assert!(
         thread.answer_page(20 * RECORDS).is_some(),
         "a page was asked for"
     );
     thread.deliver(cx);
     draw_settled(cx);
-    assert!(
-        cx.debug_bounds("scroll-to-end").is_some(),
-        "prepend hides jump"
-    );
-    assert_eq!(list.logical_scroll_top().item_ix, before.item_ix + 60);
-    assert_eq!(
-        list.logical_scroll_top().offset_in_item,
-        before.offset_in_item
-    );
+    assert!(cx.bounds("scroll-to-end").is_some(), "prepend hides jump");
+    assert_eq!(list.top().index, before.index + 60);
+    assert_eq!(list.top().offset, before.offset);
 
-    let button = cx.debug_bounds("scroll-to-end").unwrap();
-    cx.simulate_click(button.center(), gpui::Modifiers::default());
+    let button = cx.bounds("scroll-to-end").unwrap();
+    cx.click_at(button.center(), fuju::Modifiers::default());
     draw_settled(cx);
-    assert!(cx.debug_bounds("scroll-to-end").is_none());
-    assert!(list.is_following_tail());
+    assert!(cx.bounds("scroll-to-end").is_none());
+    assert!(list.following());
     thread.stream(log(51).split_off(50 * RECORDS));
     thread.deliver(cx);
     draw_settled(cx);
-    assert!(cx.debug_bounds("scroll-to-end").is_none());
-    assert!(list.is_following_tail());
+    assert!(cx.bounds("scroll-to-end").is_none());
+    assert!(list.following());
 
-    scroll(height * 3., gpui::TouchPhase::Started, cx);
+    scroll(height * 3., fuju::Touch::Start, cx);
     assert!(
-        cx.debug_bounds("scroll-to-end").is_some(),
+        cx.bounds("scroll-to-end").is_some(),
         "a touch pan hides jump"
     );
-    assert!(!list.is_following_tail());
-    let before = list.logical_scroll_top();
+    assert!(!list.following());
+    let before = list.top();
     thread.stream(log(52).split_off(51 * RECORDS));
     thread.deliver(cx);
     draw_settled(cx);
-    assert!(cx.debug_bounds("scroll-to-end").is_some());
+    assert!(cx.bounds("scroll-to-end").is_some());
     assert_eq!(
-        list.logical_scroll_top().item_ix,
-        before.item_ix,
+        list.top().index,
+        before.index,
         "new turn steals reading position"
     );
-    assert_eq!(
-        list.logical_scroll_top().offset_in_item,
-        before.offset_in_item
-    );
-    assert!(!list.is_following_tail());
+    assert_eq!(list.top().offset, before.offset);
+    assert!(!list.following());
 }
 
-#[gpui::test]
-fn a_scrolling_capture_starts_where_the_reader_is_stops_at_the_ends_and_restores_them(
-    cx: &mut TestAppContext,
-) {
-    use gpui::{FollowMode, ListOffset, px};
+#[test]
+fn a_scrolling_capture_starts_where_the_reader_is_stops_at_the_ends_and_restores_them() {
+    let cx = &mut crate::test_frames::Driver::new();
+    use crate::scene::ListPosition;
     let (store, window_state, session_id) = seed_chat(cx, synthetic_markdown_timeline(20));
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let (view, cx) = crate::chat::tests::add_chat_window(cx, |window, cx| {
         ChatView::new(store, window_state, Some(session_id), window, cx)
     });
-    cx.simulate_resize(gpui::size(px(393.), px(852.)));
-    let draw = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.resize(fuju::Size::new(393., 852.));
+    let draw = |cx: &mut crate::test_frames::Driver| crate::test_frames::draw(cx);
     crate::test_frames::draw_settled(cx);
     let list = view.read_with(cx, |chat, _| chat.list_state.clone());
-    assert!(list.is_following_tail());
-    let settle = |offset: gpui::Pixels, cx: &mut gpui::VisualTestContext| {
+    assert!(list.following());
+    let settle = |offset: f32, cx: &mut crate::test_frames::Driver| {
         for _ in 0..8 {
             let scroll = view
                 .read_with(cx, |chat, _| chat.timeline())
@@ -802,74 +806,68 @@ fn a_scrolling_capture_starts_where_the_reader_is_stops_at_the_ends_and_restores
         .read_with(cx, |chat, _| chat.timeline())
         .read_with(cx, |chat, _| chat.capture_viewport());
     assert!(viewport.is_some());
-    assert!(
-        !list.is_following_tail(),
-        "layout must not snap back to the end"
-    );
+    assert!(!list.following(), "layout must not snap back to the end");
+    assert_eq!(settle(0., cx), 0., "the first tile is the screen itself");
+    assert_eq!(settle(-400., cx), -400.);
     assert_eq!(
-        settle(px(0.), cx),
-        px(0.),
-        "the first tile is the screen itself"
-    );
-    assert_eq!(settle(px(-400.), cx), px(-400.));
-    assert_eq!(
-        settle(px(400.), cx),
-        px(0.),
+        settle(400., cx),
+        0.,
         "nothing lies below the end of the content"
     );
-    settle(px(-1.0e6), cx);
+    settle(-1.0e6, cx);
     assert_eq!(
-        list.logical_scroll_top().item_ix,
+        list.top().index,
         0,
         "the tile above the first turn stops at the top"
     );
     view.read_with(cx, |chat, _| chat.timeline())
         .update(cx, |chat, cx| chat.capture_end(cx));
-    assert!(list.is_following_tail());
+    assert!(list.following());
     assert_eq!(
         view.read_with(cx, |chat, _| chat.timeline())
-            .update(cx, |chat, cx| chat.capture_scroll(px(0.), cx)),
+            .update(cx, |chat, cx| chat.capture_scroll(0., cx)),
         None,
         "tiles after the end are refused"
     );
 
-    list.set_follow_mode(FollowMode::Normal);
-    let anchor = ListOffset {
-        item_ix: 10,
-        offset_in_item: px(7.),
+    list.follow(false);
+    let anchor = ListPosition {
+        index: 10,
+        offset: 7.,
     };
-    list.scroll_to(anchor);
-    view.update(cx, |_, cx| cx.notify());
+    list.restore(anchor);
+    view.update(cx, |_, cx| cx.changed());
     draw(cx);
     assert!(
         view.read_with(cx, |chat, _| chat.timeline())
             .update(cx, |chat, cx| chat.capture_begin(cx))
     );
-    assert_eq!(settle(px(0.), cx), px(0.));
-    assert_eq!(settle(px(300.), cx), px(300.));
-    assert!(list.logical_scroll_top().item_ix >= 10);
+    assert_eq!(settle(0., cx), 0.);
+    assert_eq!(settle(300., cx), 300.);
+    assert!(list.top().index >= 10);
     view.read_with(cx, |chat, _| chat.timeline())
         .update(cx, |chat, cx| chat.capture_end(cx));
-    let restored = list.logical_scroll_top();
-    assert_eq!(restored.item_ix, anchor.item_ix);
-    assert_eq!(restored.offset_in_item, anchor.offset_in_item);
-    assert!(!list.is_following_tail());
+    let restored = list.top();
+    assert_eq!(restored.index, anchor.index);
+    assert_eq!(restored.offset, anchor.offset);
+    assert!(!list.following());
 }
 
-#[gpui::test]
-fn completing_the_only_partial_turn_keeps_the_reading_anchor(cx: &mut TestAppContext) {
-    use gpui::{FollowMode, ListOffset, px};
+#[test]
+fn completing_the_only_partial_turn_keeps_the_reading_anchor() {
+    let cx = &mut crate::test_frames::Driver::new();
+    use crate::scene::ListPosition;
     let mut full = synthetic_markdown_timeline(2);
     let long_answer = "A paragraph of the answer.\n\n".repeat(80);
     full.entries.pop();
     full.entries
         .push(at_turn(entry("assistant-1", assistant(&long_answer)), 1));
     let mut thread = ScriptedThread::new(cx, log_of(&full), 8, false);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let (view, cx) = thread.open(cx);
     thread.deliver(cx);
     for _ in 0..2 {
-        view.update(cx, |_, cx| cx.notify());
+        view.update(cx, |_, cx| cx.changed());
         draw_settled(cx);
     }
     let (list, placeholder, leading) =
@@ -881,13 +879,13 @@ fn completing_the_only_partial_turn_keeps_the_reading_anchor(cx: &mut TestAppCon
                     chat.leading_space(),
                 )
             });
-    assert!(placeholder > px(0.), "earlier history is still unloaded");
-    list.set_follow_mode(FollowMode::Normal);
-    list.scroll_to(ListOffset {
-        item_ix: 0,
-        offset_in_item: leading + px(20.),
+    assert!(placeholder > 0., "earlier history is still unloaded");
+    list.follow(false);
+    list.restore(ListPosition {
+        index: 0,
+        offset: leading + 20.,
     });
-    view.update(cx, |_, cx| cx.notify());
+    view.update(cx, |_, cx| cx.changed());
     draw_settled(cx);
     assert!(
         thread.answer_page(8).is_some(),
@@ -895,21 +893,22 @@ fn completing_the_only_partial_turn_keeps_the_reading_anchor(cx: &mut TestAppCon
     );
     thread.deliver(cx);
     draw_settled(cx);
-    let anchor = list.logical_scroll_top();
+    let anchor = list.top();
     assert_eq!(
-        (anchor.item_ix, anchor.offset_in_item),
-        (5, px(20.)),
+        (anchor.index, anchor.offset),
+        (5, 20.),
         "the completed turn keeps its reader at the same content offset"
     );
     assert!(
-        !list.is_following_tail(),
+        !list.following(),
         "the page must not reset the list to its tail"
     );
 }
 
-#[gpui::test]
-fn a_page_that_moves_an_item_or_reuses_ids_keeps_the_reader_in_place(cx: &mut TestAppContext) {
-    use gpui::{VisualTestContext, point, px};
+#[test]
+fn a_page_that_moves_an_item_or_reuses_ids_keeps_the_reader_in_place() {
+    let cx = &mut crate::test_frames::Driver::new();
+    use crate::test_frames::Driver;
 
     const TURNS: usize = 12;
     let agent = |status| agent::ThreadItem {
@@ -982,48 +981,47 @@ fn a_page_that_moves_an_item_or_reuses_ids_keeps_the_reader_in_place(cx: &mut Te
             )
             .unwrap();
         let mut thread = ScriptedThread::new(cx, events, held_from, false);
-        cx.update(|cx| cx.set_reduce_motion(true));
+        cx.set_reduce_motion(true);
         let (view, cx) = thread.open(cx);
         draw_settled(cx);
         let list = view.read_with(cx, |chat, _| chat.list_state.clone());
-        assert!(list.is_following_tail());
+        assert!(list.following());
         for (phase, delta) in [
-            (gpui::TouchPhase::Started, 0.),
-            (gpui::TouchPhase::Moved, 700.),
-            (gpui::TouchPhase::Ended, 0.),
+            (fuju::Touch::Start, 0.),
+            (fuju::Touch::Move, 700.),
+            (fuju::Touch::End, 0.),
         ] {
-            cx.simulate_event(gpui::ScrollEvent {
-                position: list.viewport_bounds().center(),
-                delta: gpui::ScrollDelta::Pixels(point(px(0.), px(delta))),
-                touch_phase: phase,
-                ..Default::default()
-            });
+            cx.wheel(
+                list.viewport().center(),
+                fuju::Point::new(0., -delta),
+                Some(phase),
+            );
         }
         draw_settled(cx);
-        assert!(!list.is_following_tail());
-        let on_screen = |cx: &mut VisualTestContext| {
+        assert!(!list.following());
+        let on_screen = |cx: &mut Driver| {
             (6..TURNS)
                 .filter_map(|turn| {
-                    let bounds = cx.debug_bounds(format!("user-bubble-user-{turn}").leak())?;
+                    let bounds = cx.bounds(&format!("user-bubble-user-{turn}"))?;
                     bounds
-                        .intersects(&list.viewport_bounds())
-                        .then_some((turn, bounds.top()))
+                        .intersects(list.viewport())
+                        .then_some((turn, bounds.y))
                 })
                 .collect::<Vec<_>>()
         };
         let reading = on_screen(cx);
         assert!(!reading.is_empty(), "a question is on screen");
-        let rows = list.item_count();
+        let rows = list.len();
 
         assert!(thread.answer_page(held_from).is_some());
-        cx.run_until_parked();
+        cx.flush();
         draw_settled(cx);
-        assert!(list.item_count() > rows, "the page landed");
+        assert!(list.len() > rows, "the page landed");
         assert!(
-            !list.is_following_tail(),
+            !list.following(),
             "the page sent the reader back to the end"
         );
-        let assert_same_position = |cx: &mut VisualTestContext, context: &str| {
+        let assert_same_position = |cx: &mut Driver, context: &str| {
             let now = on_screen(cx);
             for (turn, top) in &reading {
                 let moved = now
@@ -1031,17 +1029,17 @@ fn a_page_that_moves_an_item_or_reuses_ids_keeps_the_reader_in_place(cx: &mut Te
                     .find(|(seen, _)| seen == turn)
                     .map(|(_, now)| *now);
                 assert!(
-                    moved.is_some_and(|now| (now - *top).abs() < px(1.)),
+                    moved.is_some_and(|now| (now - *top).abs() < 1.),
                     "{context}: question {turn} moved from {top:?} to {moved:?}"
                 );
             }
         };
         assert_same_position(cx, "after history page");
         if reused_item {
-            thread.store.update(cx, |_, cx| cx.notify());
+            thread.store.update(cx, |_, cx| cx.changed());
             draw_settled(cx);
             assert!(
-                !list.is_following_tail(),
+                !list.following(),
                 "an unrelated store notification reset the reader to the tail"
             );
             assert_same_position(cx, "after unrelated store notify");
@@ -1049,9 +1047,12 @@ fn a_page_that_moves_an_item_or_reuses_ids_keeps_the_reader_in_place(cx: &mut Te
     }
 }
 
-#[gpui::test]
-fn a_page_of_history_leaves_what_the_reader_opened_with_its_turn(cx: &mut TestAppContext) {
-    use gpui::{Modifiers, MouseButton, VisualTestContext, point, px};
+#[test]
+fn a_page_of_history_leaves_what_the_reader_opened_with_its_turn() {
+    let cx = &mut crate::test_frames::Driver::new();
+    use crate::scene::PointerButton;
+    use crate::test_frames::Driver;
+    use fuju::Modifiers;
 
     let command = |id: String| {
         agent::AgentEvent::ItemCompleted(agent::ThreadItem {
@@ -1104,40 +1105,40 @@ fn a_page_of_history_leaves_what_the_reader_opened_with_its_turn(cx: &mut TestAp
     };
     let events: Vec<_> = (0..4).flat_map(turn).collect();
     let mut thread = ScriptedThread::new(cx, events, 7, false);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let (view, cx) = thread.open(cx);
     thread.deliver(cx);
     draw_settled(cx);
     click(cx, "worklog-header-2-cmd-3-a");
     let third = cx
-        .debug_bounds("changed-file-chip-file-t3_f2.rs")
+        .bounds("changed-file-chip-file-t3_f2.rs")
         .expect("turn 3's third file");
-    cx.simulate_click(
-        point(third.right() + px(16.), third.center().y),
+    cx.click_at(
+        fuju::Point::new(third.right() + 16., third.center().y),
         Modifiers::default(),
     );
     draw_settled(cx);
     let answer = cx
-        .debug_bounds("markdown-block-0")
+        .bounds("markdown-block-0")
         .expect("the last answer, the last message painted");
     let (start, end) = (
-        point(answer.left() + px(2.), answer.center().y),
-        point(answer.left() + px(120.), answer.center().y),
+        fuju::Point::new(answer.x + 2., answer.center().y),
+        fuju::Point::new(answer.x + 120., answer.center().y),
     );
-    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    cx.press(start, PointerButton::Primary, Modifiers::default());
     draw_settled(cx);
-    cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+    cx.move_to(end, Modifiers::default());
     draw_settled(cx);
-    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    cx.release(end, PointerButton::Primary, Modifiers::default());
     draw_settled(cx);
     let timeline = view.read_with(cx, |chat, _| chat.timeline());
-    let opened = |cx: &mut VisualTestContext| {
+    let opened = |cx: &mut Driver| {
         let selected = timeline.read_with(cx, |timeline, cx| {
             timeline.selection.read(cx).selected_text(cx)
         });
         (
-            cx.debug_bounds("activity-row-cmd-3-a").is_some(),
-            cx.debug_bounds("changed-file-chip-file-t3_f3.rs").is_some(),
+            cx.bounds("activity-row-cmd-3-a").is_some(),
+            cx.bounds("changed-file-chip-file-t3_f3.rs").is_some(),
             selected,
         )
     };
@@ -1166,47 +1167,50 @@ fn a_page_of_history_leaves_what_the_reader_opened_with_its_turn(cx: &mut TestAp
     assert_eq!(opened(cx), before, "what turn 3 had open went elsewhere");
 }
 
-#[gpui::test]
-fn a_reader_at_the_top_stays_there_as_the_pages_fill_the_thread_in(cx: &mut TestAppContext) {
-    use gpui::{FollowMode, ListOffset, px};
+#[test]
+fn a_reader_at_the_top_stays_there_as_the_pages_fill_the_thread_in() {
+    let cx = &mut crate::test_frames::Driver::new();
+    use crate::scene::ListPosition;
 
     const TURNS: usize = 40;
     let mut thread = ScriptedThread::new(cx, qa_turns(TURNS, 8), 4 * (TURNS - 8), false);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let (view, cx) = thread.open(cx);
     draw_settled(cx);
     let list = view.read_with(cx, |chat, _| chat.list_state.clone());
-    let extent = list.max_offset_for_scrollbar().y;
+    let extent = list.limit();
 
-    list.set_follow_mode(FollowMode::Normal);
-    list.scroll_to(ListOffset {
-        item_ix: 0,
-        offset_in_item: px(0.),
+    list.follow(false);
+    list.restore(ListPosition {
+        index: 0,
+        offset: 0.,
     });
-    view.update(cx, |_, cx| cx.notify());
+    view.update(cx, |_, cx| cx.changed());
     draw_settled(cx);
     let mut pages = 0;
     while thread.answer_page(16).is_some() {
         pages += 1;
-        cx.run_until_parked();
+        cx.flush();
         draw_settled(cx);
         assert_eq!(
-            list.scroll_px_offset_for_scrollbar().y,
-            px(0.),
+            -list.offset(),
+            0.,
             "page {pages} moved the reader off the top"
         );
     }
     assert_eq!(pages, (TURNS - 8) / 4, "the pages filled the thread in");
-    let whole = list.max_offset_for_scrollbar().y;
+    let whole = list.limit();
     assert!(
         (whole - extent).abs() < whole * 0.05,
         "the thread spanned {extent:?} before it was held, {whole:?} after"
     );
 }
 
-#[gpui::test]
-fn table_drag_in_a_long_reply_at_fractional_scale(cx: &mut TestAppContext) {
-    use gpui::{Modifiers, MouseButton, point, px};
+#[test]
+fn table_drag_in_a_long_reply_at_fractional_scale() {
+    let cx = &mut crate::test_frames::Driver::new();
+    use crate::scene::PointerButton;
+    use fuju::Modifiers;
 
     let mut timeline = synthetic_markdown_timeline(25);
     Arc::make_mut(timeline.entries.last_mut().unwrap()).content = assistant(&format!(
@@ -1217,32 +1221,32 @@ fn table_drag_in_a_long_reply_at_fractional_scale(cx: &mut TestAppContext) {
         "| P1 | Review | Test the migration for compatibility with earlier releases and new clients |\n".repeat(25),
     ));
     let thread = ScriptedThread::new(cx, log_of(&timeline), 0, false);
-    cx.update(|cx| cx.set_reduce_motion(true));
-    let (view, cx) = thread.open_at(gpui::size(px(945.6), px(800.)), cx);
-    cx.simulate_scale_factor_change(1.);
+    cx.set_reduce_motion(true);
+    let (view, cx) = thread.open_at(fuju::Size::new(945.6, 800.), cx);
+    cx.set_scale(1.);
     thread.deliver(cx);
     draw_settled(cx);
-    cx.simulate_scale_factor_change(1.25);
+    cx.set_scale(1.25);
     draw_settled(cx);
     let selection = view.read_with(cx, |chat, cx| chat.timeline().read(cx).selection.clone());
-    let cell = cx.debug_bounds("markdown-table-cell-content-26-2").unwrap();
+    let cell = cx.bounds("markdown-table-cell-content-26-2").unwrap();
     let none = Modifiers::default();
-    let start = point(cell.left() + px(1.), cell.center().y);
-    let end = point(cell.right() - px(1.), start.y);
-    let draw_without_refresh = |cx: &mut gpui::VisualTestContext| {
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+    let start = fuju::Point::new(cell.x + 1., cell.center().y);
+    let end = fuju::Point::new(cell.right() - 1., start.y);
+    let draw_without_refresh = |cx: &mut crate::test_frames::Driver| {
+        cx.flush();
+        crate::test_frames::draw(cx);
     };
-    let drag = |cx: &mut gpui::VisualTestContext, from, to, after_scroll: bool| {
+    let drag = |cx: &mut crate::test_frames::Driver, from, to, after_scroll: bool| {
         if !after_scroll {
-            cx.simulate_mouse_move(from, None, none);
+            cx.move_to(from, none);
             draw_without_refresh(cx);
         }
-        cx.simulate_mouse_down(from, MouseButton::Left, none);
+        cx.press(from, PointerButton::Primary, none);
         draw_without_refresh(cx);
-        cx.simulate_mouse_move(to, Some(MouseButton::Left), none);
+        cx.move_to(to, none);
         draw_without_refresh(cx);
-        cx.simulate_mouse_up(to, MouseButton::Left, none);
+        cx.release(to, PointerButton::Primary, none);
         draw_without_refresh(cx);
         assert_eq!(
             selection.read_with(cx, |s, cx| s.selected_text(cx)),
@@ -1252,15 +1256,11 @@ fn table_drag_in_a_long_reply_at_fractional_scale(cx: &mut TestAppContext) {
     drag(cx, start, end, false);
     drag(cx, end, start, false);
     for _ in 0..2 {
-        cx.simulate_event(gpui::ScrollEvent {
-            position: cell.center(),
-            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(78.4))),
-            ..Default::default()
-        });
+        cx.wheel(cell.center(), fuju::Point::new(0., -78.4), None);
         draw_without_refresh(cx);
-        let moved = cx.debug_bounds("markdown-table-cell-content-26-2").unwrap();
-        assert!(moved.top() > cell.top());
-        let delta = moved.origin - cell.origin;
+        let moved = cx.bounds("markdown-table-cell-content-26-2").unwrap();
+        assert!(moved.y > cell.y);
+        let delta = moved.origin() - cell.origin();
         drag(cx, start + delta, end + delta, true);
     }
 }

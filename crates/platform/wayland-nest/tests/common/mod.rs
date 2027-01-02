@@ -12,7 +12,7 @@ use std::ptr::NonNull;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{
     wl_buffer::WlBuffer, wl_compositor::WlCompositor, wl_output::WlOutput, wl_registry::WlRegistry,
-    wl_seat::WlSeat, wl_shm, wl_shm::WlShm, wl_shm_pool::WlShmPool, wl_surface::WlSurface,
+    wl_shm, wl_shm::WlShm, wl_shm_pool::WlShmPool, wl_surface::WlSurface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop};
 use wayland_protocols::xdg::shell::client::{
@@ -23,11 +23,6 @@ use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_frame_v1, zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1,
     zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,
 };
-use wayland_protocols_wlr::virtual_pointer::v1::client::{
-    zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1,
-    zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1,
-};
-
 pub const WIDTH: u32 = 800;
 pub const HEIGHT: u32 = 600;
 
@@ -36,7 +31,6 @@ pub struct Session {
     connection: Connection,
     _queue: EventQueue<Client>,
     surface: WlSurface,
-    pointer: ZwlrVirtualPointerV1,
     _toplevel: XdgToplevel,
     look: std::sync::mpsc::Sender<(u32, u32)>,
     seen: async_channel::Receiver<[u8; 3]>,
@@ -77,10 +71,6 @@ impl Session {
         let qh = queue.handle();
         let compositor: WlCompositor = globals.bind(&qh, 4..=6, ()).expect("wl_compositor");
         let wm_base: XdgWmBase = globals.bind(&qh, 1..=2, ()).expect("xdg_wm_base");
-        let seat: WlSeat = globals.bind(&qh, 5..=8, ()).expect("wl_seat");
-        let pointers: ZwlrVirtualPointerManagerV1 =
-            globals.bind(&qh, 1..=2, ()).expect("virtual pointer");
-
         let surface = compositor.create_surface(&qh, ());
         let xdg = wm_base.get_xdg_surface(&surface, &qh, ());
         let toplevel = xdg.get_toplevel(&qh, ());
@@ -91,7 +81,6 @@ impl Session {
             queue.blocking_dispatch(&mut client).expect("dispatch");
         }
         xdg.ack_configure(client.configured.take().unwrap_or_default());
-        let pointer = pointers.create_virtual_pointer(Some(&seat), &qh, ());
         connection.flush().expect("flush");
         let (look, looks) = std::sync::mpsc::channel();
         let (saw, seen) = async_channel::unbounded();
@@ -102,7 +91,6 @@ impl Session {
             connection,
             _queue: queue,
             surface,
-            pointer,
             _toplevel: toplevel,
             look,
             seen,
@@ -115,18 +103,6 @@ impl Session {
 
     pub fn surface(&self) -> NonNull<c_void> {
         NonNull::new(self.surface.id().as_ptr().cast()).expect("a surface")
-    }
-
-    pub fn click(&self, x: u32, y: u32) {
-        use wayland_client::protocol::wl_pointer::ButtonState;
-        const BTN_LEFT: u32 = 0x110;
-        self.pointer.motion_absolute(0, x, y, WIDTH, HEIGHT);
-        self.pointer.frame();
-        for state in [ButtonState::Pressed, ButtonState::Released] {
-            self.pointer.button(0, BTN_LEFT, state);
-            self.pointer.frame();
-        }
-        self.connection.flush().expect("flush");
     }
 
     pub async fn shown(&self, x: u32, y: u32) -> [u8; 3] {
@@ -337,8 +313,5 @@ delegate_noop!(Client: ignore WlSurface);
 delegate_noop!(Client: ignore WlShm);
 delegate_noop!(Client: ignore WlShmPool);
 delegate_noop!(Client: ignore WlBuffer);
-delegate_noop!(Client: ignore WlSeat);
 delegate_noop!(Client: ignore WlOutput);
-delegate_noop!(Client: ZwlrVirtualPointerManagerV1);
-delegate_noop!(Client: ZwlrVirtualPointerV1);
 delegate_noop!(Client: ZwlrScreencopyManagerV1);

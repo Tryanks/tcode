@@ -1,19 +1,20 @@
 use crate::ui_prelude::*;
 
 use crate::material::{StatusTone, event_card};
-use gpui::{Div, Role};
+use crate::scene::Block;
+use fuju::Role;
 
 use super::notices::{ACTOR, thread_title, with_machine};
 
 pub(crate) struct Title {
     pub(crate) key: String,
-    pub(crate) title: SharedString,
+    pub(crate) title: SmolStr,
     pub(crate) machine: Option<String>,
     pub(crate) on_open: Option<event_card::Toggle>,
 }
 
 pub(crate) struct Phrase {
-    pub(crate) text: SharedString,
+    pub(crate) text: SmolStr,
     pub(crate) tone: Option<StatusTone>,
 }
 
@@ -23,10 +24,10 @@ pub(crate) struct TargetLine {
 }
 
 pub(crate) struct Expanded {
-    pub(crate) body: Option<AnyElement>,
-    pub(crate) attachments: Option<AnyElement>,
+    pub(crate) body: Option<Widget>,
+    pub(crate) attachments: Option<Widget>,
     pub(crate) targets: Vec<TargetLine>,
-    pub(crate) rows: Vec<AnyElement>,
+    pub(crate) rows: Vec<Widget>,
 }
 
 pub(crate) struct OutboundRow {
@@ -36,15 +37,15 @@ pub(crate) struct OutboundRow {
     pub(crate) sentence: String,
     pub(crate) titles: Vec<Title>,
     pub(crate) phrase: Option<Phrase>,
-    pub(crate) text: Option<SharedString>,
-    pub(crate) at: Option<SharedString>,
+    pub(crate) text: Option<SmolStr>,
+    pub(crate) at: Option<SmolStr>,
     pub(crate) expanded: bool,
     pub(crate) on_toggle: Option<event_card::Toggle>,
     pub(crate) detail: Option<Expanded>,
     pub(crate) received: Option<event_card::Received>,
 }
 
-fn title_link(title: Title, cx: &App) -> (AnyElement, Option<String>) {
+fn title_link(title: Title, cx: &ClientUi) -> (Widget, Option<String>) {
     let Title {
         key,
         title,
@@ -53,25 +54,22 @@ fn title_link(title: Title, cx: &App) -> (AnyElement, Option<String>) {
     } = title;
     let on_open = on_open.map(|on_open| {
         Box::new(
-            move |event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+            move |event: &crate::scene::Activation, window: &mut Surface, cx: &mut ClientUi| {
                 on_open(event, window, cx)
             },
         ) as super::changed_files::ClickHandler
     });
-    (
-        thread_title(key, title, on_open, cx).into_any_element(),
-        machine,
-    )
+    (thread_title(key, title, on_open, cx).widget(), machine)
 }
 
-fn phrase_element(phrase: Phrase, key: &str, cx: &App) -> Div {
+fn phrase_element(phrase: Phrase, key: &str, cx: &ClientUi) -> Block {
     let tint = phrase
         .tone
         .map_or(cx.theme().muted_foreground, |tone| tone.foreground(cx));
-    div()
-        .min_w_0()
-        .flex_shrink_1()
-        .text_color(tint)
+    block()
+        .min_width(0.0)
+        .flex_shrink(1.)
+        .ink(tint)
         .dbg(format!("outbound-phrase-{key}"))
         .child(fade_text(phrase.text))
 }
@@ -81,42 +79,45 @@ fn sentence_line(
     sentence: &str,
     titles: Vec<Title>,
     phrase: Option<Phrase>,
-    cx: &App,
-) -> Div {
+    cx: &ClientUi,
+) -> Block {
     let (before, after) = sentence.split_once(ACTOR).unwrap_or((sentence, ""));
     let separator = tr_s!("list.separator");
-    let mut line = h_flex()
-        .min_w_0()
-        .flex_shrink_1()
-        .gap_1()
+    let mut line = hstack()
+        .min_width(0.0)
+        .flex_shrink(1.)
+        .gap(4.0)
         .items_center()
         .child_if(!before.trim().is_empty(), || {
-            div().flex_none().child(before.trim().to_owned())
+            block().fixed().child(before.trim().to_owned())
         });
     let count = titles.len();
     for (index, title) in titles.into_iter().enumerate() {
         let (link, machine) = title_link(title, cx);
         line = with_machine(line, link, machine, cx);
         if index + 1 < count {
-            line = line.child(div().flex_none().child(separator.trim().to_owned()));
+            line = line.child(block().fixed().child(separator.trim().to_owned()));
         }
     }
     let after = after.trim().to_owned();
     line.child_if(!after.is_empty(), || {
-        div().min_w_0().flex_shrink_1().child(fade_text(after))
+        block()
+            .min_width(0.0)
+            .flex_shrink(1.)
+            .child(fade_text(after))
     })
     .when_some(phrase, |line, phrase| {
-        line.child(div().flex_none().child("·"))
+        line.child(block().fixed().child("·"))
             .child(phrase_element(phrase, key, cx))
     })
 }
 
-fn target_line(key: &str, index: usize, target: TargetLine, cx: &App) -> Div {
+fn target_line(key: &str, index: usize, target: TargetLine, cx: &ClientUi) -> Block {
     let (link, machine) = title_link(target.title, cx);
     let row = with_machine(
-        h_flex()
-            .min_w_0()
-            .gap_1()
+        hstack()
+            .min_width(0.0)
+            .gap(4.0)
             .items_center()
             .dbg(format!("outbound-target-{key}-{index}")),
         link,
@@ -124,12 +125,15 @@ fn target_line(key: &str, index: usize, target: TargetLine, cx: &App) -> Div {
         cx,
     );
     row.when_some(target.phrase, |row, phrase| {
-        row.child(div().flex_none().child("·"))
-            .child(phrase_element(phrase, &format!("{key}-{index}"), cx))
+        row.child(block().fixed().child("·")).child(phrase_element(
+            phrase,
+            &format!("{key}-{index}"),
+            cx,
+        ))
     })
 }
 
-pub(crate) fn outbound_row(row: OutboundRow, motion: &crate::motion::owned::Owned) -> AnyElement {
+pub(crate) fn outbound_row(row: OutboundRow, motion: &crate::motion::owned::Owned) -> Widget {
     let motion = motion.clone();
     crate::motion::Sampled::new(move |window, cx| {
         let OutboundRow {
@@ -156,47 +160,47 @@ pub(crate) fn outbound_row(row: OutboundRow, motion: &crate::motion::owned::Owne
                 window,
                 cx,
             )
-            .flex_none()
-            .size(px(13.))
+            .fixed()
+            .size(13.)
         });
         let first = kids!(
-            h_flex()
+            hstack()
                 .full_min()
-                .gap_1p5()
+                .gap(6.0)
                 .items_center()
                 .text_xs_tok(cx)
-                .text_color(muted),
-            Icon::new(icon).flex_none().size(px(13.)).text_color(tint),
+                .ink(muted),
+            Icon::new(icon).fixed().size(13.).ink(tint),
             sentence_line(&key, &sentence, titles, phrase, cx),
             ..chevron,
-            div().flex_1(),
-            ..at.map(|at| div().flex_none().child(at))
+            block().grow(),
+            ..at.map(|at| block().fixed().child(at))
         );
         let second = text.filter(|_| !expanded).map(|text| {
-            div()
-                .w_full()
-                .min_w_0()
-                .pl(px(13. + 6.))
+            block()
+                .fill_width()
+                .min_width(0.0)
+                .pad_left(13. + 6.)
                 .text_body(false, cx)
-                .text_color(cx.theme().foreground)
+                .ink(cx.theme().foreground)
                 .dbg(format!("outbound-text-{key}"))
                 .child(fade_text(text))
         });
-        let head = kids!(v_flex().w_full().gap(px(2.)), first, ..second);
+        let head = kids!(vstack().fill_width().gap(2.), first, ..second);
         let head = match on_toggle {
             Some(on_toggle) => crate::material::accessible_clickable(
                 head,
                 ss!("outbound-{key}"),
                 Role::Button,
-                SharedString::from(sentence.replace(ACTOR, "")),
+                SmolStr::from(sentence.replace(ACTOR, "")),
                 cx,
             )
             .aria_expanded(expanded)
             .dbg(format!("outbound-{key}"))
-            .cursor_pointer()
-            .on_click(move |event, window, cx| on_toggle(event, window, cx))
-            .into_any_element(),
-            None => head.id_dbg(ss!("outbound-{key}")).into_any_element(),
+            .pointer()
+            .on_activate(move |event, window, cx| on_toggle(event, window, cx))
+            .widget(),
+            None => head.id_dbg(ss!("outbound-{key}")).widget(),
         };
         let fold_key = key.clone();
         let inner = motion.clone();
@@ -220,35 +224,35 @@ pub(crate) fn outbound_row(row: OutboundRow, motion: &crate::motion::owned::Owne
                         .as_ref()
                         .and_then(|received| received.fold_framed(None, &inner, window, cx));
                     kids!(
-                        v_flex()
-                            .w_full()
-                            .pl(px(13. + 6.))
-                            .pt_1()
-                            .gap_2()
+                        vstack()
+                            .fill_width()
+                            .pad_left(13. + 6.)
+                            .pad_top(4.0)
+                            .gap(8.0)
                             .dbg(format!("outbound-detail-{fold_key}")),
-                        ..body.map(|body| div()
-                            .w_full()
+                        ..body.map(|body| block()
+                            .fill_width()
                             .text_body(false, cx)
-                            .text_color(cx.theme().foreground)
+                            .ink(cx.theme().foreground)
                             .child(body)),
                         ..attachments,
                         ..(!targets.is_empty()).then(|| {
-                            v_flex()
-                                .w_full()
-                                .gap_1()
+                            vstack()
+                                .fill_width()
+                                .gap(4.0)
                                 .text_xs_tok(cx)
-                                .text_color(cx.theme().muted_foreground)
+                                .ink(cx.theme().muted_foreground)
                                 .children(targets.into_iter().enumerate().map(|(index, target)| {
                                     target_line(&fold_key, index, target, cx)
                                 }))
                         }),
-                        ..(!rows.is_empty()).then(|| v_flex().w_full().gap_2().children(rows)),
+                        ..(!rows.is_empty()).then(|| vstack().fill_width().gap(8.0).children(rows)),
                         ..toggle,
                         ..fold
                     )
                 },
             );
-        kids!(v_flex().w_full(), head, ..more).into_any_element()
+        kids!(vstack().fill_width(), head, ..more).widget()
     })
-    .into_any_element()
+    .widget()
 }

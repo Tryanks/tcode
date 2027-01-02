@@ -1,4 +1,3 @@
-use crate::scroll::AutoscrollTarget as _;
 use crate::ui_prelude::*;
 use std::path::Path;
 
@@ -74,7 +73,7 @@ impl ToolView for Search<'_> {
         Header::new(icon, verb).argument(argument).chip(count)
     }
 
-    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
+    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Widget {
         let hits = match self.hits {
             Some(hits) if call.status != agent::ItemStatus::Failed && !hits.is_empty() => hits,
             _ => return super::body(output_section(call, Bound::OUTPUT, ctx)),
@@ -84,7 +83,7 @@ impl ToolView for Search<'_> {
         let limit = Bound::HEAD.head;
         let folds = hits.len() > limit + 2;
         let shown = if open || !folds { hits } else { &hits[..limit] };
-        let rows: Vec<AnyElement> = shown
+        let rows: Vec<Widget> = shown
             .iter()
             .enumerate()
             .map(|(index, hit)| result_row(call.id(), index, hit, ctx))
@@ -98,8 +97,8 @@ impl ToolView for Search<'_> {
             .into_owned();
             let on_click = ctx.toggle(call.entry, key.clone());
             let selector = format!("{key}-more");
-            h_flex()
-                .child(div().dbg(selector).child(
+            hstack()
+                .child(block().dbg(selector).child(
                     super::super::components::changed_files::quiet_control(
                         ss!("{key}-more"),
                         label.into(),
@@ -107,7 +106,7 @@ impl ToolView for Search<'_> {
                         ctx.app(),
                     ),
                 ))
-                .into_any_element()
+                .widget()
         });
         let raw = call
             .output
@@ -115,17 +114,16 @@ impl ToolView for Search<'_> {
             .map(|output| super::raw_section(call.entry, output, ctx));
         let selector = key.clone();
         kids!(
-            v_flex().full_min().gap_1().dbg(selector),
-            v_flex()
+            vstack().full_min().gap(4.0).dbg(selector),
+            vstack()
                 .id(ss!("{key}-list"))
                 .full_min()
-                .when(open, |list| list.max_h(px(360.)).overflow_y_scroll())
-                .children(rows)
-                .autoscroll_target(),
+                .when(open, |list| list.max_height(360.).overflow_y_scroll())
+                .children(rows),
             ..control,
             ..raw
         )
-        .into_any_element()
+        .widget()
     }
 
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
@@ -136,7 +134,7 @@ impl ToolView for Search<'_> {
     }
 }
 
-fn result_row(id: &str, index: usize, hit: &SearchHit, ctx: &ToolCtx<'_, '_>) -> AnyElement {
+fn result_row(id: &str, index: usize, hit: &SearchHit, ctx: &ToolCtx<'_, '_>) -> Widget {
     let cx = ctx.app();
     let theme = cx.theme();
     let full = ctx.cwd.join(&hit.path);
@@ -151,35 +149,35 @@ fn result_row(id: &str, index: usize, hit: &SearchHit, ctx: &ToolCtx<'_, '_>) ->
     let menu_path = full.to_string_lossy().into_owned();
     let menu_base = ctx.cwd.to_path_buf();
     let accent = theme.accent;
-    h_flex()
-        .id(SharedString::from(selector.clone()))
+    hstack()
+        .id(SmolStr::from(selector.clone()))
         .dbg(selector)
         .full_min()
-        .gap_2()
-        .px_1()
-        .rounded(crate::material::radius_chip(cx))
-        .cursor_pointer()
-        .hover(move |row| row.bg(accent))
+        .gap(8.0)
+        .pad_x(4.0)
+        .round(crate::material::radius_chip(cx))
+        .pointer()
+        .hover(move |row| row.background(accent))
         .text_secondary(false, cx)
         .child(
-            div()
-                .flex_none()
-                .max_w(px(420.))
-                .overflow_hidden()
+            block()
+                .fixed()
+                .max_width(420.)
+                .clip()
                 .font_family(theme.mono_font_family.clone())
-                .text_color(theme.foreground.opacity(0.85))
+                .ink(theme.foreground.opacity(0.85))
                 .child(fade_text(label)),
         )
         .when_some(hit.text.as_deref(), |row, text| {
             row.child(
-                div()
+                block()
                     .clip_min()
                     .font_family(theme.mono_font_family.clone())
                     .child(fade_text(text.trim().to_owned())),
             )
         })
-        .on_click(move |_, window, cx| crate::host_file::open(host, &open, window, cx))
+        .on_activate(move |_, window, cx| crate::host_file::open(host, &open, window, cx))
         .context_menu(move |menu, _, _| menu.path_items(&menu_path, Some(&menu_base)))
         .touch(crate::window_seam::is_mobile(cx))
-        .into_any_element()
+        .widget()
 }

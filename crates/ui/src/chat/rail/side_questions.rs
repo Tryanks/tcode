@@ -3,26 +3,26 @@ use crate::ui_prelude::*;
 use super::RailView;
 use crate::chat::side_question::{Place, list};
 
-fn count(rail: &RailView, cx: &App) -> usize {
+fn count(rail: &RailView, cx: &ClientUi) -> usize {
     rail.workspace_store
         .read(cx)
         .side_questions_for(rail.session_id.as_deref())
         .len()
 }
 
-pub(super) fn present(rail: &RailView, cx: &App) -> bool {
+pub(super) fn present(rail: &RailView, cx: &ClientUi) -> bool {
     rail.lead.is_none() && count(rail, cx) > 0
 }
 
-pub(super) fn summary(rail: &RailView, cx: &App) -> Option<SharedString> {
+pub(super) fn summary(rail: &RailView, cx: &ClientUi) -> Option<SmolStr> {
     Some(count(rail, cx).to_string().into())
 }
 
 pub(super) fn body(
     rail: &RailView,
-    window: &mut Window,
-    cx: &mut Context<RailView>,
-) -> Option<AnyElement> {
+    window: &mut Surface,
+    cx: &mut ModelCx<RailView>,
+) -> Option<Widget> {
     let lead = rail.session_id.clone()?;
     let rows = rail
         .workspace_store

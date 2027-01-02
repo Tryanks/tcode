@@ -1117,27 +1117,25 @@ allowed.
 
 ### Build with browser support
 
-Release archives include the browser bundle. For a source build, run these
-commands from the repository root:
+The release archives include the browser client. To build it from source,
+run this command from the repository root.
 
 ```sh
-rustup target add wasm32-unknown-unknown
-# The CLI must match the wasm-bindgen version locked in Cargo.lock.
-cargo install wasm-bindgen-cli --locked --version "$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;q;}' Cargo.lock)"
-crates/web/build.sh
-cargo build -p tcode-headless --release --features web
+cargo build -p tcode-headless --release --features web --locked
 ```
 
-The script uses `wasm-opt` 110 or newer when available. With an older version
-it keeps the unoptimized bundle to preserve the WebAssembly table exports.
-Build the bundle first so the `web` Cargo feature can embed the files from
-`crates/web/dist` in `target/release/tcode-headless`.
+The resulting binary embeds the page, fonts and scripts. After sign-in,
+the machine runs a separate Fuju.rs window for each browser tab. The tab
+draws the interface and sends input over the authenticated WebSocket. It
+handles file selection, downloads, clipboard and microphone permissions.
+Its preferences and unsent messages stay in the browser's local storage.
 
-Without `web`, the browser listener answers static requests with 404 while
-native devices still pair and connect over Traverse. The browser runs the same
-shell as the desktop app; it lays itself out as a desktop does: the compact stack belongs to the iOS
-and Android builds, so a browser tab gets the desktop split however narrow it
-is, a phone's browser included.
+Wide pages show the desktop columns. A page too narrow for the sidebar
+and chat switches to the same navigation stack used on phones. Enlarging
+the window brings the columns back.
+
+Without `web` the listener answers static requests with 404. Native devices
+can still pair and connect over Traverse.
 
 ## Open a machine
 

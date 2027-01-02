@@ -32,16 +32,15 @@ pub(crate) use header::{
 };
 
 use crate::markdown::{SelectionArea, SelectionDocument};
-use crate::scroll::AutoscrollTarget as _;
+use crate::scene::list;
+use crate::scene::{Activation, Anchor, ListPosition, RowList};
+use crate::scene::{Build as _, Decorate as _};
+use crate::session::{Subscription, Task};
 use crate::widgets::copy::CopiedMark;
 use crate::widgets::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu};
 use crate::widgets::scrollbar::{Scrollbar, TRACK};
 use agent::ItemContent;
-use gpui::{
-    Anchor, ClickEvent, ClipboardItem, FollowMode, ListAlignment, ListOffset, ListState, Role,
-    Subscription, Task, list,
-};
-use gpui_base::{ElementExt as _, StyledExt as _};
+use fuju::Role;
 use tcode_core::git::GitAction;
 use tcode_core::notice::{HostNotice, OrchestrateCallback};
 use tcode_core::session::{EntryContent, SteeringStatus, Timeline, TimelineEntry, TurnMeta};
@@ -66,7 +65,7 @@ crate::actions!(tcode_chat =>
     pub(crate) struct ForkThroughTurn { pub(crate) turn: usize }
 );
 
-gpui::actions!(
+crate::shortcut::commands!(
     tcode_chat,
     [
         OpenMoveThreadDialog,
@@ -85,9 +84,9 @@ pub(crate) enum ForkOf {
 
 pub(crate) fn confirm_fork(
     of: ForkOf,
-    window: &mut Window,
-    cx: &mut App,
-    fork: impl Fn(&mut App) + 'static,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+    fork: impl Fn(&mut ClientUi) + 'static,
 ) {
     use crate::overlay::ConfirmSpec;
     window.confirm_dialog(
@@ -147,14 +146,14 @@ impl WindowEdges {
 }
 
 pub struct ChatView {
-    workspace_store: Entity<WorkspaceStore>,
+    workspace_store: Model<WorkspaceStore>,
     session_id: Option<String>,
     edges: WindowEdges,
-    frame: Entity<ChatFrame>,
-    width: gpui::Pixels,
-    pane_close: Option<crate::motion::Shown<gpui::WeakEntity<crate::panes::ThreadPanel>>>,
+    frame: Model<ChatFrame>,
+    width: f32,
+    pane_close: Option<crate::motion::Shown<crate::session::WeakModel<crate::panes::ThreadPanel>>>,
     pane_controls: Option<crate::shell::PaneControls>,
-    header_scroll: gpui::ScrollHandle,
+    header_scroll: crate::scene::Scroller,
     header_label_width: Rc<Cell<Option<f32>>>,
     scene: crate::motion::Epoch,
     pub(super) motion: crate::motion::owned::Owned,
@@ -163,48 +162,48 @@ pub struct ChatView {
     held: bool,
     composer_drawn: bool,
     title_recedes: bool,
-    named_host: Option<gpui::SharedString>,
+    named_host: Option<smol_str::SmolStr>,
     slogan_seed: Option<u64>,
-    pull_requests: Entity<crate::pull_requests::PullRequestsPanel>,
-    window_state: Entity<WindowState>,
-    composer: Entity<Composer>,
-    composer_layout: (bool, gpui::Pixels),
-    composer_below_card: Rc<Cell<gpui::Pixels>>,
-    terminal_drawer: Entity<TerminalDrawer>,
-    terminal_split: Entity<gpui_base::ResizableState>,
+    pull_requests: Model<crate::pull_requests::PullRequestsPanel>,
+    window_state: Model<WindowState>,
+    composer: Model<Composer>,
+    composer_layout: (bool, f32),
+    composer_below_card: Rc<Cell<f32>>,
+    terminal_drawer: Model<TerminalDrawer>,
+    terminal_split: Model<crate::widgets::split::SplitState>,
     terminal_glide: crate::motion::resize_glide::ResizeGlide,
     terminal_glide_compact: bool,
     body: rail::BodyLayout,
     side: side::Side,
     side_of: Option<side::SideOf>,
     side_questions: side_question::SideQuestions,
-    pane_width: gpui::Pixels,
-    overhang: gpui::Pixels,
+    pane_width: f32,
+    overhang: f32,
     drawer_agent: Option<String>,
-    agents: Entity<crate::agents_panel::AgentsPanel>,
+    agents: Model<crate::agents_panel::AgentsPanel>,
     agents_sheet_open: bool,
     background_open: bool,
     background_highlight: Option<String>,
-    background_unmark: Option<gpui::Task<()>>,
+    background_unmark: Option<crate::session::Task<()>>,
     opened_wakes: background::OpenedWakes,
     terminal_was_open: bool,
-    timeline: Entity<TimelineView>,
+    timeline: Model<TimelineView>,
     timeline_layout: TimelineLayout,
-    list_state: ListState,
+    list_state: RowList,
     timeline_origins: crate::motion::expand::Origins,
     rail_origins: crate::motion::expand::Origins,
     side_origins: crate::motion::expand::Origins,
-    rail: Entity<rail::RailView>,
+    rail: Model<rail::RailView>,
     rail_layout: rail::RailLayout,
     entries_revision: Option<u64>,
     rail_stale: bool,
-    focus_handle: gpui::FocusHandle,
-    commit_dialog: Option<Entity<CommitDialog>>,
+    focus_handle: crate::session::Focus,
+    commit_dialog: Option<Model<CommitDialog>>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl ChatView {
-    pub fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn focus_composer(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if self.composer_drawn {
             self.composer
                 .update(cx, |composer, cx| composer.focus(window, cx));
@@ -216,9 +215,9 @@ impl ChatView {
     pub(crate) fn thread_drop_target<'a>(
         &self,
         thread: &crate::store::ThreadKey,
-        window: &Window,
-        cx: &'a App,
-    ) -> Option<(Entity<Composer>, &'a str)> {
+        window: &Surface,
+        cx: &'a ClientUi,
+    ) -> Option<(Model<Composer>, &'a str)> {
         if let Some(chat) = self.side_chat()
             && let Some(target) = chat.read(cx).thread_drop_target(thread, window, cx)
         {
@@ -234,8 +233,8 @@ impl ChatView {
     pub(crate) fn add_dropped_entries(
         &mut self,
         entries: Vec<tcode_client::host::PickedEntry>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if !self.composer_drawn {
             return;
@@ -245,20 +244,20 @@ impl ChatView {
         });
     }
 
-    pub(crate) fn terminal_drawer(&self) -> Entity<TerminalDrawer> {
+    pub(crate) fn terminal_drawer(&self) -> Model<TerminalDrawer> {
         self.terminal_drawer.clone()
     }
     pub fn new(
-        workspace_store: Entity<WorkspaceStore>,
-        window_state: Entity<WindowState>,
+        workspace_store: Model<WorkspaceStore>,
+        window_state: Model<WindowState>,
         session_id: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         let compact = window_state.read(cx).compact;
         let scene = crate::motion::Epoch::default();
         scene.show(session_id.as_deref());
-        let composer = cx.new(|cx| {
+        let composer = cx.model(|cx| {
             if compact {
                 Composer::new_with_layout(
                     workspace_store.clone(),
@@ -271,8 +270,8 @@ impl ChatView {
                 Composer::new(workspace_store.clone(), session_id.clone(), window, cx)
             }
         });
-        let chat = cx.entity().downgrade();
-        let timeline = cx.new(|cx| {
+        let chat = cx.owner().downgrade();
+        let timeline = cx.model(|cx| {
             TimelineView::new(
                 workspace_store.clone(),
                 window_state.clone(),
@@ -285,6 +284,11 @@ impl ChatView {
         });
         let focus_handle = cx.focus_handle();
         let mut subscriptions = vec![
+            cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_active() {
+                    this.dismiss_highlight(cx);
+                }
+            }),
             cx.on_focus_out(&focus_handle, window, |this, _, _, cx| {
                 this.timeline.update(cx, |timeline, cx| {
                     timeline
@@ -309,16 +313,17 @@ impl ChatView {
                     let drawer = this.terminal_drawer.clone();
                     window.defer(cx, move |window, cx| {
                         if !crate::window_seam::is_mobile(cx) {
-                            gpui::Focusable::focus_handle(drawer.read(cx), cx).focus(window, cx);
+                            crate::scene::Focusable::focus_handle(drawer.read(cx), cx)
+                                .focus(window, cx);
                         }
                     });
                 }
                 this.terminal_was_open = open;
                 this.request_side_sync(window, cx);
-                cx.notify();
+                cx.changed();
             }),
         ];
-        let terminal_drawer = cx.new(|cx| {
+        let terminal_drawer = cx.model(|cx| {
             let mut drawer =
                 TerminalDrawer::new(workspace_store.clone(), session_id.clone(), window, cx);
             drawer.share_scene(&scene);
@@ -354,20 +359,15 @@ impl ChatView {
             |this, _, _: &crate::markdown::SelectionChanged, cx| this.offer_selected_quote(cx),
         ));
         subscriptions.push(cx.on_focus_in(
-            &gpui::Focusable::focus_handle(terminal_drawer.read(cx), cx),
+            &crate::scene::Focusable::focus_handle(terminal_drawer.read(cx), cx),
             window,
             |this, _, cx| this.dismiss_highlight(cx),
         ));
-        subscriptions.push(cx.observe_keystrokes(|this, _, window, cx| {
-            if this.focus_handle.contains_focused(window, cx) {
-                this.dismiss_highlight(cx);
-            }
-        }));
         subscriptions.push(cx.observe_in(&window_state, window, |this, _, window, cx| {
             this.request_side_sync(window, cx)
         }));
         subscriptions.push(cx.on_release(|this, cx| this.release_side(cx)));
-        let pull_requests = cx.new(|cx| {
+        let pull_requests = cx.model(|cx| {
             let mut pull_requests = crate::pull_requests::PullRequestsPanel::new(
                 workspace_store.clone(),
                 window_state.clone(),
@@ -377,7 +377,7 @@ impl ChatView {
             pull_requests.share_scene(&scene, cx);
             pull_requests
         });
-        let agents = cx.new(|cx| {
+        let agents = cx.model(|cx| {
             crate::agents_panel::AgentsPanel::new(workspace_store.clone(), session_id.clone(), cx)
         });
         let terminal_was_open = workspace_store
@@ -386,13 +386,13 @@ impl ChatView {
             .terminal_open;
 
         let frame = ChatFrame::new(
-            cx.entity().downgrade(),
+            cx.owner().downgrade(),
             |chat: &mut ChatView, width| chat.width = width,
             cx,
         );
         let composer_below_card = composer.read(cx).below_card();
-        let chat = cx.entity().downgrade();
-        let rail = cx.new(|_| {
+        let chat = cx.owner().downgrade();
+        let rail = cx.model(|_| {
             rail::RailView::new(
                 workspace_store.clone(),
                 window_state.clone(),
@@ -409,10 +409,10 @@ impl ChatView {
             session_id,
             edges: WindowEdges::BOTH,
             frame,
-            width: px(0.),
+            width: 0.,
             pane_close: None,
             pane_controls: None,
-            header_scroll: gpui::ScrollHandle::default(),
+            header_scroll: crate::scene::Scroller::default(),
             header_label_width: Rc::default(),
             motion: crate::motion::owned::Owned::in_scene(&scene),
             scene_shown: false,
@@ -421,9 +421,9 @@ impl ChatView {
             title_recedes: false,
             named_host: None,
             slogan_seed: None,
-            scene_at: cx.background_executor().now(),
+            scene_at: cx.clock().now(),
             window_state,
-            composer_layout: (compact, px(0.)),
+            composer_layout: (compact, 0.),
             composer_below_card,
             composer,
             terminal_drawer,
@@ -434,10 +434,10 @@ impl ChatView {
             background_unmark: None,
             opened_wakes: Default::default(),
             terminal_was_open,
-            terminal_split: cx.new(|_| gpui_base::ResizableState::default()),
+            terminal_split: cx.model(|_| crate::widgets::split::SplitState::default()),
             terminal_glide: crate::motion::resize_glide::ResizeGlide::new(
                 "chat-terminal-panels",
-                gpui::Axis::Vertical,
+                crate::scene::Axis::Vertical,
             )
             .in_scene(&scene),
             terminal_glide_compact: false,
@@ -445,8 +445,8 @@ impl ChatView {
             side: side::Side::new(cx),
             side_of: None,
             side_questions: Default::default(),
-            pane_width: gpui::Pixels::ZERO,
-            overhang: gpui::Pixels::ZERO,
+            pane_width: 0.0,
+            overhang: 0.0,
             drawer_agent: None,
             list_state: timeline.read(cx).list_state.clone(),
             timeline_origins: timeline.read(cx).side_origins.clone(),
@@ -469,29 +469,29 @@ impl ChatView {
         self.session_id.as_deref()
     }
 
-    pub(crate) fn frame(&self) -> Entity<ChatFrame> {
+    pub(crate) fn frame(&self) -> Model<ChatFrame> {
         self.frame.clone()
     }
 
-    pub(crate) fn set_pane_width(this: &Entity<Self>, width: gpui::Pixels, cx: &mut App) {
+    pub(crate) fn set_pane_width(this: &Model<Self>, width: f32, cx: &mut ClientUi) {
         this.update(cx, |chat, _| chat.pane_width = width);
     }
 
-    pub(crate) fn panel_lies_over(&self, cx: &App) -> bool {
+    pub(crate) fn panel_lies_over(&self, cx: &ClientUi) -> bool {
         let panel = self
             .workspace_store
             .read(cx)
             .panel_state_for(self.session_id.as_deref());
         panel.right_panel_open
-            && (panel.right_panel_expanded || crate::panes::panel_covers(self.pane_width))
+            && (panel.right_panel_expanded || crate::panes::panel_covers(self.pane_width, cx))
     }
 
-    fn list_overhang(&self, width: gpui::Pixels) -> gpui::Pixels {
-        if self.pane_width > px(0.) && width >= px(CONTENT_MAX_WIDTH + 2. * CONTENT_MIN_PADDING) {
-            let reach = f32::from(self.pane_width.max(width));
-            px((reach / LIST_WIDTH_STEP).ceil() * LIST_WIDTH_STEP) - width
+    fn list_overhang(&self, width: f32) -> f32 {
+        if self.pane_width > 0. && width >= (CONTENT_MAX_WIDTH + 2. * CONTENT_MIN_PADDING) {
+            let reach = self.pane_width.max(width);
+            ((reach / LIST_WIDTH_STEP).ceil() * LIST_WIDTH_STEP) - width
         } else {
-            px(0.)
+            0.
         }
     }
 
@@ -507,58 +507,58 @@ impl ChatView {
         self.edges.right
     }
 
-    pub(crate) fn workspace_store(&self) -> &Entity<WorkspaceStore> {
+    pub(crate) fn workspace_store(&self) -> &Model<WorkspaceStore> {
         &self.workspace_store
     }
 
-    fn dismiss_highlight(&mut self, cx: &mut Context<Self>) {
+    fn dismiss_highlight(&mut self, cx: &mut ModelCx<Self>) {
         self.timeline
             .update(cx, |timeline, cx| timeline.dismiss_highlight(cx));
     }
 
-    pub(crate) fn timeline(&self) -> Entity<TimelineView> {
+    pub(crate) fn timeline(&self) -> Model<TimelineView> {
         self.timeline.clone()
     }
 
-    pub(crate) fn set_edges(this: &Entity<Self>, edges: WindowEdges, cx: &mut App) {
+    pub(crate) fn set_edges(this: &Model<Self>, edges: WindowEdges, cx: &mut ClientUi) {
         this.update(cx, |chat, cx| {
             chat.edges = edges;
-            cx.notify();
+            cx.changed();
         });
     }
 
-    pub(crate) fn set_title_recedes(this: &Entity<Self>, recedes: bool, cx: &mut App) {
+    pub(crate) fn set_title_recedes(this: &Model<Self>, recedes: bool, cx: &mut ClientUi) {
         this.update(cx, |chat, cx| {
             chat.title_recedes = recedes;
-            cx.notify();
+            cx.changed();
         });
     }
 
     pub(crate) fn set_named_host(
-        this: &Entity<Self>,
-        host: Option<gpui::SharedString>,
-        cx: &mut App,
+        this: &Model<Self>,
+        host: Option<smol_str::SmolStr>,
+        cx: &mut ClientUi,
     ) {
         this.update(cx, |chat, cx| {
             chat.named_host = host;
-            cx.notify();
+            cx.changed();
         });
     }
 
     pub(crate) fn set_pane(
-        this: &Entity<Self>,
-        close: Option<crate::motion::Shown<gpui::WeakEntity<crate::panes::ThreadPanel>>>,
+        this: &Model<Self>,
+        close: Option<crate::motion::Shown<crate::session::WeakModel<crate::panes::ThreadPanel>>>,
         controls: Option<crate::shell::PaneControls>,
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) {
         this.update(cx, |chat, cx| {
             chat.pane_close = close;
             chat.pane_controls = controls;
-            cx.notify();
+            cx.changed();
         });
     }
 
-    pub(crate) fn set_session(&mut self, session_id: Option<String>, cx: &mut Context<Self>) {
+    pub(crate) fn set_session(&mut self, session_id: Option<String>, cx: &mut ModelCx<Self>) {
         if self.session_id == session_id {
             return;
         }
@@ -589,35 +589,34 @@ impl ChatView {
         self.rail_stale = true;
         self.composer_drawn = false;
         self.scene_shown = false;
-        self.scene_at = cx.background_executor().now();
-        cx.notify();
+        self.scene_at = cx.clock().now();
+        cx.changed();
     }
 
-    pub(crate) fn restart_scene(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn restart_scene(&mut self, cx: &mut ModelCx<Self>) {
         self.scene.restart();
-        cx.notify();
+        cx.changed();
     }
 }
 
 pub(crate) type ChatFrame = crate::width_frame::WidthFrame<ChatView>;
 
-fn floating_backing(radius: gpui::Pixels, cx: &App) -> gpui::Div {
-    div()
-        .flex_none()
-        .block_mouse_except_scroll()
-        .rounded(radius)
-        .bg(cx.theme().popover)
-        .shadow_md()
+fn floating_backing(radius: f32, cx: &ClientUi) -> crate::scene::Block {
+    block()
+        .fixed()
+        .round(radius)
+        .background(cx.theme().popover)
+        .shadow_medium()
 }
 
-impl Render for ChatView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for ChatView {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         self.motion.sweep();
         self.side_origins.begin_frame();
         self.request_side_sync(window, cx);
         self.sync_side_question_views(cx);
         self.sync_rail(cx);
-        let now = cx.background_executor().now();
+        let now = cx.clock().now();
         let active = self
             .workspace_store
             .read(cx)
@@ -652,19 +651,20 @@ impl Render for ChatView {
             self.motion.layers("chat-surface", unseen, 4, window, cx);
             self.timeline.update(cx, |timeline, cx| {
                 timeline.settle_reveals(cx);
-                cx.notify();
+                cx.changed();
             });
-            self.composer.update(cx, |_, cx| cx.notify());
-            self.rail.update(cx, |_, cx| cx.notify());
+            self.composer.update(cx, |_, cx| cx.changed());
+            self.rail.update(cx, |_, cx| cx.changed());
         }
         let root = on_actions!(
-            v_flex()
+            vstack()
                 .id(self.scene.id("chat"))
-                .size_full()
-                .min_w_0()
-                .track_focus(&self.focus_handle)
+                .fill()
+                .min_width(0.0)
+                .focus_target(&self.focus_handle)
+                .capture_key_down(cx.handler(|this,_,_,cx|this.dismiss_highlight(cx)))
                 .when(!self.is_side(), |root| {
-                    root.bg(if compact {
+                    root.background(if compact {
                         crate::material::content_surface(cx)
                     } else {
                         crate::material::canvas(cx)
@@ -695,25 +695,25 @@ impl Render for ChatView {
         if fade.shows(SURFACE_SKELETON) {
             layers.push((
                 SURFACE_SKELETON,
-                v_flex()
-                    .size_full()
+                vstack()
+                    .fill()
                     .when_some(
                         self.workspace_store
                             .read(cx)
                             .history_error_for(self.session_id.as_deref())
                             .map(str::to_owned),
-                        |container, error| container.child(div().px_4().child(error)),
+                        |container, error| container.child(block().pad_x(16.0).child(error)),
                     )
                     .child(crate::material::loading_skeleton(cx))
-                    .into_any_element(),
+                    .widget(),
             ));
         }
         if fade.shows(SURFACE_EMPTY) {
             layers.push((
                 SURFACE_EMPTY,
-                kids!(v_flex()
-                    .size_full(), if !compact && !self.is_side() => self.render_header(None, false, None, None, window, cx), self.render_empty_state(cx))
-                    .into_any_element(),
+                kids!(vstack()
+                    .fill(), if !compact && !self.is_side() => self.render_header(None, false, None, None, window, cx), self.render_empty_state(cx))
+                    .widget(),
             ));
         }
         let composer_drawn = active.is_some() && !loading;
@@ -725,13 +725,13 @@ impl Render for ChatView {
             let thread = window.with_id(self.scene.id("chat-thread"), |window| {
                 self.render_thread(active, window, cx)
             });
-            layers.push((SURFACE_THREAD, thread.into_any_element()));
+            layers.push((SURFACE_THREAD, thread.widget()));
         }
         let side_header = self.render_side_header(window, cx);
         kids!(
             root,
             ..side_header,
-            fade.render(layers).w_full().grow_min_h()
+            fade.render(layers).fill_width().grow_min_h()
         )
     }
 }
@@ -743,29 +743,25 @@ const SURFACE_NOTHING: usize = 3;
 const SCENE_PATIENCE: Duration = Duration::from_millis(300);
 
 impl ChatView {
-    pub(crate) fn appears(&self, cx: &App) -> bool {
+    pub(crate) fn appears(&self, cx: &ClientUi) -> bool {
         self.scene_shown
-            || cx
-                .background_executor()
-                .now()
-                .saturating_duration_since(self.scene_at)
-                >= SCENE_PATIENCE
+            || cx.clock().now().saturating_duration_since(self.scene_at) >= SCENE_PATIENCE
     }
 
-    pub(crate) fn set_held(this: &Entity<Self>, held: bool, cx: &mut App) {
+    pub(crate) fn set_held(this: &Model<Self>, held: bool, cx: &mut ClientUi) {
         if this.read(cx).held != held {
             this.update(cx, |chat, cx| {
                 chat.held = held;
-                cx.notify();
+                cx.changed();
             });
         }
     }
 
-    fn scene_ready(&self, loading: bool, cx: &App) -> bool {
+    fn scene_ready(&self, loading: bool, cx: &ClientUi) -> bool {
         !loading && (self.session_id.is_none() || self.timeline.read(cx).scene_ready(cx))
     }
 
-    fn sync_rail(&mut self, cx: &mut App) {
+    fn sync_rail(&mut self, cx: &mut ClientUi) {
         let revision = self
             .workspace_store
             .read(cx)
@@ -782,9 +778,9 @@ impl ChatView {
     fn render_thread(
         &mut self,
         (title, cwd, is_draft): (String, std::path::PathBuf, bool),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> impl IntoWidget + use<> {
         let compact = self.window_state.read(cx).compact;
         let title = if is_draft { None } else { Some(title) };
         let agents = {
@@ -803,17 +799,17 @@ impl ChatView {
             cx,
         );
         let body = self.render_body(self.width, (&cwd, is_draft, agents), window, cx);
-        kids!(v_flex()
-            .size_full(), if !compact && !self.is_side() => header, div().grow_min_h().w_full().child(body))
+        kids!(vstack()
+            .fill(), if !compact && !self.is_side() => header, block().grow_min_h().fill_width().child(body))
     }
 
     fn render_body(
         &mut self,
-        width: gpui::Pixels,
+        width: f32,
         (cwd, is_draft, agents): (&Path, bool, Option<crate::agents_panel::Agents>),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let compact = self.window_state.read(cx).compact;
         let rail_cards = self.rail.read(cx).cards(cx);
         let layout =
@@ -836,8 +832,10 @@ impl ChatView {
         let shift = self.body.shift();
         if self.composer_layout.1 != shift {
             self.composer_layout.1 = shift;
-            self.composer
-                .update(cx, |composer, _| composer.set_column_shift(shift));
+            self.composer.update(cx, |composer, cx| {
+                composer.set_column_shift(shift);
+                cx.changed()
+            });
         }
         let rail_layout = rail::RailLayout {
             body: self.body,
@@ -845,16 +843,16 @@ impl ChatView {
         };
         if rail_layout != self.rail_layout {
             self.rail_layout = rail_layout.clone();
-            self.rail.update(cx, |rail, _| rail.set_layout(rail_layout));
+            self.rail.update(cx, |rail, cx| {
+                rail.set_layout(rail_layout);
+                cx.changed()
+            });
         }
         let mut side = self.render_side(window, cx);
         let phone_strip =
             self.render_phone_strip(agents.as_ref(), &self.rail_layout.cards.clone(), window, cx);
-        let phone_strip_height = phone_strip.as_ref().map_or(px(0.), |(_, progress)| {
-            px(crate::material::bar_height(
-                crate::material::Bar::Toolbar,
-                true,
-            )) * *progress
+        let phone_strip_height = phone_strip.as_ref().map_or(0., |(_, progress)| {
+            (crate::material::bar_height(crate::material::Bar::Toolbar, true)) * *progress
         });
         let phone_strip = phone_strip.map(|(strip, _)| strip);
         let panel = self
@@ -874,8 +872,10 @@ impl ChatView {
         };
         if timeline_layout != self.timeline_layout {
             self.timeline_layout = timeline_layout.clone();
-            self.timeline
-                .update(cx, |timeline, _| timeline.set_layout(timeline_layout));
+            self.timeline.update(cx, |timeline, cx| {
+                timeline.set_layout(timeline_layout);
+                cx.changed()
+            });
         }
 
         let composer = self.side_origins.mark(
@@ -928,54 +928,54 @@ impl ChatView {
                     window,
                     cx,
                     move |(line, failed), _, cx| {
-                        div()
+                        block()
                             .text_secondary(false, cx)
-                            .text_color(if *failed { danger } else { muted })
+                            .ink(if *failed { danger } else { muted })
                             .child(line.clone())
-                            .into_any_element()
+                            .widget()
                     },
                 );
-                status.fold(h_flex().pt_1().justify_end().child(line))
+                status.fold(hstack().pad_top(4.0).justify_end().child(line))
             });
             let actions = motion.fold_if("actions", failure.is_some(), window, cx, |_, _| {
                 kids!(
-                    h_flex().pt_1().justify_end().gap_2(),
+                    hstack().pad_top(4.0).justify_end().gap(8.0),
                     Button::new(ss!("retry-{key}"))
                         .motion(&motion)
                         .ghost_sm()
                         .dbg("retry-delivery")
                         .label(tr!("chat.retry_delivery"))
-                        .on_click(update_cb!(retry_store => |store, cx| store.retry_delivery(&retry_key, cx))),
+                        .on_activate(update_cb!(retry_store => |store, cx| store.retry_delivery(&retry_key, cx))),
                     Button::new(ss!("discard-{key}"))
                         .motion(&motion)
                         .ghost_sm()
                         .dbg("discard-delivery")
                         .label(tr!("chat.discard_delivery"))
-                        .on_click(update_cb!(discard_store => |store, _| store.discard_delivery(&discard_key)))
+                        .on_activate(update_cb!(discard_store => |store, _| store.discard_delivery(&discard_key)))
                 )
             });
             delivery_rows.push(kids!(
-                v_flex()
+                vstack()
                     .id(ss!("delivery-{key}"))
                     .dbg("pending-delivery-bubble")
-                    .w_full()
-                    .max_w(px(CONTENT_MAX_WIDTH))
+                    .fill_width()
+                    .max_width(CONTENT_MAX_WIDTH)
                     .items_end(),
-                div()
-                    .max_w_3_4()
-                    .px(padding_x)
-                    .py(padding_y)
+                block()
+                    .max_width(crate::scene::fraction(0.75))
+                    .pad_x(padding_x)
+                    .pad_y(padding_y)
                     .text_token(&crate::typography::chat_prose(cx))
-                    .rounded(crate::material::radius_user_bubble())
-                    .bg(crate::material::user_bubble_fill(cx))
-                    .text_color(text_color)
+                    .round(crate::material::radius_user_bubble())
+                    .background(crate::material::user_bubble_fill(cx))
+                    .ink(text_color)
                     .child(text),
                 ..status,
                 ..actions
             ));
         }
 
-        let delivery_inset = gpui::rems(1.).to_pixels(window.rem_size());
+        let delivery_inset = crate::scene::em(1.);
         let new_page = is_draft
             && !compact
             && !self.is_side()
@@ -989,97 +989,92 @@ impl ChatView {
             slots: side.card.take().into_iter().collect(),
         };
         let main = kids!(
-            v_flex()
-                .relative()
+            vstack()
                 .full_min_h()
-                .on_action(cx.listener(|this, action, window, cx| {
+                .on_action(cx.handler(|this, action, window, cx| {
                     this.timeline
                         .update(cx, |timeline, cx| timeline.on_link_url(action, window, cx))
                 }))
-                .on_action(cx.listener(|this, action, window, cx| {
+                .on_action(cx.handler(|this, action, window, cx| {
                     this.timeline.update(cx, |timeline, cx| {
                         timeline.on_open_rewind(action, window, cx)
                     })
                 }))
-                .on_action(cx.listener(|this, action, window, cx| {
+                .on_action(cx.handler(|this, action, window, cx| {
                     this.timeline.update(cx, |timeline, cx| {
                         timeline.on_fork_through_turn(action, window, cx)
                     })
                 }))
-                .on_action(cx.listener(|this, _: &QuoteSelection, window, cx| {
+                .on_action(cx.handler(|this, _: &QuoteSelection, window, cx| {
                     this.quote_selection(window, cx)
                 }))
-                .on_action(cx.listener(|this, _: &AskAboutSelection, window, cx| {
+                .on_action(cx.handler(|this, _: &AskAboutSelection, window, cx| {
                     this.ask_about_selection(window, cx)
                 }))
-                .on_action(cx.listener(|this, action, window, cx| {
+                .on_action(cx.handler(|this, action, window, cx| {
                     this.timeline.update(cx, |timeline, cx| {
                         timeline.on_copy_whole_output(action, window, cx)
                     })
                 }))
-                .on_action(cx.listener(|this, action, window, cx| {
+                .on_action(cx.handler(|this, action, window, cx| {
                     this.timeline.update(cx, |timeline, cx| {
                         timeline.on_save_whole_output(action, window, cx)
                     })
                 }))
-                .on_action(cx.listener(|this, action, window, cx| {
+                .on_action(cx.handler(|this, action, window, cx| {
                     this.timeline.update(cx, |timeline, cx| {
                         timeline.on_open_file_diff(action, window, cx)
                     })
                 }))
-                .map(|main| {
-                    let composer = div()
+                .map_view(|main| {
+                    let composer = block()
                         .id_dbg("chat-composer")
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .min_h_0()
+                        .fill_width()
+                        .vertical()
+                        .min_height(0.0)
                         .capture_any_mouse_down(
-                            cx.listener(|this, _, _, cx| this.dismiss_highlight(cx)),
+                            cx.handler(|this, _, _, cx| this.dismiss_highlight(cx)),
                         )
                         .child(composer);
                     if new_page {
                         return kids!(
                             main,
-                            div()
+                            block()
                                 .absolute()
-                                .size_0()
-                                .overflow_hidden()
+                                .size(0.0)
+                                .clip()
                                 .child(self.timeline.clone()),
-                            self.render_new_thread_page(composer.into_any_element(), shift, cx,)
+                            self.render_new_thread_page(composer.widget(), shift, cx,)
                         );
                     }
                     kids!(
                         main,
                         kids!(
-                            div()
+                            block()
                                 .id("timeline")
                                 .dbg("chat-timeline")
-                                .flex()
-                                .flex_col()
-                                .grow_min_h()
-                                .relative(),
+                                .vertical()
+                                .grow_min_h(),
                             self.timeline.clone(),
                             ..phone_strip
                         ),
-                        v_flex()
-                            .w_full()
-                            .max_h(px(200.))
+                        vstack()
+                            .fill_width()
+                            .max_height(200.)
                             .id("pending-deliveries")
                             .items_center()
                             .overflow_y_scroll()
-                            .px(delivery_inset)
-                            .pr(delivery_inset + shift)
-                            .gap_2()
-                            .children(delivery_rows)
-                            .autoscroll_target(),
+                            .pad_x(delivery_inset)
+                            .pad_right(delivery_inset + shift)
+                            .gap(8.0)
+                            .children(delivery_rows),
                         composer
                     )
                 }),
             self.rail.clone(),
             side_slot
         );
-        let main = self.cover_with_side(main.into_any_element(), side);
+        let main = self.cover_with_side(main.widget(), side);
 
         let compact = self.window_state.read(cx).compact;
         let animate = compact == self.terminal_glide_compact;
@@ -1087,7 +1082,7 @@ impl ChatView {
         let glide = self.terminal_glide.sample(
             &[
                 crate::motion::resize_glide::Panel::flex(true),
-                crate::motion::resize_glide::Panel::sized(px(terminal_height), terminal_open),
+                crate::motion::resize_glide::Panel::sized(terminal_height, terminal_open),
             ],
             animate,
             &self.terminal_split,
@@ -1096,43 +1091,38 @@ impl ChatView {
         );
         let drawer = glide.mounted(1).then(|| {
             let drawer = self.terminal_drawer.clone();
-            let width = f32::from(window.bounds().size.width);
+            let width = window.viewport_size().width;
             if !drawer.read(cx).is_size(width, terminal_height) {
                 drawer.update(cx, |drawer, cx| drawer.resize(width, terminal_height, cx));
             }
-            gpui_base::resizable_panel()
-                .flex_none()
-                .fixed()
-                .size(px(terminal_height))
-                .size_range(glide.range(1, px(120.)..px(600.)))
-                .child(glide.hold(1, drawer))
+            crate::widgets::split::Pane::new(glide.range(1, 120.0..600.), glide.hold(1, drawer))
+                .preferred(terminal_height)
         });
         let drawer_resize = self.terminal_drawer.clone();
-        let width = f32::from(window.bounds().size.width);
-        let resized = move |state: &Entity<gpui_base::ResizableState>, cx: &mut App| {
+        let width = window.viewport_size().width;
+        let resized = move |state: &Model<crate::widgets::split::SplitState>, cx: &mut ClientUi| {
             let height = state.read(cx).sizes().get(1).copied();
             if let Some(height) = height {
-                drawer_resize.update(cx, |drawer, cx| drawer.resize(width, f32::from(height), cx));
+                drawer_resize.update(cx, |drawer, cx| drawer.resize(width, height, cx));
             }
         };
-        gpui_base::v_resizable("chat-terminal-panels")
-            .with_state(&self.terminal_split)
-            .with_handle_appearance(crate::widgets::handle_reset::appearance({
-                let (state, resized) = (self.terminal_split.clone(), resized.clone());
-                move |_, window, cx| {
-                    let height = px(tcode_protocol::terminal::DEFAULT_TERMINAL_HEIGHT);
-                    state.update(cx, |state, cx| state.resize_panel(1, height, window, cx));
-                    resized(&state, cx);
-                }
-            }))
-            .on_resize(move |state, _, cx| resized(state, cx))
-            .child(
-                gpui_base::resizable_panel()
-                    .size_range(glide.range(0, gpui_base::PANEL_MIN_SIZE..gpui::Pixels::MAX))
-                    .child(glide.hold(0, main)),
-            )
-            .when_some(drawer, |group, drawer| group.child(drawer))
-            .into_any_element()
+        crate::widgets::split::Split::new(
+            "chat-terminal-panels",
+            crate::scene::Axis::Vertical,
+            &self.terminal_split,
+            crate::widgets::split::Pane::new(
+                glide.range(0, crate::widgets::split::MIN_PANE..f32::MAX),
+                glide.hold(0, main),
+            ),
+            drawer,
+        )
+        .on_reset(|state, cx| {
+            state.update(cx, |state, cx| {
+                state.set(1, tcode_protocol::terminal::DEFAULT_TERMINAL_HEIGHT, cx)
+            })
+        })
+        .on_resize(resized)
+        .widget()
     }
 }
 

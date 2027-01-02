@@ -1,12 +1,11 @@
 use crate::overlay::DialogActions;
-use crate::scroll::AutoscrollTarget as _;
 use crate::ui_prelude::*;
 use tcode_protocol::Command;
 
 use crate::store::WorkspaceStore;
 
 pub(crate) struct MoveThreadDialog {
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     session_id: String,
     selected: Option<String>,
     busy: bool,
@@ -14,12 +13,12 @@ pub(crate) struct MoveThreadDialog {
 }
 
 pub(crate) fn open(
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     session_id: String,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
-    let dialog = cx.new(|_| MoveThreadDialog {
+    let dialog = cx.model(|_| MoveThreadDialog {
         store,
         session_id,
         selected: None,
@@ -34,13 +33,13 @@ pub(crate) fn open(
 }
 
 impl MoveThreadDialog {
-    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn submit(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(project_id) = self.selected.clone().filter(|_| !self.busy) else {
             return;
         };
         self.busy = true;
         self.error = None;
-        cx.notify();
+        cx.changed();
         window.refresh();
         let task = self.store.update(cx, |store, cx| {
             store.command(
@@ -60,15 +59,15 @@ impl MoveThreadDialog {
                     window.refresh();
                     dialog.error =
                         Some(tr_s!("sidebar.move_thread_failed", reason = error.message));
-                    cx.notify();
+                    cx.changed();
                 }
             }
         });
     }
 }
 
-impl Render for MoveThreadDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for MoveThreadDialog {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let store = self.store.read(cx);
         let current = store
             .thread_meta(&self.session_id)
@@ -79,11 +78,11 @@ impl Render for MoveThreadDialog {
             .filter(|project| Some(&project.id) != current.as_ref())
             .collect();
         let projects: Vec<_> = if projects.is_empty() {
-            vec![(SharedString::from("move-thread-empty"), None)]
+            vec![(SmolStr::from("move-thread-empty"), None)]
         } else {
             projects
                 .into_iter()
-                .map(|project| (SharedString::from(project.id.clone()), Some(project)))
+                .map(|project| (SmolStr::from(project.id.clone()), Some(project)))
                 .collect()
         };
         let rows = crate::motion::keyed(
@@ -98,14 +97,14 @@ impl Render for MoveThreadDialog {
                         false,
                         cx,
                     )
-                    .into_any_element();
+                    .widget();
                 };
                 let selected = self.selected.as_deref() == Some(project.id.as_str());
                 let id = project.id.clone();
                 let root = project.root.to_string_lossy().into_owned();
-                div()
-                    .w_full()
-                    .pt_0p5()
+                block()
+                    .fill_width()
+                    .pad_top(2.0)
                     .child(
                         crate::material::selectable_dialog_row(
                             ss!("move-thread-project-{}", project.id).into(),
@@ -115,30 +114,29 @@ impl Render for MoveThreadDialog {
                             window,
                             cx,
                         )
-                        .on_click(cx.listener(move |dialog, _, window, cx| {
+                        .on_activate(cx.handler(move |dialog, _, window, cx| {
                             dialog.selected = Some(id.clone());
                             dialog.error = None;
-                            cx.notify();
+                            cx.changed();
                             window.refresh();
                         }))
                         .child(kids!(
-                            v_flex().grow_min(),
+                            vstack().grow_min(),
                             crate::fade_body(project.name.clone(), false, cx),
                             crate::fade_secondary(root, false, cx)
                         )),
                     )
-                    .into_any_element()
+                    .widget()
             },
         );
-        let list = v_flex()
+        let list = vstack()
             .id("move-thread-projects")
-            .role(gpui::Role::ListBox)
+            .role(fuju::Role::ListBox)
             .aria_label(tr!("sidebar.move_thread_title"))
-            .w_full()
-            .max_h(gpui::px(320.))
+            .fill_width()
+            .max_height(320.)
             .overflow_y_scroll()
-            .child(rows.render(v_flex().w_full().mt(gpui::rems(-0.125))))
-            .autoscroll_target();
+            .child(rows.render(vstack().fill_width().margin_top(crate::scene::em(-0.125))));
         let provider = self
             .store
             .read(cx)
@@ -150,7 +148,7 @@ impl Render for MoveThreadDialog {
                 |meta| crate::settings::provider_label(meta.provider).to_owned(),
             );
         kids!(
-            v_flex().gap_3(),
+            vstack().gap(12.0),
             list,
             crate::typography::secondary(
                 tr!("sidebar.move_thread_confirm", provider = provider),
@@ -162,7 +160,7 @@ impl Render for MoveThreadDialog {
     }
 }
 
-fn render_footer(dialog: &Entity<MoveThreadDialog>, cx: &App) -> impl IntoElement {
+fn render_footer(dialog: &Model<MoveThreadDialog>, cx: &ClientUi) -> impl IntoWidget {
     let ready = {
         let dialog = dialog.read(cx);
         dialog.selected.is_some() && !dialog.busy
@@ -174,7 +172,7 @@ fn render_footer(dialog: &Entity<MoveThreadDialog>, cx: &App) -> impl IntoElemen
             .primary()
             .disabled(!ready)
             .label(tr!("sidebar.move_thread_action"))
-            .on_click(
+            .on_activate(
                 crate::update_win_cb!(dialog => |dialog, window, cx| dialog.submit(window, cx)),
             ),
     )

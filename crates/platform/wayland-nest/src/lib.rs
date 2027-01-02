@@ -8,7 +8,7 @@ mod toolkit;
 
 pub use keys::{evdev_key, modifier};
 pub use server::{Nest, Paste};
-pub use toolkit::run_gtk;
+pub use toolkit::{redraw_webkit_on_scale_change, run_gtk};
 
 const TITLE_PREFIX: &str = "tcode-nest:";
 
@@ -30,7 +30,8 @@ pub struct Placement {
     pub width: u32,
     pub height: u32,
     pub crop: Crop,
-    pub scale: f32,
+    pub scale: i32,
+    pub opacity: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +40,13 @@ pub struct Crop {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+}
+
+pub enum Pointer {
+    Move { x: f64, y: f64 },
+    Button { button: u32, pressed: bool },
+    Scroll { x: f64, y: f64, wheel: bool },
+    Leave,
 }
 
 pub enum Event {

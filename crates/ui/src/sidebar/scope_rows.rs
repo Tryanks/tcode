@@ -4,7 +4,6 @@ use crate::motion::Instant;
 use crate::remote::{ClientAttachment, HostRequest};
 use crate::scope::{ChoiceKind, StripEntry};
 use crate::widgets::menu::ListingItem;
-use gpui::{AvailableSpace, StatefulInteractiveElement as _};
 
 const SQUARE: f32 = 24.;
 const REVEAL_MARGIN: f32 = 28.;
@@ -12,11 +11,7 @@ const REVEAL_MARGIN: f32 = 28.;
 #[derive(Clone, Copy)]
 pub(super) enum StripReveal {
     Pending,
-    Gliding {
-        from: Pixels,
-        to: Pixels,
-        since: Instant,
-    },
+    Gliding { from: f32, to: f32, since: Instant },
 }
 
 struct StripSize {
@@ -39,15 +34,15 @@ impl StripSize {
         }
     }
 
-    fn pitch(&self) -> Pixels {
-        px(SQUARE + self.gap)
+    fn pitch(&self) -> f32 {
+        SQUARE + self.gap
     }
 }
 
 #[derive(Clone)]
 struct StripMachine {
     entry: StripEntry,
-    state: SharedString,
+    state: SmolStr,
     offline: bool,
     asks_user: bool,
 }
@@ -98,11 +93,11 @@ impl Strip {
     }
 }
 
-pub(super) fn request(request: HostRequest, window: &mut Window, cx: &mut App) {
+pub(super) fn request(request: HostRequest, window: &mut Surface, cx: &mut ClientUi) {
     cx.global::<ClientAttachment>().requester()(request, window, cx);
 }
 
-fn machine_count(machines: usize) -> SharedString {
+fn machine_count(machines: usize) -> SmolStr {
     if machines == 1 {
         tr!("sidebar.scope_machine_one").into()
     } else {
@@ -134,7 +129,7 @@ impl StripMachine {
 }
 
 impl SessionsSidebar {
-    pub(crate) fn scope_dropdown(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    pub(crate) fn scope_dropdown(&self, cx: &mut ModelCx<Self>) -> Option<crate::scene::Widget> {
         let view = self.scope_view.as_ref()?;
         if view.choices.len() < 2 {
             return None;
@@ -149,23 +144,23 @@ impl SessionsSidebar {
         let (choices, selected) = (view.choices.clone(), view.selected.clone());
         let trigger = kids!(
             crate::material::accessible_clickable(
-                h_flex(),
+                hstack(),
                 "sidebar-scope",
                 Role::Button,
                 title.clone(),
                 cx,
             )
             .dbg("sidebar-scope")
-            .max_w_full()
-            .h(px(if compact {
+            .max_width(crate::scene::fraction(1.))
+            .height(if compact {
                 crate::material::bar_height(crate::material::Bar::Strip, true)
             } else {
                 20.
-            }))
+            })
             .items_center()
-            .gap_1()
-            .cursor_pointer()
-            .map(|trigger| {
+            .gap(4.0)
+            .pointer()
+            .map_view(|trigger| {
                 if compact {
                     trigger.text_title(cx)
                 } else {
@@ -175,13 +170,13 @@ impl SessionsSidebar {
                 }
             })
             .fg(cx),
-            div().clip_min().child(crate::widgets::fade_text(title)),
+            block().clip_min().child(crate::widgets::fade_text(title)),
         )
         .dropdown_menu(move |menu, _, _| {
             let mut section = None;
             choices
                 .iter()
-                .fold(menu.listing(px(186.)), |menu, choice| {
+                .fold(menu.listing(186.), |menu, choice| {
                     let entered = section.replace(choice.kind) != Some(choice.kind);
                     let caption = match choice.kind {
                         ChoiceKind::All => None,
@@ -215,24 +210,24 @@ impl SessionsSidebar {
                     cx,
                 );
                 Icon::new(IconName::ChevronSmall)
-                    .size(px(if compact { 10. } else { 9. }))
-                    .flex_none()
-                    .rotate(gpui::radians(turn * std::f32::consts::PI))
+                    .size(if compact { 10. } else { 9. })
+                    .fixed()
+                    .rotate(turn * std::f32::consts::PI)
             }))
         })
         .touch(compact);
         Some(
             crate::on_actions!(
-                div().min_w_0(),
+                block().min_width(0.0),
                 cx => Self::on_select_scope, Self::on_manage_hosts
             )
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .stop_press()
             .child(trigger)
-            .into_any_element(),
+            .widget(),
         )
     }
 
-    fn strip(&mut self, cx: &mut Context<Self>) -> Option<Strip> {
+    fn strip(&mut self, cx: &mut ModelCx<Self>) -> Option<Strip> {
         let view = self.scope_view.as_ref()?;
         let (entries, selected) = (view.strip.clone(), view.machine.clone());
         if entries.is_empty() {
@@ -275,61 +270,55 @@ impl SessionsSidebar {
 
     pub(super) fn render_machine_strip(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Option<crate::scene::Widget> {
         let strip = self.strip(cx)?;
         let compact = self.compact(cx);
         let size = StripSize::new(compact);
-        let outside = px(size.gap / 2.);
+        let outside = size.gap / 2.;
         if compact {
-            let inset = px(COMPACT_PAGE_INSET) - outside;
+            let inset = COMPACT_PAGE_INSET - outside;
             return Some(
-                div()
-                    .w_full()
-                    .flex_none()
-                    .pt_1()
-                    .pl(inset)
-                    .when(strip.this_machine.is_some(), |frame| frame.pr(inset))
+                block()
+                    .fill_width()
+                    .fixed()
+                    .pad_top(4.0)
+                    .pad_left(inset)
+                    .when(strip.this_machine.is_some(), |frame| frame.pad_right(inset))
                     .child(self.render_scrolling_strip(&strip, window, cx))
-                    .into_any_element(),
+                    .widget(),
             );
         }
         Some(
-            div()
-                .w_full()
-                .flex_none()
-                .px(cx.theme().tokens.spacing.sm - outside)
-                .pb_0p5()
+            block()
+                .fill_width()
+                .fixed()
+                .pad_x(cx.theme().tokens.spacing.sm - outside)
+                .pad_bottom(2.0)
                 .child(
-                    gpui::canvas(
-                        cx.processor(move |this, bounds: gpui::Bounds<Pixels>, window, cx| {
-                            let mut row =
-                                this.render_fitted_strip(&strip, bounds.size.width, window, cx);
-                            row.prepaint_as_root(
-                                bounds.origin,
-                                bounds.size.map(AvailableSpace::Definite),
-                                window,
-                                cx,
-                            );
-                            row
-                        }),
-                        |_, mut row, window, cx| row.paint(window, cx),
-                    )
-                    .w_full()
-                    .h(px(size.height)),
+                    block()
+                        .child(self.render_fitted_strip(&strip, self.strip_width, window, cx))
+                        .on_layout(cx.processor(|this, bounds: fuju::Rect, _, cx| {
+                            if this.strip_width != bounds.width {
+                                this.strip_width = bounds.width;
+                                cx.changed();
+                            }
+                        }))
+                        .fill_width()
+                        .height(size.height),
                 )
-                .into_any_element(),
+                .widget(),
         )
     }
 
     fn render_fitted_strip(
         &self,
         strip: &Strip,
-        width: Pixels,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+        width: f32,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Widget {
         let fixed = 1 + usize::from(strip.this_machine.is_some());
         let cells = (width / StripSize::new(false).pitch()) as usize;
         let (shown, rest) = strip.split(cells.saturating_sub(fixed));
@@ -338,7 +327,7 @@ impl SessionsSidebar {
             self.strip_cell(
                 "sidebar-strip-more",
                 tr!("sidebar.scope_more_machines").into(),
-                machine_square(&MachineFace::Glyph(IconName::Ellipsis), px(SQUARE), cx),
+                machine_square(&MachineFace::Glyph(IconName::Ellipsis), SQUARE, cx),
                 CellState {
                     selected: false,
                     offline: false,
@@ -348,7 +337,7 @@ impl SessionsSidebar {
                 cx,
             )
             .dropdown_menu(move |menu, _, _| {
-                items.iter().fold(menu.listing(px(112.)), |menu, machine| {
+                items.iter().fold(menu.listing(112.), |menu, machine| {
                     menu.listing_item(
                         machine.menu_item(),
                         SelectMachine(machine.entry.key.clone()),
@@ -365,67 +354,66 @@ impl SessionsSidebar {
             .as_ref()
             .map(|machine| self.machine_cell(strip, machine, window, cx));
         kids!(
-            h_flex().size_full().items_center(),
+            hstack().fill().items_center(),
             self.all_cell(strip, window, cx),
             ..shown,
             ..more,
-            div().flex_1(),
+            block().grow(),
             ..this_machine
         )
-        .into_any_element()
+        .widget()
     }
 
     fn render_scrolling_strip(
         &mut self,
         strip: &Strip,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Widget {
         self.advance_strip_reveal(window, cx);
         let cells: Vec<_> = strip
             .machines
             .iter()
             .map(|machine| self.machine_cell(strip, machine, window, cx))
             .collect();
-        let selected = strip.selected_index();
+        if matches!(self.strip_reveal, Some(StripReveal::Pending)) {
+            let selected = strip.selected_index();
+            let sidebar = cx.weak();
+            cx.after_requests(move |_, cx| {
+                let _ = sidebar.update(cx, |this, cx| this.reveal_in_strip(selected, cx));
+            });
+        }
         let this_machine = strip
             .this_machine
             .as_ref()
             .map(|machine| self.machine_cell(strip, machine, window, cx));
         kids!(
-            h_flex().w_full().items_center(),
+            hstack().fill_width().items_center(),
             self.all_cell(strip, window, cx),
-            div()
-                .flex_none()
-                .w(px(1.))
-                .h_5()
-                .mx(px(5.))
-                .bg(cx.theme().border),
-            kids!(
-                div().relative().flex_1().min_w_0(),
-                h_flex()
+            block()
+                .fixed()
+                .width(1.)
+                .height(20.0)
+                .margin_x(5.)
+                .background(cx.theme().border),
+            block().grow().min_width(0.0).child(
+                hstack()
                     .id("compact-machine-strip")
-                    .w_full()
+                    .fill_width()
                     .when(strip.this_machine.is_none(), |cells| {
-                        cells.pr(px(COMPACT_PAGE_INSET))
+                        cells.pad_right(COMPACT_PAGE_INSET)
                     })
                     .overflow_x_scroll_area()
                     .track_scroll(&self.strip_scroll)
-                    .edge_fades(crate::material::content_surface(cx), px(0.))
+                    .edge_fades(crate::material::content_surface(cx), 0.)
                     .children(cells),
-                gpui::canvas(
-                    cx.processor(move |this, _, _, cx| this.reveal_in_strip(selected, cx)),
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_0()
             ),
             ..this_machine
         )
-        .into_any_element()
+        .widget()
     }
 
-    fn reveal_in_strip(&mut self, selected: Option<usize>, cx: &mut Context<Self>) {
+    fn reveal_in_strip(&mut self, selected: Option<usize>, cx: &mut ModelCx<Self>) {
         if !matches!(self.strip_reveal, Some(StripReveal::Pending)) {
             return;
         }
@@ -435,41 +423,35 @@ impl SessionsSidebar {
         };
         let viewport = self.strip_scroll.bounds();
         let from = self.strip_scroll.offset().x;
-        let margin = px(REVEAL_MARGIN);
-        let (first, last) = (
-            viewport.left() + margin - cell.left(),
-            viewport.right() - margin - cell.right(),
-        );
-        let to = from
-            .min(last)
-            .max(first)
-            .min(px(0.))
-            .max(-self.strip_scroll.max_offset().x);
+        let margin = REVEAL_MARGIN;
+        let delta = if cell.x < viewport.x + margin {
+            cell.x - viewport.x - margin
+        } else {
+            (cell.right() + margin - viewport.right()).max(0.)
+        };
+        let to = (from + delta).clamp(0., self.strip_scroll.max_offset().x);
         if to != from {
             self.strip_reveal = Some(StripReveal::Gliding {
                 from,
                 to,
-                since: cx.background_executor().now(),
+                since: cx.clock().now(),
             });
-            cx.notify();
+            cx.changed();
         }
     }
 
-    fn advance_strip_reveal(&mut self, window: &mut Window, cx: &App) {
+    fn advance_strip_reveal(&mut self, window: &mut Surface, cx: &ClientUi) {
         let Some(StripReveal::Gliding { from, to, since }) = self.strip_reveal else {
             return;
         };
-        let elapsed = cx
-            .background_executor()
-            .now()
-            .saturating_duration_since(since);
+        let elapsed = cx.clock().now().saturating_duration_since(since);
         let progress = if cx.reduce_motion() {
             1.
         } else {
             crate::motion::Curve::STEP.progress(elapsed)
         };
         self.strip_scroll
-            .set_offset(gpui::point(from + (to - from) * progress, px(0.)));
+            .set_offset(fuju::Point::new(from + (to - from) * progress, 0.));
         if progress < 1. {
             window.request_animation_frame();
         } else {
@@ -480,13 +462,13 @@ impl SessionsSidebar {
     fn all_cell(
         &self,
         strip: &Strip,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Widget {
         self.strip_cell(
             "sidebar-strip-all",
             tr!("sidebar.scope_all_machines").into(),
-            machine_square(&MachineFace::Glyph(IconName::SquaresFour), px(SQUARE), cx),
+            machine_square(&MachineFace::Glyph(IconName::SquaresFour), SQUARE, cx),
             CellState {
                 selected: strip.all,
                 offline: false,
@@ -495,17 +477,17 @@ impl SessionsSidebar {
             window,
             cx,
         )
-        .on_click(|_, window, cx| request(HostRequest::Machine(None), window, cx))
-        .into_any_element()
+        .on_activate(|_, window, cx| request(HostRequest::Machine(None), window, cx))
+        .widget()
     }
 
     fn machine_cell(
         &self,
         strip: &Strip,
         machine: &StripMachine,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Widget {
         let entry = &machine.entry;
         let tooltip = if entry.this_machine {
             entry.title.clone()
@@ -516,7 +498,7 @@ impl SessionsSidebar {
         self.strip_cell(
             ss!("sidebar-strip-{}", key.name()),
             tooltip,
-            machine_square(&machine.face(), px(SQUARE), cx),
+            machine_square(&machine.face(), SQUARE, cx),
             CellState {
                 selected: strip.selected.as_ref() == Some(&key),
                 offline: machine.offline,
@@ -525,23 +507,25 @@ impl SessionsSidebar {
             window,
             cx,
         )
-        .on_click(move |_, window, cx| request(HostRequest::Machine(Some(key.clone())), window, cx))
-        .into_any_element()
+        .on_activate(move |_, window, cx| {
+            request(HostRequest::Machine(Some(key.clone())), window, cx)
+        })
+        .widget()
     }
 
     fn strip_cell(
         &self,
-        id: impl Into<SharedString>,
-        tooltip: SharedString,
-        square: gpui::Div,
+        id: impl Into<SmolStr>,
+        tooltip: SmolStr,
+        square: crate::scene::Block,
         CellState {
             selected,
             offline,
             asks_user,
         }: CellState,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> crate::material::Clickable<gpui::Div> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         let id = id.into();
         let compact = self.compact(cx);
         let size = StripSize::new(compact);
@@ -561,15 +545,15 @@ impl SessionsSidebar {
             cx.theme().sidebar
         };
         let dot = crate::motion::shown_if(ss!("{id}-asks"), asks_user, window, cx).map(|shown| {
-            div()
+            block()
                 .dbg(format!("{id}-asks"))
                 .absolute()
-                .top(px(-2.))
-                .right(px(-2.))
+                .top(-2.)
+                .right(-2.)
                 .child(
                     shown.fade(
                         crate::material::status_dot(surface)
-                            .size(px(9.))
+                            .size(9.)
                             .center()
                             .child(crate::material::status_chip_dot(cx.theme().warning)),
                     ),
@@ -577,29 +561,34 @@ impl SessionsSidebar {
         });
         let hover = cx.theme().list_hover;
         let hover = if selected { hover.opacity(0.) } else { hover };
-        crate::material::accessible_clickable(div(), id.clone(), Role::Button, tooltip.clone(), cx)
-            .aria_selected(selected)
-            .with_text_tooltip(tooltip)
-            .flex_none()
-            .w(size.pitch())
-            .h(px(size.height))
-            .rounded(radius)
-            .center()
-            .cursor_pointer()
-            .child(
-                square
-                    .dbg(id)
-                    .relative()
-                    .bg(fill)
-                    .text_color(face)
-                    .child(crate::motion::hover_layer(
-                        None,
-                        hover.opacity(0.),
-                        hover,
-                        radius,
-                        crate::material::HOVER.into(),
-                    ))
-                    .children(dot),
-            )
+        crate::material::accessible_clickable(
+            block(),
+            id.clone(),
+            Role::Button,
+            tooltip.clone(),
+            cx,
+        )
+        .aria_selected(selected)
+        .with_text_tooltip(tooltip)
+        .fixed()
+        .width(size.pitch())
+        .height(size.height)
+        .round(radius)
+        .center()
+        .pointer()
+        .child(
+            square
+                .dbg(id)
+                .background(fill)
+                .ink(face)
+                .child(crate::motion::hover_layer(
+                    None,
+                    hover.opacity(0.),
+                    hover,
+                    radius,
+                    crate::material::HOVER.into(),
+                ))
+                .children(dot),
+        )
     }
 }

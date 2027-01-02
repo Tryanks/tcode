@@ -1,170 +1,131 @@
-#![cfg(target_family = "wasm")]
-
-mod drop;
+mod bridge;
 mod host;
-mod keyboard;
-mod machines;
-mod microphone;
-mod transport;
 
-use std::{borrow::Cow, cell::RefCell, rc::Rc};
+use fuju::{
+    Typeface,
+    remote::{self, Session},
+};
+use std::{borrow::Cow, io, rc::Rc, sync::LazyLock};
+use tcode_traverse::browser::{BrowserApp, BrowserPage};
+use tcode_ui::{ShellOptions, ShellSetup, assets, session::Page};
 
-use host::{WebHost, window};
-use wasm_bindgen::prelude::*;
-
-thread_local! {
-    static APPLICATION: RefCell<Option<gpui::ApplicationHandle>> = const { RefCell::new(None) };
-    static CANVAS_OBSERVER: RefCell<Option<CanvasObserver>> = const { RefCell::new(None) };
-}
-
-struct CanvasObserver {
-    observer: web_sys::MutationObserver,
-    _callback: Closure<dyn FnMut(js_sys::Array)>,
-}
-
-impl Drop for CanvasObserver {
-    fn drop(&mut self) {
-        self.observer.disconnect();
-    }
-}
-
-fn japanese_font_url() -> Result<String, JsValue> {
-    let base = window()
-        .document()
-        .ok_or("missing document")?
-        .base_uri()?
-        .ok_or("missing base URI")?;
-    Ok(web_sys::Url::new_with_base("NotoSansJP-Regular.otf", &base)?.href())
-}
-
-fn prepare_canvas(canvas_id: &str) -> Result<(), JsValue> {
-    let document = window().document().ok_or("missing document")?;
-    let placeholder = document
-        .get_element_by_id(canvas_id)
-        .ok_or("missing canvas")?;
-    if !placeholder.is_instance_of::<web_sys::HtmlCanvasElement>() {
-        return Err(JsValue::from_str("start requires a canvas element"));
-    }
-    placeholder.remove();
-    let canvas_id = canvas_id.to_owned();
-    let callback = Closure::wrap(Box::new(move |records: js_sys::Array| {
-        for record in records.iter() {
-            let record: web_sys::MutationRecord = record.unchecked_into();
-            let nodes = record.added_nodes();
-            for index in 0..nodes.length() {
-                if let Some(canvas) = nodes
-                    .item(index)
-                    .and_then(|node| node.dyn_into::<web_sys::HtmlCanvasElement>().ok())
-                {
-                    canvas.set_id(&canvas_id);
-                    let _ = canvas.set_attribute("aria-label", "Tcode remote client");
-                }
-            }
-        }
-    }) as Box<dyn FnMut(js_sys::Array)>);
-    let observer = web_sys::MutationObserver::new(callback.as_ref().unchecked_ref())?;
-    let options = web_sys::MutationObserverInit::new();
-    options.set_child_list(true);
-    observer.observe_with_options(document.body().ok_or("missing body")?.as_ref(), &options)?;
-    CANVAS_OBSERVER.with(|slot| {
-        *slot.borrow_mut() = Some(CanvasObserver {
-            observer,
-            _callback: callback,
+static FACES: LazyLock<Vec<(Typeface, String)>> = LazyLock::new(|| {
+    APP.assets
+        .iter()
+        .filter(|(url, _)| url.ends_with(".ttf") || url.ends_with(".otf"))
+        .map(|&(url, bytes)| {
+            (
+                Typeface::parse(bytes).expect("embedded browser font"),
+                url.to_owned(),
+            )
         })
-    });
-    Ok(())
-}
+        .collect()
+});
 
-#[wasm_bindgen]
-pub async fn start(canvas_id: &str) -> Result<(), JsValue> {
-    if APPLICATION.with(|slot| slot.borrow().is_some()) {
+pub const APP: BrowserApp = BrowserApp {
+    assets: &[
+        ("/index.html", include_bytes!("../static/index.html")),
+        (
+            "/auth.mjs",
+            include_bytes!(concat!(env!("OUT_DIR"), "/auth.mjs")),
+        ),
+        ("/bridge.mjs", include_bytes!("../static/bridge.mjs")),
+        ("/page.mjs", include_bytes!("../static/page.mjs")),
+        ("/microphone.js", include_bytes!("../static/microphone.js")),
+        ("/fuju_domweb.core.js", remote::client::CORE.as_bytes()),
+        ("/fuju_remote.js", remote::client::REMOTE.as_bytes()),
+        ("/DMSans.ttf", assets::DM_SANS),
+        ("/Lilex-Regular.ttf", assets::LILEX_REGULAR),
+        ("/Lilex-Bold.ttf", assets::LILEX_BOLD),
+        ("/Lilex-Italic.ttf", assets::LILEX_ITALIC),
+        ("/Lilex-BoldItalic.ttf", assets::LILEX_BOLD_ITALIC),
+        ("/TcodeTerminalSymbols.ttf", assets::TERMINAL_SYMBOLS),
+        ("/NotoSans-Regular.ttf", assets::noto::SANS),
+        ("/NotoSansSC-Regular.otf", assets::noto::SANS_SC),
+        ("/NotoSansJP-Regular.otf", assets::noto::SANS_JP),
+    ],
+    max_input: remote::MAX_MESSAGE_BYTES,
+    run,
+};
+
+fn run(page: BrowserPage) -> io::Result<()> {
+    let BrowserPage {
+        incoming,
+        outgoing,
+        settings,
+        host,
+        storage,
+    } = page;
+    let mut settings: host::Settings = serde_json::from_str(&settings)?;
+    let Ok(hello) = incoming.recv_blocking() else {
         return Ok(());
-    }
-    console_error_panic_hook::set_once();
-    gpui_web::init_logging();
-    prepare_canvas(canvas_id)?;
-    let (dropped_tx, dropped_rx) = async_channel::unbounded();
-    let host = Rc::new(WebHost::sign_in(Some(dropped_rx)).await?);
-    let platform = Rc::new(gpui_web::WebPlatform::new_with_backend_and_font_fallback(
-        true,
-        gpui_web::WebBackendPreference::Auto,
-        gpui_web::CanvasFontFallback::EmojiAndCjk,
-    ));
-    let http_client = std::sync::Arc::new(platform.fetch_http_client());
-    let locale_fonts = vec![(tcode_ui::LANGUAGE_JAPANESE, japanese_font_url()?)];
-    let application = gpui::Application::with_platform(platform)
-        .with_http_client(http_client)
-        .with_assets(tcode_ui::assets::Assets)
-        .run_embedded(|cx| {
+    };
+    let (wake, awoken) = async_channel::bounded(1);
+    let mut session = Session::accept_with_fonts(
+        &hello,
+        "Tcode",
+        &FACES,
+        |ui, browser| {
+            let bridge = bridge::Bridge::new(browser.clone(), settings.secure);
+            let actions = bridge.clone();
+            let images = bridge.clone();
+            let page = Page::browser(
+                ui,
+                browser.clone(),
+                move |request| actions.system(request),
+                move |url| {
+                    let images = images.clone();
+                    async move { images.download(url).await }
+                },
+            );
+            if settings.coarse {
+                page.update(|_, cx| tcode_ui::force_mobile_layout(cx));
+            }
+            bridge.listen(ui, page.clone());
+            let locale = settings.language.clone();
             let own = host.clone();
-            let host: Rc<dyn tcode_client::host::ClientHost> = host;
+            let navigation = bridge.navigation(settings.navigation.take());
+            let client = Rc::new(host::WebHost::new(
+                ui, browser, bridge, host, storage, settings,
+            ));
             tcode_ui::run_shell(
-                cx,
-                host.clone(),
-                tcode_ui::ShellOptions {
-                    window: gpui::WindowOptions {
-                        window_bounds: None,
-                        titlebar: None,
-                        window_background: gpui::WindowBackgroundAppearance::Opaque,
-                        ..Default::default()
-                    },
-                    fonts: vec![
-                        Cow::Borrowed(include_bytes!("../assets/NotoSans-Regular.ttf")),
-                        Cow::Borrowed(include_bytes!("../assets/NotoSansSC-Regular.otf")),
-                        Cow::Borrowed(include_bytes!("../../../assets/fonts/DMSans[wght].ttf")),
-                    ],
-                    locale_fonts,
+                ui,
+                &page,
+                client,
+                ShellOptions {
+                    system_locale: Some(locale),
                     theme_json: Cow::Owned(tcode_ui::flattened_theme_json()),
-                    activate: true,
-                    system_locale: window().navigator().language(),
-                    setup: tcode_ui::ShellSetup {
-                        initial: None,
-                        initial_pairing_error: None,
-                        local: Some(Rc::new(move |_| Ok(own.connect_own()))),
-                        local_failure: None,
-                        local_settings: None,
-                        restore_navigation: false,
-                        reopen: None,
+                    setup: ShellSetup {
+                        navigation: Some(navigation),
+                        local: Some(Rc::new(move |_| Ok(own.local()))),
+                        ..Default::default()
                     },
                     ..Default::default()
                 }
                 .with_bundled_monospace(),
             );
-            if let Some(document) = window().document() {
-                if let Some(loading) = document.get_element_by_id("loading") {
-                    loading.remove();
-                }
-                if let Some(body) = document.body() {
-                    let _ = body.set_attribute("data-tcode-ready", "true");
-                }
+        },
+        move || {
+            let _ = wake.try_send(());
+        },
+    )?;
+    loop {
+        for bytes in session.take_messages() {
+            if outgoing.send_blocking(bytes).is_err() {
+                return Ok(());
             }
-        });
-    APPLICATION.with(|slot| *slot.borrow_mut() = Some(application));
-    keyboard::install();
-    drop::install(canvas_id.to_owned(), dropped_tx);
-    Ok(())
-}
-
-#[wasm_bindgen]
-#[cfg(feature = "debug-exports")]
-pub async fn debug_connect() -> String {
-    let started = APPLICATION.with(|slot| slot.borrow().is_some());
-    if !started {
-        return serde_json::json!({"error":"call start first"}).to_string();
+        }
+        if session.is_closed() {
+            return Ok(());
+        }
+        let event = futures_lite::future::block_on(futures_lite::future::race(
+            async { incoming.recv().await.map(Some) },
+            async { awoken.recv().await.map(|()| None) },
+        ));
+        match event {
+            Ok(Some(packet)) => session.receive(&packet)?,
+            Ok(None) => session.wake(),
+            Err(_) => return Ok(()),
+        }
     }
-    let transport = match WebHost::sign_in(None).await {
-        Ok(host) => host.connect_own(),
-        Err(error) => return serde_json::json!({"error": error}).to_string(),
-    };
-    let _ = transport.to_host.try_send(
-        r#"{"id":1,"payload":{"type":"subscribe","content":{"topic":{"type":"index"}}}}"#.into(),
-    );
-    let line = transport
-        .from_host
-        .recv()
-        .await
-        .unwrap_or_else(|error| serde_json::json!({"error":error.to_string()}).to_string());
-    transport.to_host.close();
-    transport.from_host.close();
-    line
 }

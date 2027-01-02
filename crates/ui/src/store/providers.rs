@@ -351,7 +351,7 @@ impl WorkspaceStore {
         &self,
         machine: Option<&str>,
         request: tcode_protocol::UpdateRequest,
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) -> Task<Result<tcode_protocol::UpdateReply, String>> {
         extract_query!(
             self,

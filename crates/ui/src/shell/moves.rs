@@ -7,7 +7,7 @@ use tcode_protocol::{EndedProjectMove, MoveOutcome, ProtocolError};
 pub(super) struct PendingMoved {
     thread: ThreadKey,
     position: Option<u64>,
-    pane: Option<WeakEntity<ThreadPanel>>,
+    pane: Option<WeakModel<ThreadPanel>>,
     moved: bool,
     asked: bool,
     fallbacks: Option<Vec<String>>,
@@ -27,7 +27,7 @@ pub(crate) struct MachineThread {
 }
 
 impl AppShell {
-    fn machine_host(&self, machine: &str, cx: &mut Context<Self>) -> Option<HostKey> {
+    fn machine_host(&self, machine: &str, cx: &mut ModelCx<Self>) -> Option<HostKey> {
         if let Some(host) = crate::machines::machine(machine, cx)
             .store
             .map(|store| store.read(cx).host_key())
@@ -53,10 +53,10 @@ impl AppShell {
 
     pub(super) fn present_project_move_ended(
         &mut self,
-        store: &Entity<WorkspaceStore>,
+        store: &Model<WorkspaceStore>,
         ended: &EndedProjectMove,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if store.read(cx).project_move_watched(&ended.project_id) {
             return;
@@ -84,7 +84,7 @@ impl AppShell {
             return;
         }
         let action = self.machine_host(&ended.machine, cx).map(|host| {
-            let shell = cx.entity().downgrade();
+            let shell = cx.owner().downgrade();
             let threads = ended.thread_ids.clone();
             ToastAction {
                 label: tr!("machines.move.open").into(),
@@ -113,7 +113,7 @@ impl AppShell {
         );
     }
 
-    fn open_moved_project(&mut self, host: &HostKey, threads: &[String], cx: &mut Context<Self>) {
+    fn open_moved_project(&mut self, host: &HostKey, threads: &[String], cx: &mut ModelCx<Self>) {
         self.show_host_section(host, cx);
         let Some(store) = self.link_of(host).map(|link| link.store.clone()) else {
             return;
@@ -131,11 +131,11 @@ impl AppShell {
 
     pub(super) fn pane_thread_moved(
         &mut self,
-        pane: &Entity<ThreadPanel>,
+        pane: &Model<ThreadPanel>,
         session_id: &str,
         machine: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.follow_machine_thread(
             MachineThread {
@@ -153,16 +153,16 @@ impl AppShell {
 
     pub(super) fn pane_draft_moved(
         &mut self,
-        pane: &Entity<ThreadPanel>,
+        pane: &Model<ThreadPanel>,
         machine: String,
         project: String,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
+        _window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let stores: Vec<_> = self.links.iter().map(|link| link.store.clone()).collect();
         let name = crate::machines::machine_in_groups(&stores, &machine, cx).name;
         let label = tr_s!("machines.move.open_machine", machine = name.clone());
-        let shell = cx.entity().downgrade();
+        let shell = cx.owner().downgrade();
         let opens =
             self.machine_host(&machine, cx).is_some() || self.saved_machine(&machine).is_some();
         let open = opens.then(|| {
@@ -197,12 +197,12 @@ impl AppShell {
     fn machine_opener(
         &mut self,
         machine: &str,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> (String, Option<(String, crate::panes::OpenMachine)>) {
         let stores: Vec<_> = self.links.iter().map(|link| link.store.clone()).collect();
         let name = crate::machines::machine_in_groups(&stores, machine, cx).name;
         let label = tr_s!("machines.move.open_machine", machine = name.clone());
-        let shell = cx.entity().downgrade();
+        let shell = cx.owner().downgrade();
         if let Some(host) = self.machine_host(machine, cx) {
             let open: crate::panes::OpenMachine = Rc::new(move |_, cx| {
                 let _ = shell.update(cx, |shell, cx| shell.show_host_section(&host, cx));
@@ -223,13 +223,13 @@ impl AppShell {
 
     pub(super) fn find_moved_thread(
         &mut self,
-        store: &Entity<WorkspaceStore>,
+        store: &Model<WorkspaceStore>,
         thread_id: String,
         position: Option<u64>,
-        unplaced: impl FnOnce(&mut Self, Option<ProtocolError>, &mut Window, &mut Context<Self>)
+        unplaced: impl FnOnce(&mut Self, Option<ProtocolError>, &mut Surface, &mut ModelCx<Self>)
         + 'static,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let answer = store.update(cx, |store, cx| store.moved_thread(thread_id.clone(), cx));
         cx.spawn_in_then(
@@ -254,7 +254,7 @@ impl AppShell {
         );
     }
 
-    fn note_withheld(&self, machine: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn note_withheld(&self, machine: &str, window: &mut Surface, cx: &mut ModelCx<Self>) -> bool {
         let stores: Vec<_> = self.links.iter().map(|link| link.store.clone()).collect();
         let name = crate::machines::machine_in_groups(&stores, machine, cx).name;
         let Some(note) = crate::machines::withheld_note(machine, &name, cx) else {
@@ -270,9 +270,9 @@ impl AppShell {
     pub(super) fn follow_machine_thread(
         &mut self,
         target: MachineThread,
-        pane: Option<Entity<ThreadPanel>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        pane: Option<Model<ThreadPanel>>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if self.note_withheld(&target.machine, window, cx) {
             return;
@@ -334,7 +334,7 @@ impl AppShell {
                         let open = open.clone();
                         crate::widgets::button::Button::new("moved-away-notice-open")
                             .label(label.clone())
-                            .on_click(move |_, window, cx| open(window, cx))
+                            .on_activate(move |_, window, cx| open(window, cx))
                     });
                 }
                 window.push_notification(note, cx);
@@ -345,8 +345,8 @@ impl AppShell {
     fn show_pending_moved(
         &mut self,
         pending: &mut PendingMoved,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> bool {
         let Some(store) = self
             .link_of(&pending.thread.host)
@@ -365,7 +365,7 @@ impl AppShell {
             }
             return false;
         }
-        let pane = pending.pane.as_ref().and_then(WeakEntity::upgrade);
+        let pane = pending.pane.as_ref().and_then(WeakModel::upgrade);
         match (pane, pending.position) {
             (Some(pane), None) => self.show_in_pane(&pane, &pending.thread, false, window, cx),
             (_, position) => {
@@ -382,8 +382,8 @@ impl AppShell {
     pub(super) fn reconcile_pending_moved(
         &mut self,
         host: &HostKey,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if !self
             .pending_moved
@@ -402,10 +402,10 @@ impl AppShell {
 
     fn ask_for_pending_moved(
         &mut self,
-        store: &Entity<WorkspaceStore>,
+        store: &Model<WorkspaceStore>,
         thread: ThreadKey,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let found = store.update(cx, |store, cx| {
             store.find_thread(thread.session_id.clone(), cx)
@@ -470,8 +470,8 @@ impl AppShell {
         &mut self,
         machine: String,
         project_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(host) = self.machine_host(&machine, cx) else {
             self.open_machine_project(machine, project_id, window, cx);
@@ -485,7 +485,7 @@ impl AppShell {
         &mut self,
         host: HostKey,
         project_id: String,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         self.show_host_section(&host, cx);
         self.pending_drafts.retain(|pending| pending.host != host);
@@ -496,8 +496,8 @@ impl AppShell {
         &mut self,
         machine: String,
         project_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if self.note_withheld(&machine, window, cx) {
             return;
@@ -513,8 +513,8 @@ impl AppShell {
     pub(super) fn reconcile_pending_drafts(
         &mut self,
         host: &HostKey,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(store) = self.link_of(host).map(|link| link.store.clone()) else {
             return;
@@ -546,8 +546,8 @@ impl AppShell {
     pub(super) fn on_open_machine_thread_anchor(
         &mut self,
         anchor: &crate::markdown::OpenMachineThreadAnchor,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.follow_machine_thread(
             MachineThread {
@@ -566,8 +566,8 @@ impl AppShell {
 
 pub(super) fn anchor_missing(
     error: Option<ProtocolError>,
-    window: &mut Window,
-    cx: &mut Context<AppShell>,
+    window: &mut Surface,
+    cx: &mut ModelCx<AppShell>,
 ) {
     let text = match error {
         Some(error) => error.message,

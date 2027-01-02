@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use crate::motion::Instant;
 
-use gpui::{Global, Hsla, Rgba};
-use gpui_base::motion::{Easing, Timing};
+use fuju::Color;
+use fuju::Easing;
 
 use super::{ActiveTheme as _, Theme, ThemeMode};
 
@@ -22,9 +22,7 @@ struct Run {
     started: Instant,
 }
 
-impl Global for Glide {}
-
-pub fn glide_mode(mode: ThemeMode, window: &mut Window, cx: &mut App) {
+pub fn glide_mode(mode: ThemeMode, window: &mut Surface, cx: &mut ClientUi) {
     let gliding = cx
         .try_global::<Glide>()
         .is_some_and(|glide| glide.current.is_some());
@@ -34,7 +32,7 @@ pub fn glide_mode(mode: ThemeMode, window: &mut Window, cx: &mut App) {
         super::change_mode(mode, Some(window), cx);
         return;
     }
-    let started = cx.background_executor().now();
+    let started = cx.clock().now();
     let glide = cx.default_global::<Glide>();
     glide.generation += 1;
     let generation = glide.generation;
@@ -44,7 +42,7 @@ pub fn glide_mode(mode: ThemeMode, window: &mut Window, cx: &mut App) {
     step(generation, window, cx);
 }
 
-pub(super) fn stop(cx: &mut App) {
+pub(super) fn stop(cx: &mut ClientUi) {
     if let Some(glide) = cx.try_global::<Glide>()
         && glide.current.is_some()
     {
@@ -54,8 +52,8 @@ pub(super) fn stop(cx: &mut App) {
     }
 }
 
-fn step(generation: u64, window: &mut Window, cx: &mut App) {
-    let now = cx.background_executor().now();
+fn step(generation: u64, window: &mut Surface, cx: &mut ClientUi) {
+    let now = cx.clock().now();
     let glide = cx.default_global::<Glide>();
     if glide.generation != generation {
         return;
@@ -63,82 +61,50 @@ fn step(generation: u64, window: &mut Window, cx: &mut App) {
     let Some(run) = &glide.current else {
         return;
     };
-    let sample = Timing::new(GLIDE)
-        .ease(Easing::EaseInOut)
-        .sample(now.saturating_duration_since(run.started));
-    let theme = if sample.finished {
+    let elapsed = now.saturating_duration_since(run.started);
+    let finished = elapsed >= GLIDE;
+    let progress = Easing::EaseInOut.sample(elapsed.as_secs_f32() / GLIDE.as_secs_f32());
+    let theme = if finished {
         let theme = run.to.clone();
         glide.current = None;
         theme
     } else {
-        run.from.mix(&run.to, sample.directed_progress)
+        run.from.mix(&run.to, progress)
     };
     super::install(theme, cx);
     #[cfg(target_os = "macos")]
-    crate::macos_backdrop::glide_step(
-        if sample.finished {
-            1.
-        } else {
-            sample.directed_progress
-        },
-        cx,
-    );
+    crate::macos_backdrop::glide_step(if finished { 1. } else { progress }, cx);
     window.refresh();
-    if !sample.finished {
-        window.on_next_frame(move |window, cx| step(generation, window, cx));
+    if !finished {
+        window.next_frame(move |window, cx| step(generation, window, cx));
     }
 }
 
-pub(crate) fn mix(from: Hsla, to: Hsla, progress: f32) -> Hsla {
+pub(crate) fn mix(from: Color, to: Color, progress: f32) -> Color {
     if progress <= 0. {
         return from;
     }
     if progress >= 1. {
         return to;
     }
-    let lerp = |x: f32, y: f32| x + (y - x) * progress;
-    let alpha = lerp(from.a, to.a);
-    if (from.h, from.s, from.l) == (to.h, to.s, to.l) || from.a <= 0. {
-        return Hsla { a: alpha, ..to };
+    let left = from.a as f32 * (1. - progress);
+    let right = to.a as f32 * progress;
+    let alpha = left + right;
+    if alpha == 0. {
+        return Color::TRANSPARENT;
     }
-    if to.a <= 0. {
-        return Hsla { a: alpha, ..from };
-    }
-    let (a, b) = (from.to_rgb(), to.to_rgb());
-    let channel = |x: f32, y: f32| lerp(x * a.a, y * b.a) / alpha;
-    Rgba {
-        r: channel(a.r, b.r),
-        g: channel(a.g, b.g),
-        b: channel(a.b, b.b),
-        a: alpha,
-    }
-    .into()
+    let channel = |a: u8, b: u8| ((a as f32 * left + b as f32 * right) / alpha).round() as u8;
+    Color::rgba(
+        channel(from.r, to.r),
+        channel(from.g, to.g),
+        channel(from.b, to.b),
+        alpha.round() as u8,
+    )
 }
 
 impl Theme {
     fn mix(&self, to: &Theme, progress: f32) -> Theme {
-        let m = |from: Hsla, to: Hsla| mix(from, to, progress);
-        let (a, b) = (&self.tokens.colors, &to.tokens.colors);
-        let mut tokens = to.tokens.clone();
-        let colors = &mut tokens.colors;
-        colors.background = m(a.background, b.background);
-        colors.foreground = m(a.foreground, b.foreground);
-        colors.surface = m(a.surface, b.surface);
-        colors.surface_foreground = m(a.surface_foreground, b.surface_foreground);
-        colors.primary = m(a.primary, b.primary);
-        colors.primary_foreground = m(a.primary_foreground, b.primary_foreground);
-        colors.secondary = m(a.secondary, b.secondary);
-        colors.secondary_foreground = m(a.secondary_foreground, b.secondary_foreground);
-        colors.muted = m(a.muted, b.muted);
-        colors.muted_foreground = m(a.muted_foreground, b.muted_foreground);
-        colors.accent = m(a.accent, b.accent);
-        colors.accent_foreground = m(a.accent_foreground, b.accent_foreground);
-        colors.destructive = m(a.destructive, b.destructive);
-        colors.destructive_foreground = m(a.destructive_foreground, b.destructive_foreground);
-        colors.border = m(a.border, b.border);
-        colors.input = m(a.input, b.input);
-        colors.ring = m(a.ring, b.ring);
-        colors.selection = m(a.selection, b.selection);
+        let m = |from: Color, to: Color| mix(from, to, progress);
         Theme {
             accent: m(self.accent, to.accent),
             background: m(self.background, to.background),
@@ -183,7 +149,7 @@ impl Theme {
             success_subtle: m(self.success_subtle, to.success_subtle),
             tab_active: m(self.tab_active, to.tab_active),
             theme_name: to.theme_name.clone(),
-            tokens,
+            tokens: to.tokens.clone(),
             warning: m(self.warning, to.warning),
             warning_border: m(self.warning_border, to.warning_border),
             warning_foreground: m(self.warning_foreground, to.warning_foreground),

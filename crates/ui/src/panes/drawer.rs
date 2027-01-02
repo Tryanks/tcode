@@ -2,8 +2,11 @@ use crate::ui_prelude::*;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::{Axis, Bounds, FocusHandle, WeakEntity, actions};
-use gpui_base::{ElementExt as _, ResizableState, h_resizable, resizable_panel};
+use crate::scene::Axis;
+use crate::scene::Build as _;
+use crate::session::{Focus, WeakModel};
+use crate::widgets::split::{Pane, SplitState};
+use fuju::Rect;
 use tcode_core::ui::RightTab;
 
 use super::ThreadPanel;
@@ -14,59 +17,65 @@ use crate::preview_panel::PreviewPanel;
 use crate::store::WorkspaceStore;
 use crate::window_state::WindowState;
 
-actions!(tcode_shell, [CloseRightPanel]);
+crate::shortcut::commands!(tcode_shell, [CloseRightPanel]);
 
 pub(crate) const RIGHT_PANEL_CONTEXT: &str = "RightPanel";
 
 const RIGHT_PANEL_WIDTH: f32 = 560.;
 
-const RIGHT_PANEL_MIN_WIDTH: f32 =
-    crate::material::PANEL_CONTENT_MIN_WIDTH + crate::window_caption::RIGHT_PANEL_CAPTION_WIDTH;
+fn minimum_width(cx: &ClientUi) -> f32 {
+    crate::material::PANEL_CONTENT_MIN_WIDTH
+        + if crate::window_caption::client_decorated(cx) {
+            crate::window_caption::CAPTION_CLUSTER_WIDTH
+        } else {
+            0.
+        }
+}
 
 const CONVERSATION_MIN_WIDTH: f32 = crate::shell::PANE_MIN_WIDTH;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Rest {
-    Beside(Pixels),
+    Beside(f32),
     Cover,
 }
 
-pub(crate) fn panel_covers(pane: Pixels) -> bool {
-    pane < px(RIGHT_PANEL_MIN_WIDTH + CONVERSATION_MIN_WIDTH)
+pub(crate) fn panel_covers(pane: f32, cx: &ClientUi) -> bool {
+    pane < (minimum_width(cx) + CONVERSATION_MIN_WIDTH)
 }
 
-fn beside_width(chosen: Pixels, pane: Pixels) -> Pixels {
+fn beside_width(chosen: f32, pane: f32, cx: &ClientUi) -> f32 {
     chosen
-        .min(pane - px(CONVERSATION_MIN_WIDTH))
-        .max(px(RIGHT_PANEL_MIN_WIDTH))
+        .min(pane - CONVERSATION_MIN_WIDTH)
+        .max(minimum_width(cx))
         .min(pane)
 }
 
-fn rest_width(chosen: Pixels, pane: Pixels) -> Rest {
-    if panel_covers(pane) {
+fn rest_width(chosen: f32, pane: f32, cx: &ClientUi) -> Rest {
+    if panel_covers(pane, cx) {
         Rest::Cover
     } else {
-        Rest::Beside(beside_width(chosen, pane))
+        Rest::Beside(beside_width(chosen, pane, cx))
     }
 }
 
 pub(crate) struct Drawer {
-    pane: WeakEntity<ThreadPanel>,
-    pane_width: Pixels,
-    store: Entity<WorkspaceStore>,
-    window_state: Entity<WindowState>,
-    browser: Entity<PreviewPanel>,
-    tabs: Option<Entity<DiffPanel>>,
-    preview: Rc<std::cell::RefCell<Option<Entity<PreviewPanel>>>>,
+    pane: WeakModel<ThreadPanel>,
+    pane_width: f32,
+    store: Model<WorkspaceStore>,
+    window_state: Model<WindowState>,
+    browser: Model<PreviewPanel>,
+    tabs: Option<Model<DiffPanel>>,
+    preview: Rc<std::cell::RefCell<Option<Model<PreviewPanel>>>>,
     scene: crate::motion::Epoch,
     motion: crate::motion::owned::Owned,
-    split: Entity<ResizableState>,
+    split: Model<SplitState>,
     glide: ResizeGlide,
     subject: Option<String>,
-    handed_width: Option<(gpui::EntityId, Pixels)>,
-    laid_out: Option<Pixels>,
-    focus: FocusHandle,
-    return_to: Option<FocusHandle>,
+    handed_width: Option<(crate::session::ModelId, f32)>,
+    laid_out: Option<f32>,
+    focus: Focus,
+    return_to: Option<Focus>,
     open: bool,
     drawn: bool,
     covering: bool,
@@ -82,8 +91,8 @@ struct PanelFrame {
 
 pub(super) type Split = crate::width_frame::WidthFrame<Drawer>;
 
-impl Render for Drawer {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for Drawer {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let Some(pane) = self.pane.upgrade() else {
             return crate::empty();
         };
@@ -94,31 +103,31 @@ impl Render for Drawer {
 }
 
 impl Drawer {
-    pub(super) fn in_pane(mut self, pane: WeakEntity<ThreadPanel>) -> Self {
+    pub(super) fn in_pane(mut self, pane: WeakModel<ThreadPanel>) -> Self {
         self.pane = pane;
         self
     }
 
-    pub(super) fn set_pane_width(&mut self, width: Pixels) {
+    pub(super) fn set_pane_width(&mut self, width: f32) {
         self.pane_width = width;
     }
 
-    pub(super) fn preview(&self) -> Rc<std::cell::RefCell<Option<Entity<PreviewPanel>>>> {
+    pub(super) fn preview(&self) -> Rc<std::cell::RefCell<Option<Model<PreviewPanel>>>> {
         self.preview.clone()
     }
 
     pub(crate) fn new(
-        store: Entity<WorkspaceStore>,
-        window_state: Entity<WindowState>,
-        browser: Entity<PreviewPanel>,
+        store: Model<WorkspaceStore>,
+        window_state: Model<WindowState>,
+        browser: Model<PreviewPanel>,
         session_id: Option<&str>,
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) -> Self {
         let scene = crate::motion::Epoch::default();
         scene.show(session_id);
         Self {
-            pane: WeakEntity::new_invalid(),
-            pane_width: px(0.),
+            pane: WeakModel::default(),
+            pane_width: 0.,
             store,
             window_state,
             browser,
@@ -127,7 +136,7 @@ impl Drawer {
             motion: crate::motion::owned::Owned::in_scene(&scene),
             glide: ResizeGlide::new("right-panel-split", Axis::Horizontal).in_scene(&scene),
             scene,
-            split: cx.new(|_| ResizableState::default()),
+            split: cx.model(|_| SplitState::default()),
             subject: None,
             handed_width: None,
             laid_out: None,
@@ -142,14 +151,14 @@ impl Drawer {
 
 struct Host {
     session_id: Option<String>,
-    chat: Entity<ChatView>,
-    focus: FocusHandle,
+    chat: Model<ChatView>,
+    focus: Focus,
     covered: bool,
-    conversation: Rc<Cell<Bounds<Pixels>>>,
+    conversation: Rc<Cell<Rect>>,
 }
 
 impl Host {
-    fn subject(&self, cx: &App) -> Option<String> {
+    fn subject(&self, cx: &ClientUi) -> Option<String> {
         self.session_id.as_ref()?;
         self.chat.read(cx).drawer_subject().map(str::to_owned)
     }
@@ -166,7 +175,7 @@ impl ThreadPanel {
         }
     }
 
-    pub(crate) fn drawer_tabs(&mut self, cx: &mut Context<Self>) -> Entity<DiffPanel> {
+    pub(crate) fn drawer_tabs(&mut self, cx: &mut ModelCx<Self>) -> Model<DiffPanel> {
         let host = self.drawer_host();
         self.drawer
             .update(cx, |drawer, cx| drawer.tabs_for(&host, cx))
@@ -174,9 +183,9 @@ impl ThreadPanel {
 
     pub(crate) fn drawer_preview(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<PreviewPanel> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Model<PreviewPanel> {
         let host = self.drawer_host();
         self.drawer
             .update(cx, |drawer, cx| drawer.preview_for(&host, window, cx))
@@ -185,8 +194,8 @@ impl ThreadPanel {
     pub(crate) fn select_compact_preview(
         &mut self,
         selected: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if !selected && self.preview.borrow().is_none() {
             return;
@@ -196,44 +205,44 @@ impl ThreadPanel {
         });
     }
 
-    pub(crate) fn release_preview(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn release_preview(&mut self, cx: &mut ModelCx<Self>) {
         let preview = self.preview.borrow().clone();
         if let Some(preview) = preview {
             preview.update(cx, |preview, cx| preview.release_preview(cx));
         }
     }
 
-    pub(crate) fn sync_preview(this: &Entity<Self>, cx: &mut App) {
+    pub(crate) fn sync_preview(this: &Model<Self>, cx: &mut ClientUi) {
         let preview = this.read(cx).preview.borrow().clone();
         if let Some(preview) = preview {
             preview.update(cx, |preview, cx| preview.sync_visibility(cx));
         }
     }
 
-    pub(super) fn set_preview_covered(&mut self, covered: bool, cx: &mut Context<Self>) {
+    pub(super) fn set_preview_covered(&mut self, covered: bool, cx: &mut ModelCx<Self>) {
         let preview = self.preview.borrow().clone();
         if let Some(preview) = preview {
             PreviewPanel::set_covered(&preview, covered, cx);
         }
     }
 
-    pub(super) fn conversation_bounds(&self) -> Bounds<Pixels> {
+    pub(super) fn conversation_bounds(&self) -> Rect {
         self.conversation.get()
     }
 
-    pub(crate) fn set_drawer(&mut self, drawer: Drawer, cx: &mut Context<Self>) {
-        let drawer = cx.new(|_| drawer);
+    pub(crate) fn set_drawer(&mut self, drawer: Drawer, cx: &mut ModelCx<Self>) {
+        let drawer = cx.model(|_| drawer);
         self.seat(drawer, cx);
     }
 
-    pub(crate) fn exchange_drawers(this: &Entity<Self>, other: &Entity<Self>, cx: &mut App) {
+    pub(crate) fn exchange_drawers(this: &Model<Self>, other: &Model<Self>, cx: &mut ClientUi) {
         let (ours, theirs) = (this.read(cx).drawer.clone(), other.read(cx).drawer.clone());
         this.update(cx, |pane, cx| pane.seat(theirs, cx));
         other.update(cx, |pane, cx| pane.seat(ours, cx));
     }
 
-    fn seat(&mut self, drawer: Entity<Drawer>, cx: &mut Context<Self>) {
-        let pane = cx.weak_entity();
+    fn seat(&mut self, drawer: Model<Drawer>, cx: &mut ModelCx<Self>) {
+        let pane = cx.weak();
         drawer.update(cx, |drawer, _| drawer.pane = pane);
         self.preview = drawer.read(cx).preview();
         self.split = Split::new(
@@ -242,12 +251,12 @@ impl ThreadPanel {
             cx,
         );
         self.drawer = drawer;
-        cx.notify();
+        cx.changed();
     }
 }
 
 impl Drawer {
-    fn tabs_for(&mut self, host: &Host, cx: &mut Context<Self>) -> Entity<DiffPanel> {
+    fn tabs_for(&mut self, host: &Host, cx: &mut ModelCx<Self>) -> Model<DiffPanel> {
         let subject = host.subject(cx);
         let lead = host
             .session_id
@@ -257,7 +266,7 @@ impl Drawer {
         let tabs = self.tabs.get_or_insert_with(|| {
             let (store, window_state) = (self.store.clone(), self.window_state.clone());
             let scene = self.scene.clone();
-            cx.new(|cx| {
+            cx.model(|cx| {
                 let mut tabs = DiffPanel::new(store, window_state, subject.clone(), cx);
                 tabs.share_scene(&scene, cx);
                 tabs
@@ -273,9 +282,9 @@ impl Drawer {
     fn preview_for(
         &mut self,
         host: &Host,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<PreviewPanel> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Model<PreviewPanel> {
         let subject = host.subject(cx);
         let at_corner = host.chat.read(cx).at_window_corner();
         let existing = self.preview.borrow().clone();
@@ -298,11 +307,11 @@ impl Drawer {
     fn render_split(
         &mut self,
         host: &Host,
-        conversation: impl IntoElement,
-        pane_width: Pixels,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        conversation: impl IntoWidget,
+        pane_width: f32,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let new_scene = self.scene.show(host.session_id.as_deref());
         let subject = host.subject(cx);
         if std::mem::replace(&mut self.subject, subject.clone()) != subject
@@ -317,7 +326,7 @@ impl Drawer {
         if self.preview.borrow().is_some() {
             self.preview_for(host, window, cx);
         }
-        let handed = (host.chat.entity_id(), pane_width);
+        let handed = (host.chat.id(), pane_width);
         if self.handed_width.replace(handed) != Some(handed) {
             ChatView::set_pane_width(&host.chat, pane_width, cx);
         }
@@ -328,8 +337,8 @@ impl Drawer {
         let expanded = panel.right_panel_expanded;
 
         let chosen = crate::device::DevicePreferences::right_panel_width(cx)
-            .map_or(px(RIGHT_PANEL_WIDTH), |width| px(width as f32));
-        let rest = rest_width(chosen, pane_width);
+            .map_or(RIGHT_PANEL_WIDTH, |width| width as f32);
+        let rest = rest_width(chosen, pane_width, cx);
         let covering = rest == Rest::Cover;
         let motion = self.motion.clone();
         let slide = motion.transition(
@@ -350,7 +359,7 @@ impl Drawer {
             window,
             cx,
         );
-        let docked = beside_width(chosen, pane_width);
+        let docked = beside_width(chosen, pane_width, cx);
         let room = docked * (1. - cover);
         let lift = cover.max(expand);
         let panel_width = docked + (pane_width - docked) * lift;
@@ -418,15 +427,12 @@ impl Drawer {
             self.laid_out = None;
         }
         if moved && glide.size(1).is_none() {
-            let split = self.split.clone();
-            window.defer(cx, move |window, cx| {
-                split.update(cx, |state, cx| state.resize_panel(1, room, window, cx));
-            });
+            self.split.update(cx, |state, _| state.clear());
         }
 
         let panel = drawn.then(|| {
             let open_docked = match glide.size(1) {
-                Some(size) => size / docked.max(px(1.)),
+                Some(size) => size / docked.max(1.),
                 None if panel_open => 1.,
                 None => 0.,
             };
@@ -446,13 +452,13 @@ impl Drawer {
                 cx,
             );
             let fills_slot = glide.size(1).is_none() && cover == 0. && expand == 0.;
-            div()
+            block()
                 .absolute()
-                .top_0()
-                .h_full()
-                .map(|this| match fills_slot {
-                    true => this.left_0().right_0(),
-                    false => this.right(px(0.) - away).w(panel_width),
+                .top(0.0)
+                .fill_height()
+                .map_view(|this| match fills_slot {
+                    true => this.left(0.0).right(0.0),
+                    false => this.right(0. - away).width(panel_width),
                 })
                 .child(panel)
         });
@@ -460,65 +466,68 @@ impl Drawer {
             let at_rest = if moved || cover > 0. {
                 room..room
             } else {
-                let least = px(RIGHT_PANEL_MIN_WIDTH);
-                least..(pane_width - px(CONVERSATION_MIN_WIDTH)).max(least)
+                let least = minimum_width(cx);
+                least..(pane_width - CONVERSATION_MIN_WIDTH).max(least)
             };
-            kids!(
-                resizable_panel()
-                    .flex_none()
-                    .fixed()
-                    .size(room)
-                    .size_range(glide.range(1, at_rest)),
-                glide.hold(1, div()),
-                panel
+            Pane::new(
+                glide.range(1, at_rest),
+                kids!(block().fill(), glide.hold(1, block()), panel),
             )
+            .preferred(room)
         });
         let edge_cover = (drawn && (expanded || expand > 0. || cover > 0.)).then(|| {
-            div()
+            block()
                 .absolute()
-                .top_0()
-                .left(pane_width - glide.size(1).unwrap_or(room) - px(5.))
-                .w(px(10.))
-                .h_full()
-                .occlude()
+                .top(0.0)
+                .left(pane_width - glide.size(1).unwrap_or(room) - 5.)
+                .width(10.)
+                .fill_height()
+                .intercept_pointer()
         });
         let conversation_bounds = host.conversation.clone();
-        let conversation = div()
+        let conversation = block()
             .dbg("pane-conversation")
-            .size_full()
-            .on_prepaint(move |painted, _, _| conversation_bounds.set(painted))
+            .fill()
+            .on_layout(move |painted, _, _| conversation_bounds.set(painted))
             .child(conversation);
-        let chat_min = (pane_width - room).min(px(CONVERSATION_MIN_WIDTH));
-        let group = h_resizable("right-panel-split")
-            .with_state(&self.split)
-            .with_handle_appearance(crate::widgets::handle_reset::appearance(|_, _, cx| {
-                crate::device::DevicePreferences::set_right_panel_width(None, cx);
-            }))
-            .on_resize(move |state, _, cx| {
-                if !expanded
-                    && !covering
-                    && let Some(width) = state.read(cx).sizes().get(1)
-                {
-                    let width = f32::from(*width).round() as u32;
-                    crate::device::DevicePreferences::set_right_panel_width(Some(width), cx);
-                }
-            })
-            .child(
-                resizable_panel()
-                    .size_range(glide.range(0, chat_min..Pixels::MAX))
-                    .child(glide.hold(0, conversation)),
-            )
-            .when_some(slot, |group, slot| group.child(slot));
-        kids!(div().relative().size_full(), group, ..edge_cover).into_any_element()
+        let chat_min = (pane_width - room).min(CONVERSATION_MIN_WIDTH);
+        let group = crate::widgets::split::Split::new(
+            "right-panel-split",
+            crate::scene::Axis::Horizontal,
+            &self.split,
+            Pane::new(
+                glide.range(0, chat_min..f32::MAX),
+                glide.hold(0, conversation),
+            ),
+            slot,
+        )
+        .overlay_second()
+        .on_reset(|state, cx| {
+            state.update(cx, |state, cx| {
+                state.clear();
+                cx.changed();
+            });
+            crate::device::DevicePreferences::set_right_panel_width(None, cx);
+        })
+        .on_resize(move |state, cx| {
+            if !expanded
+                && !covering
+                && let Some(width) = state.read(cx).sizes().get(1)
+            {
+                let width = (*width).round() as u32;
+                crate::device::DevicePreferences::set_right_panel_width(Some(width), cx);
+            }
+        });
+        kids!(block().fill(), group, ..edge_cover).widget()
     }
 
     fn render_panel(
         &mut self,
         host: &Host,
         frame: PanelFrame,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let fade = self
             .motion
             .layers(
@@ -529,37 +538,36 @@ impl Drawer {
                 cx,
             )
             .fill();
-        let mut layers: Vec<(usize, AnyElement)> = Vec::new();
+        let mut layers: Vec<(usize, Widget)> = Vec::new();
         if fade.shows(0) {
-            layers.push((0, self.tabs_for(host, cx).into_any_element()));
+            layers.push((0, self.tabs_for(host, cx).widget()));
         }
         if fade.shows(1) {
-            layers.push((1, self.preview_for(host, window, cx).into_any_element()));
+            layers.push((1, self.preview_for(host, window, cx).widget()));
         }
-        let content = div()
+        let content = block()
             .id(self.scene.id("right-panel-scene"))
-            .size_full()
-            .child(fade.render(layers).size_full());
+            .fill()
+            .child(fade.render(layers).fill());
         let closing = self.store.downgrade();
         let subject = frame.subject;
         kids!(crate::material::lifting_panel(
-            div().id("right-panel"),
+            block().id("right-panel"),
             crate::material::Side::Right,
             frame.lift,
             cx,
         )
         .dbg("right-panel")
-        .size_full()
-        .role(gpui::Role::Complementary)
-        .tab_group()
-        .track_focus(&self.focus)
-        .when(frame.covers, |panel| panel.key_context(RIGHT_PANEL_CONTEXT))
+        .fill()
+        .role(fuju::Role::Complementary)
+        .tab_scope(&self.focus)
+        .when(frame.covers, |panel| panel.shortcuts(RIGHT_PANEL_CONTEXT))
         .on_action(move |_: &CloseRightPanel, _, cx| {
             _ = closing.update(cx, |store, cx| {
                 store.close_right_panel_for(subject.as_deref(), cx)
             });
         })
-        .occlude(), content, if frame.leaving => crate::motion::shield())
-        .into_any_element()
+        .intercept_pointer(), content, if frame.leaving => crate::motion::shield())
+        .widget()
     }
 }

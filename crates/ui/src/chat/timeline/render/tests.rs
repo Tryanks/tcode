@@ -1,15 +1,14 @@
 use super::*;
 use crate::chat::tests::*;
+use crate::test_frames::Driver;
 use crate::test_frames::{click, draw_settled};
 use agent::ItemStatus;
-use gpui::TestAppContext;
 use tcode_core::session::TurnMeta;
 
-#[gpui::test]
-fn host_notices_are_cards_and_lines_and_a_merged_entry_discloses_its_text_once(
-    cx: &mut TestAppContext,
-) {
-    use gpui::{VisualTestContext, px, size};
+#[test]
+fn host_notices_are_cards_and_lines_and_a_merged_entry_discloses_its_text_once() {
+    let cx = &mut crate::test_frames::Driver::new();
+    use crate::test_frames::Driver;
     use tcode_core::session::SteeringStatus;
 
     let steer = |text: String, status| EntryContent::Steer {
@@ -66,16 +65,16 @@ fn host_notices_are_cards_and_lines_and_a_merged_entry_discloses_its_text_once(
         ]);
 
     let (workspace_store, window_state, session_id) = seed_chat(cx, timeline);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let (_view, cx) = crate::chat::tests::add_chat_window(cx, |window, cx| {
         ChatView::new(workspace_store, window_state, Some(session_id), window, cx)
     });
-    let cx: &mut VisualTestContext = cx;
-    cx.simulate_resize(size(px(1_024.), px(1_400.)));
+    let cx: &mut Driver = cx;
+    cx.resize(fuju::Size::new(1_024., 1_400.));
     draw_settled(cx);
 
     assert!(
-        cx.debug_bounds("pull-request-update-wake").is_some(),
+        cx.bounds("pull-request-update-wake").is_some(),
         "the watch's wake is not its card"
     );
     for card in [
@@ -83,15 +82,15 @@ fn host_notices_are_cards_and_lines_and_a_merged_entry_discloses_its_text_once(
         "callback-card-orchestrate-callback-results-1",
         "callback-card-orchestrate-callback-request-0",
     ] {
-        assert!(cx.debug_bounds(card).is_some(), "{card} is not a card");
+        assert!(cx.bounds(card).is_some(), "{card} is not a card");
     }
     assert!(
-        cx.debug_bounds("callback-card-gone-orchestrate-callback-request-0")
+        cx.bounds("callback-card-gone-orchestrate-callback-request-0")
             .is_some(),
         "a request no child waits on does not say so"
     );
     assert!(
-        cx.debug_bounds("callback-approval-orchestrate-callback-request-0-cancel")
+        cx.bounds("callback-approval-orchestrate-callback-request-0-cancel")
             .is_none(),
         "a request no child waits on is offered an answer"
     );
@@ -102,50 +101,46 @@ fn host_notices_are_cards_and_lines_and_a_merged_entry_discloses_its_text_once(
         "user-bubble-reminder",
         "user-bubble-watch",
     ] {
-        assert!(cx.debug_bounds(bubble).is_none(), "{bubble} is a bubble");
+        assert!(cx.bounds(bubble).is_none(), "{bubble} is a bubble");
     }
     assert!(
-        cx.debug_bounds("activity-report-reminder-reminder")
-            .is_some(),
+        cx.bounds("activity-report-reminder-reminder").is_some(),
         "Tcode's reminder is not a line"
     );
     assert!(
-        cx.debug_bounds("activity-actor-control-wake-watch-0")
-            .is_some(),
+        cx.bounds("activity-actor-control-wake-watch-0").is_some(),
         "the wake does not name the thread it watched"
     );
     assert!(
-        cx.debug_bounds("received-orchestrate-callback-results-0-toggle")
+        cx.bounds("received-orchestrate-callback-results-0-toggle")
             .is_none(),
         "a callback merged with a later one carries its own copy of the text"
     );
     let toggle = cx
-        .debug_bounds("received-orchestrate-callback-results-1-toggle")
+        .bounds("received-orchestrate-callback-results-1-toggle")
         .expect("the last merged callback does not disclose what the agent received");
-    cx.simulate_click(toggle.center(), gpui::Modifiers::default());
+    cx.click_at(toggle.center(), fuju::Modifiers::default());
     draw_settled(cx);
     let copy = cx
-        .debug_bounds("received-orchestrate-callback-results-1-copy")
+        .bounds("received-orchestrate-callback-results-1-copy")
         .expect("the disclosure does not open");
-    cx.simulate_click(copy.center(), gpui::Modifiers::default());
+    cx.click_at(copy.center(), fuju::Modifiers::default());
     assert_eq!(
-        cx.read_from_clipboard()
-            .and_then(|item| item.text())
-            .as_deref(),
+        cx.clipboard_text().as_deref(),
         Some(results),
         "the disclosure does not hold the whole stored text"
     );
 }
 
 fn open_recorded(
-    cx: &mut TestAppContext,
+    cx: &mut Driver,
     threads: Vec<(tcode_core::project::SessionMeta, Vec<agent::AgentEvent>)>,
 ) -> (
-    gpui::Entity<crate::store::WorkspaceStore>,
-    gpui::Entity<ChatView>,
-    &mut gpui::VisualTestContext,
+    crate::session::Model<crate::store::WorkspaceStore>,
+    crate::session::Model<ChatView>,
+    &mut crate::test_frames::Driver,
 ) {
-    cx.update(crate::markdown::init);
+    cx.with_client(crate::markdown::init);
     let shown = threads.last().expect("a thread to show").0.id.clone();
     let mut live = crate::test_client::LiveHost::with_services(
         cx,
@@ -165,8 +160,8 @@ fn open_recorded(
                 && store.session_status_for(Some(&shown), cx).is_some()
         })
     });
-    cx.on_quit(move || drop(live));
-    let window_state = cx.new(|_| crate::window_state::WindowState::default());
+    cx.keep(live);
+    let window_state = cx.model(|_| crate::window_state::WindowState::default());
     let (chat, window) = open_chat(cx, false, store.clone(), window_state, shown);
     (store, chat, window)
 }
@@ -214,8 +209,9 @@ fn handed_to_executor(message: &str) -> agent::AgentEvent {
     }
 }
 
-#[gpui::test]
-fn a_hand_over_is_one_row_with_or_without_a_move(cx: &mut TestAppContext) {
+#[test]
+fn a_hand_over_is_one_row_with_or_without_a_move() {
+    let cx = &mut crate::test_frames::Driver::new();
     let message =
         tcode_core::dual::hand_over_message(agent::DualRole::Executor, Some("Write the table."));
     let told = |id: &str| done(id, ItemContent::user(message.clone(), Vec::new()));
@@ -228,7 +224,7 @@ fn a_hand_over_is_one_row_with_or_without_a_move(cx: &mut TestAppContext) {
     ]
     .concat();
     let (_, _, cx) = open_recorded(cx, vec![(thread_meta(None), log)]);
-    let mut shows = |selector: &str| cx.debug_bounds(selector.to_owned().leak()).is_some();
+    let shows = |selector: &str| cx.bounds(selector).is_some();
     assert!(shows("relay-brief-moved"));
     assert!(!shows("relay-brief-after-move"), "the note is told twice");
     assert!(shows("relay-brief-alone"));
@@ -240,8 +236,9 @@ fn a_hand_over_is_one_row_with_or_without_a_move(cx: &mut TestAppContext) {
     }
 }
 
-#[gpui::test]
-fn a_turn_is_held_to_the_model_that_had_it_once_the_other_is_seated(cx: &mut TestAppContext) {
+#[test]
+fn a_turn_is_held_to_the_model_that_had_it_once_the_other_is_seated() {
+    let cx = &mut crate::test_frames::Driver::new();
     use agent::{DualRole, ProviderKind};
     let seat = |model: &str| tcode_protocol::DualSeat {
         provider: ProviderKind::Codex,
@@ -264,9 +261,9 @@ fn a_turn_is_held_to_the_model_that_had_it_once_the_other_is_seated(cx: &mut Tes
         executor: seat("executor"),
     });
     thread.host.seed_status(thread.status.clone());
-    cx.run_until_parked();
+    cx.flush();
     let store = thread.store.clone();
-    let model_of = |turn: usize, cx: &mut TestAppContext| {
+    let model_of = |turn: usize, cx: &mut Driver| {
         store.read_with(cx, |store, cx| {
             store.chat_requested_model_for(Some(THREAD), turn, cx)
         })
@@ -274,12 +271,13 @@ fn a_turn_is_held_to_the_model_that_had_it_once_the_other_is_seated(cx: &mut Tes
     assert_eq!(model_of(0, cx).as_deref(), Some("lead"));
 
     thread.stream(turn_of("second", vec![handed_to_executor("Go on.")]));
-    cx.run_until_parked();
+    cx.flush();
     assert_eq!(model_of(1, cx).as_deref(), Some("executor"));
 }
 
-#[gpui::test]
-fn a_message_another_thread_put_in_stays_short_until_shown_in_full(cx: &mut TestAppContext) {
+#[test]
+fn a_message_another_thread_put_in_stays_short_until_shown_in_full() {
+    let cx = &mut crate::test_frames::Driver::new();
     let lead = thread_meta(None);
     let mut child = thread_meta(None);
     child.parent_session_id = Some(lead.id.clone());
@@ -309,42 +307,32 @@ fn a_message_another_thread_put_in_stays_short_until_shown_in_full(cx: &mut Test
 
     for id in ["brief", "later"] {
         assert!(
-            cx.debug_bounds(format!("callback-card-message-{id}").leak())
-                .is_some(),
+            cx.bounds(&format!("callback-card-message-{id}")).is_some(),
             "{id} is not a message card"
         );
         assert!(
-            cx.debug_bounds(format!("user-bubble-{id}").leak())
-                .is_none(),
+            cx.bounds(&format!("user-bubble-{id}")).is_none(),
             "{id} is drawn as the user's own message"
         );
     }
 
     assert!(
-        cx.debug_bounds("callback-card-toggle-message-later")
-            .is_none(),
+        cx.bounds("callback-card-toggle-message-later").is_none(),
         "a message that fits offers to show more of itself"
     );
     let body = "callback-card-body-message-brief";
-    let cut = cx
-        .debug_bounds(body)
-        .expect("the long message's body")
-        .size
-        .height;
+    let cut = cx.bounds(body).expect("the long message's body").height;
     click(cx, "callback-card-toggle-message-brief");
-    let whole = cx
-        .debug_bounds(body)
-        .expect("the long message's body")
-        .size
-        .height;
+    let whole = cx.bounds(body).expect("the long message's body").height;
     assert!(
         whole > cut,
         "a message of five lines is not cut until it is shown in full"
     );
 }
 
-#[gpui::test]
-fn only_control_actions_no_other_row_tells_are_drawn(cx: &mut TestAppContext) {
+#[test]
+fn only_control_actions_no_other_row_tells_are_drawn() {
+    let cx = &mut crate::test_frames::Driver::new();
     let thread = thread_meta(None);
     let action = |actor: &str, key: &str, message_id: Option<&str>| {
         agent::AgentEvent::ControlAction(agent::ControlAction {
@@ -425,30 +413,28 @@ fn only_control_actions_no_other_row_tells_are_drawn(cx: &mut TestAppContext) {
     };
     let told = entry_of(&id, tcode_core::control::action::SEND_QUEUED);
     assert!(
-        cx.debug_bounds(format!("activity-{told}").leak()).is_none(),
+        cx.bounds(&format!("activity-{told}")).is_none(),
         "a thread's own send is told twice"
     );
     let untold = entry_of(&id, tcode_core::control::action::INTERRUPT);
     assert!(
-        cx.debug_bounds(format!("activity-{untold}").leak())
-            .is_some(),
+        cx.bounds(&format!("activity-{untold}")).is_some(),
         "a thread's own action no row tells is hidden"
     );
     assert!(
-        cx.debug_bounds(format!("activity-actor-{untold}").leak())
-            .is_none(),
+        cx.bounds(&format!("activity-actor-{untold}")).is_none(),
         "a thread's own action names the thread as someone else"
     );
     let lost = entry_of("peer", tcode_core::control::action::SEND_QUEUED);
     assert!(
-        cx.debug_bounds(format!("activity-lost-{lost}").leak())
-            .is_some(),
+        cx.bounds(&format!("activity-lost-{lost}")).is_some(),
         "a message that never arrived is not reported"
     );
 }
 
-#[gpui::test]
-fn a_receipt_in_the_senders_thread_replaces_what_the_send_result_promised(cx: &mut TestAppContext) {
+#[test]
+fn a_receipt_in_the_senders_thread_replaces_what_the_send_result_promised() {
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::chat::timeline::outbound::SendState;
     use tcode_core::session::DeliveryHow;
     let thread = thread_meta(None);
@@ -515,13 +501,14 @@ fn a_receipt_in_the_senders_thread_replaces_what_the_send_result_promised(cx: &m
     );
 }
 
-#[gpui::test]
-fn a_running_command_subscribes_to_the_screen_at_its_width_until_closed(cx: &mut TestAppContext) {
-    use gpui::{VisualTestContext, px, size};
+#[test]
+fn a_running_command_subscribes_to_the_screen_at_its_width_until_closed() {
+    let cx = &mut crate::test_frames::Driver::new();
+    use crate::test_frames::Driver;
     use tcode_protocol::Topic;
 
     let mut threads = seed_two_threads(cx, Timeline::default(), Timeline::default());
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let turn = scripted_turn(
         &threads.scripts,
         &mut threads.live.driver,
@@ -565,7 +552,7 @@ fn a_running_command_subscribes_to_the_screen_at_its_width_until_closed(cx: &mut
                 .unwrap_or(false)
         })
     });
-    let window_state = cx.new(|_| WindowState::default());
+    let window_state = cx.model(|_| WindowState::default());
     let (_, cx) = crate::chat::tests::add_chat_window(cx, |window, cx| {
         ChatView::new(
             store.clone(),
@@ -575,8 +562,8 @@ fn a_running_command_subscribes_to_the_screen_at_its_width_until_closed(cx: &mut
             cx,
         )
     });
-    let cx: &mut VisualTestContext = cx;
-    cx.simulate_resize(size(px(1_024.), px(900.)));
+    let cx: &mut Driver = cx;
+    cx.resize(fuju::Size::new(1_024., 900.));
 
     let link = live.driver.link.clone();
     let output_topics = || {
@@ -592,30 +579,29 @@ fn a_running_command_subscribes_to_the_screen_at_its_width_until_closed(cx: &mut
             })
             .collect::<Vec<_>>()
     };
-    let watched = |cx: &mut VisualTestContext| {
+    let watched = |cx: &mut Driver| {
         store.read_with(cx, |store, cx| {
             store
                 .command_output_for(store.sole_thread().as_deref(), "run", cx)
                 .and_then(|output| output.watched())
         })
     };
-    let frame = |cx: &mut VisualTestContext| {
+    let frame = |cx: &mut Driver| {
         store.read_with(cx, |store, cx| {
             store
                 .command_output_for(store.sole_thread().as_deref(), "run", cx)
                 .and_then(|output| output.frame().cloned())
         })
     };
-    let mut settle =
-        |cx: &mut VisualTestContext, what: &str, ready: &dyn Fn(&mut VisualTestContext) -> bool| {
-            live.driver.settle_until(cx, what, ready);
-        };
+    let mut settle = |cx: &mut Driver, what: &str, ready: &dyn Fn(&mut Driver) -> bool| {
+        live.driver.settle_until(cx, what, ready);
+    };
     settle(cx, "the command row", &|cx| {
-        cx.debug_bounds("activity-row-run").is_some()
+        cx.bounds("activity-row-run").is_some()
     });
-    if cx.debug_bounds("activity-detail").is_none() {
-        let row = cx.debug_bounds("activity-row-run").unwrap();
-        cx.simulate_click(row.center(), gpui::Modifiers::default());
+    if cx.bounds("activity-detail").is_none() {
+        let row = cx.bounds("activity-row-run").unwrap();
+        cx.click_at(row.center(), fuju::Modifiers::default());
     }
     settle(cx, "the panel to measure its width", &|cx| {
         watched(cx).is_some()
@@ -640,7 +626,7 @@ fn a_running_command_subscribes_to_the_screen_at_its_width_until_closed(cx: &mut
     });
     assert_eq!(output_topics(), subscribed);
 
-    cx.simulate_resize(size(px(600.), px(900.)));
+    cx.resize(fuju::Size::new(600., 900.));
     settle(cx, "the narrower screen", &|cx| {
         watched(cx).is_some_and(|watched| watched < cols)
             && frame(cx).is_some_and(|frame| Some(frame.cols) == watched(cx))
@@ -651,13 +637,13 @@ fn a_running_command_subscribes_to_the_screen_at_its_width_until_closed(cx: &mut
         vec![(session_id.clone(), "run".to_string(), narrower)]
     );
 
-    let header = cx.debug_bounds("activity-row-run").expect("command row");
-    cx.simulate_click(header.center(), gpui::Modifiers::default());
+    let header = cx.bounds("activity-row-run").expect("command row");
+    cx.click_at(header.center(), fuju::Modifiers::default());
     settle(cx, "the collapsed panel to release its screen", &|_| {
         output_topics().is_empty()
     });
-    let header = cx.debug_bounds("activity-row-run").expect("command row");
-    cx.simulate_click(header.center(), gpui::Modifiers::default());
+    let header = cx.bounds("activity-row-run").expect("command row");
+    cx.click_at(header.center(), fuju::Modifiers::default());
     settle(cx, "the reopened panel", &|_| output_topics().len() == 1);
 
     store.update(cx, |store, cx| store.show_alone(other_id, cx));
@@ -692,14 +678,17 @@ fn two_turn_timeline(
 }
 
 fn open_chat(
-    cx: &mut TestAppContext,
+    cx: &mut Driver,
     dialogs: bool,
-    store: gpui::Entity<crate::store::WorkspaceStore>,
-    window_state: gpui::Entity<crate::window_state::WindowState>,
+    store: crate::session::Model<crate::store::WorkspaceStore>,
+    window_state: crate::session::Model<crate::window_state::WindowState>,
     session_id: String,
-) -> (gpui::Entity<ChatView>, &mut gpui::VisualTestContext) {
-    use gpui::{px, size};
-    let build = |window: &mut gpui::Window, cx: &mut gpui::Context<ChatView>| {
+) -> (
+    crate::session::Model<ChatView>,
+    &mut crate::test_frames::Driver,
+) {
+    let build = |window: &mut crate::session::Surface,
+                 cx: &mut crate::session::ModelCx<ChatView>| {
         ChatView::new(store, window_state, Some(session_id), window, cx)
     };
     let (view, window) = if dialogs {
@@ -707,33 +696,36 @@ fn open_chat(
     } else {
         crate::chat::tests::add_chat_window(cx, build)
     };
-    window.update(|_, cx| cx.set_reduce_motion(true));
-    window.simulate_resize(size(px(1_024.), px(700.)));
+    window.set_reduce_motion(true);
+    window.resize(fuju::Size::new(1_024., 700.));
     draw_settled(window);
     (view, window)
 }
 
-fn hover_and_click(window: &mut gpui::VisualTestContext, hover: &str, click: &str) {
-    use gpui::Modifiers;
+fn hover_and_click(window: &mut crate::test_frames::Driver, hover: &str, click: &str) {
+    use fuju::Modifiers;
     let target = window
-        .debug_bounds(hover.to_owned().leak())
+        .bounds(hover)
         .unwrap_or_else(|| panic!("missing {hover}"));
-    window.simulate_mouse_move(target.center(), None, Modifiers::default());
+    window.move_to(target.center(), Modifiers::default());
     draw_settled(window);
     let trigger = window
-        .debug_bounds(click.to_owned().leak())
+        .bounds(click)
         .unwrap_or_else(|| panic!("missing {click}"));
-    window.simulate_click(trigger.center(), Modifiers::default());
+    window.click_at(trigger.center(), Modifiers::default());
     draw_settled(window);
 }
 
 fn open_rewind_panel(
-    cx: &mut TestAppContext,
-    store: gpui::Entity<crate::store::WorkspaceStore>,
-    window_state: gpui::Entity<crate::window_state::WindowState>,
+    cx: &mut Driver,
+    store: crate::session::Model<crate::store::WorkspaceStore>,
+    window_state: crate::session::Model<crate::window_state::WindowState>,
     session_id: String,
     turn: usize,
-) -> (gpui::Entity<ChatView>, &mut gpui::VisualTestContext) {
+) -> (
+    crate::session::Model<ChatView>,
+    &mut crate::test_frames::Driver,
+) {
     let (view, window) = open_chat(cx, true, store, window_state, session_id);
     hover_and_click(
         window,
@@ -743,7 +735,7 @@ fn open_rewind_panel(
     (view, window)
 }
 
-fn shown_rewind_modes(window: &mut gpui::VisualTestContext) -> Vec<agent::RewindMode> {
+fn shown_rewind_modes(window: &mut crate::test_frames::Driver) -> Vec<agent::RewindMode> {
     use agent::RewindMode;
     [
         RewindMode::FilesAndConversation,
@@ -751,16 +743,12 @@ fn shown_rewind_modes(window: &mut gpui::VisualTestContext) -> Vec<agent::Rewind
         RewindMode::Files,
     ]
     .into_iter()
-    .filter(|mode| {
-        window
-            .debug_bounds(format!("rewind-option-{mode:?}").leak())
-            .is_some()
-    })
+    .filter(|mode| window.bounds(&format!("rewind-option-{mode:?}")).is_some())
     .collect()
 }
 
 fn scripted_rewind_thread(
-    cx: &mut TestAppContext,
+    cx: &mut Driver,
     provider: agent::ProviderKind,
     events: Vec<agent::AgentEvent>,
 ) -> ScriptedThread {
@@ -781,17 +769,18 @@ fn scripted_rewind_thread(
             pending: None,
         });
     thread.host.seed_status(thread.status.clone());
-    cx.run_until_parked();
+    cx.flush();
     thread
 }
 
-#[gpui::test]
-fn opencode_can_rewind_files_only_together_with_the_conversation(cx: &mut TestAppContext) {
+#[test]
+fn opencode_can_rewind_files_only_together_with_the_conversation() {
+    let cx = &mut crate::test_frames::Driver::new();
     use agent::{ProviderKind, RewindMode};
 
     let timeline = two_turn_timeline(2, "msg_checkpoint", None);
     let thread = scripted_rewind_thread(cx, ProviderKind::OpenCode, log_of(&timeline));
-    let window_state = cx.new(|_| WindowState::default());
+    let window_state = cx.model(|_| WindowState::default());
     let (_view, window) =
         open_rewind_panel(cx, thread.store.clone(), window_state, THREAD.into(), 0);
     assert_eq!(
@@ -800,8 +789,9 @@ fn opencode_can_rewind_files_only_together_with_the_conversation(cx: &mut TestAp
     );
 }
 
-#[gpui::test]
-fn the_rewind_panel_drops_file_scopes_the_preview_finds_nothing_for(cx: &mut TestAppContext) {
+#[test]
+fn the_rewind_panel_drops_file_scopes_the_preview_finds_nothing_for() {
+    let cx = &mut crate::test_frames::Driver::new();
     use agent::{
         AgentEvent, ProviderKind, RewindFile, RewindFiles, RewindMode, RewindPreview,
         RewindPreviewResult, SessionCommand,
@@ -828,7 +818,7 @@ fn the_rewind_panel_drops_file_scopes_the_preview_finds_nothing_for(cx: &mut Tes
         );
         let (commands, events) = scripted.unwrap();
         let (_view, window) = open_rewind_panel(cx, store.clone(), window_state, session_id, 0);
-        assert!(window.debug_bounds("rewind-preview-checking").is_some());
+        assert!(window.bounds("rewind-preview-checking").is_some());
 
         let mut asked = Vec::new();
         while asked.len() < 2 {
@@ -860,22 +850,24 @@ fn the_rewind_panel_drops_file_scopes_the_preview_finds_nothing_for(cx: &mut Tes
         }
         live.driver
             .settle_until(window, "the previews' answers", |window| {
-                window.debug_bounds("rewind-preview-checking").is_none()
+                window.bounds("rewind-preview-checking").is_none()
                     && shown_rewind_modes(window) == offered
             });
         assert_eq!(
-            window.debug_bounds("rewind-preview-files").is_some(),
+            window.bounds("rewind-preview-files").is_some(),
             !files.is_empty(),
             "the files the default scope restores"
         );
     }
 }
 
-#[gpui::test]
-fn a_plan_is_decided_on_its_block_and_answered_in_words_from_the_composer(cx: &mut TestAppContext) {
-    use gpui::{Modifiers, VisualTestContext, px, size};
+#[test]
+fn a_plan_is_decided_on_its_block_and_answered_in_words_from_the_composer() {
+    let cx = &mut crate::test_frames::Driver::new();
+    use crate::test_frames::Driver;
+    use fuju::Modifiers;
 
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let (store, window_state, session_id, mut live, scripted) = seed_chat_scripted(
         cx,
         log_of(&Timeline::default()),
@@ -905,8 +897,8 @@ fn a_plan_is_decided_on_its_block_and_answered_in_words_from_the_composer(cx: &m
             cx,
         )
     });
-    let cx: &mut VisualTestContext = cx;
-    cx.simulate_resize(size(px(1_024.), px(800.)));
+    let cx: &mut Driver = cx;
+    cx.resize(fuju::Size::new(1_024., 800.));
     let propose = |id: &str, request: &str| {
         let markdown = format!("# Plan {id}\n\n1. Write hello.txt");
         for event in [
@@ -944,8 +936,7 @@ fn a_plan_is_decided_on_its_block_and_answered_in_words_from_the_composer(cx: &m
             events.try_send(event).expect("provider event");
         }
     };
-    let decided = |driver: &mut crate::store::tests::LocalHostDriver,
-                   cx: &mut VisualTestContext| loop {
+    let decided = |driver: &mut crate::store::tests::LocalHostDriver, cx: &mut Driver| loop {
         if let agent::SessionCommand::RespondApproval {
             request_id,
             decision,
@@ -958,16 +949,14 @@ fn a_plan_is_decided_on_its_block_and_answered_in_words_from_the_composer(cx: &m
     propose("plan-1", "decide-1");
     live.driver
         .settle_until(cx, "the first plan's decision", |cx| {
-            cx.debug_bounds("plan-decision").is_some()
+            cx.bounds("plan-decision").is_some()
         });
     assert!(
-        cx.debug_bounds("approval-header").is_none(),
+        cx.bounds("approval-header").is_none(),
         "a plan is decided on its block, not in the composer"
     );
-    let approve = cx
-        .debug_bounds("plan-option-allow")
-        .expect("approve button");
-    cx.simulate_click(approve.center(), Modifiers::default());
+    let approve = cx.bounds("plan-option-allow").expect("approve button");
+    cx.click_at(approve.center(), Modifiers::default());
     assert_eq!(
         decided(&mut live.driver, cx),
         (
@@ -977,17 +966,17 @@ fn a_plan_is_decided_on_its_block_and_answered_in_words_from_the_composer(cx: &m
     );
     live.driver
         .settle_until(cx, "the first plan answered", |cx| {
-            cx.debug_bounds("plan-decision").is_none()
+            cx.bounds("plan-decision").is_none()
         });
 
     propose("plan-2", "decide-2");
     live.driver
         .settle_until(cx, "the second plan's decision", |cx| {
-            cx.debug_bounds("plan-decision").is_some()
+            cx.bounds("plan-decision").is_some()
         });
     chat.update_in(cx, |chat, window, cx| chat.focus_composer(window, cx));
-    cx.simulate_input("Split step one");
-    cx.simulate_keystrokes("enter");
+    cx.type_text("Split step one");
+    cx.keys("enter");
     assert_eq!(
         decided(&mut live.driver, cx),
         (
@@ -997,12 +986,13 @@ fn a_plan_is_decided_on_its_block_and_answered_in_words_from_the_composer(cx: &m
     );
 }
 
-#[gpui::test]
-fn a_childs_requests_are_answered_on_its_leads_cards(cx: &mut TestAppContext) {
-    use gpui::{Modifiers, px, size};
+#[test]
+fn a_childs_requests_are_answered_on_its_leads_cards() {
+    let cx = &mut crate::test_frames::Driver::new();
+    use fuju::Modifiers;
 
-    cx.update(crate::markdown::init);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.with_client(crate::markdown::init);
+    cx.set_reduce_motion(true);
     let lead = thread_meta(None);
     let mut child = thread_meta(None);
     child.parent_session_id = Some(lead.id.clone());
@@ -1066,7 +1056,7 @@ fn a_childs_requests_are_answered_on_its_leads_cards(cx: &mut TestAppContext) {
             },
         ))
         .unwrap();
-    let window_state = cx.new(|_| crate::window_state::WindowState::default());
+    let window_state = cx.model(|_| crate::window_state::WindowState::default());
     let (_chat, cx) = crate::chat::tests::add_chat_window(cx, |window, cx| {
         ChatView::new(
             store.clone(),
@@ -1076,8 +1066,8 @@ fn a_childs_requests_are_answered_on_its_leads_cards(cx: &mut TestAppContext) {
             cx,
         )
     });
-    cx.simulate_resize(size(px(1_024.), px(800.)));
-    let callback = |nth: usize, cx: &mut gpui::VisualTestContext| -> Option<&'static str> {
+    cx.resize(fuju::Size::new(1_024., 800.));
+    let callback = |nth: usize, cx: &mut crate::test_frames::Driver| -> Option<String> {
         store
             .read_with(cx, |store, cx| {
                 store.with_timeline_for(
@@ -1099,20 +1089,19 @@ fn a_childs_requests_are_answered_on_its_leads_cards(cx: &mut TestAppContext) {
                 )
             })
             .flatten()
-            .map(|key| &*key.leak())
     };
     live.driver
         .settle_until(cx, "the child's approval in the lead", |cx| {
             callback(0, cx).is_some()
         });
     let card = callback(0, cx).unwrap();
-    let option: &'static str = format!("callback-approval-{card}-option-allow").leak();
+    let option = &format!("callback-approval-{card}-option-allow");
     live.driver
         .settle_until(cx, "the child's approval on the lead's card", |cx| {
-            cx.debug_bounds(option).is_some()
+            cx.bounds(option).is_some()
         });
-    let allow = cx.debug_bounds(option).unwrap();
-    cx.simulate_click(allow.center(), Modifiers::default());
+    let allow = cx.bounds(option).unwrap();
+    cx.click_at(allow.center(), Modifiers::default());
     loop {
         if let agent::SessionCommand::RespondApproval {
             request_id,
@@ -1126,12 +1115,12 @@ fn a_childs_requests_are_answered_on_its_leads_cards(cx: &mut TestAppContext) {
             break;
         }
     }
-    let settled: &'static str = format!("callback-card-settled-{card}").leak();
+    let settled = &format!("callback-card-settled-{card}");
     live.driver.settle_until(cx, "the approval answered", |cx| {
-        cx.debug_bounds(settled).is_some()
+        cx.bounds(settled).is_some()
     });
     assert!(
-        cx.debug_bounds(option).is_none(),
+        cx.bounds(option).is_none(),
         "an answered approval is offered again"
     );
 
@@ -1165,13 +1154,13 @@ fn a_childs_requests_are_answered_on_its_leads_cards(cx: &mut TestAppContext) {
             callback(1, cx).is_some()
         });
     let card = callback(1, cx).unwrap();
-    let rust: &'static str = format!("callback-card-option-{card}-0").leak();
+    let rust = &format!("callback-card-option-{card}-0");
     live.driver
         .settle_until(cx, "the child's question on the lead's card", |cx| {
-            cx.debug_bounds(rust).is_some()
+            cx.bounds(rust).is_some()
         });
-    let choose = cx.debug_bounds(rust).unwrap();
-    cx.simulate_click(choose.center(), Modifiers::default());
+    let choose = cx.bounds(rust).unwrap();
+    cx.click_at(choose.center(), Modifiers::default());
     let answers = loop {
         if let agent::SessionCommand::RespondUserInput {
             request_id,
@@ -1192,22 +1181,23 @@ fn a_childs_requests_are_answered_on_its_leads_cards(cx: &mut TestAppContext) {
             answers,
         })
         .unwrap();
-    let settled: &'static str = format!("callback-card-settled-{card}").leak();
+    let settled = &format!("callback-card-settled-{card}");
     live.driver.settle_until(cx, "the question answered", |cx| {
-        cx.debug_bounds(settled).is_some()
+        cx.bounds(settled).is_some()
     });
     assert!(
-        cx.debug_bounds(rust).is_none(),
+        cx.bounds(rust).is_none(),
         "an answered question is offered again"
     );
 }
 
-#[gpui::test]
-fn a_finished_turn_offers_its_fork_beside_the_answer(cx: &mut TestAppContext) {
+#[test]
+fn a_finished_turn_offers_its_fork_beside_the_answer() {
+    let cx = &mut crate::test_frames::Driver::new();
     use agent::{ProviderKind, TurnStatus};
-    use gpui::Modifiers;
+    use fuju::Modifiers;
 
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     for (provider, running, offered) in [
         (ProviderKind::ClaudeCode, false, true),
         (ProviderKind::Cursor, false, false),
@@ -1243,7 +1233,7 @@ fn a_finished_turn_offers_its_fork_beside_the_answer(cx: &mut TestAppContext) {
             ] {
                 events.try_send(event).unwrap();
             }
-            let sent = |cx: &TestAppContext| {
+            let sent = |cx: &Driver| {
                 store.read_with(cx, |store, cx| {
                     store
                         .with_timeline_for(
@@ -1273,17 +1263,17 @@ fn a_finished_turn_offers_its_fork_beside_the_answer(cx: &mut TestAppContext) {
             session_id.clone(),
         );
         let bubble = window
-            .debug_bounds(format!("user-bubble-{user}").leak())
+            .bounds(&format!("user-bubble-{user}"))
             .expect("the user bubble is drawn");
-        window.simulate_mouse_move(bubble.center(), None, Modifiers::default());
+        window.move_to(bubble.center(), Modifiers::default());
         draw_settled(window);
-        assert!(window.debug_bounds(format!("fork-{user}").leak()).is_none());
-        if let Some(copy) = window.debug_bounds("copy-assistant:assistant-1") {
-            window.simulate_mouse_move(copy.center(), None, Modifiers::default());
+        assert!(window.bounds(&format!("fork-{user}")).is_none());
+        if let Some(copy) = window.bounds("copy-assistant:assistant-1") {
+            window.move_to(copy.center(), Modifiers::default());
             draw_settled(window);
         }
         assert_eq!(
-            window.debug_bounds("fork-assistant-1").is_some(),
+            window.bounds("fork-assistant-1").is_some(),
             offered,
             "{provider:?} running {running}"
         );
@@ -1296,8 +1286,8 @@ fn a_finished_turn_offers_its_fork_beside_the_answer(cx: &mut TestAppContext) {
             window.update(|window, cx| crate::overlay::dialog_open(window, cx)),
             "the fork asks first"
         );
-        window.simulate_keystrokes("enter");
-        let fork = |cx: &App| {
+        window.keys("enter");
+        let fork = |cx: &ClientUi| {
             store
                 .read(cx)
                 .sidebar_sessions()
@@ -1305,23 +1295,26 @@ fn a_finished_turn_offers_its_fork_beside_the_answer(cx: &mut TestAppContext) {
                 .find(|meta| meta.fork_origin.is_some())
                 .map(|meta| meta.id.clone())
         };
-        live.wait_until(window, "the fork", |cx| cx.update(|cx| fork(cx).is_some()));
+        live.wait_until(window, "the fork", |cx| {
+            crate::session::Access::inspect(cx, |cx| fork(cx).is_some())
+        });
         let fork_id = window.update(|_, cx| fork(cx)).unwrap();
         window.update(|_, cx| store.update(cx, |store, cx| store.show_alone(fork_id.clone(), cx)));
         let (_view, window) = open_chat(cx, false, store.clone(), window_state, fork_id);
         live.driver
             .settle_until(window, "the fork's source", |window| {
-                window.debug_bounds("fork-origin").is_some()
+                window.bounds("fork-origin").is_some()
             });
         live.shutdown(window);
     }
 }
 
-#[gpui::test]
-fn a_rewind_divider_offers_what_its_harness_keeps(cx: &mut TestAppContext) {
+#[test]
+fn a_rewind_divider_offers_what_its_harness_keeps() {
+    let cx = &mut crate::test_frames::Driver::new();
     use agent::test_support::{ev, item};
     use agent::{LaterHistory, ProviderKind, RewindMode};
-    use gpui::Modifiers;
+    use fuju::Modifiers;
 
     for (later_history, undo_token, sent_after, undo) in [
         (LaterHistory::Truncated, None, false, None),
@@ -1377,7 +1370,7 @@ fn a_rewind_divider_offers_what_its_harness_keeps(cx: &mut TestAppContext) {
         }
         let thread = scripted_rewind_thread(cx, ProviderKind::OpenCode, events);
         let workspace_store = thread.store.clone();
-        let window_state = cx.new(|_| WindowState::default());
+        let window_state = cx.model(|_| WindowState::default());
         let (_view, window) = open_chat(
             cx,
             false,
@@ -1403,38 +1396,36 @@ fn a_rewind_divider_offers_what_its_harness_keeps(cx: &mut TestAppContext) {
             .flatten()
             .expect("the rewind's divider");
         let toggle = window
-            .debug_bounds(format!("rewound-toggle-{divider}").leak())
+            .bounds(&format!("rewound-toggle-{divider}"))
             .unwrap_or_else(|| panic!("{later_history:?}: the removed turn can be read"));
         for action in ["rewound-undo", "rewound-return", "rewound-open-branch"] {
             assert_eq!(
-                window
-                    .debug_bounds(format!("{action}-{divider}").leak())
-                    .is_some(),
+                window.bounds(&format!("{action}-{divider}")).is_some(),
                 undo == Some(action),
                 "{later_history:?}: {action}"
             );
         }
         assert!(
             window
-                .debug_bounds(format!("rewound-removed-{divider}").leak())
+                .bounds(&format!("rewound-removed-{divider}"))
                 .is_none(),
             "the removed turn is folded"
         );
-        window.simulate_click(toggle.center(), Modifiers::default());
+        window.click_at(toggle.center(), Modifiers::default());
         draw_settled(window);
         assert!(
             window
-                .debug_bounds(format!("rewound-removed-{divider}").leak())
+                .bounds(&format!("rewound-removed-{divider}"))
                 .is_some()
         );
     }
 }
 
-#[gpui::test]
-fn an_earlier_running_command_stays_visible_after_interim_prose_and_opens_on_click(
-    cx: &mut TestAppContext,
-) {
-    use gpui::{Modifiers, VisualTestContext, px, size};
+#[test]
+fn an_earlier_running_command_stays_visible_after_interim_prose_and_opens_on_click() {
+    let cx = &mut crate::test_frames::Driver::new();
+    use crate::test_frames::Driver;
+    use fuju::Modifiers;
 
     let command = |status| agent::ThreadItem {
         id: "cmd-long".into(),
@@ -1465,29 +1456,29 @@ fn an_earlier_running_command_stays_visible_after_interim_prose_and_opens_on_cli
     ]);
 
     let mut thread = ScriptedThread::new(cx, log_of(&timeline), 0, true);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     let (_view, cx) = thread.open(cx);
-    let cx: &mut VisualTestContext = cx;
-    cx.simulate_resize(size(px(720.), px(700.)));
+    let cx: &mut Driver = cx;
+    cx.resize(fuju::Size::new(720., 700.));
     thread.deliver(cx);
     draw_settled(cx);
 
     assert!(
-        cx.debug_bounds("worklog-running-0-cmd-long").is_some(),
+        cx.bounds("worklog-running-0-cmd-long").is_some(),
         "collapsed work log with a running command shows its spinner"
     );
     let working_row = cx
-        .debug_bounds("working-activity-cmd-long")
+        .bounds("working-activity-cmd-long")
         .expect("turn trailer surfaces the hidden running command");
     assert!(
-        cx.debug_bounds("activity-row-cmd-long").is_none(),
+        cx.bounds("activity-row-cmd-long").is_none(),
         "the earlier work log starts collapsed"
     );
 
-    cx.simulate_click(working_row.center(), Modifiers::default());
+    cx.click_at(working_row.center(), Modifiers::default());
     draw_settled(cx);
     assert!(
-        cx.debug_bounds("activity-row-cmd-long").is_some(),
+        cx.bounds("activity-row-cmd-long").is_some(),
         "clicking the trailer row expands the folded work log and reveals the command"
     );
 
@@ -1497,11 +1488,11 @@ fn an_earlier_running_command_stays_visible_after_interim_prose_and_opens_on_cli
     thread.deliver(cx);
     draw_settled(cx);
     assert!(
-        cx.debug_bounds("working-activity-cmd-long").is_none(),
+        cx.bounds("working-activity-cmd-long").is_none(),
         "completing the command clears it from the working trailer"
     );
     assert!(
-        cx.debug_bounds("worklog-running-0-cmd-long").is_none(),
+        cx.bounds("worklog-running-0-cmd-long").is_none(),
         "completing the command clears the folded work log spinner"
     );
 }
@@ -1553,7 +1544,7 @@ fn owed_terminal() -> tcode_protocol::BackgroundTaskStatus {
     }
 }
 
-fn control_records(thread: &ScriptedThread, cx: &gpui::VisualTestContext) -> Vec<String> {
+fn control_records(thread: &ScriptedThread, cx: &crate::test_frames::Driver) -> Vec<String> {
     thread.store.read_with(cx, |store, cx| {
         store
             .with_timeline_for(
@@ -1572,11 +1563,11 @@ fn control_records(thread: &ScriptedThread, cx: &gpui::VisualTestContext) -> Vec
     })
 }
 
-fn drawn(cx: &mut gpui::VisualTestContext, selector: String) -> bool {
-    cx.debug_bounds(selector.leak()).is_some()
+fn drawn(cx: &mut crate::test_frames::Driver, selector: String) -> bool {
+    cx.bounds(&selector).is_some()
 }
 
-fn replace_status(thread: &ScriptedThread, cx: &mut gpui::VisualTestContext) {
+fn replace_status(thread: &ScriptedThread, cx: &mut crate::test_frames::Driver) {
     thread.host.seed_status(thread.status.clone());
     draw_settled(cx);
 }
@@ -1585,11 +1576,11 @@ fn open_terminal_thread(
     items: Vec<agent::AgentEvent>,
     terminals: Vec<tcode_protocol::TerminalStatus>,
     owed: Vec<tcode_protocol::BackgroundTaskStatus>,
-    cx: &mut TestAppContext,
+    cx: &mut Driver,
 ) -> (
     ScriptedThread,
-    gpui::Entity<ChatView>,
-    &mut gpui::VisualTestContext,
+    crate::session::Model<ChatView>,
+    &mut crate::test_frames::Driver,
 ) {
     let mut thread = ScriptedThread::new(cx, turn_of("turn", items), 0, false);
     let (commands, tabs) = terminals.into_iter().partition(|tab| tab.command.is_some());
@@ -1598,14 +1589,15 @@ fn open_terminal_thread(
     thread.status.background_tasks = owed;
     thread.host.seed_status(thread.status.clone());
     let (view, cx) = thread.open(cx);
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     draw_settled(cx);
     thread.clear_outgoing();
     (thread, view, cx)
 }
 
-#[gpui::test]
-fn a_run_record_is_drawn_as_a_card_that_follows_its_terminal(cx: &mut TestAppContext) {
+#[test]
+fn a_run_record_is_drawn_as_a_card_that_follows_its_terminal() {
+    let cx = &mut crate::test_frames::Driver::new();
     let command = ["npm test"; 20].join("\n");
     let (mut thread, _, cx) = open_terminal_thread(
         vec![run_record(&command)],
@@ -1631,8 +1623,9 @@ fn a_run_record_is_drawn_as_a_card_that_follows_its_terminal(cx: &mut TestAppCon
     assert!(drawn(cx, format!("terminal-run-gone-{id}")));
 }
 
-#[gpui::test]
-fn an_interactive_terminals_link_opens_the_panel_on_its_tab(cx: &mut TestAppContext) {
+#[test]
+fn an_interactive_terminals_link_opens_the_panel_on_its_tab() {
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::window_state::{NavigationPanel, OpenPanel};
     use tcode_protocol::Command;
     let shell = tcode_protocol::TerminalStatus {
@@ -1646,7 +1639,7 @@ fn an_interactive_terminals_link_opens_the_panel_on_its_tab(cx: &mut TestAppCont
         cx,
     );
     let id = control_records(&thread, cx).remove(0);
-    let show: &'static str = format!("activity-open-{id}").leak();
+    let show = &format!("activity-open-{id}");
     let terminal_commands = |thread: &ScriptedThread| {
         thread
             .commands()
@@ -1694,13 +1687,14 @@ fn an_interactive_terminals_link_opens_the_panel_on_its_tab(cx: &mut TestAppCont
     replace_status(&thread, cx);
     assert!(drawn(cx, format!("activity-{id}")));
     assert!(
-        cx.debug_bounds(show).is_none(),
+        cx.bounds(show).is_none(),
         "a closed terminal offers no link"
     );
 }
 
-#[gpui::test]
-fn show_terminal_on_a_run_card_opens_the_command_beside_the_chat(cx: &mut TestAppContext) {
+#[test]
+fn show_terminal_on_a_run_card_opens_the_command_beside_the_chat() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (mut thread, _, cx) = open_terminal_thread(
         vec![run_record("npm test")],
         vec![listed_terminal(Some(0))],
@@ -1708,7 +1702,7 @@ fn show_terminal_on_a_run_card_opens_the_command_beside_the_chat(cx: &mut TestAp
         cx,
     );
     let id = control_records(&thread, cx).remove(0);
-    let show: &'static str = format!("terminal-run-show-{id}").leak();
+    let show = &format!("terminal-run-show-{id}");
     click(cx, show);
     assert!(drawn(cx, "terminal-window-7".into()));
     assert!(
@@ -1725,11 +1719,12 @@ fn show_terminal_on_a_run_card_opens_the_command_beside_the_chat(cx: &mut TestAp
         "the window leaves with its terminal"
     );
     assert!(drawn(cx, format!("terminal-run-{id}")));
-    assert!(cx.debug_bounds(show).is_none());
+    assert!(cx.bounds(show).is_none());
 }
 
-#[gpui::test]
-fn a_typed_record_is_a_line_of_its_own_with_its_text(cx: &mut TestAppContext) {
+#[test]
+fn a_typed_record_is_a_line_of_its_own_with_its_text() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (thread, _, cx) = open_terminal_thread(
         vec![
             terminal_record("terminal_input", Some("7"), Some(7), Some("y\r")),
@@ -1747,18 +1742,14 @@ fn a_typed_record_is_a_line_of_its_own_with_its_text(cx: &mut TestAppContext) {
         assert!(drawn(cx, format!("activity-{id}")), "{id} has its line");
         assert!(drawn(cx, format!("activity-detail-{id}")));
     }
-    click(cx, format!("activity-{long}").leak());
-    click(cx, format!("received-{long}-copy").leak());
-    assert_eq!(
-        cx.read_from_clipboard()
-            .and_then(|item| item.text())
-            .as_deref(),
-        Some("cd src\\r\nls\\r")
-    );
+    click(cx, &format!("activity-{long}"));
+    click(cx, &format!("received-{long}-copy"));
+    assert_eq!(cx.clipboard_text().as_deref(), Some("cd src\\r\nls\\r"));
 }
 
-#[gpui::test]
-fn an_exit_notice_is_not_drawn_raw_and_links_to_its_terminal(cx: &mut TestAppContext) {
+#[test]
+fn an_exit_notice_is_not_drawn_raw_and_links_to_its_terminal() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (mut thread, _, cx) = open_terminal_thread(
         vec![user_event(
             "told",
@@ -1780,5 +1771,5 @@ fn an_exit_notice_is_not_drawn_raw_and_links_to_its_terminal(cx: &mut TestAppCon
     thread.status.command_terminals.clear();
     replace_status(&thread, cx);
     assert!(drawn(cx, "activity-control-wake-told-0".into()));
-    assert!(cx.debug_bounds(link).is_none());
+    assert!(cx.bounds(link).is_none());
 }

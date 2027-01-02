@@ -11,6 +11,8 @@ pub const LANGUAGE_SIMPLIFIED_CHINESE: &str = "zh-CN";
 pub const LANGUAGE_JAPANESE: &str = "ja";
 
 thread_local! {
+    pub(crate) static BROWSER_FONTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static LANGUAGE: std::cell::Cell<&'static str> = const { std::cell::Cell::new(LANGUAGE_ENGLISH) };
     static PLATFORM_SYSTEM_LOCALE: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
@@ -47,12 +49,17 @@ fn system_locale() -> Option<String> {
 }
 
 pub(crate) fn cjk_fallback_families() -> &'static [&'static str] {
-    let locale = rust_i18n::locale();
-    if &*locale == LANGUAGE_JAPANESE {
+    let locale = locale();
+    if BROWSER_FONTS.get() {
+        return if locale == LANGUAGE_JAPANESE {
+            &["Noto Sans", "Noto Sans JP", "Noto Sans SC"]
+        } else {
+            &["Noto Sans", "Noto Sans SC", "Noto Sans JP"]
+        };
+    }
+    if locale == LANGUAGE_JAPANESE {
         cjk_families::JAPANESE
-    } else if &*locale == LANGUAGE_SIMPLIFIED_CHINESE
-        || cfg!(any(target_os = "android", target_family = "wasm"))
-    {
+    } else if locale == LANGUAGE_SIMPLIFIED_CHINESE || cfg!(target_os = "android") {
         cjk_families::CHINESE
     } else {
         &[]
@@ -71,70 +78,19 @@ mod cjk_families {
     pub(super) const CHINESE: &[&str] = &["Microsoft YaHei UI"];
 }
 
-#[cfg(target_family = "wasm")]
-mod cjk_families {
-    pub(super) const JAPANESE: &[&str] = &[
-        "Hiragino Sans",
-        "Yu Gothic UI",
-        "Meiryo UI",
-        "Noto Sans CJK JP",
-        "Noto Sans JP",
-    ];
-    pub(super) const CHINESE: &[&str] = &["Noto Sans SC"];
-}
-
-#[cfg(not(any(
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "windows",
-    target_family = "wasm"
-)))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows")))]
 mod cjk_families {
     pub(super) const JAPANESE: &[&str] =
         &["Noto Sans CJK JP", "Noto Sans JP", "Source Han Sans JP"];
     pub(super) const CHINESE: &[&str] = &["Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC"];
 }
 
-pub(crate) fn cjk_font_fallbacks() -> Option<gpui::FontFallbacks> {
-    let families = cjk_fallback_families();
-    (!families.is_empty()).then(|| {
-        gpui::FontFallbacks::from_fonts(families.iter().map(|&family| family.into()).collect())
-    })
-}
-
-struct LocaleFonts(Vec<(&'static str, String)>);
-
-impl gpui::Global for LocaleFonts {}
-
-pub(crate) fn set_locale_fonts(fonts: Vec<(&'static str, String)>, cx: &mut gpui::App) {
-    if !fonts.is_empty() {
-        cx.set_global(LocaleFonts(fonts));
-    }
-}
-
-pub(crate) fn fetch_locale_font(cx: &mut gpui::App) {
-    let locale = rust_i18n::locale();
-    let Some(fonts) = cx.try_global::<LocaleFonts>() else {
-        return;
-    };
-    let Some(index) = fonts.0.iter().position(|(font, _)| *font == &*locale) else {
-        return;
-    };
-    let (_, url) = cx.global_mut::<LocaleFonts>().0.swap_remove(index);
-    let client = cx.http_client();
-    cx.spawn(async move |cx| {
-        let font = crate::store::images::fetch(client, &url).await;
-        cx.update(|cx| match font {
-            Ok(font) => {
-                if let Err(error) = cx.text_system().add_fonts(vec![font.into()]) {
-                    log::warn!("could not install the font at {url}: {error:#}");
-                }
-                cx.refresh_windows();
-            }
-            Err(error) => log::warn!("could not fetch the font at {url}: {error}"),
-        })
-    })
-    .detach();
+pub(crate) fn cjk_font_fallbacks() -> std::sync::Arc<[std::sync::Arc<str>]> {
+    cjk_fallback_families()
+        .iter()
+        .copied()
+        .map(Into::into)
+        .collect()
 }
 
 pub(crate) fn join_list<S: AsRef<str>>(items: impl IntoIterator<Item = S>) -> String {
@@ -165,14 +121,18 @@ pub(crate) fn device_failure(failure: &tcode_client::host::DeviceFailure) -> Str
 }
 
 pub fn set_locale(locale: &str) {
-    rust_i18n::set_locale(locale);
+    LANGUAGE.set(resolve_locale(Some(locale), None));
+}
+
+pub(crate) fn locale() -> &'static str {
+    LANGUAGE.get()
 }
 
 #[doc(hidden)]
 pub fn translate(key: impl AsRef<str>) -> Cow<'static, str> {
     let key = key.as_ref();
-    let locale = rust_i18n::locale();
-    _rust_i18n_try_translate(locale.as_ref(), key).unwrap_or_else(|| Cow::Owned(key.to_owned()))
+    let locale = locale();
+    _rust_i18n_try_translate(locale, key).unwrap_or_else(|| Cow::Owned(key.to_owned()))
 }
 
 #[doc(hidden)]
@@ -186,7 +146,7 @@ pub fn translate_with_args(
 }
 
 pub(crate) fn translate_english(key: &str, english: &str) -> Cow<'static, str> {
-    let locale = rust_i18n::locale();
+    let locale = locale();
     std::iter::once(key.to_owned())
         .chain((1..).map(|variant| format!("{key}.{variant}")))
         .enumerate()
@@ -195,7 +155,7 @@ pub(crate) fn translate_english(key: &str, english: &str) -> Cow<'static, str> {
             (index == 0 || source.is_some()).then_some((key, source))
         })
         .find(|(_, source)| source.as_deref() == Some(english))
-        .and_then(|(key, _)| _rust_i18n_try_translate(locale.as_ref(), &key))
+        .and_then(|(key, _)| _rust_i18n_try_translate(locale, &key))
         .unwrap_or_else(|| Cow::Owned(english.to_owned()))
 }
 
@@ -337,7 +297,6 @@ pub(crate) fn counted(one_key: &str, many_key: &str, count: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use gpui::AppContext as _;
 
     use std::collections::BTreeSet;
 
@@ -371,54 +330,19 @@ mod tests {
         keys
     }
 
-    #[gpui::test]
-    fn a_language_font_is_fetched_once_when_its_language_shows(cx: &mut gpui::TestAppContext) {
+    #[test]
+    fn switching_language_changes_the_font_order_for_shared_ideographs() {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-        let fetched = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let client = gpui::http_client::FakeHttpClient::create({
-            let fetched = fetched.clone();
-            move |request| {
-                fetched.lock().unwrap().push(request.uri().to_string());
-                async move {
-                    Ok(gpui::http_client::Response::builder()
-                        .status(200)
-                        .body(b"font".to_vec().into())?)
-                }
-            }
-        });
-        cx.update(|cx| {
-            cx.set_http_client(client);
-            crate::test_client::init(cx);
-            set_locale_fonts(
-                vec![(LANGUAGE_JAPANESE, "https://host/ja.otf".to_owned())],
-                cx,
-            );
-        });
-        struct Empty;
-        impl gpui::Render for Empty {
-            fn render(
-                &mut self,
-                _: &mut gpui::Window,
-                _: &mut gpui::Context<Self>,
-            ) -> impl gpui::IntoElement {
-                gpui::Empty
-            }
-        }
-        let (_, cx) = cx.add_window_view(|window, cx| {
-            let view = cx.new(|_| Empty);
-            gpui_base::Root::new(view, window, cx)
-        });
-        let frame = |locale: &str, cx: &mut gpui::VisualTestContext| {
-            set_locale(locale);
-            crate::test_frames::draw(cx);
-            cx.run_until_parked();
-            fetched.lock().unwrap().len()
+        let families = |language| {
+            set_locale(language);
+            cjk_font_fallbacks()
         };
-        assert_eq!(frame(LANGUAGE_ENGLISH, cx), 0);
-        assert_eq!(frame(LANGUAGE_SIMPLIFIED_CHINESE, cx), 0);
-        assert_eq!(frame(LANGUAGE_JAPANESE, cx), 1);
-        assert_eq!(frame(LANGUAGE_ENGLISH, cx), 1);
-        assert_eq!(frame(LANGUAGE_JAPANESE, cx), 1);
+        let japanese = families(LANGUAGE_JAPANESE);
+        let chinese = families(LANGUAGE_SIMPLIFIED_CHINESE);
+        assert_eq!(&*japanese[0], cjk_families::JAPANESE[0]);
+        assert_eq!(&*chinese[0], cjk_families::CHINESE[0]);
+        assert_ne!(japanese, chinese);
+        assert_eq!(families(LANGUAGE_JAPANESE), japanese);
     }
 
     #[test]
@@ -494,4 +418,27 @@ mod tests {
         }
         set_locale(LANGUAGE_ENGLISH);
     }
+}
+
+#[test]
+fn parallel_ui_threads_keep_their_own_language() {
+    let ready = std::sync::Barrier::new(3);
+    std::thread::scope(|s| {
+        for language in [
+            LANGUAGE_ENGLISH,
+            LANGUAGE_JAPANESE,
+            LANGUAGE_SIMPLIFIED_CHINESE,
+        ] {
+            let ready = &ready;
+            s.spawn(move || {
+                set_locale(language);
+                ready.wait();
+                assert_eq!(locale(), language);
+                assert_eq!(
+                    translate("mobile.cancel"),
+                    _rust_i18n_try_translate(language, "mobile.cancel").unwrap()
+                );
+            });
+        }
+    });
 }

@@ -9,7 +9,7 @@ path = "src/main.rs"
 
 [features]
 default = []
-web = []
+web = ["dep:tcode-web"]
 
 [dependencies]
 agent = { path = "../agent", default-features = false }
@@ -25,4 +25,5 @@ tcode-runtime = { path = "../runtime" }
 tcode-services = { path = "../services" }
 tcode-speech = { path = "../speech" }
 tcode-traverse = { path = "../traverse", features = ["browser", "native", "ssh", "host-network"] }
+tcode-web = { path = "../web", optional = true }
 url = "2"

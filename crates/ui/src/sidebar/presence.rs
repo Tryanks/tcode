@@ -5,7 +5,7 @@ use std::{
     hash::Hash,
 };
 
-use gpui::ListState;
+use crate::scene::RowList;
 
 use crate::motion::list_rows::{Around, ListRows};
 
@@ -34,9 +34,9 @@ impl<V: Clone> RowPresence<V> {
         &mut self,
         rows: &[(u64, f32)],
         folding: bool,
-        list: &ListState,
+        list: &RowList,
         mut left: impl FnMut(usize) -> V,
-        cx: &App,
+        cx: &ClientUi,
     ) {
         let keys: Vec<u64> = rows
             .iter()
@@ -50,7 +50,7 @@ impl<V: Clone> RowPresence<V> {
                 if self.factors.get(key) != Some(factor) {
                     moved = true;
                     if *factor >= 0. {
-                        list.remeasure_items(index..index + 1);
+                        list.remeasure_rows(index..index + 1);
                     }
                 }
                 index += usize::from(*factor >= 0.);
@@ -61,21 +61,21 @@ impl<V: Clone> RowPresence<V> {
             return;
         }
         if !self.factors.is_empty() && !folding {
-            let top = list.logical_scroll_top();
-            let at_top = top.item_ix == 0 && top.offset_in_item <= px(0.);
-            let viewport = list.viewport_bounds();
+            let top = list.top();
+            let at_top = top.index == 0 && top.offset <= 0.;
+            let viewport = list.viewport();
             let in_view = |index: usize| {
                 list.bounds_for_item(index).is_some_and(|bounds| {
-                    bounds.top() < viewport.bottom() && bounds.bottom() >= viewport.top()
+                    bounds.y < viewport.bottom() && bounds.bottom() >= viewport.y
                 })
             };
-            let shown = (top.item_ix..self.keys.len())
+            let shown = (top.index..self.keys.len())
                 .take_while(|index| in_view(*index))
                 .count();
             let reach = match shown {
                 0 => 0..0,
                 _ if at_top => 0..shown + 1,
-                _ => top.item_ix + 1..top.item_ix + shown + 1,
+                _ => top.index + 1..top.index + shown + 1,
             };
             let now: HashMap<u64, f32> = rows.iter().copied().collect();
             let present: HashSet<u64> = now.keys().copied().collect();
@@ -100,11 +100,11 @@ impl<V: Clone> RowPresence<V> {
         self.keys = keys;
     }
 
-    pub(super) fn around(&self, key: u64, cx: &App) -> Around<V> {
+    pub(super) fn around(&self, key: u64, cx: &ClientUi) -> Around<V> {
         self.rows.around(key, cx)
     }
 
-    pub(super) fn settle(&mut self, list: &ListState, window: &mut Window, cx: &App) {
+    pub(super) fn settle(&mut self, list: &RowList, window: &mut Surface, cx: &ClientUi) {
         self.rows.settle_list(list, &self.keys, window, cx);
     }
 }

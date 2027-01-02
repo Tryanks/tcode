@@ -1,4 +1,4 @@
-use gpui::Context;
+use crate::session::ModelCx;
 
 use super::WorkspaceStore;
 
@@ -45,7 +45,7 @@ impl WorkspaceStore {
         &mut self,
         session_id: String,
         question: String,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> u64 {
         self.next_side_question += 1;
         let id = self.next_side_question;
@@ -76,12 +76,12 @@ impl WorkspaceStore {
                     .and_then(|questions| questions.iter_mut().find(|asked| asked.id == id))
                 {
                     asked.state = state;
-                    cx.notify();
+                    cx.changed();
                 }
             });
         })
         .detach();
-        cx.notify();
+        cx.changed();
         id
     }
 
@@ -89,7 +89,7 @@ impl WorkspaceStore {
         &mut self,
         session_id: &str,
         id: u64,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         self.retain_side_questions(session_id, |asked| asked.id != id, cx);
     }
@@ -97,7 +97,7 @@ impl WorkspaceStore {
     pub(crate) fn clear_settled_side_questions(
         &mut self,
         session_id: &str,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         self.retain_side_questions(session_id, |asked| !asked.state.settled(), cx);
     }
@@ -106,7 +106,7 @@ impl WorkspaceStore {
         &mut self,
         session_id: &str,
         keep: impl Fn(&SideQuestion) -> bool,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(questions) = self.side_questions.get_mut(session_id) else {
             return;
@@ -121,6 +121,6 @@ impl WorkspaceStore {
         {
             self.set_side_target(session_id, None, cx);
         }
-        cx.notify();
+        cx.changed();
     }
 }

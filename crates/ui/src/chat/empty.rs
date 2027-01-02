@@ -1,7 +1,7 @@
 use super::*;
 
 impl ChatView {
-    pub(super) fn render_empty_state(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_empty_state(&self, cx: &mut ModelCx<Self>) -> Widget {
         if !self.workspace_store.read(cx).scope().is_full() {
             return crate::material::empty_state(
                 Icon::new(IconName::Folder),
@@ -9,7 +9,7 @@ impl ChatView {
                 tr!("member.empty_description"),
                 cx,
             )
-            .into_any_element();
+            .widget();
         }
         if self.workspace_store.read(cx).view_only() {
             return crate::material::empty_state(
@@ -21,7 +21,7 @@ impl ChatView {
                 ),
                 cx,
             )
-            .into_any_element();
+            .widget();
         }
         if self.window_state.read(cx).compact {
             return crate::material::empty_state(
@@ -30,16 +30,16 @@ impl ChatView {
                 tr!("mobile.projects_help"),
                 cx,
             )
-            .into_any_element();
+            .widget();
         }
-        div().flex_1().into_any_element()
+        block().grow().widget()
     }
 }
 
 const RECENT_THREADS: usize = 3;
 
 impl ChatView {
-    pub(super) fn location(&self, cx: &App) -> Option<tcode_core::project::Project> {
+    pub(super) fn location(&self, cx: &ClientUi) -> Option<tcode_core::project::Project> {
         let store = self.workspace_store.read(cx);
         let id = self.session_id.as_deref()?;
         let project_id = store
@@ -49,7 +49,7 @@ impl ChatView {
         store.project(&project_id).cloned()
     }
 
-    pub(super) fn open_project_picker(&self, cx: &mut Context<Self>) {
+    pub(super) fn open_project_picker(&self, cx: &mut ModelCx<Self>) {
         let from = crate::store::DraftTarget {
             host: self.workspace_store.read(cx).host_key(),
             project_id: self
@@ -72,37 +72,37 @@ impl ChatView {
 
     pub(super) fn render_new_thread_page(
         &mut self,
-        composer: AnyElement,
-        shift: gpui::Pixels,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        composer: Widget,
+        shift: f32,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let seed = self.slogan_seed();
         let project = self.location(cx);
         let image_host = self.workspace_store.read(cx).image_host();
         let muted = cx.theme().muted_foreground;
         let slogan = &cx.theme().tokens.typography.xl;
         let words = |text: &str| {
-            div()
+            block()
                 .text_token(slogan)
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(600)
                 .fg(cx)
                 .child(fade_text(text.trim().to_owned()))
         };
-        let picker = |id: &'static str, lead: AnyElement, label: AnyElement| {
+        let picker = |id: &'static str, lead: Widget, label: Widget| {
             Button::new(id)
                 .motion(&self.motion)
-                .debug_selector(move || id.into())
+                .test_id(move || id.into())
                 .ghost()
                 .outline()
                 .chip()
                 .aria_label(tr!("chat.choose_project"))
                 .child(kids!(
-                    h_flex().gap_1p5().items_center(),
+                    hstack().gap(6.0).items_center(),
                     lead,
                     label,
-                    Icon::new(IconName::ChevronDown).size_3().text_color(muted)
+                    Icon::new(IconName::ChevronDown).size(12.0).ink(muted)
                 ))
-                .on_click(cx.listener(|this, _, _, cx| this.open_project_picker(cx)))
+                .on_activate(cx.handler(|this, _, _, cx| this.open_project_picker(cx)))
         };
 
         let add_project = self.workspace_store.read(cx).may_operate().then(|| {
@@ -112,30 +112,30 @@ impl ChatView {
                 .chip()
                 .aria_label(tr!("sidebar.add_project"))
                 .child(kids!(
-                    h_flex().gap_1p5().items_center(),
+                    hstack().gap(6.0).items_center(),
                     Icon::empty()
                         .path("icons/folder-plus.svg")
-                        .size_3p5()
-                        .text_color(muted),
+                        .size(14.0)
+                        .ink(muted),
                     crate::typography::body(fade_text(tr!("sidebar.add_project")), false, cx,)
                 ))
-                .on_click(cx.listener(|this, _, window, cx| {
+                .on_activate(cx.handler(|this, _, window, cx| {
                     crate::add_project_dialog::open(this.workspace_store.clone(), window, cx);
                 }))
         });
-        let title = h_flex()
+        let title = hstack()
             .flex_wrap()
             .justify_center()
             .items_center()
-            .gap_2()
+            .gap(8.0)
             .dbg("new-thread-title");
-        let hero = v_flex()
-            .w_full()
+        let hero = vstack()
+            .fill_width()
             .items_center()
-            .gap_3()
-            .pb_5()
-            .px(px(CONTENT_MIN_PADDING))
-            .pr(px(CONTENT_MIN_PADDING) + shift);
+            .gap(12.0)
+            .pad_bottom(20.0)
+            .pad_x(CONTENT_MIN_PADDING)
+            .pad_right(CONTENT_MIN_PADDING + shift);
         let hero = match project.as_ref().filter(|project| !project.quick_chat) {
             None => kids!(
                 hero,
@@ -144,16 +144,16 @@ impl ChatView {
                     seed
                 )))),
                 kids!(
-                    h_flex().items_center().gap_2(),
+                    hstack().items_center().gap(8.0),
                     picker(
                         "new-thread-kind",
                         Icon::empty()
                             .path("icons/message-square.svg")
-                            .size_3p5()
-                            .text_color(muted)
-                            .into_any_element(),
+                            .size(14.0)
+                            .ink(muted)
+                            .widget(),
                         crate::typography::body(fade_text(tr!("sidebar.quick_chat")), false, cx,)
-                            .into_any_element(),
+                            .widget(),
                     ),
                     ..add_project
                 )
@@ -167,32 +167,32 @@ impl ChatView {
                     kids!(title, if !before.trim().is_empty() => words(before), picker(
                             "new-thread-project",
                             crate::project_icon::artwork(image_host, project, 18.),
-                            words(&project.name).into_any_element(),
+                            words(&project.name).widget(),
                         ), if !after.trim().is_empty() => words(after)),
                 )
             }
         };
 
         kids!(
-            v_flex()
+            vstack()
                 .id_dbg("new-thread-page")
                 .grow_min_h()
-                .w_full()
+                .fill_width()
                 .justify_center()
-                .pb(px(48.)),
+                .pad_bottom(48.),
             hero,
             composer,
             ..self.render_recent_threads(project.as_ref(), shift, cx)
         )
-        .into_any_element()
+        .widget()
     }
 
     fn render_recent_threads(
         &self,
         project: Option<&tcode_core::project::Project>,
-        shift: gpui::Pixels,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+        shift: f32,
+        cx: &mut ModelCx<Self>,
+    ) -> Option<Widget> {
         let store = self.workspace_store.read(cx);
         let current = self.session_id.as_deref();
         let threads: Vec<_> = store
@@ -215,54 +215,54 @@ impl ChatView {
             let id = meta.id.clone();
             kids!(
                 crate::material::accessible_clickable(
-                    crate::material::selectable_row(h_flex(), false, false, cx)
-                        .w_full()
-                        .gap_3()
-                        .cursor_pointer()
+                    crate::material::selectable_row(hstack(), false, false, cx)
+                        .fill_width()
+                        .gap(12.0)
+                        .pointer()
                         .dbg(format!("new-thread-recent-{}", meta.id)),
                     ss!("new-thread-recent-{}", meta.id),
                     Role::Button,
                     meta.title.clone(),
                     cx,
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_activate(cx.handler(move |this, _, _, cx| {
                     let id = id.clone();
                     this.workspace_store
                         .update(cx, |store, cx| store.show_thread(id, cx));
                 })),
-                div()
+                block()
                     .grow_clip()
                     .text_body(false, cx)
                     .fg(cx)
                     .child(fade_text(meta.title.clone())),
-                div().flex_none().text_secondary(false, cx).child(fade_text(
+                block().fixed().text_secondary(false, cx).child(fade_text(
                     crate::time::humanize_ago(now.saturating_sub(meta.updated_at)),
                 ))
             )
-            .into_any_element()
+            .widget()
         });
         Some(
-            h_flex()
-                .w_full()
+            hstack()
+                .fill_width()
                 .justify_center()
-                .px(px(CONTENT_MIN_PADDING))
-                .pr(px(CONTENT_MIN_PADDING) + shift)
+                .pad_x(CONTENT_MIN_PADDING)
+                .pad_right(CONTENT_MIN_PADDING + shift)
                 .child(kids!(
-                    v_flex()
-                        .w_full()
-                        .max_w(px(CONTENT_MAX_WIDTH))
-                        .min_w_0()
-                        .pt_2()
-                        .gap_0p5()
+                    vstack()
+                        .fill_width()
+                        .max_width(CONTENT_MAX_WIDTH)
+                        .min_width(0.0)
+                        .pad_top(8.0)
+                        .gap(2.0)
                         .dbg("new-thread-recent"),
-                    div()
-                        .px(crate::material::selectable_row_inset(false))
-                        .pb_1()
+                    block()
+                        .pad_x(crate::material::selectable_row_inset(false))
+                        .pad_bottom(4.0)
                         .text_caption(cx)
                         .child(fade_text(tr!("chat.continue_recent"))),
                     ..rows
                 ))
-                .into_any_element(),
+                .widget(),
         )
     }
 }

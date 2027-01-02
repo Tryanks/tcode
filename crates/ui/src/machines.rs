@@ -1,5 +1,5 @@
+use crate::session::Subscription;
 use crate::ui_prelude::*;
-use gpui::Subscription;
 use tcode_client::host::{ClientHost, LocalGroup, WorkspacePreference};
 use tcode_client::pairing::PairedHost;
 use tcode_core::control::{RemoteChild, RemoteChildOp, RemoteChildState};
@@ -14,7 +14,7 @@ pub(crate) struct Directory {
     local_groups: Vec<LocalGroup>,
     saved: Vec<PairedHost>,
     refused: Vec<PairedHost>,
-    stores: Vec<(HostKey, Entity<WorkspaceStore>)>,
+    stores: Vec<(HostKey, Model<WorkspaceStore>)>,
     view: ScopeView,
 }
 
@@ -78,7 +78,7 @@ impl Directory {
         }
     }
 
-    pub(crate) fn set_stores(&mut self, stores: Vec<(HostKey, Entity<WorkspaceStore>)>) {
+    pub(crate) fn set_stores(&mut self, stores: Vec<(HostKey, Model<WorkspaceStore>)>) {
         self.stores = stores;
     }
 
@@ -102,11 +102,11 @@ impl Directory {
         &self.saved
     }
 
-    pub(crate) fn stores(&self) -> Vec<Entity<WorkspaceStore>> {
+    pub(crate) fn stores(&self) -> Vec<Model<WorkspaceStore>> {
         self.stores.iter().map(|(_, store)| store.clone()).collect()
     }
 
-    fn store_of(&self, id: &str) -> Option<Entity<WorkspaceStore>> {
+    fn store_of(&self, id: &str) -> Option<Model<WorkspaceStore>> {
         let host = if self.local.as_deref() == Some(id) {
             HostKey::Local
         } else {
@@ -146,7 +146,7 @@ impl Directory {
             .any(|group| groups.contains(group))
     }
 
-    pub(crate) fn invisible(&self, id: &str, cx: &App) -> bool {
+    pub(crate) fn invisible(&self, id: &str, cx: &ClientUi) -> bool {
         self.local() != Some(id)
             && (self.saved(id).is_some_and(crate::workspace::closed)
                 || self.refused(id)
@@ -156,40 +156,40 @@ impl Directory {
     }
 }
 
-pub(crate) fn share_group(one: &str, other: &str, cx: &App) -> bool {
+pub(crate) fn share_group(one: &str, other: &str, cx: &ClientUi) -> bool {
     crate::shell::machine_directory(cx)
         .is_some_and(|directory| directory.read(cx).share_group(one, other))
 }
 
-pub(crate) fn visible(cx: &App) -> Vec<HostKey> {
+pub(crate) fn visible(cx: &ClientUi) -> Vec<HostKey> {
     crate::shell::machine_directory(cx)
         .map(|directory| directory.read(cx).view().visible.clone())
         .unwrap_or_default()
 }
 
-pub(crate) fn hidden(id: &str, cx: &App) -> bool {
+pub(crate) fn hidden(id: &str, cx: &ClientUi) -> bool {
     crate::device::DevicePreferences::workspace(cx)
         .is_some_and(|workspace| crate::workspace::hidden(&workspace, id))
 }
 
-pub(crate) fn saved(id: &str, cx: &App) -> Option<PairedHost> {
+pub(crate) fn saved(id: &str, cx: &ClientUi) -> Option<PairedHost> {
     crate::shell::machine_directory(cx)?
         .read(cx)
         .saved(id)
         .cloned()
 }
 
-pub(crate) fn is_local(id: &str, cx: &App) -> bool {
+pub(crate) fn is_local(id: &str, cx: &ClientUi) -> bool {
     crate::shell::machine_directory(cx)
         .is_some_and(|directory| directory.read(cx).local() == Some(id))
 }
 
-pub(crate) fn invisible(id: &str, cx: &App) -> bool {
+pub(crate) fn invisible(id: &str, cx: &ClientUi) -> bool {
     crate::shell::machine_directory(cx)
         .is_some_and(|directory| directory.read(cx).invisible(id, cx))
 }
 
-pub(crate) fn openable(id: &str, cx: &App) -> bool {
+pub(crate) fn openable(id: &str, cx: &ClientUi) -> bool {
     !invisible(id, cx)
         && crate::shell::machine_directory(cx).is_some_and(|directory| {
             let directory = directory.read(cx);
@@ -203,15 +203,15 @@ pub(crate) fn openable(id: &str, cx: &App) -> bool {
 pub(crate) struct Machine {
     pub(crate) id: String,
     pub(crate) name: String,
-    pub(crate) store: Option<Entity<WorkspaceStore>>,
+    pub(crate) store: Option<Model<WorkspaceStore>>,
     pub(crate) connected: bool,
     pub(crate) last_connected: Option<u64>,
     pub(crate) invisible: bool,
 }
 
 pub(crate) fn group_machines(
-    store: &Entity<WorkspaceStore>,
-    cx: &mut App,
+    store: &Model<WorkspaceStore>,
+    cx: &mut ClientUi,
 ) -> Vec<tcode_protocol::GroupMachineInfo> {
     let Some(spaces) = crate::remote::spaces::for_store(store, cx) else {
         return Vec::new();
@@ -239,7 +239,7 @@ pub(crate) fn group_machines(
     machines
 }
 
-pub(crate) fn own_name(store: &Entity<WorkspaceStore>, cx: &mut App) -> Option<String> {
+pub(crate) fn own_name(store: &Model<WorkspaceStore>, cx: &mut ClientUi) -> Option<String> {
     group_machines(store, cx)
         .into_iter()
         .find(|machine| machine.this_machine)
@@ -248,14 +248,14 @@ pub(crate) fn own_name(store: &Entity<WorkspaceStore>, cx: &mut App) -> Option<S
         .filter(|name| !name.trim().is_empty())
 }
 
-fn named_by_store(store: &WorkspaceStore, cx: &App) -> Option<String> {
+fn named_by_store(store: &WorkspaceStore, cx: &ClientUi) -> Option<String> {
     match store.host_key() {
         HostKey::Local => crate::remote::local_machine_name(cx),
         HostKey::Remote(_) => store.remote_host_name().map(str::to_owned),
     }
 }
 
-pub(crate) fn host_title(store: &Entity<WorkspaceStore>, cx: &mut App) -> SharedString {
+pub(crate) fn host_title(store: &Model<WorkspaceStore>, cx: &mut ClientUi) -> SmolStr {
     let (own, full) = {
         let store = store.read(cx);
         (store.is_own(), store.scope().is_full())
@@ -269,14 +269,14 @@ pub(crate) fn host_title(store: &Entity<WorkspaceStore>, cx: &mut App) -> Shared
     store.read(cx).host_title()
 }
 
-pub(crate) fn machine(id: &str, cx: &App) -> Machine {
+pub(crate) fn machine(id: &str, cx: &ClientUi) -> Machine {
     resolve(id, None, cx)
 }
 
 pub(crate) fn machine_in_groups(
-    hosts: &[Entity<WorkspaceStore>],
+    hosts: &[Model<WorkspaceStore>],
     id: &str,
-    cx: &mut App,
+    cx: &mut ClientUi,
 ) -> Machine {
     let mut title = None;
     for host in hosts {
@@ -291,7 +291,7 @@ pub(crate) fn machine_in_groups(
     resolve(id, title, cx)
 }
 
-fn resolve(id: &str, group_title: Option<String>, cx: &App) -> Machine {
+fn resolve(id: &str, group_title: Option<String>, cx: &ClientUi) -> Machine {
     let directory = crate::shell::machine_directory(cx);
     let directory = directory.as_ref().map(|directory| directory.read(cx));
     let store = directory.and_then(|directory| directory.store_of(id));
@@ -322,7 +322,7 @@ fn resolve(id: &str, group_title: Option<String>, cx: &App) -> Machine {
 
 pub(crate) struct WithheldMachine;
 
-pub(crate) fn withheld_note(id: &str, name: &str, cx: &App) -> Option<String> {
+pub(crate) fn withheld_note(id: &str, name: &str, cx: &ClientUi) -> Option<String> {
     if hidden(id, cx) {
         Some(tr_s!("machines.hidden", machine = name))
     } else {
@@ -334,7 +334,7 @@ pub(crate) fn invisible_note(name: &str) -> String {
     tr_s!("machines.invisible", machine = name)
 }
 
-pub(crate) fn actor_label(actor: &str, machine: Option<&str>, cx: &App) -> String {
+pub(crate) fn actor_label(actor: &str, machine: Option<&str>, cx: &ClientUi) -> String {
     match machine {
         Some(machine) => {
             let name = self::machine(machine, cx).name;
@@ -352,8 +352,8 @@ pub(crate) fn open_thread(
     machine: &str,
     thread: &str,
     position: Option<u64>,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     window.dispatch_action(
         Box::new(crate::markdown::OpenMachineThreadAnchor {
@@ -372,7 +372,7 @@ pub(crate) enum Standing {
     MachineLeft,
 }
 
-pub(crate) fn standing(child: &RemoteChild, machine: &Machine, cx: &App) -> Standing {
+pub(crate) fn standing(child: &RemoteChild, machine: &Machine, cx: &ClientUi) -> Standing {
     if machine.connected
         && let Some(execution) = machine
             .store
@@ -398,7 +398,7 @@ pub(crate) fn notes(
     child: &RemoteChild,
     standing: Standing,
     machine: &Machine,
-    cx: &App,
+    cx: &ClientUi,
 ) -> Vec<String> {
     let name = machine.name.as_str();
     let mut notes = Vec::new();
@@ -433,10 +433,10 @@ impl Followed {
     pub(crate) fn follow<V: 'static>(
         &mut self,
         machines: impl IntoIterator<Item = String>,
-        changed: fn(&mut V, &mut Context<V>),
-        cx: &mut Context<V>,
+        changed: fn(&mut V, &mut ModelCx<V>),
+        cx: &mut ModelCx<V>,
     ) {
-        let stores: Vec<Entity<WorkspaceStore>> = machines
+        let stores: Vec<Model<WorkspaceStore>> = machines
             .into_iter()
             .filter_map(|machine| self::machine(&machine, cx).store)
             .collect();

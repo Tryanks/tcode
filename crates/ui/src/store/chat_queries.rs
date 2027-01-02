@@ -177,7 +177,7 @@ impl SubThreadState {
         }
     }
 
-    pub(crate) fn label(self) -> SharedString {
+    pub(crate) fn label(self) -> SmolStr {
         tr_s!(match self {
             Self::Unreachable => "machines.dispatch.unreachable",
             Self::MachineLeft => "machines.dispatch.machine_left",
@@ -249,12 +249,12 @@ impl SubThreadState {
         )
     }
 
-    pub(crate) fn dot(self, cx: &App) -> gpui::Hsla {
+    pub(crate) fn dot(self, cx: &ClientUi) -> fuju::Color {
         self.tone()
             .map_or(cx.theme().muted_foreground, |tone| tone.mark(cx))
     }
 
-    pub(crate) fn chip(self, cx: &App) -> gpui::Div {
+    pub(crate) fn chip(self, cx: &ClientUi) -> crate::scene::Block {
         let label = self.label();
         let Some(tone) = self.tone() else {
             return crate::material::quiet_status_chip(label, cx);
@@ -262,9 +262,9 @@ impl SubThreadState {
         let glyph = match self {
             Self::Starting | Self::Working => crate::widgets::Spinner::new()
                 .color(tone.foreground(cx))
-                .into_any_element(),
-            Self::Background => crate::widgets::BreathingDot::new(tone.mark(cx)).into_any_element(),
-            _ => crate::material::status_chip_dot(tone.mark(cx)).into_any_element(),
+                .widget(),
+            Self::Background => crate::widgets::BreathingDot::new(tone.mark(cx)).widget(),
+            _ => crate::material::status_chip_dot(tone.mark(cx)).widget(),
         };
         crate::material::status_chip_surface(cx)
             .child(glyph)
@@ -277,10 +277,10 @@ impl WorkspaceStore {
         &self,
         session_id: Option<&str>,
         entry_id: &str,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<MessageSource> {
         let held = self
-            .watched(session_id, Part::Timeline, cx)?
+            .watched(session_id, Part::Entries, cx)?
             .history
             .as_ref()?;
         let attribution = &held.attribution;
@@ -366,9 +366,9 @@ impl WorkspaceStore {
         &self,
         session_id: Option<&str>,
         entry_id: &str,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<MessageDelivery> {
-        self.watched(session_id, Part::Timeline, cx)?
+        self.watched(session_id, Part::Entries, cx)?
             .history
             .as_ref()?
             .attribution
@@ -381,9 +381,9 @@ impl WorkspaceStore {
         &self,
         session_id: Option<&str>,
         message_id: &str,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<history::Receipt> {
-        self.watched(session_id, Part::Timeline, cx)?
+        self.watched(session_id, Part::Entries, cx)?
             .history
             .as_ref()?
             .attribution
@@ -396,10 +396,10 @@ impl WorkspaceStore {
         &self,
         session_id: Option<&str>,
         message_id: &str,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<Arrival> {
         let held = self
-            .watched(session_id, Part::Timeline, cx)?
+            .watched(session_id, Part::Entries, cx)?
             .history
             .as_ref()?;
         if let Some(entry_id) = held.attribution.arrivals.get(message_id) {
@@ -428,7 +428,7 @@ impl WorkspaceStore {
         &self,
         session_id: Option<&str>,
         read: impl FnOnce(&Timeline) -> R,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<R> {
         self.thread_timeline(session_id, cx).map(read)
     }
@@ -437,7 +437,7 @@ impl WorkspaceStore {
         &self,
         session_id: Option<&str>,
         read: impl FnOnce(&Timeline) -> R,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<R> {
         self.watched(session_id, Part::Entries, cx)?
             .timeline
@@ -445,11 +445,19 @@ impl WorkspaceStore {
             .map(read)
     }
 
-    pub(crate) fn entries_revision_for(&self, session_id: Option<&str>, cx: &App) -> Option<u64> {
+    pub(crate) fn entries_revision_for(
+        &self,
+        session_id: Option<&str>,
+        cx: &ClientUi,
+    ) -> Option<u64> {
         Some(self.thread(session_id)?.watch(Part::Entries, cx))
     }
 
-    pub(crate) fn timeline_revision_for(&self, session_id: Option<&str>, cx: &App) -> Option<u64> {
+    pub(crate) fn timeline_revision_for(
+        &self,
+        session_id: Option<&str>,
+        cx: &ClientUi,
+    ) -> Option<u64> {
         Some(self.thread(session_id)?.watch(Part::Timeline, cx))
     }
 
@@ -475,7 +483,7 @@ impl WorkspaceStore {
         }
     }
 
-    pub fn draft_text_for(&self, session_id: Option<&str>, cx: &App) -> Option<&str> {
+    pub fn draft_text_for(&self, session_id: Option<&str>, cx: &ClientUi) -> Option<&str> {
         let status = self
             .thread_status(session_id, cx)
             .filter(|status| status.draft)?;
@@ -489,12 +497,16 @@ impl WorkspaceStore {
         )
     }
 
-    pub(crate) fn native_subagent_readonly_for(&self, session_id: Option<&str>, cx: &App) -> bool {
+    pub(crate) fn native_subagent_readonly_for(
+        &self,
+        session_id: Option<&str>,
+        cx: &ClientUi,
+    ) -> bool {
         self.thread_status(session_id, cx)
             .is_some_and(|status| status.conversation_read_only)
     }
 
-    pub fn composer_state_for(&self, session_id: Option<&str>, cx: &App) -> ComposerState {
+    pub fn composer_state_for(&self, session_id: Option<&str>, cx: &ClientUi) -> ComposerState {
         let mut state = snapshots::composer_state(
             self.thread_status(session_id, cx),
             &self.settings_replica,
@@ -504,7 +516,7 @@ impl WorkspaceStore {
         state
     }
 
-    pub fn append_to_composer(&mut self, session_id: String, text: String, cx: &mut Context<Self>) {
+    pub fn append_to_composer(&mut self, session_id: String, text: String, cx: &mut ModelCx<Self>) {
         let pending = self.composer_appends.entry(session_id).or_default();
         if !pending.is_empty() {
             pending.push_str("\n\n");
@@ -513,10 +525,10 @@ impl WorkspaceStore {
         cx.emit(StoreChange {
             topic: TopicKind::SessionStatus,
         });
-        cx.notify();
+        cx.changed();
     }
 
-    pub fn composer_text_waiting_for(&self, session_id: Option<&str>, cx: &App) -> bool {
+    pub fn composer_text_waiting_for(&self, session_id: Option<&str>, cx: &ClientUi) -> bool {
         self.thread_status(session_id, cx).is_some_and(|status| {
             self.composer_appends.contains_key(&status.session_id)
                 || self.native_rewind_prefills.contains_key(&status.session_id)
@@ -526,7 +538,7 @@ impl WorkspaceStore {
     pub fn take_composer_append_for(
         &mut self,
         session_id: Option<&str>,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<String> {
         let session_id = self.thread_status(session_id, cx)?.session_id.clone();
         self.composer_appends.remove(&session_id)
@@ -535,7 +547,7 @@ impl WorkspaceStore {
     pub fn take_native_rewind_prefill_for(
         &mut self,
         session_id: Option<&str>,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<RewindPrefill> {
         let session_id = self.thread_status(session_id, cx)?.session_id.clone();
         self.native_rewind_prefills.remove(&session_id)
@@ -545,7 +557,7 @@ impl WorkspaceStore {
         &self,
         session_id: Option<&str>,
         read: impl FnOnce(&TerminalWorkspace) -> R,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<R> {
         let status = self.thread_status(session_id, cx)?;
         let workspace = TerminalWorkspace::from_replica(status, |id| self.client_terminal(id));
@@ -556,7 +568,7 @@ impl WorkspaceStore {
         &self,
         session_id: Option<&str>,
         terminal_id: u64,
-        cx: &App,
+        cx: &ClientUi,
     ) -> bool {
         self.space_allows(|policy| policy.terminals)
             && self.thread_status(session_id, cx).is_some_and(|status| {
@@ -569,7 +581,7 @@ impl WorkspaceStore {
         &self,
         session_id: Option<&str>,
         terminal_id: u64,
-        cx: &App,
+        cx: &ClientUi,
     ) -> bool {
         self.thread_status(session_id, cx).is_some_and(|status| {
             let mut commands = status.command_terminals.iter();
@@ -592,7 +604,7 @@ impl WorkspaceStore {
     pub fn chat_active_session_for(
         &self,
         session_id: Option<&str>,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<(String, PathBuf, bool)> {
         self.thread_status(session_id, cx)
             .map(|status| (status.title.clone(), status.cwd.clone(), status.draft))
@@ -614,7 +626,7 @@ impl WorkspaceStore {
         &self,
         session_id: Option<&str>,
         turn: usize,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<String> {
         let status = self.thread_status(session_id, cx)?;
         let pair = self
@@ -624,30 +636,11 @@ impl WorkspaceStore {
             return status.requested_model.clone();
         };
         let owner = self
-            .thread_timeline(session_id, cx)?
+            .watched(session_id, Part::Entries, cx)?
+            .timeline
+            .as_ref()?
             .dual_role_at(&pair.id, turn);
         dual_seat(dual, owner).model.clone()
-    }
-
-    pub fn chat_turn_changes_for(
-        &self,
-        session_id: Option<&str>,
-        turn: usize,
-        cx: &App,
-    ) -> (Vec<agent::FileChange>, agent::ChangeCompleteness) {
-        self.with_timeline_for(
-            session_id,
-            |timeline| {
-                timeline
-                    .turns
-                    .get(turn)
-                    .and_then(|turn| turn.changes.as_ref())
-                    .map(|changes| (changes.changes.clone(), changes.completeness))
-            },
-            cx,
-        )
-        .flatten()
-        .unwrap_or((Vec::new(), agent::ChangeCompleteness::Partial))
     }
 
     pub fn chat_rewind_target_for(
@@ -655,14 +648,14 @@ impl WorkspaceStore {
         session_id: Option<&str>,
         turn: usize,
         steer: Option<&str>,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<RewindTarget> {
         let status = self
             .thread_status(session_id, cx)
             .filter(|_| !self.view_only)?;
         let mut rewind = status.rewind.clone()?;
         let absolute = self.absolute_turn_for(session_id, turn);
-        let (checkpoint_id, later_turns, started, returns, undo_open) = self.with_timeline_for(
+        let (checkpoint_id, later_turns, started, returns, undo_open) = self.with_entries_for(
             session_id,
             |timeline| {
                 let undo_open = timeline.entries.iter().any(|entry| {
@@ -790,13 +783,13 @@ impl WorkspaceStore {
         &self,
         session_id: Option<&str>,
         turn: usize,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<ForkTarget> {
         let fork = self
             .thread_status(session_id, cx)
             .filter(|_| !self.view_only)?
             .fork_at?;
-        let checkpoint_id = self.with_timeline_for(
+        let checkpoint_id = self.with_entries_for(
             session_id,
             |timeline| {
                 if fork.left_only && timeline.left_session(turn).is_none() {
@@ -818,7 +811,7 @@ impl WorkspaceStore {
         self.preview.client_id()
     }
 
-    pub fn harness_name_for(&self, session_id: Option<&str>, cx: &App) -> String {
+    pub fn harness_name_for(&self, session_id: Option<&str>, cx: &ClientUi) -> String {
         let Some(status) = self.thread_status(session_id, cx) else {
             return tr_s!("providers.harness.unnamed");
         };
@@ -861,7 +854,7 @@ impl WorkspaceStore {
         steer: Option<String>,
         checkpoint_id: String,
         mode: agent::RewindMode,
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) -> Task<Result<agent::RewindPreviewResult, String>> {
         let command = self.command(
             Command::PreviewRewind {
@@ -884,7 +877,7 @@ impl WorkspaceStore {
         &self,
         session_id: String,
         question: String,
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) -> Task<Result<agent::SideAnswer, tcode_protocol::ProtocolError>> {
         let command = self.command(
             Command::AskSideQuestion {
@@ -907,7 +900,7 @@ impl WorkspaceStore {
         &self,
         session_id: String,
         task_id: String,
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) -> Task<Option<agent::BackgroundOutput>> {
         let command = self.command(
             Command::ReadBackgroundOutput {
@@ -932,7 +925,7 @@ impl WorkspaceStore {
     pub fn chat_git_controls_for(
         &self,
         session_id: Option<&str>,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<(QuickAction, Vec<MenuItem>)> {
         if self.view_only() {
             return None;
@@ -948,7 +941,7 @@ impl WorkspaceStore {
         })
     }
 
-    pub fn chat_git_error_for(&self, session_id: Option<&str>, cx: &App) -> Option<String> {
+    pub fn chat_git_error_for(&self, session_id: Option<&str>, cx: &ClientUi) -> Option<String> {
         self.thread_git(session_id, cx)?.error.clone()
     }
 
@@ -956,7 +949,7 @@ impl WorkspaceStore {
         &self,
         session_id: Option<&str>,
         included: Option<Vec<String>>,
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) -> Task<Result<String, String>> {
         extract_query!(
             self,
@@ -971,7 +964,7 @@ impl WorkspaceStore {
         &self,
         session_id: &str,
         query: String,
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) -> Task<Result<Vec<tcode_protocol::MessageMark>, String>> {
         extract_query!(
             self,
@@ -985,7 +978,7 @@ impl WorkspaceStore {
     pub(crate) fn thread_turn_marks(
         &self,
         session_id: &str,
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) -> Task<Result<Vec<tcode_core::turn_marks::TurnMark>, String>> {
         extract_query!(
             self,
@@ -1003,11 +996,19 @@ impl WorkspaceStore {
                 .map_or(0, |thread| thread.turn_offset)
     }
 
-    pub fn session_plan_for(&self, session_id: Option<&str>, cx: &App) -> Option<&SessionPlan> {
+    pub fn session_plan_for(
+        &self,
+        session_id: Option<&str>,
+        cx: &ClientUi,
+    ) -> Option<&SessionPlan> {
         self.watched(session_id, Part::Status, cx)?.plan.as_ref()
     }
 
-    pub fn session_status_for(&self, session_id: Option<&str>, cx: &App) -> Option<&SessionStatus> {
+    pub fn session_status_for(
+        &self,
+        session_id: Option<&str>,
+        cx: &ClientUi,
+    ) -> Option<&SessionStatus> {
         self.thread_status(session_id, cx)
     }
 
@@ -1015,7 +1016,7 @@ impl WorkspaceStore {
         &self,
         session_id: Option<&str>,
         task: Option<&str>,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<Instant> {
         let thread = self.watched(session_id, Part::Status, cx)?;
         let (_, seen) = thread.stops_seen.get(&task.map(str::to_owned))?;

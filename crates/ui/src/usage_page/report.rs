@@ -58,13 +58,13 @@ struct Row {
 }
 
 pub(super) struct Part<'a> {
-    pub(super) store: &'a Entity<WorkspaceStore>,
-    pub(super) name: &'a SharedString,
+    pub(super) store: &'a Model<WorkspaceStore>,
+    pub(super) name: &'a SmolStr,
     pub(super) report: &'a UsageReport,
 }
 
 pub(super) struct Line<'a> {
-    pub(super) name: SharedString,
+    pub(super) name: SmolStr,
     pub(super) usage: &'a UsageTotals,
     pub(super) buckets: &'a [UsageTotals],
 }
@@ -96,7 +96,7 @@ impl<'a> Sheet<'a> {
         parts: &'a [Part<'a>],
         boundaries: &'a [u64],
         since_first_use: bool,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Self {
         let mut total = UsageTotals::default();
         let mut buckets = vec![UsageTotals::default(); boundaries.len().saturating_sub(1)];
@@ -168,7 +168,7 @@ impl<'a> Sheet<'a> {
 }
 
 impl UsagePage {
-    pub(super) fn report(&self, narrow: bool, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn report(&self, narrow: bool, cx: &mut ModelCx<Self>) -> crate::scene::Block {
         let hosts: Vec<_> = self
             .shown(cx)
             .into_iter()
@@ -178,7 +178,7 @@ impl UsagePage {
             })
             .collect();
         let several = hosts.len() > 1;
-        let on = |name: &SharedString, text: String| {
+        let on = |name: &SmolStr, text: String| {
             if several {
                 format!("{name} · {text}")
             } else {
@@ -187,9 +187,9 @@ impl UsagePage {
         };
         let mut scanning = false;
         let mut loading = false;
-        let mut failures = v_flex().gap_1();
-        let mut pricing = v_flex().gap_1();
-        let mut sources = v_flex().gap_1().text_secondary(narrow, cx);
+        let mut failures = vstack().gap(4.0);
+        let mut pricing = vstack().gap(4.0);
+        let mut sources = vstack().gap(4.0).text_secondary(narrow, cx);
         let mut parts = Vec::new();
         for (store, name) in &hosts {
             let host = store.read(cx);
@@ -275,11 +275,11 @@ impl UsagePage {
         } else {
             None
         };
-        let body = v_flex()
-            .gap_3()
+        let body = vstack()
+            .gap(12.0)
             .children(progress.map(|progress| {
-                h_flex()
-                    .gap_2()
+                hstack()
+                    .gap(8.0)
                     .text_caption(cx)
                     .child(crate::widgets::spinner::Spinner::new().xsmall())
                     .child(progress)
@@ -326,18 +326,18 @@ impl UsagePage {
             Choices::Segments,
             |this, group, cx| {
                 this.group = group;
-                cx.notify();
+                cx.changed();
             },
             cx,
         );
         body.child(chart)
             .child(breakdown)
-            .child(h_flex().pt_1().child(tabs))
+            .child(hstack().pad_top(4.0).child(tabs))
             .child(self.details(&sheet, narrow, cx))
             .child(sources)
     }
 
-    fn breakdown(&self, total: &UsageTotals, narrow: bool, cx: &App) -> gpui::Div {
+    fn breakdown(&self, total: &UsageTotals, narrow: bool, cx: &ClientUi) -> crate::scene::Block {
         let t = total.tokens;
         let mut parts = vec![
             (
@@ -363,10 +363,10 @@ impl UsagePage {
         {
             parts.push((ts!("unsplit"), None, Some(c.unsplit_usd)));
         }
-        let mut bar = h_flex().w_full().h(px(6.)).rounded_full().overflow_hidden();
-        let mut labels = h_flex().w_full().flex_wrap().gap_y_2();
+        let mut bar = hstack().fill_width().height(6.).pill().clip();
+        let mut labels = hstack().fill_width().flex_wrap().gap_y(8.0);
         let sum = self.view.amount(total);
-        let width = gpui::relative(if narrow { 0.5 } else { 1. / parts.len() as f32 });
+        let width = crate::scene::fraction(if narrow { 0.5 } else { 1. / parts.len() as f32 });
         for (i, (label, count, cost)) in parts.into_iter().enumerate() {
             let color = cx.theme().series(i);
             let (value, display) = if self.view == View::Cost {
@@ -376,28 +376,28 @@ impl UsagePage {
             };
             if value > 0. && sum > 0. {
                 bar = bar.child(
-                    div()
-                        .h_full()
-                        .w(gpui::relative((value / sum) as f32))
-                        .bg(color),
+                    block()
+                        .fill_height()
+                        .width(crate::scene::fraction((value / sum) as f32))
+                        .background(color),
                 );
             }
             labels = labels.child(kids!(
-                v_flex().w(width).gap_1(),
+                vstack().width(width).gap(4.0),
                 kids!(
-                    h_flex().gap_1().text_caption(cx),
-                    div().size(px(7.)).rounded_full().bg(color),
+                    hstack().gap(4.0).text_caption(cx),
+                    block().size(7.).pill().background(color),
                     label
                 ),
-                div()
+                block()
                     .text_meta_mono(narrow, cx)
                     .child(display.unwrap_or_else(|| ts!("missing")))
             ));
         }
-        kids!(v_flex().gap_2(), labels, bar)
+        kids!(vstack().gap(8.0), labels, bar)
     }
 
-    fn details(&self, sheet: &Sheet, narrow: bool, cx: &App) -> gpui::Div {
+    fn details(&self, sheet: &Sheet, narrow: bool, cx: &ClientUi) -> crate::scene::Block {
         let mut rows: Vec<Row> = match self.group {
             Group::Models => sheet
                 .models()
@@ -472,10 +472,10 @@ impl UsagePage {
             }),
             _ => None,
         };
-        let mut table = v_flex().w_full();
+        let mut table = vstack().fill_width();
         for (index, row) in rows.into_iter().enumerate() {
             let usage = &row.usage;
-            let mut label = v_flex().grow_min().child(fade_text(row.label));
+            let mut label = vstack().grow_min().child(fade_text(row.label));
             if self.view == View::Cost
                 && let Some(cost) = usage.cost
                 && cost.unpriced_records > 0
@@ -495,20 +495,20 @@ impl UsagePage {
                 Button::new(("usage-price", index))
                     .outline_xs()
                     .label(t_if!(custom, "edit_price", "set_price"))
-                    .on_click(move |_, window, cx| {
+                    .on_activate(move |_, window, cx| {
                         prices::open(host.clone(), model.clone(), window, cx)
                     })
             });
-            let amount = div()
+            let amount = block()
                 .text_meta_mono(narrow, cx)
                 .child(self.view.display(usage));
-            let sessions = div()
+            let sessions = block()
                 .text_caption(cx)
                 .child(ts!("sessions", count = usage.sessions));
-            let line = kids!(h_flex().w_full().gap_2().py_2(), label, ..edit,
-                if !narrow => sessions.w(px(115.)).text_right(),
-                amount.w(px(if narrow {78.} else {105.})).text_right());
-            table = table.child(line.border_b_1().border_color(cx.theme().border));
+            let line = kids!(hstack().fill_width().gap(8.0).pad_y(8.0), label, ..edit,
+                if !narrow => sessions.width(115.).text_right(),
+                amount.width(if narrow {78.} else {105.}).text_right());
+            table = table.child(line.border_bottom(1.).border_color(cx.theme().border));
         }
         table
     }

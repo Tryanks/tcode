@@ -1,38 +1,30 @@
 use crate::ui_prelude::*;
-use std::cell::RefCell;
-use std::collections::HashSet;
-use std::panic::Location;
 use std::time::Duration;
 
 use crate::sizing::{Sizable, Size};
-use gpui::{GlobalElementId, Hsla, RenderOnce, Transformation, percentage};
-use gpui_base::motion::{Easing, IterationCount, Keyframe, Keyframes, Timing, animate_keyframes};
 
-#[derive(IntoElement)]
+use crate::scene::Control;
+use fuju::Color;
 pub struct Spinner {
     size: Option<Size>,
-    color: Option<Hsla>,
-    at: &'static Location<'static>,
+    color: Option<Color>,
 }
 
 impl Spinner {
-    #[track_caller]
     pub fn new() -> Self {
         Self {
             size: None,
             color: None,
-            at: Location::caller(),
         }
     }
 
-    pub fn color(mut self, color: Hsla) -> Self {
+    pub fn color(mut self, color: Color) -> Self {
         self.color = Some(color);
         self
     }
 }
 
 impl Default for Spinner {
-    #[track_caller]
     fn default() -> Self {
         Self::new()
     }
@@ -45,74 +37,19 @@ impl Sizable for Spinner {
     }
 }
 
-type Look = (Option<Size>, Option<Hsla>);
-
-thread_local! {
-    static TAKEN: RefCell<HashSet<(GlobalElementId, usize)>> = RefCell::default();
-}
-
-impl RenderOnce for Spinner {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let look: Look = (self.size, self.color);
-        window.with_global_id(ElementId::CodeLocation(*self.at), |made, window| {
-            let (nth, first) = TAKEN.with(|taken| {
-                let mut taken = taken.borrow_mut();
-                let first = taken.is_empty();
-                let nth = (0..)
-                    .find(|nth| taken.insert((made.clone(), *nth)))
-                    .expect("a free place");
-                (nth, first)
-            });
-            if first {
-                window.defer(cx, |_, _| TAKEN.with(|taken| taken.borrow_mut().clear()));
-            }
-            window.with_global_id(ElementId::Integer(nth as u64), |id, window| {
-                window.with_element_state(id, |held: Option<(Look, Entity<SpinnerView>)>, _| {
-                    let view = match held {
-                        Some((held, view)) => {
-                            if held != look {
-                                view.update(cx, |view, cx| {
-                                    (view.size, view.color) = look;
-                                    cx.notify();
-                                });
-                            }
-                            view
-                        }
-                        None => cx.new(|_| SpinnerView {
-                            size: look.0,
-                            color: look.1,
-                        }),
-                    };
-                    (view.clone(), (look, view))
-                })
-            })
-        })
-    }
-}
-
-struct SpinnerView {
-    size: Option<Size>,
-    color: Option<Hsla>,
-}
-
-impl Render for SpinnerView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let turn = animate_keyframes(
-            "spinner-turn",
-            &Keyframes::try_new([Keyframe::new(0., 0.), Keyframe::new(1., 1.)])
-                .expect("two ordered endpoints"),
-            Timing::new(Duration::from_millis(800))
-                .iterations(IterationCount::Infinite)
-                .ease(Easing::EaseInOut),
-            window,
-            cx,
-        )
-        .value;
-        div().child(
-            Icon::new(IconName::Loader)
-                .when_some(self.size, |icon, size| icon.with_size(size))
-                .when_some(self.color, |icon, color| icon.text_color(color))
-                .transform(Transformation::rotate(percentage(turn))),
+impl Control for Spinner {
+    fn compose(self, _: &mut Surface, _: &mut ClientUi) -> impl IntoWidget {
+        Widget::cycle(
+            Duration::from_millis(800),
+            0.,
+            (self.size, self.color),
+            |(size, color), turn, _| {
+                Icon::new(IconName::Loader)
+                    .when_some(size, |icon, size| icon.with_size(size))
+                    .when_some(color, |icon, color| icon.ink(color))
+                    .rotate(std::f32::consts::TAU * fuju::Easing::EaseInOut.sample(turn))
+                    .into_block()
+            },
         )
     }
 }

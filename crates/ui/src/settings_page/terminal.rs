@@ -15,13 +15,13 @@ pub(super) struct TerminalSection {
 }
 
 impl TerminalSection {
-    pub(super) fn new(window: &mut Window, cx: &mut Context<SettingsPage>) -> Self {
-        let state = cx.new(|cx| InputState::new(window, cx));
+    pub(super) fn new(window: &mut Surface, cx: &mut ModelCx<SettingsPage>) -> Self {
+        let state = cx.model(|cx| InputState::new(window, cx));
         let subscription =
             cx.subscribe_in(&state, window, |page, _, event, window, cx| match event {
                 InputEvent::Change => {
                     page.terminal.error = None;
-                    cx.notify();
+                    cx.changed();
                 }
                 InputEvent::PressEnter { .. } => page.apply_shell(window, cx),
                 _ => {}
@@ -36,7 +36,7 @@ impl TerminalSection {
         }
     }
 
-    pub(super) fn hydrate(&mut self, saved: String, window: &mut Window, cx: &mut App) {
+    pub(super) fn hydrate(&mut self, saved: String, window: &mut Surface, cx: &mut ClientUi) {
         let value = self.input.state.read(cx).value();
         if value == saved {
             self.input.pushed = saved;
@@ -47,7 +47,7 @@ impl TerminalSection {
 }
 
 impl SettingsPage {
-    fn apply_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply_shell(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let store = self.store.read(cx);
         let value = self.terminal.input.state.read(cx).value().trim().to_owned();
         let shell = (!value.is_empty()).then(|| value.clone());
@@ -75,12 +75,12 @@ impl SettingsPage {
                 Ok(_) => page.terminal.input.push(value, window, cx),
                 Err(error) => page.terminal.error = Some(error),
             }
-            cx.notify();
+            cx.changed();
         });
-        cx.notify();
+        cx.changed();
     }
 
-    pub(super) fn render_terminal(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn render_terminal(&mut self, cx: &mut ModelCx<Self>) -> crate::scene::Block {
         let ready =
             self.store.read(cx).can_manage_host() && self.store.read(cx).settings_hydrated();
         if ready && self.terminal.shells.is_none() && !self.terminal.loading {
@@ -89,7 +89,7 @@ impl SettingsPage {
             cx.spawn_then(query, |page, result, cx| {
                 page.terminal.shells = Some(result);
                 page.terminal.loading = false;
-                cx.notify();
+                cx.changed();
             });
         }
         let compact = self.window_state.read(cx).compact;
@@ -106,7 +106,7 @@ impl SettingsPage {
         let reset = reset_action(
             "reset-terminal-shell",
             !disabled && (!saved.is_empty() || !draft.is_empty()),
-            cx.listener(|page, _, window, cx| {
+            cx.handler(|page, _, window, cx| {
                 page.terminal
                     .input
                     .state
@@ -123,8 +123,8 @@ impl SettingsPage {
             Some(shells) if !compact => t!("detected", shell = shells.automatic.clone()),
             _ => t!("automatic"),
         };
-        let mut controls = h_flex().w_full().gap_2().child(
-            div().grow_min().child(
+        let mut controls = hstack().fill_width().gap(8.).child(
+            block().grow_min().child(
                 Input::new(state)
                     .aria_label(t!("path"))
                     .placeholder(placeholder)
@@ -176,10 +176,10 @@ impl SettingsPage {
                 .label(t!("apply"))
                 .loading(self.terminal.saving)
                 .disabled(disabled || draft.trim() == saved)
-                .on_click(cx.listener(|page, _, window, cx| page.apply_shell(window, cx))),
+                .on_activate(cx.handler(|page, _, window, cx| page.apply_shell(window, cx))),
         );
         let mut row = crate::material::group_row_stacked(cx)
-            .dbg("settings-terminal-shell-row")
+            .test_id(|| "settings-terminal-shell-row".into())
             .child(row_labels(
                 t!("path"),
                 Some(t!("description").into()),
@@ -194,9 +194,9 @@ impl SettingsPage {
                 _ => t!("failure", error = error.message.clone()),
             };
             row = row.child(
-                div()
+                block()
                     .text_secondary(compact, cx)
-                    .text_color(cx.theme().danger_foreground)
+                    .ink(cx.theme().danger_foreground)
                     .child(message),
             );
         } else if compact
@@ -215,12 +215,8 @@ impl SettingsPage {
                 cx,
             ));
         }
-        v_flex()
-            .child(settings_group(
-                t!("section"),
-                vec![row.into_any_element()],
-                cx,
-            ))
+        vstack()
+            .child(settings_group(t!("section"), vec![row.widget()], cx))
             .child(footnote(t!("scope"), compact, cx))
     }
 }

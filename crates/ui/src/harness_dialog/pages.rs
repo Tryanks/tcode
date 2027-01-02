@@ -3,19 +3,19 @@ impl HarnessDialog {
     pub(super) fn render_profile(
         &mut self,
         profile_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let store = self.store.read(cx);
         let Some(description) = describe(store, &self.harness) else {
-            return crate::material::empty_row(tr!("composer.loading"), cx).into_any_element();
+            return crate::material::empty_row(tr!("composer.loading"), cx).widget();
         };
         let builtin = profile_id == self.builtin_id();
         let endpoint = self.is_endpoint_profile(cx);
         let own = store.provider_profile_own_settings(&profile_id);
         let home = store.provider_profile_settings(&profile_id).home_path;
         let local = !store.is_remote();
-        let mut column = v_flex().w_full().gap(crate::material::section_gap(cx));
+        let mut column = vstack().fill_width().gap(crate::material::section_gap(cx));
         let trouble = store
             .provider_profile_snapshot(&profile_id)
             .filter(|snapshot| {
@@ -33,7 +33,7 @@ impl HarnessDialog {
             column = column.child(
                 crate::material::notice(crate::material::StatusTone::Warning, cx)
                     .dbg("harness-banner-profile")
-                    .child(div().grow_min().text_secondary(false, cx).child(trouble)),
+                    .child(block().grow_min().text_secondary(false, cx).child(trouble)),
             );
         }
         column = column.children(if endpoint {
@@ -62,16 +62,16 @@ impl HarnessDialog {
                     ts!("config_dir"),
                     Some(shown),
                     local.then(|| {
-                        h_flex()
-                            .w_full()
+                        hstack()
+                            .fill_width()
                             .justify_end()
                             .child(
                                 Button::new("harness-reveal-home")
                                     .ghost_xs()
                                     .label(tr!("chat.reveal_in_file_manager"))
-                                    .on_click(move |_, _, cx| crate::host_file::reveal(&home, cx)),
+                                    .on_activate(move |_, _, cx| cx.reveal_path(&home)),
                             )
-                            .into_any_element()
+                            .widget()
                     }),
                     cx,
                 ));
@@ -100,11 +100,11 @@ impl HarnessDialog {
         let env = self.profile_env(window, cx);
         let unreadable = self.secrets_unreadable(cx);
         advanced.push(
-            v_flex()
-                .w_full()
-                .px(px(crate::material::CARD_INSET))
-                .py(px(10.))
-                .gap_1()
+            vstack()
+                .fill_width()
+                .pad_x(crate::material::CARD_INSET)
+                .pad_y(10.)
+                .gap(4.0)
                 .child(row_labels(
                     if endpoint {
                         ts!("other_env")
@@ -118,7 +118,7 @@ impl HarnessDialog {
                 ))
                 .children(unreadable)
                 .child(env)
-                .into_any_element(),
+                .widget(),
         );
         column = column.child(self.group(Some(ts!("advanced")), advanced, cx));
         if !builtin {
@@ -133,16 +133,16 @@ impl HarnessDialog {
                 title,
                 body,
                 ts!("delete"),
-                cx.listener(move |this, _, window, cx| this.confirm_delete(id.clone(), window, cx)),
+                cx.handler(move |this, _, window, cx| this.confirm_delete(id.clone(), window, cx)),
                 cx,
             ));
         }
-        column.into_any_element()
+        column.widget()
     }
 
-    pub(super) fn render_add(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_add(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> Widget {
         let endpoint_page = self.page == Page::AddEndpoint;
-        let mut column = v_flex().w_full().gap_3();
+        let mut column = vstack().fill_width().gap(12.0);
         let presets = self.presets(cx);
         if endpoint_page {
             let mut tabs = TabBar::new("harness-presets").segmented();
@@ -150,20 +150,20 @@ impl HarnessDialog {
                 tabs = tabs.item(
                     TabItem::new(("harness-preset", index), preset.name.clone())
                         .selected(self.preset == Some(index))
-                        .on_click(cx.listener(move |this, _, window, cx| {
+                        .on_activate(cx.handler(move |this, _, window, cx| {
                             this.preset = Some(index);
                             this.seed_preset(window, cx);
-                            cx.notify();
+                            cx.changed();
                         })),
                 );
             }
             tabs = tabs.item(
                 TabItem::new("harness-preset-custom", ts!("custom"))
                     .selected(self.preset.is_none())
-                    .on_click(cx.listener(|this, _, window, cx| {
+                    .on_activate(cx.handler(|this, _, window, cx| {
                         this.preset = None;
                         this.seed_preset(window, cx);
-                        cx.notify();
+                        cx.changed();
                     })),
             );
             column = column.child(tabs).child(crate::typography::secondary(
@@ -223,25 +223,25 @@ impl HarnessDialog {
                 tr_s!("providers.inherit_config"),
                 self.inherit_config,
                 self.compact(),
-                cx.listener(|this, checked: &bool, _, cx| {
+                cx.handler(|this, checked: &bool, _, cx| {
                     this.inherit_config = *checked;
-                    cx.notify();
+                    cx.changed();
                 }),
             )
-            .into_any_element(),
+            .widget(),
         );
         column = column.child(crate::material::grouped(rows, cx));
         if let Some(error) = self.add_error.clone() {
             column = column.child(
-                div()
+                block()
                     .text_secondary(false, cx)
-                    .text_color(cx.theme().danger_foreground)
+                    .ink(cx.theme().danger_foreground)
                     .child(error),
             );
         }
         column
             .child(
-                h_flex().w_full().justify_end().gap_2().child(
+                hstack().fill_width().justify_end().gap(8.0).child(
                     Button::new_dbg("harness-add")
                         .primary_sm()
                         .loading(self.adding)
@@ -250,9 +250,9 @@ impl HarnessDialog {
                         } else {
                             tr!("providers.login.sign_in")
                         })
-                        .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
+                        .on_activate(cx.handler(|this, _, window, cx| this.add(window, cx))),
                 ),
             )
-            .into_any_element()
+            .widget()
     }
 }

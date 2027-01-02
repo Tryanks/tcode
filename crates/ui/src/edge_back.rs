@@ -1,19 +1,18 @@
 use crate::ui_prelude::*;
 use std::time::Duration;
 
-use gpui::{Point, TouchPhase};
-use gpui_base::motion::{Spring, spring};
+use crate::motion::{Spring, spring};
 
 #[derive(Default)]
 pub(crate) struct BackProgress {
-    pub travel: Pixels,
+    pub travel: f32,
     pub velocity: f32,
-    pub width: Pixels,
+    pub width: f32,
 }
 
 impl BackProgress {
     pub fn progress(&self) -> f32 {
-        (f32::from(self.travel) / f32::from(self.width).max(1.)).clamp(0., 1.)
+        (self.travel / self.width.max(1.)).clamp(0., 1.)
     }
 
     pub fn past_threshold(&self) -> bool {
@@ -21,23 +20,23 @@ impl BackProgress {
     }
 
     pub fn commits(&self) -> bool {
-        self.past_threshold() || (self.travel >= px(32.) && self.velocity >= 600.)
+        self.past_threshold() || (self.travel >= 32. && self.velocity >= 600.)
     }
 
-    pub fn offset(progress: f32, extent: Pixels) -> Pixels {
+    pub fn offset(progress: f32, extent: f32) -> f32 {
         extent * progress.clamp(0., 1.)
     }
 }
 
 pub(crate) const SETTLE: Duration = Duration::from_millis(200);
-pub(crate) const EDGE_WIDTH: Pixels = px(20.);
+pub(crate) const EDGE_WIDTH: f32 = 20.;
 
 pub(crate) fn settle(
-    id: impl Into<gpui_base::motion::TransitionId>,
+    id: impl Into<crate::scene::ViewKey>,
     progress: f32,
     dragging: bool,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) -> f32 {
     spring(
         id,
@@ -46,21 +45,4 @@ pub(crate) fn settle(
         window,
         cx,
     )
-}
-
-pub(crate) fn catch_fling(origin: Point<Pixels>, window: &mut Window, cx: &mut App) {
-    window.defer(cx, move |window, cx| {
-        for phase in [TouchPhase::Started, TouchPhase::Cancelled] {
-            window.dispatch_event(
-                gpui::PlatformInput::Touch(gpui::TouchEvent {
-                    id: gpui::TouchId(u64::MAX),
-                    phase,
-                    position: origin,
-                    predicted_position: None,
-                    force: None,
-                }),
-                cx,
-            );
-        }
-    });
 }

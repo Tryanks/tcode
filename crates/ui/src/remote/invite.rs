@@ -15,9 +15,9 @@ pub(super) enum InviteTo {
 
 struct Target {
     to: InviteTo,
-    label: SharedString,
-    detail: Option<SharedString>,
-    machines: Vec<Entity<Spaces>>,
+    label: SmolStr,
+    detail: Option<SmolStr>,
+    machines: Vec<Model<Spaces>>,
 }
 
 struct Live {
@@ -33,20 +33,20 @@ pub(super) struct InvitationView {
     wanted: bool,
     busy: bool,
     error: Option<String>,
-    ticker: Option<gpui::Task<()>>,
+    ticker: Option<crate::session::Task<()>>,
     motion: crate::motion::owned::Owned,
     _subscriptions: Vec<Subscription>,
 }
 
 impl InvitationView {
-    fn new(targets: Vec<Target>, cx: &mut Context<Self>) -> Self {
+    fn new(targets: Vec<Target>, cx: &mut ModelCx<Self>) -> Self {
         let subscriptions = targets
             .iter()
             .flat_map(|target| &target.machines)
             .map(|spaces| {
                 cx.observe(spaces, |view: &mut Self, _, cx| {
                     view.mint_wanted(cx);
-                    cx.notify();
+                    cx.changed();
                 })
             })
             .collect();
@@ -69,7 +69,7 @@ impl InvitationView {
         &self.targets[self.chosen]
     }
 
-    fn choose(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn choose(&mut self, index: usize, cx: &mut ModelCx<Self>) {
         if index == self.chosen {
             return;
         }
@@ -79,10 +79,10 @@ impl InvitationView {
         self.busy = false;
         self.error = None;
         self.mint_wanted(cx);
-        cx.notify();
+        cx.changed();
     }
 
-    fn closed(&self, cx: &App) -> Option<(Entity<Spaces>, tcode_protocol::MachineRoles)> {
+    fn closed(&self, cx: &ClientUi) -> Option<(Model<Spaces>, tcode_protocol::MachineRoles)> {
         let target = self.target();
         if target.to != InviteTo::Machine {
             return None;
@@ -92,7 +92,7 @@ impl InvitationView {
         roles.invisible.then(|| (spaces.clone(), roles))
     }
 
-    fn opening_row(&self, compact: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn opening_row(&self, compact: bool, cx: &mut ModelCx<Self>) -> Option<Widget> {
         let (spaces, closed) = self.closed(cx)?;
         let open = tcode_protocol::MachineRoles {
             invisible: false,
@@ -112,16 +112,16 @@ impl InvitationView {
                 outlined_action(Button::new_dbg("hosts-invite-open"), compact, cx)
                     .loading(self.busy)
                     .label(t!("open"))
-                    .on_click(cx.listener(move |view, _, _, cx| {
+                    .on_activate(cx.handler(move |view, _, _, cx| {
                         let action = HostingAction::SetAccess(open);
                         view.act(spaces.clone(), action, cx);
                     }))
             )
-            .into_any_element(),
+            .widget(),
         )
     }
 
-    fn live(&self, cx: &App) -> Option<Live> {
+    fn live(&self, cx: &ClientUi) -> Option<Live> {
         if self.closed(cx).is_some() {
             return None;
         }
@@ -152,7 +152,7 @@ impl InvitationView {
         }
     }
 
-    fn issuer(&self, cx: &App) -> Option<(Entity<Spaces>, HostingAction)> {
+    fn issuer(&self, cx: &ClientUi) -> Option<(Model<Spaces>, HostingAction)> {
         if self.closed(cx).is_some() {
             return None;
         }
@@ -187,7 +187,7 @@ impl InvitationView {
         }
     }
 
-    fn mint_wanted(&mut self, cx: &mut Context<Self>) {
+    fn mint_wanted(&mut self, cx: &mut ModelCx<Self>) {
         if self.wanted && self.live(cx).is_some() {
             self.wanted = false;
         }
@@ -197,16 +197,16 @@ impl InvitationView {
         }
     }
 
-    fn mint(&mut self, cx: &mut Context<Self>) {
+    fn mint(&mut self, cx: &mut ModelCx<Self>) {
         let Some((spaces, action)) = self.issuer(cx) else {
             self.wanted = true;
-            cx.notify();
+            cx.changed();
             return;
         };
         self.act(spaces, action, cx);
     }
 
-    fn act(&mut self, spaces: Entity<Spaces>, action: HostingAction, cx: &mut Context<Self>) {
+    fn act(&mut self, spaces: Model<Spaces>, action: HostingAction, cx: &mut ModelCx<Self>) {
         self.busy = true;
         self.error = None;
         let attempt = self.attempt;
@@ -224,35 +224,35 @@ impl InvitationView {
                 view.busy = false;
                 view.error = result.err();
                 view.mint_wanted(cx);
-                cx.notify();
+                cx.changed();
             },
         );
-        cx.notify();
+        cx.changed();
     }
 }
 
-impl Render for InvitationView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for InvitationView {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let compact = crate::window_seam::window_is_compact(window, cx);
         let live = self.live(cx);
         sync_countdown(&mut self.ticker, live.is_some(), cx);
-        let view = cx.entity().downgrade();
+        let view = cx.owner().downgrade();
         let on_new: access::NewInvitation = Rc::new(move |_, cx| {
             let _ = view.update(cx, |view, cx| view.mint(cx));
         });
-        let line = |text: SharedString, danger: bool, cx: &App| {
+        let line = |text: SmolStr, danger: bool, cx: &ClientUi| {
             flat_row(compact, cx).child(
-                div()
+                block()
                     .grow_min()
                     .text_secondary(compact, cx)
-                    .when(danger, |line| line.text_color(cx.theme().danger_foreground))
+                    .when(danger, |line| line.ink(cx.theme().danger_foreground))
                     .child(text),
             )
         };
-        let spinner = |cx: &App| {
+        let spinner = |cx: &ClientUi| {
             flat_row(compact, cx)
                 .child(crate::widgets::spinner::Spinner::new())
-                .into_any_element()
+                .widget()
         };
         let opening = self.opening_row(compact, cx);
         let error = self
@@ -260,7 +260,7 @@ impl Render for InvitationView {
             .clone()
             .map(|error| line(error.into(), true, cx).dbg("hosts-invite-error"));
         let body = if let Some(opening) = opening {
-            kids!(v_flex().w_full(), opening, ..error).into_any_element()
+            kids!(vstack().fill_width(), opening, ..error).widget()
         } else if let Some(live) = live {
             let reflow = self
                 .motion
@@ -268,14 +268,14 @@ impl Render for InvitationView {
             access::invitation_card(
                 &live.link,
                 live.remaining,
-                live.by.map(SharedString::from),
+                live.by.map(SmolStr::from),
                 vec![access::new_invitation_button(on_new, compact, cx)],
                 reflow,
                 compact,
                 window,
                 cx,
             )
-            .into_any_element()
+            .widget()
         } else if self.busy {
             spinner(cx)
         } else if self.wanted {
@@ -287,13 +287,13 @@ impl Render for InvitationView {
             {
                 line(t!("no_issuer").into(), true, cx)
                     .dbg("hosts-invite-no-issuer")
-                    .into_any_element()
+                    .widget()
             } else {
                 spinner(cx)
             }
         } else {
             kids!(
-                v_flex().w_full(),
+                vstack().fill_width(),
                 ..error,
                 access::no_invitation_row(
                     access::new_invitation_button(on_new, compact, cx),
@@ -301,10 +301,10 @@ impl Render for InvitationView {
                     cx,
                 )
             )
-            .into_any_element()
+            .widget()
         };
         let choices = (self.targets.len() > 1).then(|| {
-            let view = cx.entity().downgrade();
+            let view = cx.owner().downgrade();
             RadioList::new("hosts-invite-to")
                 .compact(compact)
                 .flat(true)
@@ -321,19 +321,19 @@ impl Render for InvitationView {
                 }))
         });
         kids!(
-            v_flex().w_full().gap_2().dbg("hosts-invitation"),
+            vstack().fill_width().gap(8.0).dbg("hosts-invitation"),
             ..choices,
             body
         )
     }
 }
 
-fn open_invitation(targets: Vec<Target>, window: &mut Window, cx: &mut App) {
-    let title: SharedString = match targets.as_slice() {
+fn open_invitation(targets: Vec<Target>, window: &mut Surface, cx: &mut ClientUi) {
+    let title: SmolStr = match targets.as_slice() {
         [only] => only.label.clone(),
         _ => tr!("hosts.group_invite").into(),
     };
-    let view = cx.new(|cx| InvitationView::new(targets, cx));
+    let view = cx.model(|cx| InvitationView::new(targets, cx));
     window.open_sheet_dialog(cx, view, move |dialog, view, _, _| {
         dialog
             .title(title.clone())
@@ -342,7 +342,7 @@ fn open_invitation(targets: Vec<Target>, window: &mut Window, cx: &mut App) {
 }
 
 impl RemotePanel {
-    fn group_target(&self, id: &str, name: &str, cx: &mut App) -> Target {
+    fn group_target(&self, id: &str, name: &str, cx: &mut ClientUi) -> Target {
         let hosts = self.client(cx).load_hosts().unwrap_or_default();
         let machines = self.group_spaces(&hosts, id, cx);
         let detail = machines
@@ -363,15 +363,15 @@ impl RemotePanel {
     pub(super) fn invite_to_group(
         &self,
         id: &str,
-        name: SharedString,
-        window: &mut Window,
-        cx: &mut App,
+        name: SmolStr,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) {
         let target = self.group_target(id, &name, cx);
         open_invitation(vec![target], window, cx);
     }
 
-    pub(super) fn invite_here(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn invite_here(&self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(own) = self.own_spaces(cx) else {
             window.notify_error(self.own_unavailable(cx), cx);
             return;

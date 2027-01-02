@@ -1,19 +1,19 @@
 use super::super::*;
 use crate::material::event_card;
-use gpui_base::StyledExt as _;
+use crate::scene::Decorate as _;
 use tcode_core::session::PendingUserInput;
 
 crate::tr_scope!("userinput.");
 
 impl Composer {
-    pub(in super::super) fn pending_user_input(&self, cx: &App) -> Option<PendingUserInput> {
+    pub(in super::super) fn pending_user_input(&self, cx: &ClientUi) -> Option<PendingUserInput> {
         self.composer_state(cx).pending_user_input.clone()
     }
 
     pub(in super::super) fn sync_user_input_state(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let current = self.composer_state(cx).pending_user_input.clone();
         let current_id = current.as_ref().map(|pending| pending.request_id.clone());
@@ -41,9 +41,9 @@ impl Composer {
         &self,
         pending: &PendingUserInput,
         asker: Option<tcode_protocol::SubagentAsking>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let hidden = !pending.delivery.is_blocking()
             && self.ui_dismissed_request_id.as_ref() == Some(&pending.request_id);
         crate::motion::keyed::keyed_owned(
@@ -51,7 +51,7 @@ impl Composer {
             self.motion_key(format_args!("user-input-{}", pending.request_id)),
             crate::motion::keyed::Fold::Down,
             [(
-                gpui::SharedString::from(if hidden { "pill" } else { "card" }),
+                smol_str::SmolStr::from(if hidden { "pill" } else { "card" }),
                 hidden,
             )],
             window,
@@ -64,12 +64,12 @@ impl Composer {
                 }
             },
         )
-        .render(v_flex().w_full())
+        .render(vstack().fill_width())
     }
 
-    fn render_user_input_pill(&self, cx: &mut Context<Self>) -> AnyElement {
-        h_flex()
-            .w_full()
+    fn render_user_input_pill(&self, cx: &mut ModelCx<Self>) -> Widget {
+        hstack()
+            .fill_width()
             .child(
                 Button::new("ui-reveal")
                     .motion(&self.button_motion())
@@ -79,22 +79,22 @@ impl Composer {
                     .icon(IconName::Info)
                     .label(t!("async_header"))
                     .tooltip(t!("answer"))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_activate(cx.handler(|this, _, _, cx| {
                         this.ui_dismissed_request_id = None;
                         this.ui_expanded = true;
-                        cx.notify();
+                        cx.changed();
                     })),
             )
-            .into_any_element()
+            .widget()
     }
 
     fn render_user_input_card(
         &self,
         pending: &PendingUserInput,
         asker: Option<&tcode_protocol::SubagentAsking>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let request_id = pending.request_id.clone();
         let blocking = pending.delivery.is_blocking();
         let questions = pending.questions.clone();
@@ -119,17 +119,17 @@ impl Composer {
                     window,
                     cx,
                 );
-                Icon::new(IconName::ChevronUp).rotate(gpui::radians(turn * std::f32::consts::PI))
+                Icon::new(IconName::ChevronUp).rotate(turn * std::f32::consts::PI)
             })
             .tooltip(if expanded {
                 t!("collapse")
             } else {
                 t!("answer")
             })
-            .on_click(cx.listener(|this, _, _, cx| {
+            .on_activate(cx.handler(|this, _, _, cx| {
                 cx.stop_propagation();
                 this.ui_expanded = !this.ui_expanded;
-                cx.notify();
+                cx.changed();
             }));
         let title = if !question.header.trim().is_empty() {
             question.header.clone()
@@ -143,20 +143,20 @@ impl Composer {
             title.clone(),
             cx,
         )
-        .cursor_pointer(), event_card::icon_tile(IconName::CircleQuestionMark, cx), div()
+        .pointer(), event_card::icon_tile(IconName::CircleQuestionMark, cx), block()
                 .text_token(&cx.theme().tokens.typography.sm)
                 .font_medium()
-                .map(|text| {
+                .map_view(|text| {
                     if expanded {
-                        text.min_w_0().flex_shrink_1().child(title)
+                        text.min_width(0.0).flex_shrink(1.).child(title)
                     } else {
-                        text.flex_none()
-                            .max_w_1_2()
-                            .overflow_hidden()
+                        text.fixed()
+                            .max_width(crate::scene::fraction(0.5))
+                            .clip()
                             .child(fade_text(title))
                     }
-                }), if question.optional => div()
-                    .flex_none()
+                }), if question.optional => block()
+                    .fixed()
                     .text_secondary(self.compact, cx)
                     .child(t!("optional")), {
             let preview = self.motion.transition(
@@ -165,11 +165,11 @@ impl Composer {
                 window,
                 cx,
             );
-            div()
+            block()
                 .grow_clip()
                 .opacity(preview)
                 .text_body(self.compact, cx)
-                .text_color(muted)
+                .ink(muted)
                 .when(preview > 0., |text| {
                     text.child(fade_text(question.question.clone()))
                 })
@@ -187,13 +187,13 @@ impl Composer {
                     .icon(IconName::ChevronLeft)
                     .disabled(index == 0)
                     .tooltip(t!("previous"))
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_activate(cx.handler(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.ui_expanded = true;
                         this.ui_go(-1, &questions_previous, window, cx);
                     })),
-                div()
-                    .flex_none()
+                block()
+                    .fixed()
                     .text_secondary(self.compact, cx)
                     .child(fade_text(t!(
                         "question_count",
@@ -208,7 +208,7 @@ impl Composer {
                     .icon(IconName::ChevronRight)
                     .disabled(index + 1 >= total)
                     .tooltip(t!("next_question"))
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_activate(cx.handler(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.ui_expanded = true;
                         this.ui_go(1, &questions_next, window, cx);
@@ -226,16 +226,16 @@ impl Composer {
                     .touch(self.compact)
                     .icon(IconName::Close)
                     .tooltip(t!("dismiss"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_activate(cx.handler(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.ui_dismissed_request_id = Some(request_dismiss.clone());
-                        cx.notify();
+                        cx.changed();
                     })),
             );
         }
-        let strip = strip.on_click(cx.listener(|this, _, _, cx| {
+        let strip = strip.on_activate(cx.handler(|this, _, _, cx| {
             this.ui_expanded = !this.ui_expanded;
-            cx.notify();
+            cx.changed();
         }));
 
         let card = event_card::raised_event_card(cx)
@@ -268,7 +268,7 @@ impl Composer {
                 let questions_confirm = questions.clone();
                 let request_id = request_id.clone();
                 shown.fold_across(
-                    div().pl_2().child(
+                    block().pad_left(8.0).child(
                         Button::new("ui-confirm")
                             .motion(&self.button_motion())
                             .dbg("ui-confirm")
@@ -280,7 +280,7 @@ impl Composer {
                             } else {
                                 t!("next_question")
                             })
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                            .on_activate(cx.handler(move |this, _, window, cx| {
                                 let text =
                                     this.user_input_custom.read(cx).value().trim().to_string();
                                 if !text.is_empty() {
@@ -295,7 +295,7 @@ impl Composer {
         let custom_has_text = !custom_input.read(cx).value().trim().is_empty();
         let skips = question.optional && !custom_has_text;
         let answer_key = crate::hash_key(&custom_input.read(cx).value());
-        let answer_focused = custom_input.read(cx).focus_handle(cx).is_focused(window);
+        let answer_focus = custom_input.read(cx).focus_handle(cx);
         let answer_height = self.user_input_custom_height.clone();
         let send = Button::new("ui-custom-submit")
             .motion(&self.button_motion())
@@ -304,7 +304,7 @@ impl Composer {
             .touch(self.compact)
             .disabled(!custom_has_text && !skips)
             .tooltip(question_send_tooltip(skips))
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_activate(cx.handler(move |this, _, window, cx| {
                 this.submit_custom_user_input(&custom_input, window, cx);
             }));
         let custom_answer = question_custom_box(
@@ -319,11 +319,12 @@ impl Composer {
             cx,
         )
         .dbg("ui-custom-answer")
-        .on_prepaint(move |bounds, window, cx| {
-            let asked = window.take_autoscroll().is_some();
-            let grew = answer_height.replace(bounds.size.height) != bounds.size.height;
-            if asked || (answer_focused && grew) {
-                window.request_autoscroll(bounds.dilate(cx.theme().tokens.spacing.sm));
+        .on_layout(move |bounds, window, cx| {
+            if answer_height.replace(bounds.height) != bounds.height
+                && answer_focus.is_focused(window)
+                && let Some(target) = answer_focus.target()
+            {
+                cx.request(move |_, cx| target.reveal(cx));
             }
         });
 
@@ -337,7 +338,7 @@ impl Composer {
         let footer = (hint.is_some() || confirm.is_some()).then(|| {
             kids!(
                 event_card::footer(cx),
-                div()
+                block()
                     .grow_min()
                     .text_secondary(self.compact, cx)
                     .children(hint),
@@ -351,8 +352,8 @@ impl Composer {
                 expanded,
             )
             .motion(&self.motion)
-            .w_full()
-            .content(v_flex().w_full().map(|content| {
+            .fill_width()
+            .content(vstack().fill_width().map_view(|content| {
                 if self.view_only(cx) {
                     kids!(
                         content,
@@ -370,7 +371,7 @@ impl Composer {
                 }
             })),
         )
-        .into_any_element()
+        .widget()
     }
 
     fn render_user_input_question(
@@ -378,9 +379,9 @@ impl Composer {
         questions: &[UserInputQuestion],
         question: &UserInputQuestion,
         request_id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let request_id = request_id.to_owned();
         let muted = cx.theme().muted_foreground;
         let primary = cx.theme().primary;
@@ -394,12 +395,12 @@ impl Composer {
             .get(&question.id)
             .cloned()
             .unwrap_or_default();
-        let mut options = v_flex()
+        let mut options = vstack()
             .id("ui-options")
             .role(Role::ListBox)
             .aria_label(question.question.clone())
-            .w_full()
-            .gap_1();
+            .fill_width()
+            .gap(4.0);
         for (opt_index, option) in question.options.iter().enumerate() {
             let is_selected = selected.iter().any(|l| l == &option.label);
             let label = option.label.clone();
@@ -437,9 +438,9 @@ impl Composer {
                     cx,
                 )
                 .dbg(format!("ui-opt-{opt_index}"))
-                .when(!view_only, |row| row.cursor_pointer())
-                .bg(cx.theme().list_active.opacity(chosen))
-                .on_click(cx.listener(move |this, _, window, cx| {
+                .when(!view_only, |row| row.pointer())
+                .background(cx.theme().list_active.opacity(chosen))
+                .on_activate(cx.handler(move |this, _, window, cx| {
                     if this.view_only(cx) {
                         return;
                     }
@@ -455,29 +456,29 @@ impl Composer {
                 })),
             );
         }
-        let body_cap = px((f32::from(window.viewport_size().height) * 0.4).clamp(120., 360.));
-        div()
+        let body_cap = (window.viewport_size().height * 0.4).clamp(120., 360.);
+        block()
             .id("user-input-body-scroll")
-            .w_full()
-            .max_h(body_cap)
+            .fill_width()
+            .max_height(body_cap)
             .overflow_y_scroll_area()
-            .child(kids!(v_flex()
-                    .w_full()
-                    .gap_2(), crate::typography::body(
+            .child(kids!(vstack()
+                    .fill_width()
+                    .gap(8.0), crate::typography::body(
                         question.question.clone(),
                         self.compact,
                         cx,
                     ), if !question.options.is_empty() => options))
-            .into_any_element()
+            .widget()
     }
 
     pub(in super::super) fn handle_user_input_digit(
         &mut self,
-        ev: &gpui::KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        ev: &fuju::KeyInput,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> bool {
-        if ev.keystroke.modifiers.modified() || !self.input.read(cx).value().is_empty() {
+        if ev.modifiers != Default::default() || !self.input.read(cx).value().is_empty() {
             return false;
         }
         let Some(PendingUserInput {
@@ -498,7 +499,7 @@ impl Composer {
         let Some(question) = questions.get(index).cloned() else {
             return false;
         };
-        let Ok(n) = ev.keystroke.key.parse::<usize>() else {
+        let Ok(n) = ev.key.parse::<usize>() else {
             return false;
         };
         if n < 1 || n > question.options.len() {
@@ -516,17 +517,17 @@ impl Composer {
         &mut self,
         question: &UserInputQuestion,
         label: String,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         toggle_user_input_option(&mut self.ui_selections, question, label);
-        cx.notify();
+        cx.changed();
     }
 
     pub(in super::super) fn submit_custom_user_input(
         &mut self,
-        input: &Entity<TextareaState>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        input: &Model<TextareaState>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(PendingUserInput {
             request_id,
@@ -547,7 +548,7 @@ impl Composer {
         }
         input.update(cx, |state, cx| state.set_value("", window, cx));
         self.ui_advance_or_submit(&questions, request_id, window, cx);
-        cx.notify();
+        cx.changed();
     }
 
     fn record_custom_answer(&mut self, questions: &[UserInputQuestion], text: String) {
@@ -563,22 +564,22 @@ impl Composer {
         &mut self,
         delta: i32,
         questions: &[UserInputQuestion],
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let next = self.ui_question_index as i32 + delta;
         if next >= 0 {
             self.ui_question_index = next as usize;
             self.seed_user_input_prefill(questions, window, cx);
-            cx.notify();
+            cx.changed();
         }
     }
 
     pub(in super::super) fn seed_user_input_prefill(
         &mut self,
         questions: &[UserInputQuestion],
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let prefill = question_prefill(questions, self.ui_question_index);
         self.user_input_custom
@@ -589,14 +590,14 @@ impl Composer {
         &mut self,
         questions: &[UserInputQuestion],
         request_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let questions = questions.to_vec();
         let at = self.ui_question_index;
         cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(200))
+            cx.clock()
+                .sleep(std::time::Duration::from_millis(200))
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.ui_question_index != at
@@ -614,15 +615,15 @@ impl Composer {
         &mut self,
         questions: &[UserInputQuestion],
         request_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         match user_input_step(questions, &self.ui_selections, self.ui_question_index) {
             Some(UserInputStep::Send(answers)) => self.ui_submit(answers, request_id, window, cx),
             Some(UserInputStep::Question(next)) => {
                 self.ui_question_index = next;
                 self.seed_user_input_prefill(questions, window, cx);
-                cx.notify();
+                cx.changed();
             }
             None => {}
         }
@@ -632,8 +633,8 @@ impl Composer {
         &mut self,
         answers: serde_json::Map<String, serde_json::Value>,
         request_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.user_input_custom
             .update(cx, |state, cx| state.set_value("", window, cx));
@@ -646,7 +647,7 @@ impl Composer {
                 answers,
             )
         });
-        cx.notify();
+        cx.changed();
     }
 }
 
@@ -660,60 +661,63 @@ pub(crate) fn question_send_tooltip(skips: bool) -> Cow<'static, str> {
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn question_option_row(
-    id: impl Into<gpui::ElementId>,
+    id: impl Into<crate::scene::ViewKey>,
     compact: bool,
     selected: bool,
     multi: bool,
-    border: gpui::Hsla,
+    border: fuju::Color,
     chosen: f32,
     number: Option<usize>,
     option: &agent::UserInputOption,
-    cx: &App,
-) -> gpui::Stateful<gpui::Div> {
+    cx: &ClientUi,
+) -> crate::scene::Block {
     let theme = cx.theme();
-    let mark = div()
-        .size(px(16.))
-        .flex_none()
+    let mark = block()
+        .size(16.)
+        .fixed()
         .center()
-        .rounded(if multi {
-            px(5.)
+        .round(if multi {
+            5.
         } else {
             crate::material::radius_input(cx)
         })
-        .border_1()
+        .border(1.)
         .border_color(border)
-        .bg(theme.primary.opacity(chosen))
+        .background(theme.primary.opacity(chosen))
         .child(
-            div()
-                .size(px(6.) * chosen)
-                .rounded_full()
-                .bg(gpui::white().opacity(chosen)),
+            block()
+                .size(6. * chosen)
+                .pill()
+                .background(fuju::Color::WHITE.opacity(chosen)),
         );
     kids!(
         crate::material::menu_item_frame(compact, crate::material::ItemFill::Hover, cx)
             .id(id)
-            .role(gpui::Role::ListBoxOption)
+            .role(fuju::Role::Option)
             .aria_label(option.label.clone())
             .aria_selected(selected)
-            .flex_none()
-            .w_full()
+            .fixed()
+            .fill_width()
             .items_start()
             .text_body(compact, cx),
-        div().flex_none().pt(theme.tokens.spacing.xxs).child(mark),
-        kids!(v_flex()
+        block()
+            .fixed()
+            .pad_top(theme.tokens.spacing.xxs)
+            .child(mark),
+        kids!(vstack()
         .grow_min()
-        .gap_0p5(), h_flex()
-                .gap_1p5()
+        .gap(2.0), hstack()
+                .gap(6.0)
                 .items_start()
                 .when_some(number, |row, n| {
                     row.child(
-                        div()
-                            .flex_none()
-                            .text_color(theme.muted_foreground)
+                        block()
+                            .fixed()
+                            .ink(theme.muted_foreground)
                             .child(n.to_string()),
                     )
                 })
-                .child(div().grow_min().child(option.label.clone())), if !option.description.is_empty() => crate::typography::secondary(
+                .child(block().grow_min().child(option.label.clone())), if !option.description.is_empty() => crate::typography::secondary(
                 option.description.clone(),
                 compact,
                 cx,
@@ -722,30 +726,30 @@ pub(crate) fn question_option_row(
 }
 
 pub(crate) fn question_custom_box(
-    input: impl gpui::IntoElement,
-    send: impl gpui::IntoElement,
-    cx: &App,
-) -> gpui::Div {
+    input: impl crate::scene::IntoWidget,
+    send: impl crate::scene::IntoWidget,
+    cx: &ClientUi,
+) -> crate::scene::Block {
     let theme = cx.theme();
     kids!(
-        h_flex()
-            .w_full()
+        hstack()
+            .fill_width()
             .items_center()
-            .gap_2()
-            .pl_2()
-            .rounded(crate::material::radius_input(cx))
-            .border_1()
+            .gap(8.0)
+            .pad_left(8.0)
+            .round(crate::material::radius_input(cx))
+            .border(1.)
             .border_color(theme.input)
-            .bg(theme.background),
-        div().grow_min().child(input),
-        div().flex_none().self_end().child(send)
+            .background(theme.background),
+        block().grow_min().child(input),
+        block().fixed().self_end().child(send)
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{TestAppContext, size};
+    use crate::test_frames::Driver;
 
     fn question(id: &str) -> UserInputQuestion {
         UserInputQuestion {
@@ -763,7 +767,7 @@ mod tests {
     }
 
     fn question_card(
-        cx: &mut TestAppContext,
+        cx: &mut Driver,
         questions: Vec<UserInputQuestion>,
         delivery: agent::UserInputDelivery,
     ) -> impl FnMut(&'static str) -> ((bool, usize), bool, bool) {
@@ -791,31 +795,31 @@ mod tests {
                     .is_some_and(|status| status.pending_user_input.is_some())
             },
         );
-        cx.on_quit(move || drop(provider));
-        let (composer, cx) = cx.add_window_view(|window, cx| {
-            Composer::new(store.clone(), Some(session_id), window, cx)
-        });
-        cx.simulate_resize(size(px(800.), px(600.)));
-        cx.update(|_, cx| cx.set_reduce_motion(true));
+        cx.keep(provider);
+        let (composer, cx) =
+            cx.mount(|window, cx| Composer::new(store.clone(), Some(session_id), window, cx));
+        cx.resize(fuju::Size::new(800., 600.));
+        cx.set_reduce_motion(true);
         move |selector: &'static str| {
-            cx.update(|window, cx| window.draw(cx).clear(cx));
+            crate::test_frames::draw(cx);
             if !selector.is_empty() {
-                let bounds = cx.debug_bounds(selector).expect(selector);
-                cx.simulate_click(bounds.center(), Default::default());
-                cx.update(|window, cx| window.draw(cx).clear(cx));
+                let bounds = cx.bounds(selector).expect(selector);
+                cx.click_at(bounds.center(), Default::default());
+                crate::test_frames::draw(cx);
             }
             (
                 composer.read_with(cx, |composer, _| {
                     (composer.ui_expanded, composer.ui_question_index)
                 }),
-                cx.debug_bounds("ui-toggle").is_some(),
-                cx.debug_bounds("ui-dismiss").is_some(),
+                cx.bounds("ui-toggle").is_some(),
+                cx.bounds("ui-dismiss").is_some(),
             )
         }
     }
 
-    #[gpui::test]
-    fn async_question_strip_controls(cx: &mut TestAppContext) {
+    #[test]
+    fn async_question_strip_controls() {
+        let cx = &mut crate::test_frames::Driver::new();
         let mut click = question_card(
             cx,
             vec![question("first"), question("second")],
@@ -830,8 +834,9 @@ mod tests {
         assert_eq!(click("ui-reveal"), ((true, 0), true, true));
     }
 
-    #[gpui::test]
-    fn blocking_question_collapses_but_stays(cx: &mut TestAppContext) {
+    #[test]
+    fn blocking_question_collapses_but_stays() {
+        let cx = &mut crate::test_frames::Driver::new();
         let mut click = question_card(
             cx,
             vec![question("first"), question("second")],
@@ -842,8 +847,9 @@ mod tests {
         assert_eq!(click("ui-next"), ((true, 1), true, false));
     }
 
-    #[gpui::test]
-    fn multi_select_question_is_confirmed_onward(cx: &mut TestAppContext) {
+    #[test]
+    fn multi_select_question_is_confirmed_onward() {
+        let cx = &mut crate::test_frames::Driver::new();
         let mut click = question_card(
             cx,
             vec![

@@ -6,22 +6,21 @@ use super::*;
 use crate::material::flat::flat_row;
 use crate::material::outlined_action;
 use crate::pairing::Offer;
-use gpui_base::StyledExt as _;
 
 crate::tr_scope!("hosts.pair.");
 
 #[derive(Clone, PartialEq)]
 struct Offered {
-    title: SharedString,
-    action: SharedString,
+    title: SmolStr,
+    action: SmolStr,
     joins: bool,
 }
 
 impl RemotePanel {
-    pub(super) fn scan(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn scan(&mut self, cx: &mut ModelCx<Self>) {
         let host = self.client(cx);
         self.form.error = None;
-        cx.notify();
+        cx.changed();
         cx.spawn(async move |this, cx| {
             let scanned = host.scan_qr().await;
             let _ = this.update_in(cx, |panel, window, cx| {
@@ -36,17 +35,17 @@ impl RemotePanel {
                     Ok(None) => {}
                     Err(error) => panel.form.error = Some(crate::i18n::device_failure(&error)),
                 }
-                cx.notify();
+                cx.changed();
             });
         })
         .detach();
     }
 
-    pub(super) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn submit(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some((invite, address, generation)) = self.form.begin_pair(cx) else {
             return;
         };
-        cx.notify();
+        cx.changed();
         let link = tcode_client::pairing::pair_url(&invite);
         let typed = address.map(|address| address.to_string());
         match Offer::of(&invite, own_machine(cx)) {
@@ -86,13 +85,13 @@ impl RemotePanel {
         invite: PairInvite,
         action: HostingAction,
         generation: u64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         use crate::ContextSpawnExt as _;
         let task = match self.own_spaces(cx) {
             Some(spaces) => spaces.update(cx, |spaces, cx| spaces.act_hosting(action, cx)),
-            None => gpui::Task::ready(Err(self.own_unavailable(cx))),
+            None => crate::session::completed(Err(self.own_unavailable(cx))),
         };
         cx.spawn_in_then(window, task, move |panel, result, window, cx| {
             if let Some(state) = panel.form.finish_machine(generation, result) {
@@ -121,7 +120,7 @@ impl RemotePanel {
                 window.push_notification(Notification::success(message), cx);
                 panel.select(scope, None, window, cx);
             }
-            cx.notify();
+            cx.changed();
         });
     }
 
@@ -129,8 +128,8 @@ impl RemotePanel {
         &mut self,
         generation: u64,
         result: Result<PairedHost, PairError>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if let Some(host) = self.form.finish_pair(generation, result) {
             if let Some(message) = crate::pairing::joined_message(&host) {
@@ -143,10 +142,10 @@ impl RemotePanel {
             let request = cx.global::<ClientAttachment>().requester();
             request(HostRequest::Paired(Box::new(host)), window, cx);
         }
-        cx.notify();
+        cx.changed();
     }
 
-    fn offered(&self, cx: &App) -> Option<Offered> {
+    fn offered(&self, cx: &ClientUi) -> Option<Offered> {
         let invite = self.form.request(cx)?;
         let client = self.client(cx);
         let hosts = client.load_hosts().unwrap_or_default();
@@ -197,18 +196,23 @@ impl RemotePanel {
         })
     }
 
-    fn attempt_status(&self, compact: bool, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+    fn attempt_status(
+        &self,
+        compact: bool,
+        window: &mut Surface,
+        cx: &mut ClientUi,
+    ) -> Vec<Widget> {
         let busy =
             crate::motion::shown_if("hosts-pairing", self.form.busy, window, cx).map(|shown| {
                 shown.fold(flat_row(compact, cx).child(kids!(
-                    h_flex()
-                        .w_full()
-                        .gap_2()
+                    hstack()
+                        .fill_width()
+                        .gap(8.0)
                         .items_center()
                         .text_secondary(compact, cx)
                         .dbg("hosts-pairing"),
                     crate::widgets::spinner::Spinner::new(),
-                    div().min_w_0().child(fade_text(t!("connecting")))
+                    block().min_width(0.0).child(fade_text(t!("connecting")))
                 )))
             });
         let error = (!self.form.busy)
@@ -222,11 +226,11 @@ impl RemotePanel {
         let error = crate::motion::shown("hosts-pair-error", error, window, cx).map(|shown| {
             shown.fold(
                 flat_row(compact, cx).child(
-                    div()
-                        .w_full()
+                    block()
+                        .fill_width()
                         .text_secondary(compact, cx)
-                        .min_w_0()
-                        .text_color(cx.theme().danger_foreground)
+                        .min_width(0.0)
+                        .ink(cx.theme().danger_foreground)
                         .dbg("hosts-pair-error")
                         .child(shown.value.clone()),
                 ),
@@ -238,9 +242,9 @@ impl RemotePanel {
     fn address_prompt(
         &self,
         compact: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ClientUi,
+    ) -> Option<Widget> {
         let shown = crate::motion::shown_if(
             "hosts-pair-address",
             self.form.needs_address(cx),
@@ -255,38 +259,34 @@ impl RemotePanel {
         let error =
             crate::motion::shown("hosts-pair-address-error", error, window, cx).map(|shown| {
                 shown.fold(
-                    div()
+                    block()
                         .text_secondary(compact, cx)
-                        .min_w_0()
-                        .text_color(cx.theme().danger_foreground)
+                        .min_width(0.0)
+                        .ink(cx.theme().danger_foreground)
                         .dbg("hosts-pair-address-error")
                         .child(shown.value.clone()),
                 )
             });
         let unexplained = self.form.error.is_none();
         Some(shown.fold(kids!(
-            v_flex()
-                .w_full()
-                .py_2()
-                .gap_2()
-                .border_t_1()
+            vstack()
+                .fill_width()
+                .pad_y(8.0)
+                .gap(8.0)
+                .border_top(1.)
                 .border_color(cx.theme().border)
                 .dbg("hosts-pair-address"),
             crate::typography::body(t!("address"), compact, cx),
-            if unexplained => div()
+            if unexplained => block()
                 .text_secondary(compact, cx)
-                .min_w_0()
+                .min_width(0.0)
                 .child(t!("address_description")),
             Input::new(&self.form.address).placeholder(t!("address_placeholder")),
             ..error
         )))
     }
 
-    pub(crate) fn render_pair(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(crate) fn render_pair(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> Widget {
         let compact = self.window_state.read(cx).compact;
         if std::mem::take(&mut self.focus_invitation) {
             self.form
@@ -298,11 +298,11 @@ impl RemotePanel {
             outlined_action(Button::new("hosts-scan"), compact, cx)
                 .disabled(busy)
                 .label(t!("scan"))
-                .on_click(cx.listener(|panel, _, _, cx| panel.scan(cx)))
+                .on_activate(cx.handler(|panel, _, _, cx| panel.scan(cx)))
         });
         let link = kids!(
-            h_flex().w_full().pb_2().gap_2(),
-            div().grow_min().child(
+            hstack().fill_width().pad_bottom(8.0).gap(8.0),
+            block().grow_min().child(
                 Input::new(&self.form.invitation)
                     .aria_label(t!("invitation"))
                     .placeholder(t!("invitation_placeholder"))
@@ -325,15 +325,15 @@ impl RemotePanel {
                         t!("access"),
                         let_in,
                         compact,
-                        cx.listener(|panel, on: &bool, _, cx| {
+                        cx.handler(|panel, on: &bool, _, cx| {
                             panel.form.let_in = *on;
-                            cx.notify();
+                            cx.changed();
                         }),
                     )
                     .flat()
                 });
-                let title = div()
-                    .py_2()
+                let title = block()
+                    .pad_y(8.0)
                     .text_body(compact, cx)
                     .font_semibold()
                     .child(title);
@@ -344,16 +344,17 @@ impl RemotePanel {
                     .when(!compact, |button| button.small().text_body(false, cx))
                     .loading(busy)
                     .disabled(!ready)
-                    .when(compact, |button| button.w_full())
+                    .when(compact, |button| button.fill_width())
                     .label(action)
-                    .on_click(cx.listener(|panel, _, window, cx| panel.submit(window, cx)));
+                    .on_activate(cx.handler(|panel, _, window, cx| panel.submit(window, cx)));
                 (
-                    Some(shown.fold(kids!(v_flex().w_full(), title, ..access))),
+                    Some(shown.fold(kids!(vstack().fill_width(), title, ..access))),
                     Some(
-                        shown.fold(
-                            h_flex()
-                                .w_full()
-                                .pt_2()
+                        shown.fold_part(
+                            "submit",
+                            hstack()
+                                .fill_width()
+                                .pad_top(8.0)
                                 .justify_end()
                                 .dbg(outcome)
                                 .child(button),
@@ -364,13 +365,13 @@ impl RemotePanel {
             None => (None, None),
         };
         let card = kids!(
-            v_flex().w_full().dbg("hosts-pair-form"),
+            vstack().fill_width().dbg("hosts-pair-form"),
             link,
             ..title,
             ..self.attempt_status(compact, window, cx),
             ..self.address_prompt(compact, window, cx),
             ..action
         );
-        self.page(v_flex().child(card), &self.pair_scroll, window, cx)
+        self.page(vstack().child(card), &self.pair_scroll, window, cx)
     }
 }

@@ -1,6 +1,6 @@
 use crate::motion::STEP;
+use crate::motion::{Curve, Presence, PresencePhase, PresenceSample};
 use crate::ui_prelude::*;
-use gpui_base::motion::{Presence, PresencePhase, PresenceSample, Transition};
 
 use super::PaneLayout;
 
@@ -51,15 +51,15 @@ impl LayoutSwap {
         self.opacity = None;
     }
 
-    pub(crate) fn sample(&mut self, window: &mut Window, cx: &mut App) -> Option<PaneLayout> {
+    pub(crate) fn sample(&mut self, window: &mut Surface, cx: &mut ClientUi) -> Option<PaneLayout> {
         let Some(switch) = &mut self.current else {
             self.opacity = None;
             return None;
         };
-        let id = ElementId::NamedInteger("pane-layout-swap".into(), switch.generation);
-        let fade = |out: bool, window: &mut Window, cx: &mut App| -> PresenceSample {
+        let id = ViewKey::Indexed("pane-layout-swap".into(), switch.generation);
+        let fade = |out: bool, window: &mut Surface, cx: &mut ClientUi| -> PresenceSample {
             Presence::new(id.clone(), out)
-                .transition(Transition::new(STEP / 2))
+                .transition(Curve::new(STEP / 2))
                 .sample(window, cx)
         };
         let mut sample = fade(switch.chosen.is_some(), window, cx);

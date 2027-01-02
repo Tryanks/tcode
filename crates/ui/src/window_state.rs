@@ -1,8 +1,7 @@
+use crate::session::Emits;
 use crate::ui_prelude::*;
-use gpui::{EventEmitter, WindowBackgroundAppearance};
 use serde::{Deserialize, Serialize};
 
-use crate::device::DevicePreferences;
 use crate::store::{DraftTarget, HostKey, ThreadKey};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,7 +148,7 @@ impl Destination {
         }
     }
 
-    pub fn back_label(self) -> SharedString {
+    pub fn back_label(self) -> SmolStr {
         tr_s!(match self {
             Self::Hosts | Self::Pair => "hosts.title",
             Self::Threads | Self::ArrangeThreads => "mobile.threads",
@@ -216,32 +215,9 @@ impl Default for WindowState {
 }
 
 impl WindowState {
-    pub(crate) fn for_window(
-        background: WindowBackgroundAppearance,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Self {
-        if background == WindowBackgroundAppearance::Opaque {
-            return Self::default();
-        }
-        let mut enabled = true;
-        let device = DevicePreferences::entity(cx);
-        window
-            .observe(&device, cx, move |_, window, cx| {
-                let next = DevicePreferences::glass_effect(cx);
-                if next != enabled {
-                    enabled = next;
-                    window.set_background_appearance(if enabled {
-                        background
-                    } else {
-                        WindowBackgroundAppearance::Opaque
-                    });
-                    window.refresh();
-                }
-            })
-            .detach();
+    pub(crate) fn for_window(glass_available: bool) -> Self {
         Self {
-            glass_available: true,
+            glass_available,
             ..Self::default()
         }
     }
@@ -252,13 +228,13 @@ impl WindowState {
         self
     }
 
-    pub fn set_compact(&mut self, compact: bool, cx: &mut Context<Self>) -> bool {
+    pub fn set_compact(&mut self, compact: bool, cx: &mut ModelCx<Self>) -> bool {
         if self.compact == compact {
             return false;
         }
         self.page_dialog = None;
         self.compact = compact;
-        cx.notify();
+        cx.changed();
         true
     }
 
@@ -266,12 +242,12 @@ impl WindowState {
         &self.history
     }
 
-    pub(crate) fn restore(&mut self, snapshot: &NavigationSnapshot, cx: &mut Context<Self>) {
+    pub(crate) fn restore(&mut self, snapshot: &NavigationSnapshot, cx: &mut ModelCx<Self>) {
         self.history.clone_from(&snapshot.history);
-        cx.notify();
+        cx.changed();
     }
 
-    pub(crate) fn drop_thread_pages(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn drop_thread_pages(&mut self, cx: &mut ModelCx<Self>) {
         if let Some(index) = self.history.iter().position(|destination| {
             matches!(
                 destination,
@@ -282,7 +258,7 @@ impl WindowState {
             )
         }) {
             self.history.truncate(index);
-            cx.notify();
+            cx.changed();
         }
     }
 
@@ -298,27 +274,27 @@ impl WindowState {
         self.destination().route()
     }
 
-    pub fn go(&mut self, destination: Destination, cx: &mut Context<Self>) {
+    pub fn go(&mut self, destination: Destination, cx: &mut ModelCx<Self>) {
         if self.destination() == destination {
             return;
         }
         self.history.push(destination);
-        cx.notify();
+        cx.changed();
     }
 
-    pub(crate) fn stack_thread(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn stack_thread(&mut self, cx: &mut ModelCx<Self>) {
         if let Some(at) = self.thread_page_at() {
             self.history.truncate(at + 1);
             self.history.push(Destination::Thread);
-            cx.notify();
+            cx.changed();
         }
     }
 
-    pub(crate) fn unstack_threads(&mut self, count: usize, cx: &mut Context<Self>) {
+    pub(crate) fn unstack_threads(&mut self, count: usize, cx: &mut ModelCx<Self>) {
         for _ in 0..count {
             if let Some(at) = self.thread_page_at() {
                 self.history.remove(at);
-                cx.notify();
+                cx.changed();
             }
         }
     }
@@ -329,7 +305,7 @@ impl WindowState {
             .rposition(|destination| *destination == Destination::Thread)
     }
 
-    pub fn close_pair(&mut self, cx: &mut Context<Self>) {
+    pub fn close_pair(&mut self, cx: &mut ModelCx<Self>) {
         if self.destination() != Destination::Pair {
             return;
         }
@@ -337,16 +313,16 @@ impl WindowState {
         if self.destination() != Destination::Hosts {
             self.history.push(Destination::Hosts);
         }
-        cx.notify();
+        cx.changed();
     }
 
-    pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
+    pub fn back(&mut self, cx: &mut ModelCx<Self>) -> bool {
         if self.history.len() < 2 {
             return false;
         }
         if self.compact {
             self.history.pop();
-            cx.notify();
+            cx.changed();
             return true;
         }
         let route = self.route();
@@ -356,16 +332,16 @@ impl WindowState {
         while self.history.len() > 1 && self.route() == route {
             self.history.pop();
         }
-        cx.notify();
+        cx.changed();
         true
     }
 
-    pub fn enter_workspace(&mut self, cx: &mut Context<Self>) {
+    pub fn enter_workspace(&mut self, cx: &mut ModelCx<Self>) {
         self.history = vec![Destination::Threads];
-        cx.notify();
+        cx.changed();
     }
 
-    pub fn leave_workspace(&mut self, cx: &mut Context<Self>) {
+    pub fn leave_workspace(&mut self, cx: &mut ModelCx<Self>) {
         self.page_dialog = None;
         self.history.retain(|destination| {
             matches!(
@@ -374,20 +350,20 @@ impl WindowState {
             )
         });
         self.history.dedup();
-        cx.notify();
+        cx.changed();
     }
 
-    pub fn leave_hosts(&mut self, cx: &mut Context<Self>) {
+    pub fn leave_hosts(&mut self, cx: &mut ModelCx<Self>) {
         if self.route() != Route::Hosts {
             return;
         }
         while self.history.len() > 1 && self.route() == Route::Hosts {
             self.history.pop();
         }
-        cx.notify();
+        cx.changed();
     }
 
-    pub fn leave_route_for_chat(&mut self, cx: &mut Context<Self>) {
+    pub fn leave_route_for_chat(&mut self, cx: &mut ModelCx<Self>) {
         if self.compact || self.route() != Route::Hosts {
             return;
         }
@@ -402,16 +378,16 @@ impl WindowState {
         } else {
             *self.history.last_mut().expect("the history is never empty") = Destination::Thread;
         }
-        cx.notify();
+        cx.changed();
     }
 
-    pub fn open_usage(&mut self, cx: &mut Context<Self>) {
+    pub fn open_usage(&mut self, cx: &mut ModelCx<Self>) {
         self.palette_open = false;
         self.palette_leaving = false;
         self.go(Destination::Usage, cx);
     }
 
-    pub(crate) fn open_usage_on(&mut self, host: HostKey, cx: &mut Context<Self>) {
+    pub(crate) fn open_usage_on(&mut self, host: HostKey, cx: &mut ModelCx<Self>) {
         self.pending_usage = Some(UsageRequest {
             host,
             limits: false,
@@ -419,38 +395,38 @@ impl WindowState {
         self.open_usage(cx);
     }
 
-    pub(crate) fn open_limits_on(&mut self, host: HostKey, cx: &mut Context<Self>) {
+    pub(crate) fn open_limits_on(&mut self, host: HostKey, cx: &mut ModelCx<Self>) {
         self.pending_usage = Some(UsageRequest { host, limits: true });
         self.open_usage(cx);
     }
 
-    pub fn open_settings(&mut self, cx: &mut Context<Self>) {
+    pub fn open_settings(&mut self, cx: &mut ModelCx<Self>) {
         self.settings_host = None;
         self.palette_open = false;
         self.palette_leaving = false;
         self.go(Destination::Settings, cx);
     }
 
-    pub fn open_settings_on(&mut self, host: HostKey, cx: &mut Context<Self>) {
+    pub fn open_settings_on(&mut self, host: HostKey, cx: &mut ModelCx<Self>) {
         self.open_settings(cx);
         self.settings_host = Some(host);
     }
 
-    pub fn close_settings(&mut self, cx: &mut Context<Self>) {
+    pub fn close_settings(&mut self, cx: &mut ModelCx<Self>) {
         while self.history.len() > 1 && self.route() == Route::Settings {
             self.history.pop();
         }
-        cx.notify();
+        cx.changed();
     }
 
-    pub fn open_palette(&mut self, cx: &mut Context<Self>) {
+    pub fn open_palette(&mut self, cx: &mut ModelCx<Self>) {
         self.show_palette(PaletteMode::Commands, cx);
     }
 
     pub(crate) fn open_project_picker(
         &mut self,
         current: Option<DraftTarget>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         self.show_palette(PaletteMode::Projects(current), cx);
     }
@@ -463,11 +439,11 @@ impl WindowState {
         !self.compact || !self.picking_project()
     }
 
-    fn show_palette(&mut self, mode: PaletteMode, cx: &mut Context<Self>) {
+    fn show_palette(&mut self, mode: PaletteMode, cx: &mut ModelCx<Self>) {
         self.palette_mode = mode;
         self.palette_open = true;
         self.palette_leaving = false;
-        cx.notify();
+        cx.changed();
     }
 
     pub fn palette_mounted(&self) -> bool {
@@ -478,23 +454,23 @@ impl WindowState {
         self.palette_leaving
     }
 
-    pub fn close_palette(&mut self, cx: &mut Context<Self>) {
+    pub fn close_palette(&mut self, cx: &mut ModelCx<Self>) {
         if !self.palette_open {
             return;
         }
         self.palette_open = false;
         self.palette_leaving = true;
-        cx.notify();
+        cx.changed();
     }
 
-    pub(crate) fn palette_left(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn palette_left(&mut self, cx: &mut ModelCx<Self>) {
         if self.palette_leaving {
             self.palette_leaving = false;
-            cx.notify();
+            cx.changed();
         }
     }
 
-    pub fn toggle_palette(&mut self, cx: &mut Context<Self>) {
+    pub fn toggle_palette(&mut self, cx: &mut ModelCx<Self>) {
         if self.palette_open {
             self.close_palette(cx);
         } else {
@@ -514,4 +490,4 @@ pub enum Route {
 
 #[derive(Clone, Copy)]
 pub(crate) struct OpenPanel(pub NavigationPanel);
-impl EventEmitter<OpenPanel> for WindowState {}
+impl Emits<OpenPanel> for WindowState {}

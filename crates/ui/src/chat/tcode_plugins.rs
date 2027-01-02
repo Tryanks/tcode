@@ -6,15 +6,15 @@ use super::tools::{self, Call, Matcher, ToolView};
 
 pub(in crate::chat) struct ClientPlugin {
     pub(in crate::chat) id: &'static str,
-    pub(in crate::chat) name: fn() -> SharedString,
-    pub(in crate::chat) summary: fn(bool) -> SharedString,
+    pub(in crate::chat) name: fn() -> SmolStr,
+    pub(in crate::chat) summary: fn(bool) -> SmolStr,
     pub(in crate::chat) follows_control: bool,
     pub(in crate::chat) row: Matcher,
     pub(in crate::chat) card: Card,
 }
 
 pub(crate) type ComposeCard =
-    fn(&mut TimelineView, &TimelineEntry, &mut Window, &mut Context<TimelineView>) -> AnyElement;
+    fn(&mut TimelineView, &TimelineEntry, &mut Surface, &mut ModelCx<TimelineView>) -> Widget;
 
 pub(in crate::chat) struct Card {
     pub(in crate::chat) claims: fn(&TimelineEntry) -> bool,
@@ -23,7 +23,7 @@ pub(in crate::chat) struct Card {
 
 static PLUGINS: [ClientPlugin; 2] = [tools::visualize::PLUGIN, tools::terminal::PLUGIN];
 
-pub(crate) fn words(id: &str, on: bool) -> Option<(SharedString, SharedString)> {
+pub(crate) fn words(id: &str, on: bool) -> Option<(SmolStr, SmolStr)> {
     let plugin = PLUGINS.iter().find(|plugin| plugin.id == id)?;
     Some(((plugin.name)(), (plugin.summary)(on)))
 }

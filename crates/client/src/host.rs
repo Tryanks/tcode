@@ -406,14 +406,6 @@ pub trait ClientHost: 'static {
         None
     }
 
-    fn supports_artifact_delivery(&self) -> bool {
-        false
-    }
-
-    fn deliver_artifact(&self, _name: &str, _mime: &str, _bytes: &[u8]) -> Result<(), String> {
-        Err("this client cannot save files".into())
-    }
-
     fn file_saver(&self) -> Option<std::rc::Rc<dyn FileSaver>> {
         None
     }

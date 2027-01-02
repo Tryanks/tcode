@@ -1,8 +1,9 @@
 use crate::ui_prelude::*;
 
 use crate::chat::model::one_line;
-use gpui::{ClickEvent, Div, Role, Stateful};
-use gpui_base::StyledExt as _;
+use crate::scene::Decorate as _;
+use crate::scene::{Activation, Block};
+use fuju::Role;
 
 use super::changed_files::ClickHandler;
 
@@ -17,7 +18,7 @@ pub(crate) struct Capsule {
     pub(crate) back: Option<(String, ClickHandler)>,
 }
 
-fn capsule(id: SharedString, capsule: Capsule, warning: bool, cx: &App) -> AnyElement {
+fn capsule(id: SmolStr, capsule: Capsule, warning: bool, cx: &ClientUi) -> Widget {
     let theme = cx.theme();
     let spacing = &theme.tokens.spacing;
     let (fill, hover) = (
@@ -35,83 +36,76 @@ fn capsule(id: SharedString, capsule: Capsule, warning: bool, cx: &App) -> AnyEl
         role,
         back,
     } = capsule;
-    let content = |pill: Div| {
+    let content = |pill: Block| {
         kids!(
-            pill.min_w_0()
+            pill.min_width(0.0)
                 .items_center()
-                .gap(spacing.xs + px(2.))
-                .px(spacing.sm + px(5.))
-                .py(px(3.))
-                .rounded_full()
-                .bg(fill)
-                .text_color(theme.foreground)
+                .gap(spacing.xs + 2.)
+                .pad_x(spacing.sm + 5.)
+                .pad_y(3.)
+                .pill()
+                .background(fill)
+                .ink(theme.foreground)
                 .font_medium(),
-            ..glyph.map(|glyph| glyph.flex_none()),
+            ..glyph.map(|glyph| glyph.fixed()),
             fade_box(label),
             ..role.map(|role| {
-                div()
-                    .flex_none()
+                block()
+                    .fixed()
                     .font_normal()
-                    .text_color(theme.muted_foreground)
+                    .ink(theme.muted_foreground)
                     .child(role)
             })
         )
     };
     match back {
-        None => content(h_flex()).into_any_element(),
+        None => content(hstack()).widget(),
         Some((name, on_press)) => {
             let tooltip = name.clone();
             crate::material::accessible_clickable(
-                content(h_flex()).child(
-                    Icon::new(IconName::Undo2)
-                        .size(px(13.))
-                        .flex_none()
-                        .text_color(tint),
-                ),
+                content(hstack()).child(Icon::new(IconName::Undo2).size(13.).fixed().ink(tint)),
                 id.clone(),
                 Role::Button,
                 name,
                 cx,
             )
             .dbg(id.to_string())
-            .cursor_pointer()
-            .hover(move |pill| pill.bg(hover))
-            .on_click(move |event, window, cx| on_press(event, window, cx))
+            .pointer()
+            .hover(move |pill| pill.background(hover))
+            .on_activate(move |event, window, cx| on_press(event, window, cx))
             .with_text_tooltip(tooltip)
-            .into_any_element()
+            .widget()
         }
     }
 }
 
 pub(crate) fn capsule_row(
-    id: SharedString,
+    id: SmolStr,
     from: Option<Capsule>,
     to: Capsule,
     warning: bool,
-    trailing: Option<AnyElement>,
-    cx: &App,
-) -> Stateful<Div> {
+    trailing: Option<Widget>,
+    cx: &ClientUi,
+) -> Block {
     let theme = cx.theme();
     let muted = theme.muted_foreground;
     let from_id = ss!("{id}-from");
     let to_id = ss!("{id}-to");
     kids!(
-        h_flex()
+        hstack()
             .id_dbg(id.clone())
-            .w_full()
+            .fill_width()
             .flex_wrap()
             .items_center()
             .justify_center()
-            .gap_2()
+            .gap(8.0)
             .text_token(&theme.tokens.typography.xs)
-            .text_color(muted)
+            .ink(muted)
             .when_some(from, |row, from| {
                 kids!(
                     row,
                     capsule(from_id, from, warning, cx),
-                    Icon::new(IconName::ArrowRight)
-                        .size(px(15.))
-                        .text_color(muted)
+                    Icon::new(IconName::ArrowRight).size(15.).ink(muted)
                 )
             }),
         capsule(to_id, to, warning, cx),
@@ -119,52 +113,47 @@ pub(crate) fn capsule_row(
     )
 }
 
-pub(crate) fn capsule_note(
-    id: SharedString,
-    text: String,
-    tint: gpui::Hsla,
-    cx: &App,
-) -> Stateful<Div> {
-    h_flex()
+pub(crate) fn capsule_note(id: SmolStr, text: String, tint: fuju::Color, cx: &ClientUi) -> Block {
+    hstack()
         .id(id.clone())
         .dbg(id)
-        .w_full()
+        .fill_width()
         .justify_center()
         .text_xs_tok(cx)
-        .text_color(tint)
-        .child(div().min_w_0().text_center().child(text))
+        .ink(tint)
+        .child(block().min_width(0.0).text_center().child(text))
 }
 
 pub(crate) struct Actor {
-    pub(crate) title: SharedString,
+    pub(crate) title: SmolStr,
     pub(crate) machine: Option<String>,
     pub(crate) on_open: Option<ClickHandler>,
 }
 
 pub(crate) fn thread_title(
     id: String,
-    title: SharedString,
+    title: SmolStr,
     on_open: Option<ClickHandler>,
-    cx: &App,
-) -> impl gpui::IntoElement {
+    cx: &ClientUi,
+) -> impl crate::scene::IntoWidget {
     crate::material::accessible_clickable(
-        div(),
-        SharedString::from(id.clone()),
+        block(),
+        SmolStr::from(id.clone()),
         Role::Link,
         title.clone(),
         cx,
     )
     .dbg(id)
-    .min_w_0()
-    .flex_shrink_1()
-    .overflow_hidden()
+    .min_width(0.0)
+    .flex_shrink(1.)
+    .clip()
     .font_medium()
-    .text_color(cx.theme().foreground)
+    .ink(cx.theme().foreground)
     .child(fade_text(title))
     .when_some(on_open, |link, on_open| {
-        link.cursor_pointer()
+        link.pointer()
             .hover(|link| link.underline())
-            .on_click(move |event, window, cx| {
+            .on_activate(move |event, window, cx| {
                 cx.stop_propagation();
                 on_open(event, window, cx)
             })
@@ -173,15 +162,15 @@ pub(crate) fn thread_title(
 }
 
 pub(crate) fn with_machine(
-    row: gpui::Div,
-    link: impl gpui::IntoElement,
+    row: crate::scene::Block,
+    link: impl crate::scene::IntoWidget,
     machine: Option<String>,
-    cx: &App,
-) -> gpui::Div {
+    cx: &ClientUi,
+) -> crate::scene::Block {
     kids!(
         row,
         link,
-        ..machine.map(|machine| crate::material::chip(machine, cx).flex_none())
+        ..machine.map(|machine| crate::material::chip(machine, cx).fixed())
     )
 }
 
@@ -194,15 +183,12 @@ pub(crate) struct Activity {
     pub(crate) actor: Option<Actor>,
     pub(crate) sentence: String,
     pub(crate) detail: Option<String>,
-    pub(crate) at: Option<SharedString>,
+    pub(crate) at: Option<SmolStr>,
     pub(crate) open: Option<ClickHandler>,
     pub(crate) received: Option<crate::material::event_card::Received>,
 }
 
-pub(crate) fn activity_line(
-    activity: Activity,
-    motion: &crate::motion::owned::Owned,
-) -> AnyElement {
+pub(crate) fn activity_line(activity: Activity, motion: &crate::motion::owned::Owned) -> Widget {
     let motion = motion.clone();
     crate::motion::Sampled::new(move |window, cx| {
         let Activity {
@@ -221,14 +207,14 @@ pub(crate) fn activity_line(
         let tint = tone.map_or(muted, |tone| tone.foreground(cx));
         let detail = detail.filter(|detail| !detail.trim().is_empty());
         let (before, after) = sentence.split_once(ACTOR).unwrap_or(("", &sentence));
-        let mut said = h_flex()
-            .min_w_0()
-            .flex_shrink_1()
+        let mut said = hstack()
+            .min_width(0.0)
+            .flex_shrink(1.)
             .flex_wrap()
-            .gap_x_1()
+            .gap_x(4.0)
             .items_center()
             .child_if(!before.trim().is_empty(), || {
-                div().flex_none().child(before.trim().to_owned())
+                block().fixed().child(before.trim().to_owned())
             });
         if let Some(Actor {
             title,
@@ -244,10 +230,10 @@ pub(crate) fn activity_line(
             .map(|detail| tr_s!("chat.detail_suffix", detail = one_line(detail)));
         let after = format!("{}{}", after.trim(), suffix.as_deref().unwrap_or_default());
         let said = said.child_if(!after.is_empty(), || {
-            div()
-                .min_w_0()
-                .flex_shrink_1()
-                .when(tone.is_some(), |text| text.text_color(tint))
+            block()
+                .min_width(0.0)
+                .flex_shrink(1.)
+                .when(tone.is_some(), |text| text.ink(tint))
                 .when(suffix.is_some(), |text| {
                     text.dbg(format!("activity-detail-{key}"))
                 })
@@ -261,58 +247,58 @@ pub(crate) fn activity_line(
                 window,
                 cx,
             );
-            line_mark(chevron.size(px(13.)), cx)
+            line_mark(chevron.size(13.), cx)
         });
         let open = open.map(|on_open| {
-            let label = SharedString::from(tr_s!("agents.open_child"));
+            let label = SmolStr::from(tr_s!("agents.open_child"));
             crate::material::accessible_clickable(
-                div(),
+                block(),
                 ss!("activity-open-{key}"),
                 Role::Link,
                 label.clone(),
                 cx,
             )
             .dbg(format!("activity-open-{key}"))
-            .flex_none()
-            .cursor_pointer()
+            .fixed()
+            .pointer()
             .hover(|link| link.underline())
-            .on_click(move |event, window, cx| {
+            .on_activate(move |event, window, cx| {
                 cx.stop_propagation();
                 on_open(event, window, cx)
             })
             .child(label)
         });
         let line = kids!(
-            h_flex()
+            hstack()
                 .id_dbg(ss!("activity-{key}"))
                 .full_min()
-                .gap_1p5()
+                .gap(6.0)
                 .items_start()
                 .text_xs_tok(cx)
-                .text_color(muted),
-            line_mark(Icon::new(icon).size(px(13.)).text_color(tint), cx),
+                .ink(muted),
+            line_mark(Icon::new(icon).size(13.).ink(tint), cx),
             said,
             ..chevron,
-            div().flex_1(),
+            block().grow(),
             ..open,
-            ..at.map(|at| div().flex_none().child(at))
+            ..at.map(|at| block().fixed().child(at))
         );
         let line = match &received {
             Some(received) => {
                 let on_toggle = received.on_toggle.clone();
                 line.aria_expanded(received.expanded)
-                    .cursor_pointer()
-                    .on_click(move |event, window, cx| on_toggle(event, window, cx))
-                    .into_any_element()
+                    .pointer()
+                    .on_activate(move |event, window, cx| on_toggle(event, window, cx))
+                    .widget()
             }
-            None => line.into_any_element(),
+            None => line.widget(),
         };
         let fold = received
             .as_ref()
             .and_then(|received| received.fold_below(&motion, window, cx));
-        kids!(v_flex().w_full(), line, ..fold).into_any_element()
+        kids!(vstack().fill_width(), line, ..fold).widget()
     })
-    .into_any_element()
+    .widget()
 }
 
 pub(crate) struct ModelChange {
@@ -321,12 +307,12 @@ pub(crate) struct ModelChange {
     pub(crate) rerouted: Option<String>,
 }
 
-pub(crate) fn model_change(id: &str, change: ModelChange, cx: &App) -> AnyElement {
+pub(crate) fn model_change(id: &str, change: ModelChange, cx: &ClientUi) -> Widget {
     let ModelChange { from, to, rerouted } = change;
     let muted = cx.theme().muted_foreground;
-    v_flex()
-        .w_full()
-        .gap_1()
+    vstack()
+        .fill_width()
+        .gap(4.0)
         .child(capsule_row(
             ss!("model-change-{id}"),
             from,
@@ -343,7 +329,7 @@ pub(crate) fn model_change(id: &str, change: ModelChange, cx: &App) -> AnyElemen
                 cx,
             ))
         })
-        .into_any_element()
+        .widget()
 }
 
 pub(crate) struct Relay {
@@ -352,7 +338,7 @@ pub(crate) struct Relay {
     pub(crate) lines: Vec<RelayLine>,
     pub(crate) brief: Option<super::callback_card::Brief>,
     pub(crate) received: Option<crate::material::event_card::Received>,
-    pub(crate) rest: Option<AnyElement>,
+    pub(crate) rest: Option<Widget>,
 }
 
 pub(crate) struct RelayLine {
@@ -364,7 +350,7 @@ pub(crate) fn relay_handoff(
     id: &str,
     relay: Relay,
     motion: &crate::motion::owned::Owned,
-) -> AnyElement {
+) -> Widget {
     let Relay {
         from,
         to,
@@ -383,7 +369,7 @@ pub(crate) fn relay_handoff(
             .as_ref()
             .and_then(|received| received.fold_framed(rest, &motion, window, cx));
         kids!(
-            v_flex().w_full().gap_1(),
+            vstack().fill_width().gap(4.0),
             capsule_row(ss!("relay-{id}"), from, to, false, toggle, cx),
             ..lines.into_iter().enumerate().map(|(index, line)| {
                 let tint = if line.warning {
@@ -394,17 +380,17 @@ pub(crate) fn relay_handoff(
                 capsule_note(ss!("relay-note-{id}-{index}"), line.text, tint, cx)
             }),
             ..brief.map(|brief| {
-                div()
-                    .w_full()
-                    .pt_1()
+                block()
+                    .fill_width()
+                    .pad_top(4.0)
                     .dbg(format!("relay-brief-{id}"))
                     .child(super::callback_card::brief_card(brief, cx))
             }),
             ..body
         )
-        .into_any_element()
+        .widget()
     })
-    .into_any_element()
+    .widget()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -425,11 +411,11 @@ impl MessageTag {
     }
 }
 
-pub(crate) fn message_tags(entry_id: &str, tags: &[MessageTag], cx: &App) -> AnyElement {
-    h_flex()
+pub(crate) fn message_tags(entry_id: &str, tags: &[MessageTag], cx: &ClientUi) -> Widget {
+    hstack()
         .justify_end()
         .flex_wrap()
-        .gap_1p5()
+        .gap(6.0)
         .children(tags.iter().enumerate().map(|(index, tag)| {
             let (label, tooltip, warning, name) = match tag {
                 MessageTag::SettingsKept => (
@@ -448,51 +434,51 @@ pub(crate) fn message_tags(entry_id: &str, tags: &[MessageTag], cx: &App) -> Any
                     )
                 }
             };
-            let tag = h_flex()
-                .flex_none()
-                .gap_1()
+            let tag = hstack()
+                .fixed()
+                .gap(4.0)
                 .items_center()
-                .px(px(7.))
-                .py(px(1.))
-                .rounded(crate::material::radius_chip(cx))
-                .bg(cx.theme().foreground.opacity(0.06))
+                .pad_x(7.)
+                .pad_y(1.)
+                .round(crate::material::radius_chip(cx))
+                .background(cx.theme().foreground.opacity(0.06))
                 .text_xs_tok(cx)
-                .text_color(cx.theme().muted_foreground)
+                .ink(cx.theme().muted_foreground)
                 .child(label)
                 .when(warning, |tag| {
                     tag.child(
                         Icon::new(IconName::Info)
                             .xsmall()
-                            .text_color(crate::material::StatusTone::Warning.foreground(cx)),
+                            .ink(crate::material::StatusTone::Warning.foreground(cx)),
                     )
                 });
             tag.id(ss!("message-tag-{entry_id}-{index}"))
                 .dbg(format!("message-tag-{name}-{entry_id}"))
                 .with_text_tooltip(tooltip)
         }))
-        .into_any_element()
+        .widget()
 }
 
-pub(crate) fn rewind_failure(key: &str, label: String, cx: &App) -> AnyElement {
-    div()
+pub(crate) fn rewind_failure(key: &str, label: String, cx: &ClientUi) -> Widget {
+    block()
         .dbg(format!("rewind-failure-{key}"))
-        .min_w_0()
-        .flex_shrink_1()
-        .px_1()
+        .min_width(0.0)
+        .flex_shrink(1.)
+        .pad_x(4.0)
         .text_xs_tok(cx)
-        .text_color(cx.theme().warning_foreground)
+        .ink(cx.theme().warning_foreground)
         .child(label)
-        .into_any_element()
+        .widget()
 }
 
 pub(crate) struct Said<'a> {
     pub(crate) key: &'a str,
     pub(crate) icon: IconName,
-    pub(crate) tint: gpui::Hsla,
+    pub(crate) tint: fuju::Color,
     pub(crate) message: &'a str,
 }
 
-pub(crate) fn said_line(said: Said<'_>, motion: &crate::motion::owned::Owned) -> AnyElement {
+pub(crate) fn said_line(said: Said<'_>, motion: &crate::motion::owned::Owned) -> Widget {
     let Said {
         key,
         icon,
@@ -508,46 +494,46 @@ pub(crate) fn said_line(said: Said<'_>, motion: &crate::motion::owned::Owned) ->
             message,
             window,
             cx,
-            |message: &String, _, _| div().child(message.clone()).into_any_element(),
+            |message: &String, _, _| block().child(message.clone()).widget(),
         );
         kids!(
-            h_flex()
-                .id_dbg(SharedString::from(key))
-                .w_full()
+            hstack()
+                .id_dbg(SmolStr::from(key))
+                .fill_width()
                 .justify_center()
                 .items_start()
-                .gap_1p5()
-                .px_4()
+                .gap(6.0)
+                .pad_x(16.0)
                 .text_xs_tok(cx)
                 .muted_fg(cx),
-            line_mark(Icon::new(icon).text_color(tint), cx),
-            div().min_w_0().flex_shrink_1().child(label)
+            line_mark(Icon::new(icon).ink(tint), cx),
+            block().min_width(0.0).flex_shrink(1.).child(label)
         )
-        .into_any_element()
+        .widget()
     })
-    .into_any_element()
+    .widget()
 }
 
-pub(crate) fn alert_line(id: String, label: String, cx: &App) -> AnyElement {
+pub(crate) fn alert_line(id: String, label: String, cx: &ClientUi) -> Widget {
     kids!(
-        h_flex()
-            .id_dbg(SharedString::from(id))
-            .w_full()
-            .gap_1p5()
+        hstack()
+            .id_dbg(SmolStr::from(id))
+            .fill_width()
+            .gap(6.0)
             .items_start()
             .text_xs_tok(cx)
-            .text_color(cx.theme().warning_foreground),
+            .ink(cx.theme().warning_foreground),
         line_mark(Icon::new(IconName::TriangleAlert).xsmall(), cx),
-        div().min_w_0().flex_1().child(label)
+        block().min_width(0.0).grow().child(label)
     )
-    .into_any_element()
+    .widget()
 }
 
-fn line_mark(icon: Icon, cx: &App) -> Div {
-    div()
-        .flex_none()
-        .h(cx.theme().tokens.typography.xs.line_height)
-        .flex()
+fn line_mark(icon: Icon, cx: &ClientUi) -> Block {
+    block()
+        .fixed()
+        .height(cx.theme().tokens.typography.xs.line_height)
+        .horizontal()
         .items_center()
         .child(icon)
 }
@@ -561,9 +547,9 @@ pub(crate) struct Expandable<'a> {
 
 pub(crate) fn expandable_alert(
     line: Expandable<'_>,
-    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_toggle: impl Fn(&Activation, &mut Surface, &mut ClientUi) + 'static,
     motion: &crate::motion::owned::Owned,
-) -> AnyElement {
+) -> Widget {
     let Expandable {
         key,
         label,
@@ -578,7 +564,7 @@ pub(crate) fn expandable_alert(
         let radius = crate::material::radius_card(cx);
         let header = kids!(
             crate::material::accessible_clickable(
-                h_flex(),
+                hstack(),
                 ss!("{key}-toggle"),
                 Role::Button,
                 label.clone(),
@@ -587,41 +573,45 @@ pub(crate) fn expandable_alert(
             .dbg(format!("{key}-toggle"))
             .aria_expanded(expanded)
             .full_min()
-            .gap_1p5()
+            .gap(6.0)
             .items_center()
-            .cursor_pointer()
+            .pointer()
             .text_xs_tok(cx)
-            .text_color(warning)
-            .px(px(11.))
-            .py(px(7.))
-            .rounded(radius)
-            .bg(fill)
-            .on_click(on_toggle),
-            Icon::new(IconName::TriangleAlert).flex_none().xsmall(),
-            div().min_w_0().flex_shrink_1().child(label.clone()),
+            .ink(warning)
+            .pad_x(11.)
+            .pad_y(7.)
+            .round(radius)
+            .background(fill)
+            .on_activate(on_toggle),
+            Icon::new(IconName::TriangleAlert).fixed().xsmall(),
+            block().min_width(0.0).flex_shrink(1.).child(label.clone()),
             crate::widgets::Chevron::new(ss!("{key}-chevron"), expanded)
                 .owned(&motion)
-                .text_color(warning)
+                .ink(warning)
         );
         let body = motion.fold_if(format!("{key}-fold"), expanded, window, cx, |_, cx| {
-            div()
+            block()
                 .id_dbg(ss!("{key}-body"))
-                .w_full()
-                .max_h(px(BODY_MAX_HEIGHT))
+                .fill_width()
+                .max_height(BODY_MAX_HEIGHT)
                 .overflow_y_scroll_area()
                 .child(
-                    v_flex()
-                        .w_full()
-                        .gap_1()
-                        .pl(px(31.))
+                    vstack()
+                        .fill_width()
+                        .gap(4.0)
+                        .pad_left(31.)
                         .text_xs_tok(cx)
                         .muted_fg(cx)
-                        .children(texts.iter().map(|text| div().w_full().child(text.clone()))),
+                        .children(
+                            texts
+                                .iter()
+                                .map(|text| block().fill_width().child(text.clone())),
+                        ),
                 )
         });
-        kids!(v_flex().w_full().gap_1(), header, ..body).into_any_element()
+        kids!(vstack().fill_width().gap(4.0), header, ..body).widget()
     })
-    .into_any_element()
+    .widget()
 }
 
 pub(crate) enum WithheldRead {
@@ -634,8 +624,8 @@ pub(crate) fn withheld_placeholder(
     id: &str,
     bytes: u64,
     read: Option<WithheldRead>,
-    cx: &App,
-) -> impl gpui::IntoElement {
+    cx: &ClientUi,
+) -> impl crate::scene::IntoWidget {
     let size = crate::thread_export::format_size(bytes);
     let control_id = format!("withheld-{id}-read");
     let (label, control) = match read {
@@ -654,29 +644,29 @@ pub(crate) fn withheld_placeholder(
         ),
     };
     kids!(
-        h_flex()
+        hstack()
             .id_dbg(ss!("withheld-{id}"))
-            .w_full()
-            .gap(px(10.))
+            .fill_width()
+            .gap(10.)
             .items_center()
-            .px(px(12.))
-            .py(px(8.))
-            .rounded(crate::material::radius_card(cx))
-            .border_1()
+            .pad_x(12.)
+            .pad_y(8.)
+            .round(crate::material::radius_card(cx))
+            .border(1.)
             .border_dashed()
             .border_color(cx.theme().border)
             .text_token(&cx.theme().tokens.typography.sm)
             .muted_fg(cx),
-        div().min_w_0().flex_1().child(label.into_owned()),
+        block().min_width(0.0).grow().child(label.into_owned()),
         ..control.map(|(action, on_click)| {
-            let action = SharedString::from(action.into_owned());
-            Button::new_dbg(SharedString::from(control_id))
+            let action = SmolStr::from(action.into_owned());
+            Button::new_dbg(SmolStr::from(control_id))
                 .ghost()
                 .outline_xs()
-                .flex_none()
+                .fixed()
                 .aria_label(action.clone())
                 .text_xs_tok(cx)
-                .on_click(on_click)
+                .on_activate(on_click)
                 .child(action)
         })
     )

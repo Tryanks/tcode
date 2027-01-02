@@ -1,775 +1,365 @@
-//! Tcode's vertical overlay scrollbar.
-//!
-//! Gap: gpui-base's `Scrollbar` keeps its fade, its hover and its thumb's
-//! width in a private `ScrollbarState` under its element path
-//! (`Window::use_state`), with no owner a view could hold instead. A
-//! scrollbar its view draws under another parent (a pane a zoom lifts over
-//! the column, a page as the window turns compact or wide) started there
-//! hidden, whatever it was doing. This is that scrollbar rebuilt over
-//! gpui-base's pieces — its `ScrollbarHandle`, the mode and
-//! `ScrollbarMotion` its theme carries, its easing — with the same layout,
-//! look, choreography and timings, its state kept by the view's
-//! [`Owned`] when it has one ([`Scrollbar::motion`]). It also samples the
-//! executor's clock, as every other motion does, where gpui-base's reads the
-//! wall clock. Back to gpui-base's once it keys that state by an owner.
 use crate::ui_prelude::*;
-
-use std::cell::Cell;
-use std::panic::Location;
-use std::rc::Rc;
-use std::time::Duration;
-
-use crate::motion::Instant;
-
-use gpui::{
-    Anchor, Bounds, ContentMask, CursorStyle, Element, EntityId, GlobalElementId, Hitbox,
-    HitboxBehavior, Hsla, InspectorElementId, IsZero as _, LayoutId, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Point, Position, ScrollEvent, Size, Style, TouchDragEvent,
-    TouchPhase, fill, point, relative, size,
+use crate::{
+    motion::{
+        Instant, KEYSTROKE,
+        owned::{Clock, Owned},
+    },
+    scene::{Axis, Control},
+    scroll::ScrollPort,
 };
-use gpui_base::animation::{ease_in_cubic, ease_out_cubic};
-use gpui_base::{ScrollbarEntrance, ScrollbarHandle, ScrollbarMode};
+use fuju::{Button as MouseButton, Event, Point, PointerEvents, Rect, Touch};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
-use crate::motion::owned::Owned;
-use crate::theme::Theme;
-
-pub(crate) const TRACK: Pixels = px(16.);
-const MIN_THUMB: Pixels = px(48.);
-const THUMB: Pixels = px(6.);
-const THUMB_ACTIVE: Pixels = px(8.);
-const THUMB_INSET: Pixels = px(4.);
-const DRAG_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 120);
-
-pub(crate) struct Look {
-    pub(crate) track: Hsla,
-    pub(crate) thumb: Hsla,
-    pub(crate) thumb_hover: Hsla,
-    pub(crate) radius: Pixels,
-}
-
-impl Look {
-    pub(crate) fn of(theme: &Theme) -> Self {
-        Self {
-            track: theme.scrollbar,
-            thumb: theme.scrollbar_thumb,
-            thumb_hover: theme.scrollbar_thumb_hover,
-            radius: if theme.tokens.radius.md.is_zero() {
-                px(0.)
-            } else {
-                theme.tokens.radius.full
-            },
-        }
-    }
-}
+pub(crate) const TRACK: f32 = 16.;
+const MIN_THUMB: f32 = 48.;
+const IDLE: Duration = Duration::from_millis(900);
 
 pub(crate) struct Scrollbar {
-    id: ElementId,
-    handle: Rc<dyn ScrollbarHandle>,
+    id: ViewKey,
+    port: Rc<dyn ScrollPort>,
+    axis: Axis,
     owner: Option<Owned>,
-    use_layout_bounds: bool,
+    layout: bool,
 }
 
 impl Scrollbar {
     #[track_caller]
-    pub(crate) fn vertical<H: ScrollbarHandle + Clone>(handle: &H) -> Self {
+    pub(crate) fn vertical<H: ScrollPort + Clone>(handle: &H) -> Self {
         Self {
-            id: ElementId::CodeLocation(*Location::caller()),
-            handle: Rc::new(handle.clone()),
+            id: crate::scroll::caller_id(),
+            port: Rc::new(handle.clone()),
+            axis: Axis::Vertical,
             owner: None,
-            use_layout_bounds: false,
+            layout: false,
         }
     }
-
-    pub(crate) fn id(mut self, id: impl Into<ElementId>) -> Self {
+    pub(crate) fn horizontal<H: ScrollPort + Clone>(handle: &H) -> Self {
+        Self {
+            axis: Axis::Horizontal,
+            ..Self::vertical(handle)
+        }
+    }
+    pub(crate) fn id(mut self, id: impl Into<ViewKey>) -> Self {
         self.id = id.into();
         self
     }
-
     pub(crate) fn motion(mut self, owner: &Owned) -> Self {
         self.owner = Some(owner.clone());
         self
     }
-
     pub(crate) fn viewport_from_layout(mut self) -> Self {
-        self.use_layout_bounds = true;
+        self.layout = true;
         self
     }
 }
 
-#[derive(Clone, Copy)]
-struct Leg<T> {
-    from: T,
-    target: T,
-    started_at: Instant,
-    duration: Duration,
-}
-
-impl<T: Copy + PartialEq> Leg<T> {
-    fn settled(value: T, now: Instant) -> Self {
-        Self {
-            from: value,
-            target: value,
-            started_at: now,
-            duration: Duration::ZERO,
-        }
-    }
-
-    fn sample(&self, now: Instant, interpolate: impl FnOnce(T, T, f32) -> T) -> (T, bool) {
-        if self.from == self.target || self.duration.is_zero() {
-            return (self.target, false);
-        }
-        let linear = now.saturating_duration_since(self.started_at).as_secs_f32()
-            / self.duration.as_secs_f32();
-        if linear >= 1. {
-            (self.target, false)
-        } else {
-            (interpolate(self.from, self.target, linear.max(0.)), true)
-        }
-    }
-
-    fn start(&mut self, from: T, target: T, duration: Duration, now: Instant) {
-        *self = Self {
-            from,
-            target,
-            started_at: now,
-            duration,
-        };
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Width {
-    leg: Leg<Pixels>,
-    initialized: bool,
-}
-
-impl Width {
-    fn sample(&self, now: Instant) -> (Pixels, bool) {
-        self.leg.sample(now, |from, target, t| {
-            from + (target - from) * ease_out_cubic(t)
-        })
-    }
-
-    fn set_target(&mut self, target: Pixels, duration: Duration, now: Instant) -> (Pixels, bool) {
-        if duration.is_zero() || !self.initialized {
-            self.leg = Leg::settled(target, now);
-            self.initialized = true;
-        } else if self.leg.target != target {
-            let from = self.sample(now).0;
-            self.leg.start(from, target, duration, now);
-        }
-        self.sample(now)
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Visibility {
-    opacity: Leg<f32>,
-    position: Leg<f32>,
-    entrance: ScrollbarEntrance,
-}
-
-#[derive(Clone, Copy)]
-struct Shown {
-    opacity: f32,
-    position: f32,
-    running: bool,
-}
-
-impl Visibility {
-    fn hidden(now: Instant) -> Self {
-        Self {
-            opacity: Leg::settled(0., now),
-            position: Leg::settled(0., now),
-            entrance: ScrollbarEntrance::Fade,
-        }
-    }
-
-    fn sample(&self, now: Instant) -> Shown {
-        let entering =
-            self.opacity.target > self.opacity.from || self.position.target > self.position.from;
-        let (opacity, fading) = self.opacity.sample(now, |from, target, t| {
-            from + (target - from) * if entering { t } else { ease_in_cubic(t) }
-        });
-        let (position, sliding) = self.position.sample(now, |from, target, t| {
-            from + (target - from)
-                * if entering {
-                    ease_out_cubic(t)
-                } else {
-                    ease_in_cubic(t)
-                }
-        });
-        Shown {
-            opacity,
-            position,
-            running: fading || sliding,
-        }
-    }
-
-    fn set_visible(
-        &mut self,
-        visible: bool,
-        entrance: ScrollbarEntrance,
-        enter: Duration,
-        exit: Duration,
-        now: Instant,
-    ) {
-        let target = if visible { 1. } else { 0. };
-        let full = if visible { enter } else { exit };
-        if full.is_zero() {
-            self.opacity = Leg::settled(target, now);
-            self.position = Leg::settled(target, now);
-            self.entrance = entrance;
-            return;
-        }
-        if self.opacity.target == target
-            && self.position.target == target
-            && self.entrance == entrance
-        {
-            return;
-        }
-        let shown = self.sample(now);
-        let from_position = if visible && entrance == ScrollbarEntrance::Fade {
-            1.
-        } else {
-            shown.position
-        };
-        let distance = (target - shown.opacity)
-            .abs()
-            .max((target - from_position).abs());
-        let duration = full.mul_f32(distance);
-        self.opacity.start(shown.opacity, target, duration, now);
-        self.position.start(from_position, target, duration, now);
-        self.entrance = entrance;
-    }
-}
-
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct State {
-    hovered_bar: bool,
-    hovered_thumb: bool,
-    dragging: bool,
-    grab: Pixels,
-    last_offset: Point<Pixels>,
-    last_viewport: Size<Pixels>,
-    last_scroll: Option<Instant>,
-    last_update: Instant,
-    drag_update_scheduled: bool,
-    drag_generation: u64,
-    idle_timer_scheduled: bool,
-    visibility: Visibility,
-    width: Width,
+    bounds: Rect,
+    position: Option<(fuju::Size, f32)>,
+    last: Option<Instant>,
+    timer: bool,
+    hover: bool,
+    grab: Option<f32>,
 }
 
-impl State {
-    fn new(now: Instant) -> Self {
+#[derive(Clone, Copy)]
+struct Rail {
+    start: f32,
+    travel: f32,
+    length: f32,
+    limit: f32,
+}
+
+impl Rail {
+    fn new(track: f32, viewport: f32, limit: f32, offset: f32) -> Self {
+        let outer = (viewport / (limit + viewport) * track)
+            .max(MIN_THUMB)
+            .min(track);
+        let travel = track - outer;
         Self {
-            hovered_bar: false,
-            hovered_thumb: false,
-            dragging: false,
-            grab: px(0.),
-            last_offset: Point::default(),
-            last_viewport: Size::default(),
-            last_scroll: None,
-            last_update: now,
-            drag_update_scheduled: false,
-            drag_generation: 0,
-            idle_timer_scheduled: false,
-            visibility: Visibility::hidden(now),
-            width: Width {
-                leg: Leg::settled(px(0.), now),
-                initialized: false,
-            },
+            start: 4. + offset / limit * travel,
+            travel,
+            length: (outer - 8.).max(0.),
+            limit,
         }
     }
-
-    fn visible(&self, now: Instant) -> bool {
-        self.dragging || self.visibility.sample(now).opacity > 0.
+    fn pick(&self, at: f32) -> f32 {
+        let grab = at - self.start;
+        if (0.0..=self.length).contains(&grab) {
+            grab
+        } else {
+            self.length * 0.5
+        }
     }
-
-    fn start_drag(&mut self, grab: Pixels, now: Instant) {
-        self.grab = grab;
-        self.dragging = true;
-        self.last_update = now;
-        self.drag_update_scheduled = false;
-        self.drag_generation = self.drag_generation.wrapping_add(1);
-    }
-
-    fn end_drag(&mut self, now: Instant) {
-        self.dragging = false;
-        self.drag_update_scheduled = false;
-        self.drag_generation = self.drag_generation.wrapping_add(1);
-        self.last_scroll = Some(now);
+    fn target(&self, at: f32, grab: f32) -> f32 {
+        self.limit * ((at - 4. - grab) / self.travel.max(1.)).clamp(0., 1.)
     }
 }
 
-#[derive(Clone)]
-struct Shared(Rc<Cell<Option<State>>>);
-
-impl Default for Shared {
-    fn default() -> Self {
-        Self(Rc::new(Cell::new(None)))
-    }
-}
-
-impl Shared {
-    fn get(&self, now: Instant) -> State {
-        self.0.get().unwrap_or_else(|| State::new(now))
-    }
-
-    fn set(&self, state: State) {
-        self.0.set(Some(state));
-    }
-
-    fn update(&self, now: Instant, change: impl FnOnce(&mut State)) {
-        let mut state = self.get(now);
-        change(&mut state);
-        self.set(state);
-    }
-
-    fn notify_drag(&self, now: Instant, view: EntityId, window: &mut Window, cx: &mut App) {
-        let mut state = self.get(now);
-        if state.drag_update_scheduled {
-            return;
+impl Control for Scrollbar {
+    fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
+        let axis = self.axis;
+        let vertical = axis == Axis::Vertical;
+        let along = move |point: Point| if vertical { point.y } else { point.x };
+        let span = move |bounds: Rect| {
+            if vertical {
+                bounds.height
+            } else {
+                bounds.width
+            }
+        };
+        let owner = window.current_projection().clone();
+        let clock = Clock::from(self.owner.as_ref());
+        let state: Rc<Cell<State>> = clock.keep((self.id.clone(), "state"), window, cx);
+        let port = self.port;
+        let mut current = state.get();
+        let bounds = port.viewport();
+        let viewport = span(bounds);
+        let limit = along(port.limit());
+        let offset = along(port.position());
+        let now = cx.clock().now();
+        if current
+            .position
+            .replace((bounds.size(), offset))
+            .is_some_and(|(size, before)| size == bounds.size() && before != offset)
+        {
+            current.last = Some(now);
         }
-        let elapsed = now.saturating_duration_since(state.last_update);
-        if elapsed >= DRAG_INTERVAL {
-            state.last_update = now;
-            self.set(state);
-            cx.notify(view);
-            return;
-        }
-        state.drag_update_scheduled = true;
-        self.set(state);
-        let generation = state.drag_generation;
-        let shared = self.clone();
-        window
-            .spawn(cx, async move |cx| {
-                cx.background_executor()
-                    .timer(DRAG_INTERVAL - elapsed)
-                    .await;
-                let now = cx.background_executor().now();
-                let mut state = shared.get(now);
-                if !state.drag_update_scheduled || state.drag_generation != generation {
-                    return;
+        let idle = current.last.map(|last| now.saturating_duration_since(last));
+        let active = current.grab.is_some() || current.hover;
+        let shown = (!vertical || active || idle.is_some_and(|age| age < IDLE)) && limit > 0.;
+        if let Some(age) = idle
+            && age < IDLE
+            && !current.timer
+        {
+            current.timer = true;
+            let wait = cx.clock().sleep(IDLE - age);
+            let saved = Rc::downgrade(&state);
+            let owner = owner.clone();
+            cx.spawn(async move |cx| {
+                wait.await;
+                if let Some(state) = saved.upgrade() {
+                    state.set(State {
+                        timer: false,
+                        ..state.get()
+                    });
+                    cx.update(|cx| owner.redraw(cx));
                 }
-                state.drag_update_scheduled = false;
-                state.last_update = now;
-                shared.set(state);
-                cx.update(|_, cx| cx.notify(view)).ok();
             })
             .detach();
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Geometry {
-    origin: Pixels,
-    inset: Pixels,
-    length: Pixels,
-    travel: Pixels,
-    extent: Pixels,
-}
-
-impl Geometry {
-    fn new(
-        origin: Pixels,
-        track: Pixels,
-        viewport: Pixels,
-        content: Pixels,
-        inset: Pixels,
-    ) -> Self {
-        let length = (viewport / content * track).max(MIN_THUMB).min(track);
-        let inset = inset.clamp(px(0.), length / 2.);
-        Self {
-            origin,
-            inset,
-            length: length - inset * 2.,
-            travel: track - length,
-            extent: content - viewport,
         }
-    }
-
-    fn start(self, offset: Pixels) -> Pixels {
-        self.origin + self.inset + (-offset / self.extent).clamp(0., 1.) * self.travel
-    }
-
-    fn offset(self, position: Pixels, grab: Pixels, mut offset: Point<Pixels>) -> Point<Pixels> {
-        if self.travel <= px(0.) {
-            return offset;
-        }
-        offset.y = -self.extent
-            * ((position - self.origin - self.inset - grab) / self.travel).clamp(0., 1.);
-        offset
-    }
-}
-
-pub(crate) struct Prepainted {
-    hitbox: Hitbox,
-    shared: Shared,
-    bar: Option<Bar>,
-}
-
-struct Bar {
-    hitbox: Hitbox,
-    bounds: Bounds<Pixels>,
-    track: Hsla,
-    thumb: Hsla,
-    radius: Pixels,
-    thumb_bounds: Bounds<Pixels>,
-    thumb_fill: Bounds<Pixels>,
-    geometry: Geometry,
-    active_geometry: Geometry,
-    opacity: f32,
-    position: f32,
-    wanted: bool,
-}
-
-impl Element for Scrollbar {
-    crate::element_head!((), Prepainted, this => Some(this.id.clone()));
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        let style = Style {
-            position: Position::Absolute,
-            flex_grow: 1.,
-            flex_shrink: 1.,
-            size: size(relative(1.).into(), relative(1.).into()),
-            ..Default::default()
-        };
-        (window.request_layout(style, None, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Prepainted {
-        let bounds = if self.use_layout_bounds {
-            bounds
-        } else {
-            self.handle.viewport_bounds()
-        };
-        let hitbox = window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            window.insert_hitbox(bounds, HitboxBehavior::Normal)
-        });
-        let shared = crate::motion::Clock::from(self.owner.as_ref()).keep::<Shared>(
-            ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "scrollbar".into()),
+        state.set(current);
+        let opacity = clock.follow(
+            (self.id.clone(), "alpha"),
+            if shown { 1. } else { 0. },
+            KEYSTROKE,
             window,
             cx,
         );
-
-        let now = cx.background_executor().now();
-        let base = cx.global::<gpui_base::Theme>();
-        let mode = base.scrollbar.mode();
-        let motion = base.scrollbar.motion();
-        let reduce = cx.reduce_motion();
-        let (enter, exit) = if mode != ScrollbarMode::Always && !reduce {
-            (motion.enter(), motion.exit())
+        let width = clock.follow(
+            (self.id.clone(), "thickness"),
+            if active { 8. } else { 6. },
+            KEYSTROKE,
+            window,
+            cx,
+        );
+        let theme = cx.theme();
+        let ink = if active {
+            theme.scrollbar_thumb_hover
         } else {
-            (Duration::ZERO, Duration::ZERO)
+            theme.scrollbar_thumb
         };
-        let expand = if reduce {
-            Duration::ZERO
+        let surface = theme.scrollbar;
+        let radius = if theme.tokens.radius.md == 0. {
+            0.
         } else {
-            motion.expand()
+            width / 2.
         };
-
-        let mut state = shared.get(now);
-        let offset = self.handle.offset();
-        // Gap: gpui-base's scrollbar comes in on any change of the offset,
-        // so a window resize, which moves a list held at its end, shows it
-        // and fades it out again once the idle hold ends, drawing the view
-        // frame by frame long after the size settled. Only a change of the
-        // offset within a viewport of the same size is a scroll here.
-        let viewport_size = self.handle.viewport_bounds().size;
-        let resized =
-            state.last_viewport != Size::default() && state.last_viewport != viewport_size;
-        if offset != state.last_offset {
-            state.last_offset = offset;
-            if !resized {
-                state.last_scroll = Some(now);
-            }
+        let track = if self.layout || !current.bounds.is_empty() {
+            span(current.bounds)
+        } else {
+            viewport
+        };
+        let rail = Rail::new(track, viewport, limit.max(1.), offset);
+        let measure = state.clone();
+        let layout = owner.clone();
+        let bar = block()
+            .id(self.id)
+            .absolute()
+            .map_view(|v| {
+                if vertical {
+                    v.top(0.).bottom(0.).right(0.).width(TRACK)
+                } else {
+                    v.left(0.).right(0.).bottom(0.).height(TRACK)
+                }
+            })
+            .on_layout(move |bounds, _, cx| {
+                if measure.get().bounds != bounds {
+                    measure.set(State {
+                        bounds,
+                        ..measure.get()
+                    });
+                    layout.redraw(cx);
+                }
+            });
+        if limit <= 0. || viewport <= 0. {
+            return bar.pointer_events(PointerEvents::None);
         }
-        state.last_viewport = viewport_size;
-        let hovered = state.hovered_bar || state.hovered_thumb;
-        let showing = state.visibility.sample(now).opacity > 0.;
-        let wanted = (hovered
-            && (mode == ScrollbarMode::Hover || (mode == ScrollbarMode::Scrolling && showing)))
-            || mode == ScrollbarMode::Always
-            || state.dragging
-            || state
-                .last_scroll
-                .is_some_and(|last| now.saturating_duration_since(last) < motion.idle());
-        let entrance = if mode == ScrollbarMode::Hover && state.hovered_thumb {
-            motion.thumb_hover_entrance()
-        } else {
-            motion.entrance()
-        };
-        state
-            .visibility
-            .set_visible(wanted, entrance, enter, exit, now);
-        let shown = state.visibility.sample(now);
-        if shown.running {
-            window.request_animation_frame();
+        let thumb = block()
+            .absolute()
+            .pointer_events(PointerEvents::None)
+            .map_view(|v| {
+                if vertical {
+                    v.top(rail.start)
+                        .left((TRACK - width) * 0.5)
+                        .width(width)
+                        .height(rail.length)
+                } else {
+                    v.left(rail.start)
+                        .top((TRACK - width) * 0.5)
+                        .width(rail.length)
+                        .height(width)
+                }
+            })
+            .background(ink.opacity(opacity))
+            .round(radius);
+        let scroll = port.clone();
+        bar.background(surface.opacity(if active { opacity } else { 0. }))
+            .child(thumb)
+            .on_wheel(move |wheel, _, cx| {
+                scroll.scroll(scroll.position() + wheel.delta);
+                cx.stop_propagation();
+            })
+            .on_input(false, move |event, info, window, cx| {
+                let mut current = state.get();
+                let at = along(info.position) - along(info.bounds.origin());
+                let mut move_to = false;
+                match event {
+                    Event::Hover(active) => current.hover = *active,
+                    Event::PointerDown {
+                        button: MouseButton::Primary,
+                        ..
+                    }
+                    | Event::Touch {
+                        phase: Touch::Start,
+                        ..
+                    } => {
+                        current.grab = Some(rail.pick(at));
+                        port.drag(true);
+                        window.prevent_default();
+                        cx.capture_pointer();
+                        move_to = true;
+                    }
+                    Event::PointerMove(_)
+                    | Event::Touch {
+                        phase: Touch::Move, ..
+                    } if current.grab.is_some() => move_to = true,
+                    Event::PointerUp {
+                        button: MouseButton::Primary,
+                        ..
+                    }
+                    | Event::PointerCancel
+                    | Event::Touch {
+                        phase: Touch::End | Touch::Cancel,
+                        ..
+                    } if current.grab.is_some() => {
+                        current.grab = None;
+                        port.drag(false);
+                    }
+                    _ => return,
+                }
+                if move_to && let Some(grab) = current.grab {
+                    let mut p = port.position();
+                    if vertical {
+                        p.y = rail.target(at, grab);
+                    } else {
+                        p.x = rail.target(at, grab);
+                    }
+                    port.scroll(p);
+                }
+                current.last = Some(cx.clock().now());
+                state.set(current);
+                owner.redraw(cx);
+                if !matches!(event, Event::Hover(_)) {
+                    cx.stop_propagation();
+                }
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn scrolling_shows_the_thumb_across_reparenting_but_resizing_at_the_end_does_not() {
+        use crate::scene::Scroller;
+        use crate::test_frames::{Driver, draw_settled};
+
+        #[derive(Default)]
+        struct Page {
+            scroll: Scroller,
+            motion: Owned,
+            lifted: bool,
         }
-        if !hovered
-            && !state.dragging
-            && let Some(last) = state.last_scroll
-        {
-            let elapsed = now.saturating_duration_since(last);
-            if elapsed < motion.idle() && !state.idle_timer_scheduled {
-                state.idle_timer_scheduled = true;
-                let shared = shared.clone();
-                let view = window.current_view();
-                let delay = motion.idle() - elapsed;
-                window
-                    .spawn(cx, async move |cx| {
-                        cx.background_executor().timer(delay).await;
-                        let now = cx.background_executor().now();
-                        shared.update(now, |state| state.idle_timer_scheduled = false);
-                        cx.update(|_, cx| cx.notify(view)).ok();
+
+        impl Component for Page {
+            fn view(&mut self, _: &mut Surface, _: &mut ModelCx<Self>) -> impl IntoWidget {
+                let thumb = Scrollbar::vertical(&self.scroll).motion(&self.motion);
+                block()
+                    .fill()
+                    .child(
+                        vstack()
+                            .fill()
+                            .track_scroll(&self.scroll)
+                            .overflow_y_scroll()
+                            .child(block().fixed().height(2400.)),
+                    )
+                    .child(if self.lifted {
+                        block().absolute().inset(0.).child(thumb).widget()
+                    } else {
+                        thumb.widget()
                     })
-                    .detach();
             }
         }
 
-        let content = self.handle.content_size().height;
-        let viewport = hitbox.size.height;
-        if content <= viewport {
-            shared.set(state);
-            return Prepainted {
-                hitbox,
-                shared,
-                bar: None,
-            };
-        }
-        let track = Bounds {
-            origin: point(hitbox.origin.x + hitbox.size.width - TRACK, hitbox.origin.y),
-            size: size(TRACK, hitbox.size.height),
+        let cx = &mut Driver::new();
+        cx.with_client(crate::test_client::init);
+        let (page, cx) = cx.mount(|_, _| Page::default());
+        cx.set_reduce_motion(true);
+        cx.resize(fuju::Size::new(320., 400.));
+        draw_settled(cx);
+        let ink = cx.update(|_, cx| cx.theme().scrollbar_thumb);
+        let visible = |cx: &mut Driver| {
+            draw_settled(cx);
+            cx.scene()
+                .items
+                .into_iter()
+                .any(|item| matches!(item.paint, fuju::Paint::Quad {color, ..} if color == ink))
         };
-        let look = Look::of(cx.theme());
-        let (thumb, width) = if state.dragging || state.hovered_thumb {
-            (look.thumb_hover, THUMB_ACTIVE)
-        } else {
-            (look.thumb, THUMB)
-        };
-        let (width, widening) = state.width.set_target(width, expand, now);
-        if widening {
-            window.request_animation_frame();
-        }
-        shared.set(state);
-
-        let geometry = Geometry::new(track.origin.y, viewport, viewport, content, THUMB_INSET);
-        let active_geometry = geometry;
-        let start = geometry.start(offset.y) - track.origin.y;
-        let anchor = track.top_right() + point(-THUMB_INSET, start);
-        let thumb_bounds =
-            Bounds::from_anchor_and_size(Anchor::TopRight, anchor, size(TRACK, geometry.length));
-        let thumb_fill =
-            Bounds::from_anchor_and_size(Anchor::TopRight, anchor, size(width, geometry.length));
-        let bar_hitbox = window.with_content_mask(Some(ContentMask { bounds: track }), |window| {
-            window.insert_hitbox(track, HitboxBehavior::Normal)
+        let center = Point::new(100., 100.);
+        cx.wheel(center, Point::new(0., 3000.), None);
+        assert!(visible(cx));
+        page.update(cx, |p, cx| {
+            p.lifted = true;
+            cx.changed();
         });
-        Prepainted {
-            hitbox,
-            shared,
-            bar: Some(Bar {
-                hitbox: bar_hitbox,
-                bounds: track,
-                track: look.track,
-                thumb,
-                radius: look.radius,
-                thumb_bounds,
-                thumb_fill,
-                geometry,
-                active_geometry,
-                opacity: shown.opacity,
-                position: shown.position,
-                wanted,
-            }),
-        }
+        assert!(visible(cx));
+        cx.advance(Duration::from_secs(2));
+        assert!(!visible(cx));
+        let before = page.read_with(cx, |p, _| p.scroll.position());
+        cx.resize(fuju::Size::new(320., 600.));
+        assert!(!visible(cx), "the thumb must stay hidden after a resize");
+        assert!(page.read_with(cx, |p, _| p.scroll.position().y < before.y));
     }
 
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        prepainted: &mut Prepainted,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let Some(bar) = &prepainted.bar else {
-            return;
-        };
-        let hover_mode = cx.global::<gpui_base::Theme>().scrollbar.mode() == ScrollbarMode::Hover;
-        let view = window.current_view();
-        let area = prepainted.hitbox.bounds;
-        let visible = bar.wanted || bar.opacity > 0.;
-        let thumb_bounds = bar.thumb_bounds;
-        let geometry = bar.geometry;
-        let active = bar.active_geometry;
-        window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
-            let slide = point(TRACK * (1. - bar.position.clamp(0., 1.)), px(0.));
-            let radius = bar
-                .radius
-                .min(bar.thumb_fill.size.width / 2.)
-                .min(bar.thumb_fill.size.height / 2.);
-            window.set_cursor_style(CursorStyle::default(), &bar.hitbox);
-            window.paint_layer(area, |window| {
-                window.paint_quad(fill(bar.bounds + slide, bar.track.opacity(bar.opacity)));
-                window.paint_quad(
-                    fill(bar.thumb_fill + slide, bar.thumb.opacity(bar.opacity))
-                        .corner_radii(radius),
-                );
-            });
-
-            window.on_mouse_event(clone_move!(shared = prepainted.shared, handle = self.handle => move |event: &ScrollEvent, phase, _, cx| {
-                    if phase.bubble() && area.contains(&event.position) {
-                        let now = cx.background_executor().now();
-                        let state = shared.get(now);
-                        if handle.offset() != state.last_offset {
-                            shared.update(now, |state| {
-                                state.last_offset = handle.offset();
-                                state.last_scroll = Some(now);
-                            });
-                            cx.notify(view);
-                        }
-                    }
-                }));
-
-            window.on_mouse_event(clone_move!(bar_hitbox = bar.hitbox, shared = prepainted.shared, handle = self.handle => move |event: &TouchDragEvent, phase, window, cx| {
-                    if !phase.bubble() {
-                        return;
-                    }
-                    let now = cx.background_executor().now();
-                    if event.phase == TouchPhase::Started {
-                        if !visible
-                            || window.default_prevented()
-                            || !bar_hitbox.is_hovered(window)
-                            || !thumb_bounds.contains(&event.start_position)
-                        {
-                            return;
-                        }
-                        handle.start_drag();
-                        shared.update(now, |state| {
-                            state.start_drag(event.start_position.y - thumb_bounds.origin.y, now)
-                        });
-                    } else if !shared.get(now).dragging {
-                        return;
-                    }
-                    if event.phase != TouchPhase::Cancelled {
-                        let grab = shared.get(now).grab;
-                        handle.set_offset(active.offset(event.position.y, grab, handle.offset()));
-                    }
-                    if matches!(event.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-                        handle.end_drag();
-                        shared.update(now, |state| state.end_drag(now));
-                    }
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    if event.phase == TouchPhase::Moved {
-                        shared.notify_drag(now, view, window, cx);
-                    } else {
-                        cx.notify(view);
-                    }
-                }));
-
-            if visible {
-                window.on_mouse_event(clone_move!(bar_hitbox = bar.hitbox, shared = prepainted.shared, handle = self.handle => move |event: &MouseDownEvent, phase, window, cx| {
-                        if !phase.bubble() || !bar_hitbox.is_hovered(window) {
-                            return;
-                        }
-                        cx.stop_propagation();
-                        let now = cx.background_executor().now();
-                        if thumb_bounds.contains(&event.position) {
-                            let grab = event.position.y - thumb_bounds.origin.y;
-                            handle.start_drag();
-                            shared.update(now, |state| state.start_drag(grab, now));
-                            handle.set_offset(active.offset(
-                                event.position.y,
-                                grab,
-                                handle.offset(),
-                            ));
-                        } else {
-                            handle.set_offset(geometry.offset(
-                                event.position.y,
-                                geometry.length / 2.,
-                                handle.offset(),
-                            ));
-                        }
-                        cx.notify(view);
-                    }));
-            }
-
-            window.on_mouse_event(clone_move!(bar_hitbox = bar.hitbox, shared = prepainted.shared, handle = self.handle => move |event: &MouseMoveEvent, _, window, cx| {
-                    let now = cx.background_executor().now();
-                    let mut state = shared.get(now);
-                    let mut notify = false;
-                    let bar_hovered = bar_hitbox.is_hovered(window);
-                    if bar_hovered && (hover_mode || visible) {
-                        notify |= !state.hovered_bar;
-                        state.hovered_bar = true;
-                        state.last_scroll = Some(now);
-                    } else if state.hovered_bar {
-                        state.hovered_bar = false;
-                        state.last_scroll = Some(now);
-                        notify = true;
-                    }
-                    let on_thumb = (hover_mode || visible)
-                        && bar_hovered
-                        && thumb_bounds.contains(&event.position);
-                    if on_thumb != state.hovered_thumb {
-                        if on_thumb && state.visible(now) {
-                            state.last_scroll = Some(now);
-                        }
-                        state.hovered_thumb = on_thumb;
-                        notify = true;
-                    }
-                    if state.dragging && event.dragging() {
-                        cx.stop_propagation();
-                        let offset = active.offset(event.position.y, state.grab, handle.offset());
-                        shared.set(state);
-                        if handle.offset() != offset {
-                            handle.set_offset(offset);
-                            notify = true;
-                        }
-                        if notify {
-                            shared.notify_drag(now, view, window, cx);
-                        }
-                        return;
-                    }
-                    shared.set(state);
-                    if notify {
-                        cx.notify(view);
-                    }
-                }));
-
-            window.on_mouse_event(clone_move!(shared = prepainted.shared, handle = self.handle => move |event: &MouseUpEvent, phase, _, cx| {
-                    let now = cx.background_executor().now();
-                    let state = shared.get(now);
-                    if phase.bubble() && state.dragging {
-                        handle.set_offset(active.offset(
-                            event.position.y,
-                            state.grab,
-                            handle.offset(),
-                        ));
-                        handle.end_drag();
-                        shared.update(now, |state| state.end_drag(now));
-                        cx.notify(view);
-                    }
-                }));
-        });
+    #[test]
+    fn a_thumb_with_minimum_length_reaches_both_edges_without_jumping() {
+        let rail = Rail::new(500., 500., 9000., 4500.);
+        let grab = rail.pick(rail.start + 6.);
+        assert_eq!(grab, 6.);
+        assert_eq!(rail.target(rail.start + grab, grab), 4500.);
+        assert_eq!(rail.target(-1., grab), 0.);
+        assert_eq!(rail.target(510., grab), 9000.);
     }
 }

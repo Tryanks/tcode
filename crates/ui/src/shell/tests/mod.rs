@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 
-use gpui::{TestAppContext, VisualTestContext, size};
+use crate::test_frames::Driver;
 use tcode_client::host::Transport;
 
 use tcode_protocol::{
@@ -76,61 +76,49 @@ fn returning_client(
 }
 
 fn mount_restored<'a>(
-    cx: &'a mut TestAppContext,
+    cx: &'a mut Driver,
     history: &[&str],
     machine_exists: bool,
-) -> (
-    Entity<AppShell>,
-    MountedShell,
-    Rc<TestHost>,
-    &'a mut VisualTestContext,
-) {
-    cx.update(crate::window_seam::force_mobile_layout);
+) -> (Model<AppShell>, MountedShell, Rc<TestHost>, &'a mut Driver) {
+    cx.with_client(crate::window_seam::force_mobile_layout);
     mount_restored_at_width(cx, history, machine_exists, 393., "plan")
 }
 
 fn mount_restored_at_width<'a>(
-    cx: &'a mut TestAppContext,
+    cx: &'a mut Driver,
     history: &[&str],
     machine_exists: bool,
     width: f32,
     panel: &str,
-) -> (
-    Entity<AppShell>,
-    MountedShell,
-    Rc<TestHost>,
-    &'a mut VisualTestContext,
-) {
+) -> (Model<AppShell>, MountedShell, Rc<TestHost>, &'a mut Driver) {
     mount_restored_with_outbox(cx, history, machine_exists, width, panel, None)
 }
 
 fn open_shell_window(
     width: Option<f32>,
-    cx: &mut TestAppContext,
-    setup: impl FnOnce(&mut Window, &mut Context<AppShell>) -> AppShell + 'static,
-) -> (Entity<AppShell>, &mut VisualTestContext) {
+    cx: &mut Driver,
+    setup: impl FnOnce(&mut Surface, &mut ModelCx<AppShell>) -> AppShell + 'static,
+) -> (Model<AppShell>, &mut Driver) {
+    cx.with_client(crate::shortcut::init);
     let mounted = Rc::new(RefCell::new(None));
     let capture = mounted.clone();
-    let build = move |window: &mut Window, cx: &mut Context<gpui_base::Root>| {
-        let shell = cx.new(|cx| setup(window, cx));
+    let build = move |window: &mut Surface, cx: &mut ModelCx<crate::overlay::Root>| {
+        let shell = cx.model(|cx| setup(window, cx));
         *capture.borrow_mut() = Some(shell.clone());
-        gpui_base::Root::new(shell, window, cx)
+        crate::overlay::Root::new(shell, window, cx)
     };
-    let cx = match width {
-        Some(w) => {
-            let window = cx.open_window(size(px(w), px(852.)), build);
-            VisualTestContext::from_window(window.into(), cx).into_mut()
-        }
-        None => cx.add_window_view(build).1,
-    };
+    if let Some(w) = width {
+        cx.resize(fuju::Size::new(w, 852.));
+    }
+    let cx = cx.mount(build).1;
     let shell = mounted.borrow_mut().take().unwrap();
-    cx.update(|window, cx| set_back_target(window.window_handle(), &shell, cx));
+    cx.update(|_window, cx| set_back_target(&shell, cx));
     (shell, cx)
 }
 
-fn attach_remote_client(client: Rc<TestHost>, cx: &mut TestAppContext) {
+fn attach_remote_client(client: Rc<TestHost>, cx: &mut Driver) {
     let client: Rc<dyn ClientHost> = client;
-    cx.update(|cx| {
+    cx.with_client(|cx| {
         cx.set_global(crate::remote::ClientAttachment::new(
             client,
             false,
@@ -140,19 +128,14 @@ fn attach_remote_client(client: Rc<TestHost>, cx: &mut TestAppContext) {
 }
 
 fn mount_restored_with_outbox<'a>(
-    cx: &'a mut TestAppContext,
+    cx: &'a mut Driver,
     history: &[&str],
     machine_exists: bool,
     width: f32,
     panel: &str,
     outbox: Option<std::sync::Arc<dyn tcode_client::outbox::Storage>>,
-) -> (
-    Entity<AppShell>,
-    MountedShell,
-    Rc<TestHost>,
-    &'a mut VisualTestContext,
-) {
-    cx.update(crate::test_client::init);
+) -> (Model<AppShell>, MountedShell, Rc<TestHost>, &'a mut Driver) {
+    cx.with_client(crate::test_client::init);
     let mut saved = paired_host("last-host", "Last machine");
     saved.addrs = vec!["127.0.0.1:47503".into()];
     saved.last_connected_unix = Some(1);
@@ -177,11 +160,11 @@ fn mount_restored_with_outbox<'a>(
     let client = returning_client(saved, transport, prefs, machine_exists, outbox);
     attach_remote_client(client.clone(), cx);
     let (shell, cx) = open_shell_window(Some(width), cx, move |window, cx| {
-        let state = cx.new(|_| WindowState::default());
+        let state = cx.model(|_| WindowState::default());
         AppShell::new(
             state,
             ShellSetup {
-                restore_navigation: true,
+                navigation: Some(NavigationStore::Device),
                 ..Default::default()
             },
             window,
@@ -201,13 +184,13 @@ struct WorkspaceHost {
 }
 
 impl WorkspaceHost {
-    fn offer(client: &TestHost, host_id: &str, cx: &mut TestAppContext) -> Self {
+    fn offer(client: &TestHost, host_id: &str, cx: &mut Driver) -> Self {
         let (to_host, requests) = tcode_client::outgoing::channel();
         let (forward, outgoing) = async_channel::unbounded();
         let (incoming, from_host) = async_channel::unbounded();
         let (states, state) = async_channel::unbounded();
         let wakes = requests.wake.clone();
-        cx.executor()
+        cx.with_client(|cx| cx.local.clone())
             .spawn(async move {
                 while let Ok(line) = requests.recv().await {
                     if tcode_client::outgoing::subscription_key(&line).is_none() {
@@ -242,21 +225,21 @@ impl WorkspaceHost {
 
     fn come_up(
         &self,
-        store: &Entity<WorkspaceStore>,
+        store: &Model<WorkspaceStore>,
         projects: Vec<tcode_core::project::Project>,
         last_project_id: Option<&str>,
-        cx: &mut VisualTestContext,
+        cx: &mut Driver,
     ) {
         self.come_up_as(store, projects, last_project_id, false, cx);
     }
 
     fn come_up_as(
         &self,
-        store: &Entity<WorkspaceStore>,
+        store: &Model<WorkspaceStore>,
         projects: Vec<tcode_core::project::Project>,
         last_project_id: Option<&str>,
         view_only: bool,
-        cx: &mut VisualTestContext,
+        cx: &mut Driver,
     ) {
         crate::store::tests::seed_scope_reply(
             store,
@@ -288,7 +271,7 @@ impl WorkspaceHost {
             .try_send(tcode_client::ConnectionState::Connected { path: None })
             .unwrap();
         draw(cx);
-        cx.run_until_parked();
+        cx.flush();
         draw(cx);
     }
 }
@@ -303,18 +286,18 @@ fn saved_machine(host_id: &str, group: bool) -> tcode_client::pairing::PairedHos
 }
 
 fn mount_workspace(
-    cx: &mut TestAppContext,
+    cx: &mut Driver,
     saved: Vec<tcode_client::pairing::PairedHost>,
     preferences: tcode_client::host::ClientPreferences,
     width: f32,
 ) -> (
-    Entity<AppShell>,
+    Model<AppShell>,
     HashMap<HostKey, WorkspaceHost>,
     Rc<TestHost>,
-    &mut VisualTestContext,
+    &mut Driver,
 ) {
-    cx.update(crate::test_client::init);
-    cx.update(crate::window_seam::force_mobile_layout);
+    cx.with_client(crate::test_client::init);
+    cx.with_client(crate::window_seam::force_mobile_layout);
     let client = Rc::new(
         TestHost::named("tablet", "tablet")
             .with_hosts(saved.clone())
@@ -331,34 +314,30 @@ fn mount_workspace(
         .collect();
     attach_remote_client(client.clone(), cx);
     let (shell, cx) = open_shell_window(None, cx, |window, cx| {
-        let window_state = cx.new(|_| WindowState::default());
+        let window_state = cx.model(|_| WindowState::default());
         AppShell::new(
             window_state,
             ShellSetup {
-                restore_navigation: true,
+                navigation: Some(NavigationStore::Device),
                 ..Default::default()
             },
             window,
             cx,
         )
     });
-    cx.update(|window, _| window.activate_window());
+    cx.set_active(true);
     resize(cx, width);
     (shell, hosts, client, cx)
 }
 
-fn store_on(
-    shell: &Entity<AppShell>,
-    host: &str,
-    cx: &VisualTestContext,
-) -> Entity<WorkspaceStore> {
+fn store_on(shell: &Model<AppShell>, host: &str, cx: &Driver) -> Model<WorkspaceStore> {
     let key = HostKey::Remote(host.into());
     shell.read_with(cx, |shell, _| {
         shell.link_of(&key).expect("linked").store.clone()
     })
 }
 
-fn view(shell: &Entity<AppShell>, cx: &VisualTestContext) -> crate::scope::ScopeView {
+fn view(shell: &Model<AppShell>, cx: &Driver) -> crate::scope::ScopeView {
     shell.read_with(cx, |shell, cx| {
         shell
             .sidebar
@@ -389,30 +368,30 @@ fn scoped(scope: tcode_client::host::WorkspaceScope) -> tcode_client::host::Clie
     }
 }
 
-fn ask(request: HostRequest, cx: &mut VisualTestContext) {
+fn ask(request: HostRequest, cx: &mut Driver) {
     cx.update(|window, cx| request_host(request, window, cx));
-    cx.run_until_parked();
+    cx.flush();
     draw(cx);
 }
 
-fn linked(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Vec<HostKey> {
+fn linked(shell: &Model<AppShell>, cx: &Driver) -> Vec<HostKey> {
     shell.read_with(cx, |shell, _| shell.links.iter().map(Link::key).collect())
 }
 
 const INVITATION: &str = "tcode://pair?v=3&id=a5f3c6ea6ba6c5c5d0c4e2b7a5f3c6ea6ba6c5c5d0c4e2b7a5f3c6ea6ba6c5c5&secret=AAECAwQFBgcICQoLDA0ODw&traverse=off&port=47420";
 
 fn pair_with(
-    shell: &Entity<AppShell>,
+    shell: &Model<AppShell>,
     client: &TestHost,
     admitted: tcode_client::pairing::PairedHost,
-    cx: &mut VisualTestContext,
+    cx: &mut Driver,
 ) {
     client.set_next_pair(admitted);
     if shell.read_with(cx, |shell, cx| shell.destination(cx)) != Destination::Pair {
         shell.update(cx, |shell, cx| shell.go(Destination::Pair, cx));
     }
     draw(cx);
-    cx.simulate_input(INVITATION);
+    cx.type_text(INVITATION);
     crate::test_frames::draw_settled(cx);
     crate::test_frames::click_draw(cx, "hosts-pair-submit");
     assert!(client.pairs.borrow().is_none(), "the invitation is sent");
@@ -423,15 +402,14 @@ fn two_hosts() -> Vec<tcode_client::pairing::PairedHost> {
 }
 
 fn a_thread_of_a_beside_b(
-    cx: &mut TestAppContext,
+    cx: &mut Driver,
     width: f32,
 ) -> (
-    Entity<AppShell>,
+    Model<AppShell>,
     HashMap<HostKey, WorkspaceHost>,
-    &mut VisualTestContext,
+    &mut Driver,
 ) {
     let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), width);
-    cx.update(|_, cx| crate::shortcut::init(cx));
     for host in ["host-a", "host-b"] {
         hosts[&remote(host)].come_up(&store_on(&shell, host, cx), Vec::new(), None, cx);
         hosts[&remote(host)].host.send([panes_index(&[])]);
@@ -439,12 +417,12 @@ fn a_thread_of_a_beside_b(
     serve_thread(&hosts[&remote("host-a")].host, "thread-1");
     store_on(&shell, "host-a", cx).update(cx, |s, cx| s.show_thread("thread-1".into(), cx));
     await_loaded(&shell, "thread-1", cx);
-    cx.run_until_parked();
+    cx.flush();
     settle(cx);
     (shell, hosts, cx)
 }
 
-fn pane_hosts(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Vec<HostKey> {
+fn pane_hosts(shell: &Model<AppShell>, cx: &Driver) -> Vec<HostKey> {
     shell.read_with(cx, |shell, cx| {
         let column = shell.column.as_ref().expect("attached");
         column
@@ -455,7 +433,7 @@ fn pane_hosts(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Vec<HostKey> 
     })
 }
 
-fn named_hosts(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Vec<Option<SharedString>> {
+fn named_hosts(shell: &Model<AppShell>, cx: &Driver) -> Vec<Option<SmolStr>> {
     shell.read_with(cx, |shell, cx| {
         let column = shell.column.as_ref().expect("attached");
         column
@@ -464,24 +442,24 @@ fn named_hosts(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Vec<Option<S
             .map(|pane| {
                 column
                     .handed
-                    .get(&pane.read(cx).chat().entity_id())
+                    .get(&pane.read(cx).chat().id())
                     .and_then(|handed| handed.host.clone())
             })
             .collect()
     })
 }
 
-fn tap_composer_field(cx: &mut VisualTestContext) {
+fn tap_composer_field(cx: &mut Driver) {
     let card = bounds("composer-card", cx);
-    tap(gpui::point(card.center().x, card.top() + px(24.)), cx);
+    tap(fuju::Point::new(card.center().x, card.y + 24.), cx);
 }
 
-fn type_into(pane: &Entity<ThreadPanel>, cx: &mut VisualTestContext) {
+fn type_into(pane: &Model<ThreadPanel>, cx: &mut Driver) {
     let bounds = pane.read_with(cx, |pane, _| pane.bounds());
-    let card = cx.debug_bounds("composer-card").expect("a composer");
-    cx.simulate_click(
-        gpui::point(bounds.center().x, card.top() + px(24.)),
-        gpui::Modifiers::default(),
+    let card = cx.bounds("composer-card").expect("a composer");
+    cx.click_at(
+        fuju::Point::new(bounds.center().x, card.y + 24.),
+        fuju::Modifiers::default(),
     );
     draw(cx);
 }
@@ -498,11 +476,11 @@ fn turns_sent(host: &MountedShell) -> Vec<(String, String)> {
         .collect()
 }
 
-fn typed_reaches(host: &MountedShell, cx: &mut VisualTestContext) -> Vec<String> {
+fn typed_reaches(host: &MountedShell, cx: &mut Driver) -> Vec<String> {
     const TYPED: &str = "typed line";
     let _ = sent(host);
-    cx.simulate_input(TYPED);
-    cx.simulate_keystrokes("enter");
+    cx.type_text(TYPED);
+    cx.keys("enter");
     draw(cx);
     turns_sent(host)
         .into_iter()
@@ -513,7 +491,7 @@ fn typed_reaches(host: &MountedShell, cx: &mut VisualTestContext) -> Vec<String>
         .collect()
 }
 
-fn threads_in_a_project(hosts: &HashMap<HostKey, WorkspaceHost>, cx: &mut VisualTestContext) {
+fn threads_in_a_project(hosts: &HashMap<HostKey, WorkspaceHost>, cx: &mut Driver) {
     let project = tcode_core::project::Project::from_root(PANES_CWD.into());
     let (topic, ServerEvent::IndexSnapshot(mut index)) = panes_index(&[]) else {
         unreachable!("an index");
@@ -530,111 +508,91 @@ fn threads_in_a_project(hosts: &HashMap<HostKey, WorkspaceHost>, cx: &mut Visual
     }
 }
 
-fn search_palette(shell: &Entity<AppShell>, query: &str, cx: &mut VisualTestContext) {
+fn search_palette(shell: &Model<AppShell>, query: &str, cx: &mut Driver) {
     open_command_palette(shell, cx);
     settle(cx);
-    cx.simulate_input(query);
+    cx.type_text(query);
     draw(cx);
 }
 
-fn bounds(selector: &'static str, cx: &mut VisualTestContext) -> gpui::Bounds<Pixels> {
-    cx.debug_bounds(selector)
+fn bounds(selector: &str, cx: &mut Driver) -> fuju::Rect {
+    cx.bounds(selector)
         .unwrap_or_else(|| panic!("no {selector}"))
 }
 
-fn bound(selector: &'static str, cx: &mut VisualTestContext) -> bool {
-    cx.debug_bounds(selector).is_some()
+fn bound(selector: &str, cx: &mut Driver) -> bool {
+    cx.bounds(selector).is_some()
 }
 
-fn click(selector: &'static str, cx: &mut VisualTestContext) {
+fn expand_toasts(cx: &mut Driver) {
+    let toast = bounds("wide-toast", cx).center();
+    cx.move_to(toast, Default::default());
+    settle(cx);
+}
+
+fn click(selector: &str, cx: &mut Driver) {
     tap(bounds(selector, cx).center(), cx);
 }
 
-fn click_settle(selector: &'static str, cx: &mut VisualTestContext) {
+fn click_settle(selector: &str, cx: &mut Driver) {
     tap_settle(bounds(selector, cx).center(), cx);
 }
 
-fn click_point(position: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
-    let none = gpui::Modifiers::default();
-    cx.update(|window, cx| {
-        window.dispatch_event(
-            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
-                button: MouseButton::Left,
-                position,
-                modifiers: none,
-                click_count: 1,
-                first_mouse: false,
-            }),
-            cx,
-        );
-        window.dispatch_event(
-            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-                button: MouseButton::Left,
-                position,
-                modifiers: none,
-                click_count: 1,
-            }),
-            cx,
-        );
-    });
+fn click_point(position: fuju::Point, cx: &mut Driver) {
+    cx.click_at(position, Default::default());
 }
 
-fn reduce_motion(cx: &mut TestAppContext) {
-    cx.update(|cx| cx.set_reduce_motion(true));
+fn reduce_motion(cx: &mut Driver) {
+    cx.set_reduce_motion(true);
 }
 
 fn ws_upd<R>(
-    shell: &Entity<AppShell>,
-    cx: &mut VisualTestContext,
-    f: impl FnOnce(&mut WindowState, &mut Context<WindowState>) -> R,
+    shell: &Model<AppShell>,
+    cx: &mut Driver,
+    f: impl FnOnce(&mut WindowState, &mut ModelCx<WindowState>) -> R,
 ) -> R {
     shell.read_with(cx, |s, _| s.window_state()).update(cx, f)
 }
 
 fn ws_read<R>(
-    shell: &Entity<AppShell>,
-    cx: &VisualTestContext,
-    f: impl FnOnce(&WindowState, &App) -> R,
+    shell: &Model<AppShell>,
+    cx: &Driver,
+    f: impl FnOnce(&WindowState, &ClientUi) -> R,
 ) -> R {
     shell.read_with(cx, |s, cx| f(s.window_state.read(cx), cx))
 }
 
-fn history(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Vec<Destination> {
+fn history(shell: &Model<AppShell>, cx: &Driver) -> Vec<Destination> {
     ws_read(shell, cx, |s, _| s.history().to_vec())
 }
 
-fn dest(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Destination {
+fn dest(shell: &Model<AppShell>, cx: &Driver) -> Destination {
     shell.read_with(cx, |s, cx| s.destination(cx))
 }
 
-fn route(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Route {
+fn route(shell: &Model<AppShell>, cx: &Driver) -> Route {
     ws_read(shell, cx, |s, _| s.route())
 }
 
-fn page_id(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Option<String> {
+fn page_id(shell: &Model<AppShell>, cx: &Driver) -> Option<String> {
     shell.read_with(cx, |s, cx| s.page_thread(cx).map(|t| t.session_id))
 }
 
-fn store_show(store: &Entity<WorkspaceStore>, id: &str, cx: &mut VisualTestContext) {
+fn store_show(store: &Model<WorkspaceStore>, id: &str, cx: &mut Driver) {
     store.update(cx, |s, cx| s.show_thread(id.into(), cx));
 }
 
-fn show(shell: &Entity<AppShell>, id: &str, cx: &mut VisualTestContext) {
+fn show(shell: &Model<AppShell>, id: &str, cx: &mut Driver) {
     store_show(&store_of(shell, cx), id, cx);
 }
 
-fn toggle_panel(
-    store: &Entity<WorkspaceStore>,
-    id: &str,
-    tab: RightTab,
-    cx: &mut VisualTestContext,
-) {
+fn toggle_panel(store: &Model<WorkspaceStore>, id: &str, tab: RightTab, cx: &mut Driver) {
     store.update(cx, |s, cx| s.toggle_tab_panel_for(id, tab, cx));
     settle(cx);
 }
 
-fn heard(host: &WorkspaceHost, cx: &mut VisualTestContext) {
-    cx.run_until_parked();
+fn heard(host: &WorkspaceHost, cx: &mut Driver) {
+    cx.flush();
     draw(cx);
     let _ = sent(&host.host);
 }
@@ -666,14 +624,15 @@ fn ack_draft_matching(host: &MountedShell, draft: &str, matches: impl Fn(&Client
     );
 }
 
+#[track_caller]
 fn await_restore_update(
-    shell: &Entity<AppShell>,
-    cx: &mut VisualTestContext,
-    ready: impl Fn(&WorkspaceStore, &App) -> bool,
+    shell: &Model<AppShell>,
+    cx: &mut Driver,
+    ready: impl Fn(&WorkspaceStore, &ClientUi) -> bool,
 ) {
     let store = store_of(shell, cx);
     for _ in 0..500 {
-        cx.run_until_parked();
+        cx.flush();
         draw(cx);
         if store.read_with(cx, |store, cx| ready(store, cx)) {
             return;
@@ -682,11 +641,19 @@ fn await_restore_update(
     panic!("restore host update never arrived");
 }
 
-fn restore_index(
-    shell: &Entity<AppShell>,
+fn restore_index(shell: &Model<AppShell>, host: &MountedShell, present: bool, cx: &mut Driver) {
+    let sessions = present
+        .then(|| codex_meta("/project", "thread-a", 0))
+        .into_iter()
+        .collect();
+    restore_index_with(shell, host, sessions, cx);
+}
+
+fn restore_index_with(
+    shell: &Model<AppShell>,
     host: &MountedShell,
-    present: bool,
-    cx: &mut VisualTestContext,
+    sessions: Vec<tcode_core::project::SessionMeta>,
+    cx: &mut Driver,
 ) {
     host.drain_observed();
     let scope_request = host
@@ -712,10 +679,6 @@ fn restore_index(
         Vec::new(),
         cx,
     );
-    let sessions = present
-        .then(|| codex_meta("/project", "thread-a", 0))
-        .into_iter()
-        .collect();
     push_event(
         &host.incoming,
         Topic::Index,
@@ -724,7 +687,7 @@ fn restore_index(
     await_restore_update(shell, cx, |store, _| store.index_hydrated());
 }
 
-fn restore_status(shell: &Entity<AppShell>, host: &MountedShell, cx: &mut VisualTestContext) {
+fn restore_status(shell: &Model<AppShell>, host: &MountedShell, cx: &mut Driver) {
     host.send([ev_status(session_status(
         "thread-a",
         std::path::Path::new("/project"),
@@ -737,11 +700,11 @@ fn restore_status(shell: &Entity<AppShell>, host: &MountedShell, cx: &mut Visual
 }
 
 fn deliver_thread(
-    shell: &Entity<AppShell>,
+    shell: &Model<AppShell>,
     host: &MountedShell,
     session: &str,
     subagent: bool,
-    cx: &mut VisualTestContext,
+    cx: &mut Driver,
 ) {
     let mut meta = meta_for(
         agent::ProviderKind::Codex,
@@ -803,21 +766,18 @@ fn snapshot(turns: u64, records: Vec<tcode_core::session::StoredEvent>) -> Serve
     tcode_protocol::test_support::session_snapshot(records, turns)
 }
 
-fn mount_panes(
-    cx: &mut TestAppContext,
-) -> (Entity<AppShell>, MountedShell, &mut VisualTestContext) {
+fn mount_panes(cx: &mut Driver) -> (Model<AppShell>, MountedShell, &mut Driver) {
     mount_panes_with(cx, None)
 }
 
 fn mount_panes_with(
-    cx: &mut TestAppContext,
+    cx: &mut Driver,
     client_host: Option<Rc<dyn ClientHost>>,
-) -> (Entity<AppShell>, MountedShell, &mut VisualTestContext) {
+) -> (Model<AppShell>, MountedShell, &mut Driver) {
     let (shell, host, cx) = mount_with(cx, client_host);
-    cx.update(|window, cx| {
-        cx.set_reduce_motion(true);
-        window.activate_window();
-        crate::shortcut::init(cx);
+    cx.set_reduce_motion(true);
+    cx.update(|_window, cx| {
+        cx.activate();
     });
     resize(cx, 2000.);
     host.send([ev_settings(Default::default()), panes_index(&[])]);
@@ -830,22 +790,17 @@ fn mount_panes_with(
 
 const PANES_CWD: &str = "/tmp/tcode-panes";
 
-fn serve_and_load(
-    shell: &Entity<AppShell>,
-    host: &MountedShell,
-    id: &str,
-    cx: &mut VisualTestContext,
-) {
+fn serve_and_load(shell: &Model<AppShell>, host: &MountedShell, id: &str, cx: &mut Driver) {
     serve_thread(host, id);
     await_loaded(shell, id, cx);
     settle(cx);
 }
 
 fn open_agent_in(
-    store: &Entity<WorkspaceStore>,
+    store: &Model<WorkspaceStore>,
     agent: &str,
-    chat: Option<Entity<crate::chat::ChatView>>,
-    cx: &mut VisualTestContext,
+    chat: Option<Model<crate::chat::ChatView>>,
+    cx: &mut Driver,
 ) {
     cx.update(|window, cx| {
         crate::agents_panel::open_agent(store, agent.into(), chat, None, window, cx)
@@ -879,7 +834,7 @@ fn serve_status(host: &MountedShell, id: &str, draft: bool) {
 }
 
 #[cfg(preview_backend)]
-fn render_preview_here(host: &MountedShell, id: &str, cx: &mut VisualTestContext) {
+fn render_preview_here(host: &MountedShell, id: &str, cx: &mut Driver) {
     host.drain_observed();
     let client = host
         .observed
@@ -911,8 +866,8 @@ fn render_preview_here(host: &MountedShell, id: &str, cx: &mut VisualTestContext
             ServerEvent::PreviewRenderingReplaced(vec![session]),
         ),
     ]);
-    cx.run_until_parked();
-    cx.run_until_parked();
+    cx.flush();
+    cx.flush();
 }
 
 fn serve_thread(host: &MountedShell, id: &str) {
@@ -920,7 +875,7 @@ fn serve_thread(host: &MountedShell, id: &str) {
     host.send([ev_snap(id, 0, Vec::new())]);
 }
 
-fn pane_threads(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Vec<Option<String>> {
+fn pane_threads(shell: &Model<AppShell>, cx: &Driver) -> Vec<Option<String>> {
     shell.read_with(cx, |shell, cx| {
         shell
             .column
@@ -933,7 +888,7 @@ fn pane_threads(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Vec<Option<
     })
 }
 
-fn keyboard_pane(shell: &Entity<AppShell>, cx: &mut VisualTestContext) -> Option<usize> {
+fn keyboard_pane(shell: &Model<AppShell>, cx: &mut Driver) -> Option<usize> {
     cx.update(|window, cx| {
         shell
             .read(cx)
@@ -946,7 +901,7 @@ fn keyboard_pane(shell: &Entity<AppShell>, cx: &mut VisualTestContext) -> Option
     })
 }
 
-fn pane_bounds(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Vec<gpui::Bounds<Pixels>> {
+fn pane_bounds(shell: &Model<AppShell>, cx: &Driver) -> Vec<fuju::Rect> {
     shell.read_with(cx, |shell, cx| {
         let attachment = shell.column.as_ref().expect("attached");
         attachment
@@ -957,12 +912,7 @@ fn pane_bounds(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Vec<gpui::Bo
     })
 }
 
-fn answer_draft(
-    shell: &Entity<AppShell>,
-    host: &MountedShell,
-    draft: &str,
-    cx: &mut VisualTestContext,
-) {
+fn answer_draft(shell: &Model<AppShell>, host: &MountedShell, draft: &str, cx: &mut Driver) {
     ack_draft(host, draft);
     await_restore_update(shell, cx, |store, _| store.is_thread_open(draft));
     serve_and_load(shell, host, draft, cx);
@@ -975,54 +925,53 @@ fn ack_draft(host: &MountedShell, draft: &str) {
 }
 
 fn open_beside_from_list(
-    shell: &Entity<AppShell>,
+    shell: &Model<AppShell>,
     host: &MountedShell,
-    row: &'static str,
+    row: &str,
     id: &str,
-    cx: &mut VisualTestContext,
+    cx: &mut Driver,
 ) {
-    let row = cx.debug_bounds(row).expect("the thread's row");
-    let alt = gpui::Modifiers {
+    let row = cx.bounds(row).expect("the thread's row");
+    let alt = fuju::Modifiers {
         alt: true,
         ..Default::default()
     };
-    cx.simulate_mouse_move(row.center(), None, alt);
+    cx.move_to(row.center(), alt);
     draw(cx);
-    cx.simulate_click(row.center(), alt);
+    cx.click_at(row.center(), alt);
     draw(cx);
     serve_thread(host, id);
     await_restore_update(shell, cx, |store, cx| !store.chat_loading_for(Some(id), cx));
     crate::test_frames::draw_settled(cx);
 }
 
-fn drag_point(
-    from: gpui::Point<Pixels>,
-    to: gpui::Point<Pixels>,
-    release: bool,
-    cx: &mut VisualTestContext,
-) {
-    let none = gpui::Modifiers::default();
-    cx.simulate_mouse_move(from, None, none);
+fn drag_point(from: fuju::Point, to: fuju::Point, release: bool, cx: &mut Driver) {
+    let none = fuju::Modifiers::default();
+    cx.move_to(from, none);
     draw(cx);
-    cx.simulate_mouse_down(from, MouseButton::Left, none);
+    cx.press(from, PointerButton::Primary, none);
     draw(cx);
-    for step in [from + gpui::point(px(20.), px(0.)), (from + to) / 2., to] {
-        cx.simulate_mouse_move(step, Some(MouseButton::Left), none);
+    for step in [
+        from + fuju::Point::new(20., 0.),
+        fuju::Point::new((from.x + to.x) / 2., (from.y + to.y) / 2.),
+        to,
+    ] {
+        cx.move_to(step, none);
         draw(cx);
     }
     if release {
-        cx.simulate_mouse_up(to, MouseButton::Left, none);
+        cx.release(to, PointerButton::Primary, none);
         draw(cx);
     } else {
         settle(cx);
     }
 }
 
-fn drag_row(row: &'static str, to: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
+fn drag_row(row: &str, to: fuju::Point, cx: &mut Driver) {
     drag_point(bounds(row, cx).center(), to, false, cx);
 }
 
-fn only_pane(shell: &Entity<AppShell>, cx: &VisualTestContext) -> gpui::Bounds<Pixels> {
+fn only_pane(shell: &Model<AppShell>, cx: &Driver) -> fuju::Rect {
     shell.read_with(cx, |shell, cx| {
         let panes = shell.column.as_ref().expect("attached").all_panes(cx);
         assert_eq!(panes.len(), 1);
@@ -1044,9 +993,7 @@ fn serve_spawning(host: &MountedShell, id: &str, spawns: &[&str]) {
     host.send([ev_snap(id, 1, events)]);
 }
 
-fn mount_lead_with_agent(
-    cx: &mut TestAppContext,
-) -> (Entity<AppShell>, MountedShell, &mut VisualTestContext) {
+fn mount_lead_with_agent(cx: &mut Driver) -> (Model<AppShell>, MountedShell, &mut Driver) {
     let (shell, host, cx) = mount_panes(cx);
     host.send([lead_with_agent_index("thread-1")]);
     await_restore_update(&shell, cx, |store, _| {
@@ -1087,11 +1034,7 @@ fn serve_changed_turn(host: &MountedShell, id: &str, file: &str) {
     host.send(events.into_iter().map(|e| ev_agent(id, e)));
 }
 
-fn open_agent_from_panel(
-    shell: &Entity<AppShell>,
-    host: &MountedShell,
-    cx: &mut VisualTestContext,
-) {
+fn open_agent_from_panel(shell: &Model<AppShell>, host: &MountedShell, cx: &mut Driver) {
     click("agent-row-agent-1", cx);
     serve_thread(host, "agent-1");
     await_restore_update(shell, cx, |store, cx| {
@@ -1100,26 +1043,26 @@ fn open_agent_from_panel(
     settle(cx);
 }
 
-fn choose_from_palette(shell: &Entity<AppShell>, label: &str, cx: &mut VisualTestContext) {
+fn choose_from_palette(shell: &Model<AppShell>, label: &str, cx: &mut Driver) {
     open_command_palette(shell, cx);
     draw(cx);
-    cx.simulate_input(&format!(">{label}"));
+    cx.type_text(&format!(">{label}"));
     draw(cx);
     keys("enter", cx);
     draw(cx);
 }
 
-fn side_by_side(shell: &Entity<AppShell>, serve: impl FnOnce(), cx: &mut VisualTestContext) {
+fn side_by_side(shell: &Model<AppShell>, serve: impl FnOnce(), cx: &mut Driver) {
     let row = cx
-        .debug_bounds("sidebar-thread-thread-2")
+        .bounds("sidebar-thread-thread-2")
         .expect("the thread's row");
-    let alt = gpui::Modifiers {
+    let alt = fuju::Modifiers {
         alt: true,
         ..Default::default()
     };
-    cx.simulate_mouse_move(row.center(), None, alt);
+    cx.move_to(row.center(), alt);
     draw(cx);
-    cx.simulate_click(row.center(), alt);
+    cx.click_at(row.center(), alt);
     settle(cx);
     serve();
     await_loaded(shell, "thread-2", cx);
@@ -1133,44 +1076,40 @@ fn side_by_side(shell: &Entity<AppShell>, serve: impl FnOnce(), cx: &mut VisualT
     assert_eq!(keyboard_pane(shell, cx), Some(0));
 }
 
-fn press_with_a_frame_between(at: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
-    cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
+fn press_with_a_frame_between(at: fuju::Point, cx: &mut Driver) {
+    cx.move_to(at, fuju::Modifiers::default());
     draw(cx);
-    cx.simulate_mouse_down(at, MouseButton::Left, gpui::Modifiers::default());
+    cx.press(at, PointerButton::Primary, fuju::Modifiers::default());
     draw(cx);
-    cx.simulate_mouse_up(at, MouseButton::Left, gpui::Modifiers::default());
+    cx.release(at, PointerButton::Primary, fuju::Modifiers::default());
     crate::test_frames::draw_settled(cx);
 }
 
-fn panel_of(
-    store: &Entity<WorkspaceStore>,
-    session_id: &str,
-    cx: &VisualTestContext,
-) -> Option<RightTab> {
+fn panel_of(store: &Model<WorkspaceStore>, session_id: &str, cx: &Driver) -> Option<RightTab> {
     store.read_with(cx, |store, _| {
         let panel = store.panel_state_for(Some(session_id));
         panel.right_panel_open.then_some(panel.right_tab)
     })
 }
 
-fn press_only(at: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
-    let none = gpui::Modifiers::default();
-    cx.simulate_mouse_down(at, MouseButton::Left, none);
+fn press_only(at: fuju::Point, cx: &mut Driver) {
+    let none = fuju::Modifiers::default();
+    cx.press(at, PointerButton::Primary, none);
     draw(cx);
-    cx.simulate_mouse_up(gpui::point(px(1.), px(1.)), MouseButton::Left, none);
+    cx.release(fuju::Point::new(1., 1.), PointerButton::Primary, none);
     draw(cx);
 }
 
 struct LocalShellHost {
-    shell: Entity<AppShell>,
-    store: Entity<WorkspaceStore>,
+    shell: Model<AppShell>,
+    store: Model<WorkspaceStore>,
     host: tcode_runtime::pipe::SpawnedHost,
     driver: crate::store::tests::LocalHostDriver,
     root: std::path::PathBuf,
 }
 
 impl LocalShellHost {
-    fn shutdown(mut self, cx: &mut VisualTestContext) {
+    fn shutdown(mut self, cx: &mut Driver) {
         self.driver.shutdown(cx, &self.host);
         drop(self.shell);
         let _ = std::fs::remove_dir_all(&self.root);
@@ -1179,10 +1118,10 @@ impl LocalShellHost {
 
 fn mount_local_host<'a>(
     name: &str,
-    cx: &'a mut TestAppContext,
+    cx: &'a mut Driver,
     client: Option<Rc<dyn ClientHost>>,
     seed: impl FnOnce(&std::path::Path, &tcode_services::store::SessionStore),
-) -> (LocalShellHost, &'a mut VisualTestContext) {
+) -> (LocalShellHost, &'a mut Driver) {
     let root = crate::store::tests::scratch_root(name);
     let disk = tcode_services::store::SessionStore::open_at(root.clone()).expect("open test store");
     seed(&root, &disk);
@@ -1200,15 +1139,15 @@ fn mount_local_host<'a>(
 }
 
 fn mount_on_host(
-    cx: &mut TestAppContext,
+    cx: &mut Driver,
     disk: tcode_services::store::SessionStore,
     client: Option<Rc<dyn ClientHost>>,
 ) -> (
-    Entity<AppShell>,
-    Entity<WorkspaceStore>,
+    Model<AppShell>,
+    Model<WorkspaceStore>,
     tcode_runtime::pipe::SpawnedHost,
     crate::store::tests::LocalHostDriver,
-    &mut VisualTestContext,
+    &mut Driver,
 ) {
     let host = tcode_runtime::pipe::spawn_host(disk, tcode_runtime::pipe::HostServices::default())
         .expect("spawn test host");
@@ -1227,9 +1166,10 @@ fn mount_on_host(
     (shell, store, host, driver, cx)
 }
 
-pub(crate) fn shell_behind(store: &Entity<WorkspaceStore>, cx: &mut TestAppContext) {
+pub(crate) fn shell_behind(store: &Model<WorkspaceStore>, cx: &mut Driver) {
     let (shell, host, cx) = mount(cx);
     let own = store_of(&shell, cx);
+    cx.keep(shell);
     cx.update(|_, cx| {
         cx.subscribe(store, move |_, shown: &ShowThread, cx| {
             let _ = &host;
@@ -1239,22 +1179,22 @@ pub(crate) fn shell_behind(store: &Entity<WorkspaceStore>, cx: &mut TestAppConte
     });
 }
 
-fn mount(cx: &mut TestAppContext) -> (Entity<AppShell>, MountedShell, &mut VisualTestContext) {
+fn mount(cx: &mut Driver) -> (Model<AppShell>, MountedShell, &mut Driver) {
     mount_with(cx, None)
 }
 
 fn mount_with(
-    cx: &mut TestAppContext,
+    cx: &mut Driver,
     client_host: Option<Rc<dyn ClientHost>>,
-) -> (Entity<AppShell>, MountedShell, &mut VisualTestContext) {
-    cx.update(crate::test_client::init);
+) -> (Model<AppShell>, MountedShell, &mut Driver) {
+    cx.with_client(crate::test_client::init);
     if let Some(client) = client_host {
-        cx.update(|cx| crate::test_client::attach(client, true, cx));
+        cx.with_client(|cx| crate::test_client::attach(client, true, cx));
     }
     let (transport, shell_host) = MountedShell::pair();
     let transport = RefCell::new(Some(transport));
     let (shell, cx) = open_shell_window(None, cx, |window, cx| {
-        let window_state = cx.new(|_| WindowState::default());
+        let window_state = cx.model(|_| WindowState::default());
         AppShell::new(
             window_state,
             ShellSetup {
@@ -1281,25 +1221,25 @@ fn remote(id: &str) -> HostKey {
     HostKey::Remote(id.into())
 }
 
-fn tap(at: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
-    cx.simulate_click(at, gpui::Modifiers::default());
+fn tap(at: fuju::Point, cx: &mut Driver) {
+    cx.click_at(at, fuju::Modifiers::default());
     draw(cx);
 }
 
-fn tap_settle(at: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
-    cx.simulate_click(at, gpui::Modifiers::default());
+fn tap_settle(at: fuju::Point, cx: &mut Driver) {
+    cx.click_at(at, fuju::Modifiers::default());
     settle(cx);
 }
 
-fn keys(seq: &str, cx: &mut VisualTestContext) {
-    cx.simulate_keystrokes(seq);
+fn keys(seq: &str, cx: &mut Driver) {
+    cx.keys(seq);
 }
 
-fn await_loaded(shell: &Entity<AppShell>, id: &str, cx: &mut VisualTestContext) {
+fn await_loaded(shell: &Model<AppShell>, id: &str, cx: &mut Driver) {
     await_restore_update(shell, cx, |store, cx| !store.chat_loading_for(Some(id), cx));
 }
 
-fn open_command_palette(shell: &Entity<AppShell>, cx: &mut VisualTestContext) {
+fn open_command_palette(shell: &Model<AppShell>, cx: &mut Driver) {
     shell
         .read_with(cx, |shell, _| shell.window_state())
         .update(cx, |state, cx| state.open_palette(cx));
@@ -1421,18 +1361,18 @@ fn pr_link(number: u64) -> tcode_core::pull_request::ThreadPullRequestLink {
     )
 }
 
-fn resize(cx: &mut VisualTestContext, width: f32) {
+fn resize(cx: &mut Driver, width: f32) {
     crate::test_frames::resize(cx, width, 800.);
 }
 
-fn as_mobile(cx: &mut TestAppContext) {
-    cx.update(crate::window_seam::force_mobile_layout);
+fn as_mobile(cx: &mut Driver) {
+    cx.with_client(crate::window_seam::force_mobile_layout);
 }
 
-fn touch_drag(cx: &mut VisualTestContext, id: u64, steps: &[(gpui::TouchPhase, f32, f32, u64)]) {
+fn touch_drag(cx: &mut Driver, id: u64, steps: &[(fuju::Touch, f32, f32, u64)]) {
     for &(phase, x, y, elapsed) in steps {
-        cx.executor().advance_clock(Duration::from_millis(elapsed));
-        crate::test_frames::touch(cx, id, phase, gpui::point(px(x), px(y)));
+        cx.advance(Duration::from_millis(elapsed));
+        crate::test_frames::touch(cx, id, phase, fuju::Point::new(x, y));
     }
 }
 
@@ -1449,20 +1389,20 @@ fn sent(host: &MountedShell) -> Vec<ClientPayload> {
     payloads
 }
 
-fn store_of(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Entity<WorkspaceStore> {
+fn store_of(shell: &Model<AppShell>, cx: &Driver) -> Model<WorkspaceStore> {
     shell.read_with(cx, |shell, cx| shell.store(cx).expect("attached"))
 }
 
 use crate::test_client::session_status;
 
-fn seed_wide_diff(shell: &Entity<AppShell>, host: &MountedShell, cx: &mut VisualTestContext) {
+fn seed_wide_diff(shell: &Model<AppShell>, host: &MountedShell, cx: &mut Driver) {
     seed_wide_diff_with(shell, host, cx, Vec::new());
 }
 
 fn seed_wide_diff_with(
-    shell: &Entity<AppShell>,
+    shell: &Model<AppShell>,
     host: &MountedShell,
-    cx: &mut VisualTestContext,
+    cx: &mut Driver,
     extra: Vec<agent::AgentEvent>,
 ) {
     let session = "thread-1";
@@ -1505,8 +1445,8 @@ fn seed_wide_diff_with(
     ]);
     let store = store_of(shell, cx);
     store.update(cx, |store, cx| store.show_thread(session.into(), cx));
-    cx.run_until_parked();
-    cx.run_until_parked();
+    cx.flush();
+    cx.flush();
 }
 
 fn drain_git_queries(
@@ -1539,30 +1479,27 @@ fn drain_git_queries(
 }
 
 fn draw_until(
-    cx: &mut VisualTestContext,
+    cx: &mut Driver,
     host: &MountedShell,
-    selector: &'static str,
+    selector: &str,
     git_diff: Option<&tcode_protocol::GitDiffResult>,
 ) -> usize {
     let mut git_diff_reads = 0;
     for _ in 0..12 {
-        cx.run_until_parked();
+        cx.flush();
         git_diff_reads +=
             drain_git_queries(host, Some(git_diff.unwrap_or(&Default::default()))).len();
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(100));
+        cx.advance(std::time::Duration::from_millis(100));
         draw(cx);
-        if cx.debug_bounds(selector).is_some() {
+        if cx.bounds(selector).is_some() {
             return git_diff_reads;
         }
     }
     panic!("{selector} never laid out");
 }
 
-fn mount_crowded_thread(
-    cx: &mut TestAppContext,
-) -> (Entity<AppShell>, MountedShell, &mut VisualTestContext) {
-    cx.update(|cx| cx.set_reduce_motion(true));
+fn mount_crowded_thread(cx: &mut Driver) -> (Model<AppShell>, MountedShell, &mut Driver) {
+    cx.set_reduce_motion(true);
     mount_thread_with(cx, ten_agents(agent::ItemStatus::InProgress))
 }
 
@@ -1581,9 +1518,9 @@ fn ten_agents(status: agent::ItemStatus) -> Vec<agent::AgentEvent> {
 }
 
 fn mount_thread_with(
-    cx: &mut TestAppContext,
+    cx: &mut Driver,
     events: Vec<agent::AgentEvent>,
-) -> (Entity<AppShell>, MountedShell, &mut VisualTestContext) {
+) -> (Model<AppShell>, MountedShell, &mut Driver) {
     let (shell, host, cx) = mount(cx);
     let mut parent = meta_for(
         agent::ProviderKind::ClaudeCode,
@@ -1627,19 +1564,15 @@ fn mount_thread_with(
     (shell, host, cx)
 }
 
-fn top_row(cx: &mut VisualTestContext) -> Option<usize> {
-    let top = cx.debug_bounds("chat-timeline")?.top();
+fn top_row(cx: &mut Driver) -> Option<usize> {
+    let top = cx.bounds("chat-timeline")?.y;
     (0..1_000).find(|row| {
-        cx.debug_bounds(format!("timeline-row-{row}").leak())
+        cx.bounds(&format!("timeline-row-{row}"))
             .is_some_and(|bounds| bounds.bottom() > top)
     })
 }
 
-fn open_working_tree_panel(
-    shell: &Entity<AppShell>,
-    host: &MountedShell,
-    cx: &mut VisualTestContext,
-) {
+fn open_working_tree_panel(shell: &Model<AppShell>, host: &MountedShell, cx: &mut Driver) {
     let session = "thread-1";
     let cwd = std::path::Path::new("/tmp/tcode-working-tree");
     host.send([
@@ -1666,20 +1599,32 @@ fn open_working_tree_panel(
     ]);
     let store = store_of(shell, cx);
     store.update(cx, |store, cx| store.show_thread(session.into(), cx));
-    cx.run_until_parked();
+    cx.flush();
     resize(cx, 1200.);
     store.update(cx, |store, cx| {
         store.toggle_tab_panel_for(session, tcode_core::ui::RightTab::Diff, cx)
     });
 }
 
-fn held_git_diff_read(host: &MountedShell, cx: &mut VisualTestContext) -> u64 {
+fn held_git_diff_read(host: &MountedShell, cx: &mut Driver) -> u64 {
     settle(cx);
     let reads = drain_git_queries(host, None);
     let [id] = reads.as_slice() else {
         panic!("expected one working tree read, got {reads:?}");
     };
     *id
+}
+
+fn asked(host: &MountedShell, wanted: impl Fn(&tcode_protocol::Query) -> bool) -> u64 {
+    host.drain_observed();
+    host.observed
+        .borrow()
+        .iter()
+        .find_map(|message| match &message.payload {
+            ClientPayload::Query(query) if wanted(query) => Some(message.id),
+            _ => None,
+        })
+        .expect("the window asks the conversation's machine")
 }
 
 fn answer_query(

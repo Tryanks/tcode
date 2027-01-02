@@ -1,0 +1,149 @@
+[package]
+name = "fuju"
+version = "0.1.0"
+edition = "2024"
+description = "A retained Rust UI core for native windows and remote browser sessions"
+license = "Apache-2.0"
+repository = "https://github.com/Tryanks/tcode"
+publish = false
+
+[features]
+default = ["native"]
+native = [
+    "dep:lru",
+    "dep:ttf-parser",
+    "dep:raw-window-handle",
+    "dep:bytemuck",
+    "dep:cc",
+    "dep:winit",
+    "dep:arboard",
+    "dep:clipboard-win",
+    "dep:wgpu",
+    "dep:fuju-portable-text",
+    "dep:swash",
+    "dep:windows",
+    "dep:windows-core",
+    "dep:pollster",
+    "dep:image",
+    "dep:ndk-sys",
+    "dep:ndk",
+    "dep:jni",
+    "dep:ndk-context",
+    "dep:zbus",
+    "dep:futures-lite",
+    "dep:async-channel",
+    "dep:accesskit",
+    "dep:accesskit_winit",
+    "dep:accesskit_android",
+    "dep:android-activity",
+]
+composition = ["native", "dep:wayland-client", "dep:wayland-protocols", "dep:rustix", "windows?/Win32_Graphics_DirectComposition", "windows?/Win32_Graphics_Direct2D_Common"]
+webview = ["native", "dep:wry", "dep:gtk", "dep:gdkx11", "dep:serde_json", "dep:webkit2gtk", "dep:cairo-rs", "dep:webview2-com", "dep:http"]
+remote-web = ["dep:ttf-parser", "dep:futures-channel", "dep:tungstenite", "dep:mio", "dep:getrandom", "dep:serde_json", "dep:cosmic-text", "dep:fuju-portable-text"]
+svg = ["dep:resvg", "dep:kurbo", "dep:unicode-script", "dep:write-fonts"]
+
+[dependencies]
+http = { version = "1", optional = true }
+lru = { version = "0.19.2", default-features = false, optional = true }
+slotmap = "1.1"
+taffy = "0.15.1"
+unicode-segmentation = "1.13"
+unicode-linebreak = "0.1"
+unicode-bidi = "0.3.18"
+tiny-skia = "0.12"
+ttf-parser = { version = "0.25", optional = true, default-features = false, features = ["std", "variable-fonts"] }
+resvg = { version = "0.50", optional = true, default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
+tungstenite = { version = "0.30", optional = true }
+getrandom = { version = "0.4", optional = true }
+mio = { version = "1.2", features = ["os-poll", "net"], optional = true }
+futures-channel = { version = "0.3", optional = true }
+serde_json = { version = "1", optional = true }
+raw-window-handle = { version = "0.6", optional = true }
+bytemuck = { version = "1.25", features = ["derive"], optional = true }
+accesskit = { version = "0.25.2", optional = true }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+winit = { version = "0.30", optional = true }
+accesskit_winit = { version = "0.34.3", optional = true }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+kurbo = { version = "0.13", optional = true }
+unicode-script = { version = "0.5", optional = true }
+write-fonts = { version = "0.55", optional = true }
+
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+arboard = { version = "3", optional = true, default-features = false, features = ["wayland-data-control"] }
+
+[target.'cfg(not(any(target_os = "linux", target_os = "android")))'.dependencies]
+cosmic-text = { version = "0.19", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "3.7", optional = true, default-features = false, features = ["image-data"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
+rustix = { version = "1", features = ["fs"], optional = true }
+wayland-client = { version = "0.31.15", features = ["system", "dlopen"], optional = true }
+wayland-protocols = { version = "0.32.13", features = ["client"], optional = true }
+gdkx11 = { version = "0.18", optional = true }
+gtk = { version = "0.18", optional = true }
+webkit2gtk = { version = "2", optional = true }
+cairo-rs = { version = "0.18", features = ["png"], optional = true }
+zbus = { version = "5", optional = true, default-features = false, features = ["async-io"] }
+futures-lite = { version = "2", optional = true }
+async-channel = { version = "2", optional = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", features = ["native-activity"], optional = true }
+accesskit_android = { version = "0.9.1", features = ["embedded-dex"], optional = true }
+ndk-context = { version = "0.1", optional = true }
+jni = { version = "0.21", optional = true }
+ndk = { version = "0.9", optional = true, default-features = false, features = ["rwh_06","nativewindow","api-level-30"] }
+ndk-sys = { version = "0.6", optional = true, features = ["bitmap"] }
+image = { version = "0.25", default-features = false, optional = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+fuju-portable-text = { path = "support/portable-text", version = "0.1.0", optional = true }
+swash = { version = "0.2", default-features = false, features = ["scale"], optional = true }
+wgpu = { version = "30", default-features = false, features = ["std", "vulkan", "gles", "wgsl"], optional = true }
+pollster = { version = "0.4", optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+clipboard-win = { version = "5.5", optional = true }
+webview2-com = { version = "0.39", optional = true }
+windows-core = { version = "0.62", optional = true }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Accessibility",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+], optional = true }
+
+[target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "ios", target_os = "linux"))'.dependencies]
+wry = { version = "0.57", optional = true }
+
+[build-dependencies]
+cc = { version = "1", optional = true }
+
+[[example]]
+name = "desktop"
+required-features = ["native"]
+
+[[example]]
+name = "browser"
+required-features = ["remote-web"]
+
+[[example]]
+name = "webview"
+required-features = ["webview"]

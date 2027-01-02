@@ -8,38 +8,38 @@ const DESKTOP_ROW_RADIUS: f32 = 12.;
 pub(super) const PHONE_ROW_HEIGHT: f32 = 84.;
 pub(super) const PHONE_ROW_INSET: f32 = 20.;
 const PINNED_FILL: f32 = 0.05;
-const STATUS_GAP: gpui::Pixels = px(8.);
+const STATUS_GAP: f32 = 8.;
 const SETTLED_ARTWORK: f32 = 0.5;
 
 struct Scale {
-    small: (gpui::Pixels, gpui::Pixels),
-    title: (gpui::Pixels, gpui::Pixels),
-    first_line: gpui::Pixels,
+    small: (f32, f32),
+    title: (f32, f32),
+    first_line: f32,
     artwork: f32,
-    glyph: gpui::Pixels,
-    gap: gpui::Pixels,
+    glyph: f32,
+    gap: f32,
 }
 
 impl Scale {
-    fn of(compact: bool, cx: &App) -> Self {
+    fn of(compact: bool, cx: &ClientUi) -> Self {
         if compact {
             let typography = &cx.theme().tokens.typography;
             Self {
                 small: (typography.xs.size, typography.xs.line_height),
                 title: (typography.sm.size, typography.sm.line_height),
-                first_line: px(22.),
+                first_line: 22.,
                 artwork: 18.,
-                glyph: px(14.),
-                gap: px(4.),
+                glyph: 14.,
+                gap: 4.,
             }
         } else {
             Self {
-                small: (px(11.), px(14.)),
-                title: (px(13.), px(18.)),
-                first_line: px(20.),
+                small: (11., 14.),
+                title: (13., 18.),
+                first_line: 20.,
                 artwork: 16.,
-                glyph: px(12.),
-                gap: px(3.),
+                glyph: 12.,
+                gap: 3.,
             }
         }
     }
@@ -87,7 +87,7 @@ impl StatusKind {
         }
     }
 
-    fn untoned(self, cx: &App) -> gpui::Hsla {
+    fn untoned(self, cx: &ClientUi) -> fuju::Color {
         if self == StatusKind::Working {
             cx.theme().primary
         } else {
@@ -95,12 +95,12 @@ impl StatusKind {
         }
     }
 
-    pub(super) fn color(self, cx: &App) -> gpui::Hsla {
+    pub(super) fn color(self, cx: &ClientUi) -> fuju::Color {
         self.tone()
             .map_or_else(|| self.untoned(cx), |tone| tone.foreground(cx))
     }
 
-    fn dot(self, cx: &App) -> gpui::Hsla {
+    fn dot(self, cx: &ClientUi) -> fuju::Color {
         self.tone()
             .map_or_else(|| self.untoned(cx), |tone| tone.mark(cx))
     }
@@ -109,7 +109,7 @@ impl StatusKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct RowStatus {
     pub(super) kind: StatusKind,
-    pub(super) name: Option<SharedString>,
+    pub(super) name: Option<SmolStr>,
 }
 
 impl RowStatus {
@@ -177,11 +177,11 @@ impl RowStatus {
         self.kind.verb()
     }
 
-    pub(super) fn color(&self, cx: &App) -> gpui::Hsla {
+    pub(super) fn color(&self, cx: &ClientUi) -> fuju::Color {
         self.kind.color(cx)
     }
 
-    pub(super) fn dot(&self, cx: &App) -> gpui::Hsla {
+    pub(super) fn dot(&self, cx: &ClientUi) -> fuju::Color {
         self.kind.dot(cx)
     }
 
@@ -200,13 +200,13 @@ impl RowStatus {
 pub(super) fn native_subagent_asking(
     store: &WorkspaceStore,
     session_id: &str,
-) -> Option<(StatusKind, SharedString)> {
+) -> Option<(StatusKind, SmolStr)> {
     let asking = store.asking(session_id);
     let named = |kind: tcode_protocol::AskingKind| {
         asking
             .iter()
             .find(|asker| asker.kind == kind)
-            .map(|asker| SharedString::from(asker_named(asker).0.to_owned()))
+            .map(|asker| SmolStr::from(asker_named(asker).0.to_owned()))
     };
     named(tcode_protocol::AskingKind::Approval)
         .map(|name| (StatusKind::Approval, name))
@@ -217,16 +217,16 @@ pub(super) fn native_subagent_asking(
 
 #[derive(Clone)]
 pub(super) struct RowShows {
-    pub(super) title: SharedString,
+    pub(super) title: SmolStr,
     pub(super) unread: bool,
     pub(super) settled: bool,
     pub(super) pinned: bool,
     pub(super) worktree: bool,
-    pub(super) project: Option<SharedString>,
-    pub(super) host: Option<SharedString>,
-    pub(super) harness: (agent::ProviderKind, gpui::Hsla),
+    pub(super) project: Option<SmolStr>,
+    pub(super) host: Option<SmolStr>,
+    pub(super) harness: (agent::ProviderKind, fuju::Color),
     pub(super) status: Option<RowStatus>,
-    pub(super) model: SharedString,
+    pub(super) model: SmolStr,
 }
 
 impl RowShows {
@@ -235,8 +235,8 @@ impl RowShows {
         meta: &SessionMeta,
         state: &ThreadRowState,
         working: bool,
-        project: Option<SharedString>,
-        host: Option<SharedString>,
+        project: Option<SmolStr>,
+        host: Option<SmolStr>,
     ) -> Self {
         let settled = meta.is_settled();
         let model = match meta.model.as_deref() {
@@ -254,7 +254,7 @@ impl RowShows {
             worktree: meta.worktree.is_some(),
             project,
             host,
-            harness: (meta.provider, gpui::rgb(store.provider_color(meta)).into()),
+            harness: (meta.provider, fuju::Color::hex(store.provider_color(meta))),
             status: RowStatus::of(state, working),
             model,
         }
@@ -271,7 +271,7 @@ impl RowShows {
     }
 }
 
-pub(super) fn row_fill(light: RowLight, pinned: bool, cx: &App) -> gpui::Hsla {
+pub(super) fn row_fill(light: RowLight, pinned: bool, cx: &ClientUi) -> fuju::Color {
     let active = cx.theme().list_active;
     match light {
         RowLight::Current => active,
@@ -281,32 +281,28 @@ pub(super) fn row_fill(light: RowLight, pinned: bool, cx: &App) -> gpui::Hsla {
     }
 }
 
-pub(super) fn desktop_row_surface(selected: bool, cx: &App) -> gpui::Div {
+pub(super) fn desktop_row_surface(selected: bool, cx: &ClientUi) -> crate::scene::Block {
     crate::material::selectable_row_shaped(
-        v_flex(),
+        vstack(),
         DESKTOP_ROW_HEIGHT,
-        px(DESKTOP_ROW_RADIUS),
+        DESKTOP_ROW_RADIUS,
         selected,
         cx,
     )
 }
 
-pub(super) fn lamp(color: gpui::Hsla, breathes: bool) -> gpui::AnyElement {
-    let diameter = px(6.);
+pub(super) fn lamp(color: fuju::Color, breathes: bool) -> crate::scene::Widget {
+    let diameter = 6.;
     if breathes {
         crate::widgets::BreathingDot::new(color)
             .diameter(diameter)
-            .into_any_element()
+            .widget()
     } else {
-        div()
-            .size(diameter)
-            .rounded_full()
-            .bg(color)
-            .into_any_element()
+        block().size(diameter).pill().background(color).widget()
     }
 }
 
-fn sized_text<E: gpui::Styled>(el: E, (size, line): (gpui::Pixels, gpui::Pixels)) -> E {
+fn sized_text<E: crate::scene::Decorate>(el: E, (size, line): (f32, f32)) -> E {
     el.text_size(size).line_height(line)
 }
 
@@ -314,15 +310,15 @@ impl SessionsSidebar {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn row_lines(
         &self,
-        store: &Entity<WorkspaceStore>,
+        store: &Model<WorkspaceStore>,
         meta: &SessionMeta,
         state: &ThreadRowState,
         shows: &RowShows,
-        time: gpui::AnyElement,
+        time: crate::scene::Widget,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         let scale = Scale::of(compact, cx);
         let name = &state.name;
         let muted = cx.theme().muted_foreground;
@@ -335,38 +331,31 @@ impl SessionsSidebar {
                 .map(|project| {
                     crate::project_icon::artwork(store.image_host(), project, scale.artwork)
                 })
-                .unwrap_or_else(|| {
-                    Icon::new(IconName::Folder)
-                        .size(px(scale.artwork))
-                        .into_any_element()
-                })
+                .unwrap_or_else(|| Icon::new(IconName::Folder).size(scale.artwork).widget())
         });
         let pin = if compact {
             crate::motion::shown_if(ss!("compact-pin-{name}"), shows.pinned, window, cx).map(
                 |shown| {
-                    shown.fold_across_gap(
-                        scale.gap,
-                        Icon::new(IconName::Pin).flex_none().text_color(muted),
-                    )
+                    shown.fold_across_gap(scale.gap, Icon::new(IconName::Pin).fixed().ink(muted))
                 },
             )
         } else {
             self.pin_glyph(meta, state, window, cx)
-                .map(IntoElement::into_any_element)
+                .map(IntoWidget::widget)
         };
-        let line_one = kids!(kids!(sized_text(h_flex(), scale.small)
+        let line_one = kids!(kids!(sized_text(hstack(), scale.small)
             .full_min()
-            .h(scale.first_line)
+            .height(scale.first_line)
             .items_center()
             .gap(scale.gap)
-            .text_color(muted), ..artwork.map(|artwork| {
-                div()
-                    .flex_none()
+            .ink(muted), ..artwork.map(|artwork| {
+                block()
+                    .fixed()
                     .when(shows.settled, |artwork| artwork.opacity(SETTLED_ARTWORK))
                     .child(artwork)
             }), ..shows.project.clone().map(|project| {
-                div()
-                    .flex_initial()
+                block()
+                    .flex_grow(0.).flex_shrink(1.).basis(crate::scene::Length::Auto)
                     .clip_min()
                     .when(compact, |label| label.dbg(format!("compact-project-{project}")))
                     .child(fade_text(project))
@@ -387,22 +376,22 @@ impl SessionsSidebar {
                 )
             }, if shows.worktree => Icon::empty()
                         .path("icons/git-branch.svg")
-                        .flex_none()
-                        .text_color(muted), ..pin)
+                        .fixed()
+                        .ink(muted), ..pin)
         .when(!compact, |line| {
             line.children(self.pane_glyph(state, window, cx))
         })
         .child(time);
 
         let line_two = if let Some(input) = &state.renaming {
-            self.rename_input(input, cx).into_any_element()
+            self.rename_input(input, cx).widget()
         } else {
-            sized_text(div(), scale.title)
+            sized_text(block(), scale.title)
                 .full_min()
                 .truncate()
                 .font_medium()
                 .when(shows.unread, |title| title.font_semibold())
-                .text_color(if shows.settled {
+                .ink(if shows.settled {
                     muted
                 } else if compact {
                     cx.theme().foreground
@@ -414,7 +403,7 @@ impl SessionsSidebar {
                     if compact { "compact" } else { "flat" }
                 ))
                 .child(shows.title.clone())
-                .into_any_element()
+                .widget()
         };
 
         let (provider, color) = shows.harness;
@@ -426,14 +415,14 @@ impl SessionsSidebar {
             status
                 .map(|status| (status.dot(cx), status.breathes()))
                 .or_else(|| shows.unread.then(|| (cx.theme().primary, false))),
-            div().flex_none().dbg(format!("row-lamp-{name}")),
+            block().fixed().dbg(format!("row-lamp-{name}")),
             window,
             cx,
             |(color, breathes), _, _| {
-                div()
-                    .pr(px(5.))
+                block()
+                    .pad_right(5.)
                     .child(lamp(*color, *breathes))
-                    .into_any_element()
+                    .widget()
             },
         );
         let verb = crate::motion::shown(
@@ -450,12 +439,12 @@ impl SessionsSidebar {
                 window,
                 cx,
                 |(kind, named), _, cx| {
-                    div()
-                        .whitespace_nowrap()
-                        .text_color(kind.color(cx))
-                        .pr(if *named { px(4.) } else { STATUS_GAP })
+                    block()
+                        .single_line()
+                        .ink(kind.color(cx))
+                        .pad_right(if *named { 4. } else { STATUS_GAP })
                         .child(kind.verb())
-                        .into_any_element()
+                        .widget()
                 },
             );
             let key = hash_key(&shown.value);
@@ -463,8 +452,8 @@ impl SessionsSidebar {
                 .axes(crate::motion::GlideAxes::Width)
                 .on_change(key);
             shown.fold_across(
-                div()
-                    .flex_none()
+                block()
+                    .fixed()
                     .dbg(format!("row-status-verb-{name}"))
                     .child(word),
             )
@@ -472,20 +461,20 @@ impl SessionsSidebar {
         let who = folded_status(
             format!("row-who-{name}"),
             status.and_then(|status| Some((status.name.clone()?, status.color(cx)))),
-            div().min_w_0().flex_shrink(1000.).overflow_hidden(),
+            block().min_width(0.0).flex_shrink(1000.).clip(),
             window,
             cx,
             |(who, color), _, _| {
                 kids!(
-                    h_flex()
-                        .min_w_0()
-                        .gap(px(4.))
-                        .pr(STATUS_GAP)
-                        .text_color(*color),
-                    div().flex_none().child("·"),
+                    hstack()
+                        .min_width(0.0)
+                        .gap(4.)
+                        .pad_right(STATUS_GAP)
+                        .ink(*color),
+                    block().fixed().child("·"),
                     fade_box(who.clone())
                 )
-                .into_any_element()
+                .widget()
             },
         );
         let model = crate::motion::cross_fade(
@@ -493,7 +482,7 @@ impl SessionsSidebar {
             shows.model.clone(),
             window,
             cx,
-            |model, _, _| fade_box(model.clone()).into_any_element(),
+            |model, _, _| fade_box(model.clone()).widget(),
         );
         let spinner = crate::motion::shown_if(
             ss!("title-spinner-{}", state.row_key),
@@ -501,11 +490,9 @@ impl SessionsSidebar {
             window,
             cx,
         )
-        .map(|shown| {
-            shown.fold_across_gap(px(4.), Spinner::new().with_size(scale.glyph).color(muted))
-        });
+        .map(|shown| shown.fold_across_gap(4., Spinner::new().with_size(scale.glyph).color(muted)));
         let line_three = kids!(
-            sized_text(h_flex(), scale.small)
+            sized_text(hstack(), scale.small)
                 .id(ss!("thread-status-{name}"))
                 .full_min()
                 .items_center()
@@ -519,30 +506,30 @@ impl SessionsSidebar {
             ..verb,
             ..who,
             kids!(
-                h_flex()
-                    .flex_auto()
-                    .min_w_0()
+                hstack()
+                    .flex_grow(1.).flex_shrink(1.).basis(crate::scene::Length::Auto)
+                    .min_width(0.0)
                     .items_center()
-                    .gap(px(4.))
-                    .text_color(muted),
+                    .gap(4.)
+                    .ink(muted),
                 crate::provider_card::provider_glyph(provider)
-                    .flex_none()
+                    .fixed()
                     .size(scale.glyph)
-                    .text_color(color),
+                    .ink(color),
                 ..spinner,
-                div()
-                    .flex_auto()
+                block()
+                    .flex_grow(1.).flex_shrink(1.).basis(crate::scene::Length::Auto)
                     .clip_min()
                     .dbg(format!("row-model-{name}"))
                     .child(model),
                 if let Some(host) = shows.host.clone() => fade_box(host)
-                    .flex_initial()
-                    .ml(px(4.))
+                    .flex_grow(0.).flex_shrink(1.).basis(crate::scene::Length::Auto)
+                    .margin_left(4.)
                     .dbg(format!("flat-host-{name}"))
             )
         );
         kids!(
-            v_flex().full_min().gap(scale.gap),
+            vstack().full_min().gap(scale.gap),
             line_one,
             line_two,
             line_three

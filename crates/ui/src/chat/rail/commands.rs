@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use agent::{BackgroundKind, ItemContent, ItemStatus, ScheduledWake};
-use gpui::Role;
+use fuju::Role;
 use tcode_core::session::{EntryContent, Timeline};
 use tcode_protocol::{BackgroundTaskStatus, WorkflowRunStatus};
 
@@ -56,7 +56,7 @@ enum Listed {
 }
 
 impl Listed {
-    fn key(&self) -> SharedString {
+    fn key(&self) -> SmolStr {
         match self {
             Self::Ran(line) => line.key.clone().into(),
             Self::Wake(wake) => ss!("rail-wake-{}", wake.id),
@@ -180,7 +180,7 @@ impl Commands {
     }
 }
 
-pub(super) fn present(rail: &RailView, _cx: &App) -> bool {
+pub(super) fn present(rail: &RailView, _cx: &ClientUi) -> bool {
     !rail.commands.lines.is_empty()
 }
 
@@ -189,11 +189,11 @@ pub(super) fn only_wakes(rail: &RailView) -> bool {
     commands.wakes > 0 && commands.lines.len() == commands.wakes
 }
 
-pub(super) fn title(rail: &RailView) -> Option<SharedString> {
+pub(super) fn title(rail: &RailView) -> Option<SmolStr> {
     only_wakes(rail).then(|| tr_s!("background.scheduled_title").into())
 }
 
-pub(super) fn summary(rail: &RailView, _cx: &App) -> Option<SharedString> {
+pub(super) fn summary(rail: &RailView, _cx: &ClientUi) -> Option<SmolStr> {
     let commands = &rail.commands;
     let mut parts = Vec::new();
     match (commands.running, commands.total) {
@@ -228,27 +228,28 @@ fn fitted(rail: &RailView) -> Rc<RefCell<Fitted>> {
     rail.motion.keep("rail-commands-fitted")
 }
 
-pub(super) fn fit(rail: &RailView, cx: &App) -> Fit {
-    let rows: Vec<SharedString> = listed(rail).iter().map(Listed::key).collect();
+pub(super) fn fit(rail: &RailView, cx: &ClientUi) -> Fit {
+    let rows: Vec<SmolStr> = listed(rail).iter().map(Listed::key).collect();
     let fitted = fitted(rail);
     fitted.borrow_mut().rows.retain(|key, _| rows.contains(key));
     Fit {
         rows,
-        edge: f32::from(cx.theme().tokens.spacing.sm),
+        edge: cx.theme().tokens.spacing.sm,
         fitted,
     }
 }
 
 pub(super) fn body(
     rail: &RailView,
-    window: &mut Window,
-    cx: &mut Context<RailView>,
-) -> Option<AnyElement> {
+    window: &mut Surface,
+    cx: &mut ModelCx<RailView>,
+) -> Option<Widget> {
     let lines = listed(rail);
     if lines.is_empty() {
         return None;
     }
     let fitted = fitted(rail);
+    let owner = window.current_view();
     let shown = fitted
         .borrow()
         .shown
@@ -284,39 +285,41 @@ pub(super) fn body(
                     None => crate::empty(),
                 },
             };
-            div()
-                .w_full()
-                .on_children_prepainted(move |bounds, _, _| {
-                    if let Some(row) = bounds.first() {
-                        fitted
-                            .borrow_mut()
-                            .rows
-                            .insert(noted.clone(), f32::from(row.size.height));
+            block()
+                .fill_width()
+                .on_children_layout(move |bounds, _, cx| {
+                    if let Some(row) = bounds.first()
+                        && fitted.borrow_mut().rows.insert(noted.clone(), row.height)
+                            != Some(row.height)
+                    {
+                        cx.invalidate(owner);
                     }
                 })
                 .child(row)
-                .into_any_element()
+                .widget()
         },
     )
-    .render(v_flex().full_min());
+    .render(vstack().full_min());
     let more = crate::motion::shown("rail-commands-more", (more > 0).then_some(more), window, cx)
         .map(|shown| {
             let count = shown.value;
             let fitted = fitted.clone();
             shown.fold(
-                div()
-                    .w_full()
-                    .on_children_prepainted(move |bounds, _, _| {
-                        if let Some(more) = bounds.first() {
-                            fitted.borrow_mut().more = Some(f32::from(more.size.height));
+                block()
+                    .fill_width()
+                    .on_children_layout(move |bounds, _, cx| {
+                        if let Some(more) = bounds.first()
+                            && fitted.borrow_mut().more.replace(more.height) != Some(more.height)
+                        {
+                            cx.invalidate(owner);
                         }
                     })
                     .child(
-                        div()
+                        block()
                             .dbg("rail-commands-more")
-                            .w_full()
-                            .px_1()
-                            .pt_1()
+                            .fill_width()
+                            .pad_x(4.0)
+                            .pad_top(4.0)
                             .text_secondary(false, cx)
                             .child(fade_text(tr!("rail.commands_more", count = count))),
                     ),
@@ -324,26 +327,26 @@ pub(super) fn body(
         });
     Some(
         kids!(
-            v_flex()
+            vstack()
                 .full_min()
-                .px(px(CARD_INSET))
-                .pb(cx.theme().tokens.spacing.sm),
+                .pad_x(CARD_INSET)
+                .pad_bottom(cx.theme().tokens.spacing.sm),
             rows,
             ..more
         )
-        .into_any_element(),
+        .widget(),
     )
 }
 
 fn row(
-    key: &SharedString,
+    key: &SmolStr,
     line: &Line,
-    store: &gpui::Entity<crate::store::WorkspaceStore>,
+    store: &crate::session::Model<crate::store::WorkspaceStore>,
     background: Option<(&Background, &Place)>,
     highlighted: bool,
-    window: &mut Window,
-    cx: &mut Context<RailView>,
-) -> AnyElement {
+    window: &mut Surface,
+    cx: &mut ModelCx<RailView>,
+) -> Widget {
     let theme = cx.theme();
     let (muted, danger, warning) = (
         theme.muted_foreground,
@@ -379,31 +382,31 @@ fn row(
                 store.read(cx).host_moment_here(since),
                 |elapsed| crate::chat::model::format_elapsed_seconds(elapsed).into(),
             )
-            .into_any_element()
+            .widget()
         }),
         Mark::Failed(Some(code)) => Some(
-            div()
-                .text_color(danger)
+            block()
+                .ink(danger)
                 .child(fade_text(tr!("tools.exit_code", code = code)))
-                .into_any_element(),
+                .widget(),
         ),
         Mark::Passed(Some(code)) => Some(
-            div()
-                .text_color(muted)
+            block()
+                .ink(muted)
                 .child(fade_text(tr!("tools.exit_code", code = code)))
-                .into_any_element(),
+                .widget(),
         ),
         Mark::Interrupted => Some(
-            div()
-                .text_color(warning)
+            block()
+                .ink(warning)
                 .child(fade_text(tr!("tools.status.interrupted")))
-                .into_any_element(),
+                .widget(),
         ),
         Mark::Declined => Some(
-            div()
-                .text_color(muted)
+            block()
+                .ink(muted)
                 .child(fade_text(tr!("tools.status.declined")))
-                .into_any_element(),
+                .widget(),
         ),
         Mark::Passed(None) | Mark::Failed(None) => None,
     };
@@ -419,56 +422,52 @@ fn row(
     let selector = key.clone();
     kids!(
         crate::material::accessible_clickable(
-            h_flex(),
+            hstack(),
             ss!("rail-command-{key}"),
             Role::Button,
             label,
             cx,
         )
         .dbg(format!("rail-command-{selector}"))
-        .relative()
         .full_min()
-        .px_1()
-        .py_1()
-        .gap_2()
+        .pad_x(4.0)
+        .pad_y(4.0)
+        .gap(8.0)
         .items_center()
-        .rounded(radius)
-        .when_some(wash, |row, wash| row.bg(wash))
+        .round(radius)
+        .when_some(wash, |row, wash| row.background(wash))
         .when(ended, |row| row.opacity(0.6)),
         crate::material::row_hover(radius, cx),
-        div()
+        block()
             .grow_clip()
-            .map(|command| {
+            .map_view(|command| {
                 if line.mono {
                     command.text_meta_mono(false, cx)
                 } else {
                     command.text_body(false, cx)
                 }
             })
-            .when(ended, |command| command.text_color(muted))
+            .when(ended, |command| command.ink(muted))
             .child(fade_text(line.command.clone())),
         kids!(
-            h_flex()
-                .flex_none()
-                .gap_1()
+            hstack()
+                .fixed()
+                .gap(4.0)
                 .items_center()
-                .whitespace_nowrap()
+                .single_line()
                 .text_secondary(false, cx),
             ..trailing,
             mark
         )
     )
-    .map(|row| match call {
-        Some((_turn, entry_id)) => {
-            row.cursor_pointer()
-                .on_click(cx.listener(move |rail, _, _, cx| {
-                    rail.timeline
-                        .update(cx, |timeline, cx| timeline.locate(&entry_id, cx));
-                }))
-        }
+    .map_view(|row| match call {
+        Some((_turn, entry_id)) => row.pointer().on_activate(cx.handler(move |rail, _, _, cx| {
+            rail.timeline
+                .update(cx, |timeline, cx| timeline.locate(&entry_id, cx));
+        })),
         None => row,
     })
-    .into_any_element()
+    .widget()
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -478,13 +477,7 @@ enum Glyph {
     Settled,
 }
 
-fn mark(
-    key: &SharedString,
-    mark: Mark,
-    ended: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+fn mark(key: &SmolStr, mark: Mark, ended: bool, window: &mut Surface, cx: &mut ClientUi) -> Widget {
     let id = ss!("rail-command-mark-{key}");
     let glyph = match mark {
         Mark::Running => Glyph::Spinner,
@@ -494,14 +487,14 @@ fn mark(
     crate::motion::cross_fade_part(id.clone(), glyph, window, cx, move |glyph, window, cx| {
         let theme = cx.theme();
         match glyph {
-            Glyph::Spinner => return Spinner::new().color(theme.primary).into_any_element(),
+            Glyph::Spinner => return Spinner::new().color(theme.primary).widget(),
             Glyph::Breathing => {
-                return div()
+                return block()
                     .id(ss!("{id}-background"))
-                    .flex_none()
+                    .fixed()
                     .child(crate::widgets::breathing::BreathingDot::new(theme.primary))
                     .with_text_tooltip(tr!("tools.status.background"))
-                    .into_any_element();
+                    .widget();
             }
             Glyph::Settled => {}
         }

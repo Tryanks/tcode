@@ -15,10 +15,10 @@ pub enum ToastKind {
     Loading,
 }
 
-pub type ToastActionHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type ToastActionHandler = Rc<dyn Fn(&mut Surface, &mut ClientUi)>;
 
 pub struct ToastAction {
-    pub label: SharedString,
+    pub label: SmolStr,
     pub handler: ToastActionHandler,
 }
 
@@ -27,12 +27,12 @@ pub struct RuntimeToastNotification;
 pub fn notification(
     id: ToastId,
     kind: ToastKind,
-    title: impl Into<SharedString>,
-    detail: Option<SharedString>,
+    title: impl Into<SmolStr>,
+    detail: Option<SmolStr>,
     action: Option<ToastAction>,
     progress: Option<f32>,
 ) -> Notification {
-    let title: SharedString = title.into();
+    let title: SmolStr = title.into();
     let loading_title = (kind == ToastKind::Loading).then(|| title.clone());
     let mut notification = Notification::new()
         .id1::<RuntimeToastNotification>(id as usize)
@@ -53,14 +53,14 @@ pub fn notification(
         notification = notification.content(move |_, window, cx| {
             let has_loading_title = loading_title.is_some();
             let spacing = &cx.theme().tokens.spacing;
-            let mut content = v_flex()
+            let mut content = vstack()
                 .gap(spacing.sm)
-                .when(!has_loading_title, |content| content.mt(spacing.sm))
+                .when(!has_loading_title, |content| content.margin_top(spacing.sm))
                 .when_some(loading_title.clone(), |content, title| {
                     content.child(kids!(
-                        h_flex().gap(spacing.md).text_body(false, cx),
+                        hstack().gap(spacing.md).text_body(false, cx),
                         Spinner::new(),
-                        div().dbg(format!("toast-says-{title}")).child(title)
+                        block().dbg(format!("toast-says-{title}")).child(title)
                     ))
                 });
             if let Some(value) = progress {
@@ -71,8 +71,7 @@ pub fn notification(
             }
             if let Some(detail) = detail.clone() {
                 let expanded =
-                    window
-                        .use_keyed_state(("toast-detail-expanded", id as usize), cx, |_, _| false);
+                    window.local(("toast-detail-expanded", id as usize), cx, |_, _| false);
                 let is_expanded = *expanded.read(cx);
                 let toggle_label = if is_expanded {
                     tr!("toast.hide_details")
@@ -83,13 +82,13 @@ pub fn notification(
                     Button::new(("toast-detail-toggle", id as usize))
                         .ghost_xs()
                         .label(toggle_label)
-                        .on_click(window.listener_for(&expanded, |expanded, _, _, cx| {
+                        .on_activate(window.listener_for(&expanded, |expanded, _, _, cx| {
                             *expanded = !*expanded;
-                            cx.notify();
+                            cx.changed();
                         })),
                 );
                 let reveal = crate::motion::shown_if(
-                    gpui::ElementId::from(("toast-detail", id as usize)),
+                    crate::scene::ViewKey::from(("toast-detail", id as usize)),
                     is_expanded,
                     window,
                     cx,
@@ -97,12 +96,12 @@ pub fn notification(
                 if let Some(reveal) = reveal {
                     content = content.child(
                         reveal.fold(
-                            div()
+                            block()
                                 .id(("toast-detail-scroll", id as usize))
-                                .max_h_40()
-                                .p(cx.theme().tokens.spacing.sm)
-                                .rounded(crate::material::radius_input(cx))
-                                .bg(cx.theme().muted)
+                                .max_height(160.0)
+                                .pad(cx.theme().tokens.spacing.sm)
+                                .round(crate::material::radius_input(cx))
+                                .background(cx.theme().muted)
                                 .text_code(cx)
                                 .overflow_y_scroll_area()
                                 .child(detail.clone()),
@@ -112,7 +111,7 @@ pub fn notification(
                 if kind == ToastKind::Error {
                     use crate::dsl::ParentUiExt as _;
                     content = content.child_if(true, || {
-                        h_flex().justify_end().child(
+                        hstack().justify_end().child(
                             Button::new(("toast-copy", id as usize))
                                 .dbg("toast-copy")
                                 .ghost_xs()
@@ -123,7 +122,7 @@ pub fn notification(
                     });
                 }
             }
-            content.into_any_element()
+            content.widget()
         });
     }
 
@@ -136,7 +135,7 @@ pub fn notification(
                 .dbg("toast-action")
                 .outline()
                 .label(label.clone())
-                .on_click(move |_, window, cx| handler(window, cx))
+                .on_activate(move |_, window, cx| handler(window, cx))
         });
     }
 

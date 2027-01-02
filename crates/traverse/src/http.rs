@@ -175,7 +175,7 @@ pub(crate) fn content_type(path: &str) -> &'static str {
         Some("json") => "application/json",
         Some("svg") => "image/svg+xml",
         Some("png") => "image/png",
-        Some("wasm") => "application/wasm",
+        Some("ttf") => "font/ttf",
         Some("otf") => "font/otf",
         _ => "application/octet-stream",
     }

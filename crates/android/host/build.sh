@@ -4,15 +4,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CRATE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-# rust-embed normally reads assets from the current directory in dev builds,
-# which does not exist inside an APK. Embed only the existing asset crate (and
-# its rust-embed runtime) while keeping debug assertions for application code.
 GRADLE_TASK=assembleDebug
 RELEASE=false
-CARGO_BUILD_ARGS=(
-    --config 'profile.dev.package.gpui-kit-assets.debug-assertions=false'
-    --config 'profile.dev.package.rust-embed.debug-assertions=false'
-)
+CARGO_BUILD_ARGS=()
 if [[ $# -eq 1 && $1 == --release ]]; then
     CARGO_BUILD_ARGS=(--profile android-release)
     GRADLE_TASK=assembleRelease

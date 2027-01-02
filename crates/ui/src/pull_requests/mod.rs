@@ -1,3 +1,5 @@
+use crate::scene::{Anchor, Scroller};
+use crate::session::Subscription;
 use crate::{
     icon::IconNamed as _, overlay::Notification, overlay::NotificationType, store::TopicKind,
     store::WorkspaceStore, store::observe_store_topics, widgets::input::Input,
@@ -5,7 +7,7 @@ use crate::{
     widgets::menu::CopyText, widgets::menu::DropdownMenu as _, widgets::menu::OpenUrl,
     widgets::menu::PopupMenu, window_state::WindowState,
 };
-use gpui::{Anchor, Hsla, ScrollHandle, Subscription};
+use fuju::Color;
 use tcode_core::{
     pull_request::{
         self, ChecksState, HostTerms, Mergeability, PullRequestBadgeState, PullRequestKey,
@@ -32,7 +34,7 @@ pub use stack::present_result as present_stack_result;
 crate::tr_scope!("pull_requests.");
 
 crate::actions!(tcode_pull_requests @partial => pub struct LinkUrl(pub String););
-gpui::actions!(
+crate::shortcut::commands!(
     tcode_pull_requests,
     [OpenLinkDialog, OpenSourceControl, ShowAgentTools]
 );
@@ -43,9 +45,9 @@ pub(super) fn short(head: &str) -> String {
 
 pub(super) fn review_verdict_icon(
     verdict: Option<PullRequestReviewState>,
-    muted: Hsla,
-    cx: &App,
-) -> (IconName, Hsla) {
+    muted: Color,
+    cx: &ClientUi,
+) -> (IconName, Color) {
     match verdict {
         Some(PullRequestReviewState::Approved) => {
             (IconName::BadgeCheck, cx.theme().success_foreground)
@@ -58,7 +60,10 @@ pub(super) fn review_verdict_icon(
     }
 }
 
-pub(crate) fn appearance(state: PullRequestBadgeState, cx: &App) -> (IconName, Hsla, &'static str) {
+pub(crate) fn appearance(
+    state: PullRequestBadgeState,
+    cx: &ClientUi,
+) -> (IconName, Color, &'static str) {
     match state {
         PullRequestBadgeState::Open => (
             IconName::GitPullRequest,
@@ -87,7 +92,7 @@ pub(crate) fn appearance(state: PullRequestBadgeState, cx: &App) -> (IconName, H
         ),
     }
 }
-pub(super) fn state_mark(state: PullRequestBadgeState, cx: &App) -> Hsla {
+pub(super) fn state_mark(state: PullRequestBadgeState, cx: &ClientUi) -> Color {
     match state {
         PullRequestBadgeState::Open => crate::material::StatusTone::Success.mark(cx),
         PullRequestBadgeState::Closed => crate::material::StatusTone::Danger.mark(cx),
@@ -108,7 +113,10 @@ fn row_state(
         (snapshot, _) => PullRequestBadgeState::of(snapshot),
     }
 }
-pub(crate) fn checks_appearance(checks: ChecksState, cx: &App) -> (IconName, Hsla, &'static str) {
+pub(crate) fn checks_appearance(
+    checks: ChecksState,
+    cx: &ClientUi,
+) -> (IconName, Color, &'static str) {
     match checks {
         ChecksState::Passing => (
             IconName::CircleCheck,
@@ -129,8 +137,8 @@ pub(crate) fn checks_appearance(checks: ChecksState, cx: &App) -> (IconName, Hsl
 }
 pub(crate) fn review_appearance(
     review: ReviewDecision,
-    cx: &App,
-) -> (IconName, Hsla, &'static str) {
+    cx: &ClientUi,
+) -> (IconName, Color, &'static str) {
     match review {
         ReviewDecision::Approved => (
             IconName::BadgeCheck,
@@ -153,7 +161,7 @@ pub(crate) fn open_in_thread(
     store: &mut WorkspaceStore,
     id: &str,
     key: PullRequestKey,
-    cx: &mut Context<WorkspaceStore>,
+    cx: &mut ModelCx<WorkspaceStore>,
 ) {
     store.show_thread(id.to_owned(), cx);
     store.open_tab_for(id, RightTab::PullRequests, cx);
@@ -165,7 +173,7 @@ fn single_number(links: &[ThreadPullRequestLink]) -> Option<u64> {
         .find(|link| link.visible())
         .map(|link| link.key.number)
 }
-pub fn badge_label(links: &[ThreadPullRequestLink], cx: &App) -> Option<String> {
+pub fn badge_label(links: &[ThreadPullRequestLink], cx: &ClientUi) -> Option<String> {
     let (state, count, stacked) = pull_request::badge(links)?;
     let (_, _, label) = appearance(state, cx);
     let number = single_number(links)?;
@@ -179,7 +187,7 @@ pub fn badge_label(links: &[ThreadPullRequestLink], cx: &App) -> Option<String> 
     };
     Some(label)
 }
-pub fn badge(links: &[ThreadPullRequestLink], quiet: bool, cx: &App) -> Option<AnyElement> {
+pub fn badge(links: &[ThreadPullRequestLink], quiet: bool, cx: &ClientUi) -> Option<Widget> {
     let (state, count, stacked) = pull_request::badge(links)?;
     let (glyph, color, _) = appearance(state, cx);
     let label = badge_label(links, cx)?;
@@ -193,67 +201,61 @@ pub fn badge(links: &[ThreadPullRequestLink], quiet: bool, cx: &App) -> Option<A
     };
     if quiet {
         return Some(
-            div()
+            block()
                 .id("pull-request-badge")
                 .aria_label(label)
-                .flex_none()
-                .font_features(gpui::FontFeatures(std::sync::Arc::new(vec![(
-                    "tnum".into(),
-                    1,
-                )])))
+                .fixed()
+                .font_features([fuju::FontFeature::TABULAR_NUMBERS])
                 .muted_fg(cx)
                 .child(text)
-                .into_any_element(),
+                .widget(),
         );
     }
     Some(
         crate::motion::Sampled::new(move |window, cx| {
             let color = crate::motion::step("pull-request-badge-color", color, window, cx);
             kids!(
-                h_flex()
+                hstack()
                     .id("pull-request-badge")
                     .aria_label(label)
-                    .flex_none()
+                    .fixed()
                     .items_center()
                     .gap_xxs(cx)
                     .text_xs_tok(cx)
-                    .font_features(gpui::FontFeatures(std::sync::Arc::new(vec![(
-                        "tnum".into(),
-                        1,
-                    )])))
-                    .text_color(color),
+                    .font_features([fuju::FontFeature::TABULAR_NUMBERS])
+                    .ink(color),
                 Icon::new(if stacked { IconName::Layers } else { glyph }),
                 text
             )
-            .into_any_element()
+            .widget()
         })
-        .into_any_element(),
+        .widget(),
     )
 }
-pub fn numbers(links: &[ThreadPullRequestLink], cx: &App) -> Option<AnyElement> {
+pub fn numbers(links: &[ThreadPullRequestLink], cx: &ClientUi) -> Option<Widget> {
     let label = badge_label(links, cx)?;
     let visible = links.iter().filter(|link| link.visible()).count();
     if visible > 2 {
         return Some(
             kids!(
-                h_flex()
+                hstack()
                     .id("pull-request-numbers")
                     .dbg("pull-request-count")
                     .aria_label(label)
-                    .flex_none()
+                    .fixed()
                     .items_center()
                     .gap_xxs(cx)
                     .text_xs_tok(cx),
                 Icon::new(IconName::GitPullRequest),
                 t!("linked_count", count = visible)
             )
-            .into_any_element(),
+            .widget(),
         );
     }
     let spacing = &cx.theme().tokens.spacing;
     let (gap, inner) = (spacing.xs, spacing.xxs);
     let typography = cx.theme().tokens.typography.xs;
-    let chips: Vec<(SharedString, (u64, IconName, Hsla))> = links
+    let chips: Vec<(SmolStr, (u64, IconName, Color))> = links
         .iter()
         .filter(|link| link.visible())
         .map(|link| {
@@ -282,47 +284,44 @@ pub fn numbers(links: &[ThreadPullRequestLink], cx: &App) -> Option<AnyElement> 
                         cx,
                     );
                     kids!(
-                        h_flex()
-                            .flex_none()
-                            .pl(gap)
+                        hstack()
+                            .fixed()
+                            .pad_left(gap)
                             .items_center()
                             .gap(inner)
-                            .text_color(color)
+                            .ink(color)
                             .dbg(format!("pull-request-number-{number}")),
-                        Icon::new(glyph.clone()),
+                        Icon::new(*glyph),
                         format!("#{number}")
                     )
-                    .into_any_element()
+                    .widget()
                 },
             );
-            div()
+            block()
                 .id("pull-request-numbers")
                 .aria_label(label)
-                .flex_none()
+                .fixed()
                 .child(
                     chips.render(
-                        h_flex()
-                            .ml(-gap)
+                        hstack()
+                            .margin_left(-gap)
                             .items_center()
                             .text_token(&typography)
-                            .font_features(gpui::FontFeatures(std::sync::Arc::new(vec![(
-                                "tnum".into(),
-                                1,
-                            )]))),
+                            .font_features([fuju::FontFeature::TABULAR_NUMBERS]),
                     ),
                 )
-                .into_any_element()
+                .widget()
         })
-        .into_any_element(),
+        .widget(),
     )
 }
 pub fn sidebar_badge(
     links: &[ThreadPullRequestLink],
     id: &str,
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     quiet: bool,
-    cx: &App,
-) -> Option<AnyElement> {
+    cx: &ClientUi,
+) -> Option<Widget> {
     let badge = badge(links, quiet, cx)?;
     let id = id.to_owned();
     let hover_links = links.to_vec();
@@ -331,9 +330,9 @@ pub fn sidebar_badge(
     let trigger = Button::new(ss!("pr-badge-{id}"))
         .text()
         .aria_label(badge_label(links, cx).unwrap_or_default())
-        .cursor_pointer()
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(move |_, _, cx| {
+        .pointer()
+        .stop_press()
+        .on_activate(move |_, _, cx| {
             cx.stop_propagation();
             store.update(cx, |store, cx| {
                 store.show_thread(id.clone(), cx);
@@ -345,14 +344,14 @@ pub fn sidebar_badge(
         crate::widgets::Popover::new("pr-hover-card")
             .open_on_hover()
             .anchor(Anchor::TopLeft)
-            .trigger_with(move |_, _, _, _| trigger.into_any_element())
-            .p(cx.theme().tokens.spacing.sm)
+            .trigger_with(move |_, _, _, _| trigger.widget())
+            .pad(cx.theme().tokens.spacing.sm)
             .content(move |_, window, cx| {
                 let list_hover = cx.theme().list_hover;
                 let spacing = cx.theme().tokens.spacing;
-                let mut rows = v_flex()
+                let mut rows = vstack()
                     .id("pr-mini-list")
-                    .w(px(320.))
+                    .width(320.)
                     .gap(spacing.xxs)
                     .text_xs_tok(cx)
                     .child(crate::typography::caption(fade_text(t!("title")), cx));
@@ -400,21 +399,21 @@ pub fn sidebar_badge(
                         cx,
                     );
                     rows = rows.child(kids!(
-                        h_flex()
+                        hstack()
                             .id(index)
-                            .h(px(24.))
-                            .pl(spacing.md * depth.min(&3).to_owned() as f32)
+                            .height(24.)
+                            .pad_left(spacing.md * depth.min(&3).to_owned() as f32)
                             .gap(spacing.sm)
                             .items_center()
-                            .cursor_pointer()
-                            .bg(fill)
+                            .pointer()
+                            .background(fill)
                             .on_hover(on_hover)
-                            .on_click(update_cb!(store => |store, cx| {
+                            .on_activate(update_cb!(store => |store, cx| {
                                 open_in_thread(store, &id, open.clone(), cx)
                             })),
-                        Icon::new(glyph).text_color(color),
-                        div().child(format!("#{}", key.number)),
-                        div().grow_clip().child(fade_text(
+                        Icon::new(glyph).ink(color),
+                        block().child(format!("#{}", key.number)),
+                        block().grow_clip().child(fade_text(
                             snapshot.map_or_else(|| key.repository.clone(), |s| s.title.clone(),),
                         )),
                         ..caption.clone().map(|caption| {
@@ -431,7 +430,7 @@ pub fn sidebar_badge(
                 }
                 rows
             })
-            .into_any_element(),
+            .widget(),
     )
 }
 
@@ -570,30 +569,30 @@ crate::actions!(tcode_pull_requests @partial =>
 );
 
 fn spawn_command_toast(
-    store: &Entity<WorkspaceStore>,
+    store: &Model<WorkspaceStore>,
     command: Command,
     notify: fn(String) -> Notification,
     message: impl FnOnce(tcode_protocol::ProtocolError) -> String + 'static,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     let task = store.update(cx, |store, cx| store.command(command, cx));
     window
         .spawn(cx, async move |cx| {
             if let Err(error) = task.await {
                 let text = message(error);
-                _ = cx.update(|window, cx| window.push_notification(notify(text), cx));
+                _ = cx.with_surface(|window, cx| window.push_notification(notify(text), cx));
             }
         })
         .detach();
 }
 
 fn change_watch<T: 'static>(
-    store: &Entity<WorkspaceStore>,
+    store: &Model<WorkspaceStore>,
     session_id: Option<String>,
     action: &ChangeWatch,
-    window: &mut Window,
-    cx: &mut Context<T>,
+    window: &mut Surface,
+    cx: &mut ModelCx<T>,
 ) {
     let Some(session_id) = session_id else {
         return;
@@ -613,11 +612,11 @@ fn change_watch<T: 'static>(
     );
 }
 fn set_watches_paused(
-    store: &Entity<WorkspaceStore>,
+    store: &Model<WorkspaceStore>,
     session_id: String,
     paused: bool,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     spawn_command_toast(
         store,
@@ -629,11 +628,11 @@ fn set_watches_paused(
     );
 }
 fn change_link<T: 'static>(
-    store: &Entity<WorkspaceStore>,
+    store: &Model<WorkspaceStore>,
     session_id: Option<String>,
     action: &ChangeLink,
-    window: &mut Window,
-    cx: &mut Context<T>,
+    window: &mut Surface,
+    cx: &mut ModelCx<T>,
 ) {
     let Some(session_id) = session_id else {
         return;
@@ -697,7 +696,7 @@ impl Noun {
     }
 }
 
-type RowMenu = std::rc::Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
+type RowMenu = std::rc::Rc<dyn Fn(PopupMenu, &mut Surface, &mut ModelCx<PopupMenu>) -> PopupMenu>;
 
 fn row_menu(
     key: PullRequestKey,
@@ -705,7 +704,7 @@ fn row_menu(
     host_name: String,
     link: Option<&ThreadPullRequestLink>,
     watchable: bool,
-    offer: impl Fn(&App) -> Option<lifecycle::Offer> + 'static,
+    offer: impl Fn(&ClientUi) -> Option<lifecycle::Offer> + 'static,
 ) -> RowMenu {
     let visible = link.is_some_and(|link| link.visible());
     let watched = link.is_some_and(|link| link.visible() && link.watch.is_some());
@@ -722,7 +721,7 @@ fn row_menu(
     };
     let source_is_stack = link.is_some_and(|link| link.source == PullRequestSource::Stack);
     std::rc::Rc::new(
-        move |menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>| {
+        move |menu: PopupMenu, _: &mut Surface, cx: &mut ModelCx<PopupMenu>| {
             menu.menu_with_icon(
                 ts!("open_on_host", host_name = &host_name),
                 IconName::ExternalLink,
@@ -766,18 +765,18 @@ fn row_menu(
 }
 
 pub(crate) fn open_pull_request(
-    store: &Entity<WorkspaceStore>,
-    window_state: &Entity<WindowState>,
+    store: &Model<WorkspaceStore>,
+    window_state: &Model<WindowState>,
     session: String,
     key: PullRequestKey,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     store.update(cx, |store, cx| {
         store.set_open_pull_request(&session, Some(key), cx)
     });
     if window_state.read(cx).compact {
-        window.dispatch_action(Box::new(gpui_base::actions::Cancel), cx);
+        window.dispatch_action(Box::new(crate::shortcut::Cancel), cx);
         window_state.update(cx, |state, cx| {
             state.go(crate::window_state::Destination::PullRequest, cx)
         });
@@ -818,29 +817,29 @@ struct PullRequestRow<'a> {
     watchable: bool,
 }
 pub struct PullRequestsPanel {
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     session_id: Option<String>,
-    window_state: Entity<WindowState>,
-    scroll: ScrollHandle,
+    window_state: Model<WindowState>,
+    scroll: Scroller,
     eye_hovered: Option<PullRequestKey>,
     hover: crate::motion::ListHover,
     agent_tools_open: bool,
-    agent_tools_closed: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
+    agent_tools_closed: std::rc::Rc<std::cell::Cell<f32>>,
     motion: crate::motion::owned::Owned,
-    detail: Entity<PullRequestView>,
+    detail: Model<PullRequestView>,
     shown: Option<PullRequestKey>,
     _subscriptions: [Subscription; 3],
 }
 impl PullRequestsPanel {
     pub fn new(
-        store: Entity<WorkspaceStore>,
-        window_state: Entity<WindowState>,
+        store: Model<WorkspaceStore>,
+        window_state: Model<WindowState>,
         session_id: Option<String>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         let subscriptions = [
             observe_store_topics(&store, &[TopicKind::Index, TopicKind::SessionStatus], cx),
-            cx.observe(&window_state, |_, _, cx| cx.notify()),
+            cx.observe(&window_state, |_, _, cx| cx.changed()),
             cx.observe(&store, |this: &mut Self, store, cx| {
                 let open = this
                     .session_id
@@ -848,16 +847,16 @@ impl PullRequestsPanel {
                     .and_then(|id| store.read(cx).open_pull_request(id).cloned());
                 if this.shown != open {
                     this.shown = open;
-                    cx.notify();
+                    cx.changed();
                 }
             }),
         ];
-        let detail = cx.new(|cx| PullRequestView::new(store.clone(), window_state.clone(), cx));
+        let detail = cx.model(|cx| PullRequestView::new(store.clone(), window_state.clone(), cx));
         Self {
             store,
             session_id,
             window_state,
-            scroll: ScrollHandle::new(),
+            scroll: Scroller::new(),
             eye_hovered: None,
             hover: crate::motion::ListHover::new(crate::material::HOVER),
             agent_tools_open: false,
@@ -869,34 +868,37 @@ impl PullRequestsPanel {
         }
     }
 
-    pub(crate) fn set_session(&mut self, session_id: Option<String>, cx: &mut Context<Self>) {
+    pub(crate) fn set_session(&mut self, session_id: Option<String>, cx: &mut ModelCx<Self>) {
         if self.session_id != session_id {
             self.session_id = session_id;
-            cx.notify();
+            cx.changed();
         }
     }
 
-    pub(crate) fn share_scene(&mut self, scene: &crate::motion::Epoch, cx: &mut App) {
+    pub(crate) fn share_scene(&mut self, scene: &crate::motion::Epoch, cx: &mut ClientUi) {
         self.motion = crate::motion::owned::Owned::in_scene(scene);
         self.hover = crate::motion::ListHover::new(crate::material::HOVER).in_scene(scene);
         self.detail
             .update(cx, |detail, _| detail.share_scene(scene));
     }
 
-    pub(crate) fn release(&mut self, cx: &mut App) {
+    pub(crate) fn release(&mut self, cx: &mut ClientUi) {
         self.detail.update(cx, |detail, _| detail.release());
     }
 
-    pub fn detail(&self) -> Entity<PullRequestView> {
+    pub fn detail(&self) -> Model<PullRequestView> {
         self.detail.clone()
     }
-    fn change_watch(&mut self, action: &ChangeWatch, window: &mut Window, cx: &mut Context<Self>) {
+    fn change_watch(&mut self, action: &ChangeWatch, window: &mut Surface, cx: &mut ModelCx<Self>) {
         change_watch(&self.store, self.session_id.clone(), action, window, cx);
     }
-    fn change_link(&mut self, action: &ChangeLink, window: &mut Window, cx: &mut Context<Self>) {
+    fn change_link(&mut self, action: &ChangeLink, window: &mut Surface, cx: &mut ModelCx<Self>) {
         change_link(&self.store, self.session_id.clone(), action, window, cx);
     }
-    fn offer(&self, key: &PullRequestKey) -> impl Fn(&App) -> Option<lifecycle::Offer> + 'static {
+    fn offer(
+        &self,
+        key: &PullRequestKey,
+    ) -> impl Fn(&ClientUi) -> Option<lifecycle::Offer> + 'static {
         let (store, detail, key) = (self.store.clone(), self.detail.clone(), key.clone());
         let session = self.session_id.clone();
         move |cx| {
@@ -927,8 +929,8 @@ impl PullRequestsPanel {
     fn run_lifecycle(
         &mut self,
         action: &lifecycle::RunLifecycle,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(session) = self.session_id.clone() else {
             return;
@@ -944,9 +946,9 @@ impl PullRequestsPanel {
         &self,
         row: PullRequestRow<'_>,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let PullRequestRow {
             key,
             url,
@@ -967,7 +969,7 @@ impl PullRequestsPanel {
             cx,
         );
         let row_id = ss!("pr-row-{}-{}-{}", key.host, key.repository, key.number);
-        let row_key = gpui::ElementId::from(row_id.clone());
+        let row_key = crate::scene::ViewKey::from(row_id.clone());
         let color = if visible {
             color
         } else {
@@ -981,10 +983,10 @@ impl PullRequestsPanel {
         });
         let layer =
             position.map(|(index, count)| ts!("layer_position", index = index, count = count));
-        let dot = || div().flex_none().child("·");
-        let tail_layer = |line: gpui::Div, layer: Option<String>| {
+        let dot = || block().fixed().child("·");
+        let tail_layer = |line: crate::scene::Block, layer: Option<String>| {
             line.when_some(layer, |line, layer| {
-                kids!(line, dot(), div().flex_none().child(fade_text(layer)))
+                kids!(line, dot(), block().fixed().child(fade_text(layer)))
             })
         };
         let mut detail = vec![source.clone()];
@@ -1029,11 +1031,11 @@ impl PullRequestsPanel {
             let lead = detail.join(" · ");
             placeholder = Some(lead.clone());
             detail.extend(layer.clone());
-            let line = kids!(h_flex()
-                .gap_1()
+            let line = kids!(hstack()
+                .gap(4.0)
                 .items_center()
                 .clip_min(), if link.is_some_and(|link| link.source == PullRequestSource::Dismissed) => Icon::new(IconName::Unlink), fade_box(lead));
-            tail_layer(line, layer).into_any_element()
+            tail_layer(line, layer).widget()
         };
         let detail = detail.join(" · ");
         let title_text = title.clone();
@@ -1045,7 +1047,7 @@ impl PullRequestsPanel {
             cx,
             |shown, _, _| match shown {
                 _ if *shown == placeholder => synced.take().unwrap_or_else(crate::empty),
-                Some(lead) => fade_box(lead.clone()).into_any_element(),
+                Some(lead) => fade_box(lead.clone()).widget(),
                 None => crate::empty(),
             },
         );
@@ -1055,11 +1057,11 @@ impl PullRequestsPanel {
             window,
             cx,
             |(title, mono), _, cx| {
-                div()
+                block()
                     .clip_min()
                     .when(*mono, |title| title.mono(cx))
                     .child(fade_text(title.clone()))
-                    .into_any_element()
+                    .widget()
             },
         );
         let title_color = crate::motion::step(
@@ -1080,7 +1082,10 @@ impl PullRequestsPanel {
             watchable,
             self.offer(&key),
         );
-        let mut signals = h_flex().flex_none().ml(gpui::rems(-0.25)).items_center();
+        let mut signals = hstack()
+            .fixed()
+            .margin_left(crate::scene::em(-0.25))
+            .items_center();
         let eye = crate::motion::shown_if(
             (row_key.clone(), "eye"),
             watched && snapshot.is_none_or(|s| s.state == PullRequestState::Open),
@@ -1108,8 +1113,8 @@ impl PullRequestsPanel {
             let blocker = kept.value.clone();
             signals = signals.child(
                 kept.fold_across(
-                    div().pl_1().child(
-                        div()
+                    block().pad_left(4.0).child(
+                        block()
                             .id("pr-signal-blocked")
                             .child(crate::muted_icon(IconName::Lock, cx))
                             .with_text_tooltip(blocker),
@@ -1146,7 +1151,7 @@ impl PullRequestsPanel {
                     }),
             ),
         });
-        let menu_id = gpui::ElementId::from(ss!(
+        let menu_id = crate::scene::ViewKey::from(ss!(
             "pr-menu-{}-{}-{}",
             key.host,
             key.repository,
@@ -1165,41 +1170,41 @@ impl PullRequestsPanel {
                 |(running, updated), _, cx| match running {
                     Some((icon, color, tooltip)) => {
                         let tooltip = tooltip.clone();
-                        div()
+                        block()
                             .id("pr-signal-operation")
-                            .child(Icon::empty().path(icon.clone()).text_color(*color))
+                            .child(Icon::empty().path(icon.clone()).ink(*color))
                             .with_text_tooltip(tooltip)
-                            .into_any_element()
+                            .widget()
                     }
-                    None => div()
+                    None => block()
                         .text_secondary(false, cx)
                         .children(updated.clone().map(crate::widgets::fade_text))
-                        .into_any_element(),
+                        .widget(),
                 },
             )
         });
         let label = ss!("#{} {}", key.number, title_text);
         let spacing = &cx.theme().tokens.spacing;
         let inset = if compact {
-            px(crate::material::COMPACT_PAGE_INSET)
+            crate::material::COMPACT_PAGE_INSET
         } else {
-            px(crate::material::CARD_INSET)
+            crate::material::CARD_INSET
         };
         let row = kids!(crate::material::panel_row(row_id.clone(), label, compact, cx)
             .on_hover(self.hover.on_hover(row_id.clone()))
-            .min_w_0()
-            .pl(inset + spacing.lg * depth.min(3) as f32)
+            .min_width(0.0)
+            .pad_left(inset + spacing.lg * depth.min(3) as f32)
             .items_start()
-            .cursor_pointer()
-            .on_click(clone_move!(store = self.store, window_state = self.window_state, session = self.session_id, key => move |_, window, cx| {
+            .pointer()
+            .on_activate(clone_move!(store = self.store, window_state = self.window_state, session = self.session_id, key => move |_, window, cx| {
                     if let Some(session) = session.clone() {
                         open_pull_request(&store, &window_state, session, key.clone(), window, cx);
                     }
-                })), if depth > 0 => div().w(px(1.)).h(spacing.xl).bg(cx.theme().border), crate::typography::body(glyph, compact, cx), kids!(v_flex()
+                })), if depth > 0 => block().width(1.).height(spacing.xl).background(cx.theme().border), crate::typography::body(glyph, compact, cx), kids!(vstack()
                     .grow_min()
-                    .gap(spacing.xxs), kids!(h_flex()
+                    .gap(spacing.xxs), kids!(hstack()
                             .gap(spacing.sm)
-                            .items_center(), div()
+                            .items_center(), block()
                                     .text_meta_mono(compact, cx)
                                     .fg(cx)
                                     .id("pr-number")
@@ -1212,11 +1217,11 @@ impl PullRequestsPanel {
                                             crate::widgets::tooltip::Tooltip::new(label.clone())
                                         }
                                     })
-                                    .child(format!("#{}", key.number)), div()
-                                    .relative()
+                                    .child(format!("#{}", key.number)), block()
+
                                     .grow_clip()
                                     .text_body(compact, cx)
-                                    .text_color(title_color)
+                                    .ink(title_color)
                                     .child(title))
                             .when_some(draft, |row, draft| {
                                 row.child(draft.fold_across_gap(
@@ -1224,43 +1229,43 @@ impl PullRequestsPanel {
                                     crate::typography::secondary(fade_text(t!("draft")), false, cx),
                                 ))
                             })
-                            .child(signals), div()
+                            .child(signals), block()
                             .id("pr-detail")
-                            .relative()
-                            .min_w_0()
+
+                            .min_width(0.0)
                             .text_secondary(compact, cx)
                             .with_text_tooltip(detail)
-                            .child(line_two)), kids!(div()
-                    .relative()
-                    .flex_none()
-                    .when(!compact, |slot| slot.min_w(px(36.)).min_h(spacing.xl)), ..trailing.map(|trailing| {
-                        div()
+                            .child(line_two)), kids!(block()
+
+                    .fixed()
+                    .when(!compact, |slot| slot.min_width(36.).min_height(spacing.xl)), ..trailing.map(|trailing| {
+                        block()
                             .opacity(1. - menu_shown.unwrap_or_default())
                             .child(trailing)
                     }), Button::new(menu_id)
-                            .track_focus(&menu_focus)
+                            .focus_target(&menu_focus)
                             .ghost_sm_compact()
                             .icon(IconName::Ellipsis)
                             .aria_tooltip(t!("actions_for", number = key.number))
                             .when_some(menu_shown, |button, shown| {
-                                button.absolute().right_0().top_0().opacity(shown)
+                                button.absolute().right(0.0).top(0.0).opacity(shown)
                             })
                             .dropdown_menu(clone_move!(menu => move |state, window, cx| (menu)(state, window, cx)))
                             .touch(compact)));
 
         row.context_menu(move |state, window, cx| (menu)(state, window, cx))
             .touch(compact)
-            .into_any_element()
+            .widget()
     }
     fn eye_signal(
         &self,
         eye: &crate::motion::Shown<()>,
         key: &PullRequestKey,
-        row_key: &gpui::ElementId,
+        row_key: &crate::scene::ViewKey,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let store = self.store.read(cx);
         let paused = self
             .session_id
@@ -1282,8 +1287,8 @@ impl PullRequestsPanel {
             window,
             cx,
         );
-        eye.fold_across(div().pl_1().child(if compact {
-            crate::muted_icon(IconName::Eye, cx).into_any_element()
+        eye.fold_across(block().pad_left(4.0).child(if compact {
+            crate::muted_icon(IconName::Eye, cx).widget()
         } else {
             let hovered = self.eye_hovered.as_ref() == Some(key);
             let hover_key = key.clone();
@@ -1299,24 +1304,24 @@ impl PullRequestsPanel {
                     } else {
                         IconName::Eye
                     })
-                    .text_color(eye_color),
+                    .ink(eye_color),
                 )
                 .aria_label(t!("stop_watching_number", number = key.number))
                 .tooltip(tooltip)
-                .on_hover(crate::motion::pointer_hover(cx.listener(
+                .on_hover(crate::motion::pointer_hover(cx.handler(
                     move |this, hovered: &bool, _, cx| {
                         let key = hovered.then(|| hover_key.clone());
                         if this.eye_hovered != key {
                             this.eye_hovered = key;
-                            cx.notify();
+                            cx.changed();
                         }
                     },
                 )))
-                .on_click(move |_, window, cx| {
+                .on_activate(move |_, window, cx| {
                     cx.stop_propagation();
                     window.dispatch_action(Box::new(stop.clone()), cx);
                 })
-                .into_any_element()
+                .widget()
         }))
     }
 }
@@ -1327,9 +1332,9 @@ fn synced_line(
     layer: Option<String>,
     stat: Option<(String, String)>,
     compact: bool,
-    cx: &App,
-) -> AnyElement {
-    let sep = || div().flex_none().ml_1().child("·");
+    cx: &ClientUi,
+) -> Widget {
+    let sep = || block().fixed().margin_left(4.0).child("·");
     let mono = cx.theme().mono_font_family.clone();
     let typography = &cx.theme().tokens.typography;
     let line_height = if compact {
@@ -1337,33 +1342,33 @@ fn synced_line(
     } else {
         typography.xs.line_height
     };
-    h_flex()
+    hstack()
         .items_center()
         .clip_min()
         .child(fade_box(source))
         .when_some(author, |line, author| {
             line.child(kids!(
-                h_flex()
+                hstack()
                     .flex_wrap()
-                    .h(line_height)
+                    .height(line_height)
                     .clip_min()
-                    .map(|mut group| {
-                        group.style().flex_shrink = Some(10000.);
+                    .map_view(|mut group| {
+                        group.style().props.layout.flex_shrink = 10000.;
                         group
                     }),
-                div().h_full(),
+                block().fill_height(),
                 kids!(
-                    h_flex().flex_none(),
+                    hstack().fixed(),
                     sep(),
-                    div().ml_1().child(fade_text(author))
+                    block().margin_left(4.0).child(fade_text(author))
                 )
             ))
         })
         .child(
-            div()
+            block()
                 .clip_min()
-                .map(|mut branches| {
-                    branches.style().flex_shrink = Some(100.);
+                .map_view(|mut branches| {
+                    branches.style().props.layout.flex_shrink = 100.;
                     branches
                 })
                 .font_family(mono.clone())
@@ -1373,36 +1378,36 @@ fn synced_line(
             kids!(
                 line,
                 sep(),
-                div().flex_none().ml_1().child(fade_text(layer))
+                block().fixed().margin_left(4.0).child(fade_text(layer))
             )
         })
         .when_some(stat, |line, (additions, deletions)| {
             kids!(
                 line,
                 sep(),
-                div()
-                    .flex_none()
-                    .ml_1()
+                block()
+                    .fixed()
+                    .margin_left(4.0)
                     .font_family(mono.clone())
-                    .text_color(cx.theme().success_foreground)
+                    .ink(cx.theme().success_foreground)
                     .child(additions),
-                div()
-                    .flex_none()
-                    .ml_1()
+                block()
+                    .fixed()
+                    .margin_left(4.0)
                     .font_family(mono)
-                    .text_color(cx.theme().danger_foreground)
+                    .ink(cx.theme().danger_foreground)
                     .child(fade_text(deletions))
             )
         })
-        .into_any_element()
+        .widget()
 }
 fn snapshot_signals(
-    mut signals: gpui::Div,
-    row_key: &gpui::ElementId,
+    mut signals: crate::scene::Block,
+    row_key: &crate::scene::ViewKey,
     snapshot: Option<&PullRequestSnapshot>,
-    window: &mut Window,
-    cx: &mut App,
-) -> gpui::Div {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> crate::scene::Block {
     let open_snapshot = snapshot.filter(|s| s.state == PullRequestState::Open);
     if let Some(check) = crate::motion::shown(
         (row_key.clone(), "checks"),
@@ -1413,8 +1418,8 @@ fn snapshot_signals(
         let (icon, color, label) = checks_appearance(check.value, cx);
         signals = signals.child(
             check.fold_across(
-                div().pl_1().child(
-                    div()
+                block().pad_left(4.0).child(
+                    block()
                         .id("pr-signal-checks")
                         .child(crate::motion::status_icon(
                             (row_key.clone(), "checks-icon"),
@@ -1437,8 +1442,8 @@ fn snapshot_signals(
         let (icon, color, label) = review_appearance(review.value, cx);
         signals = signals.child(
             review.fold_across(
-                div().pl_1().child(
-                    div()
+                block().pad_left(4.0).child(
+                    block()
                         .id("pr-signal-review")
                         .child(crate::motion::status_icon(
                             (row_key.clone(), "review-icon"),
@@ -1463,12 +1468,12 @@ fn snapshot_signals(
         let base = conflict.value.clone();
         signals = signals.child(
             conflict.fold_across(
-                div().pl_1().child(
-                    div()
+                block().pad_left(4.0).child(
+                    block()
                         .id("pr-conflict")
                         .child(
                             Icon::new(IconName::GitMergeConflict)
-                                .text_color(cx.theme().warning_foreground),
+                                .ink(cx.theme().warning_foreground),
                         )
                         .with_text_tooltip(t!("conflict", base = base.clone())),
                 ),
@@ -1480,18 +1485,18 @@ fn snapshot_signals(
 pub(crate) fn agent_sees_body(
     tools: &tcode_protocol::InjectedTools,
     id: &str,
-    cx: &App,
-) -> gpui::Div {
+    cx: &ClientUi,
+) -> crate::scene::Block {
     let muted = cx.theme().muted_foreground;
     let caption = |text: String| crate::typography::caption(fade_text(text), cx);
     let tool = |(name, description): &(String, String)| {
         kids!(
-            v_flex().gap_0p5(),
-            div().mono(cx).child(name.clone()),
-            div().text_color(muted).child(description.clone())
+            vstack().gap(2.0),
+            block().mono(cx).child(name.clone()),
+            block().ink(muted).child(description.clone())
         )
     };
-    let mut body = v_flex()
+    let mut body = vstack()
         .gap_sm(cx)
         .text_xs_tok(cx)
         .child(caption(ts!("agent_tools")));
@@ -1503,8 +1508,8 @@ pub(crate) fn agent_sees_body(
             rest = next;
             body = kids!(
                 body,
-                div()
-                    .pt(cx.theme().tokens.spacing.xs)
+                block()
+                    .pad_top(cx.theme().tokens.spacing.xs)
                     .text_caption(cx)
                     .child(fade_text(t!(
                         "agent_tools_server",
@@ -1520,7 +1525,7 @@ pub(crate) fn agent_sees_body(
     let instructions = tools.instructions.clone();
     let id = id.to_owned();
     body.child(crate::motion::Sampled::new(move |window, cx| {
-        let caption = |text: String, cx: &App| crate::typography::caption(fade_text(text), cx);
+        let caption = |text: String, cx: &ClientUi| crate::typography::caption(fade_text(text), cx);
         let not_attached = crate::motion::shown_if(ss!("{id}-not-attached"), !attached, window, cx)
             .map(|shown| shown.fold(caption(ts!("agent_not_attached"), cx)));
         let heading = crate::motion::fold_if(
@@ -1531,17 +1536,16 @@ pub(crate) fn agent_sees_body(
             |_, cx| caption(ts!("agent_instructions"), cx),
         );
         let mut seen = std::collections::HashMap::<String, usize>::new();
-        let items: Vec<(SharedString, (usize, tcode_protocol::InjectedInstructions))> =
-            instructions
-                .iter()
-                .enumerate()
-                .map(|(index, injected)| {
-                    let channel = format!("{:?}", injected.channel);
-                    let count = seen.entry(channel.clone()).or_default();
-                    *count += 1;
-                    (ss!("{channel}-{count}"), (index, injected.clone()))
-                })
-                .collect();
+        let items: Vec<(SmolStr, (usize, tcode_protocol::InjectedInstructions))> = instructions
+            .iter()
+            .enumerate()
+            .map(|(index, injected)| {
+                let channel = format!("{:?}", injected.channel);
+                let count = seen.entry(channel.clone()).or_default();
+                *count += 1;
+                (ss!("{channel}-{count}"), (index, injected.clone()))
+            })
+            .collect();
         let id = id.clone();
         let rows = crate::motion::keyed(
             ss!("{id}-instructions"),
@@ -1578,7 +1582,7 @@ pub(crate) fn agent_sees_body(
                     }
                 };
                 kids!(
-                    v_flex().gap_0p5(),
+                    vstack().gap(2.0),
                     crate::typography::caption(fade_text(channel), cx),
                     crate::chat::components::disclosure::disclosure_body(
                         &format!("{id}-instructions-{index}"),
@@ -1586,37 +1590,37 @@ pub(crate) fn agent_sees_body(
                         cx,
                     )
                 )
-                .into_any_element()
+                .widget()
             },
         )
-        .render(v_flex().gap_sm(cx));
-        kids!(v_flex().gap_sm(cx), ..not_attached, ..heading, rows).into_any_element()
+        .render(vstack().gap_sm(cx));
+        kids!(vstack().gap_sm(cx), ..not_attached, ..heading, rows).widget()
     }))
 }
 
 pub(crate) fn open_agent_sees(
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     session_id: Option<String>,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
-    let view = cx.new(|cx| AgentSees::new(store, session_id, cx));
+    let view = cx.model(|cx| AgentSees::new(store, session_id, cx));
     window.open_entity_dialog(cx, view, |d, _, _, _| d.title(ts!("agent_sees")));
 }
 
 struct AgentSees {
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     session_id: Option<String>,
-    _subscription: gpui::Subscription,
+    _subscription: crate::session::Subscription,
 }
 
 impl AgentSees {
     fn new(
-        store: Entity<WorkspaceStore>,
+        store: Model<WorkspaceStore>,
         session_id: Option<String>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
-        let subscription = cx.observe(&store, |_, _, cx| cx.notify());
+        let subscription = cx.observe(&store, |_, _, cx| cx.changed());
         Self {
             store,
             session_id,
@@ -1625,17 +1629,17 @@ impl AgentSees {
     }
 }
 
-impl Render for AgentSees {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for AgentSees {
+    fn view(&mut self, _: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let tools = self
             .store
             .read(cx)
             .session_status_for(self.session_id.as_deref(), cx)
             .and_then(|status| status.injected_tools.clone());
-        div()
+        block()
             .id("agent-sees-scroll")
-            .w_full()
-            .max_h(px(crate::overlay::DIALOG_LIST_HEIGHT))
+            .fill_width()
+            .max_height(crate::overlay::DIALOG_LIST_HEIGHT)
             .overflow_y_scroll_area()
             .children(tools.map(|tools| agent_sees_body(&tools, "agent-sees", cx)))
     }
@@ -1645,16 +1649,16 @@ impl PullRequestsPanel {
     fn agent_tools(
         &self,
         tools: &tcode_protocol::InjectedTools,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let open = self.agent_tools_open;
         let label = ts!("agent_sees");
         let header = kids!(
             crate::material::accessible_clickable(
-                h_flex(),
+                hstack(),
                 "pr-agent-tools",
-                gpui::Role::Button,
+                fuju::Role::Button,
                 label.clone(),
                 cx,
             )
@@ -1662,15 +1666,15 @@ impl PullRequestsPanel {
             .gap_xs(cx)
             .items_center()
             .text_secondary(false, cx)
-            .cursor_pointer(),
+            .pointer(),
             Icon::new(IconName::Bot),
             fade_text(label)
         )
-        .on_click(cx.listener(|this, _, _, cx| {
+        .on_activate(cx.handler(|this, _, _, cx| {
             this.agent_tools_open = !this.agent_tools_open;
-            cx.notify();
+            cx.changed();
         }));
-        let body = agent_sees_body(tools, "pr-agent", cx).pt(cx.theme().tokens.spacing.xs);
+        let body = agent_sees_body(tools, "pr-agent", cx).pad_top(cx.theme().tokens.spacing.xs);
         let fill = open && !self.window_state.read(cx).compact;
         let share = self.motion.transition(
             "pr-agent-tools-share",
@@ -1681,28 +1685,28 @@ impl PullRequestsPanel {
         let closed = self.agent_tools_closed.get();
         let inset = cx.theme().tokens.spacing.sm * 2.;
         let measured = self.agent_tools_closed.clone();
-        let header = gpui_base::ElementExt::on_prepaint(header, move |bounds, _, _| {
-            measured.set(bounds.size.height + inset);
+        let header = crate::scene::Interactive::on_layout(header, move |bounds, _, _| {
+            measured.set(bounds.height + inset);
         });
         kids!(
-            v_flex()
-                .map(|section| {
+            vstack()
+                .map_view(|section| {
                     if share >= 1. {
                         section.grow_min_h()
                     } else if share <= 0. {
-                        section.flex_none()
+                        section.fixed()
                     } else {
                         section
-                            .flex_basis(closed * (1. - share))
+                            .basis(closed * (1. - share))
                             .flex_grow(share)
                             .flex_shrink(share)
-                            .min_h_0()
+                            .min_height(0.0)
                     }
                 })
-                .px(px(crate::material::CARD_INSET))
-                .py(cx.theme().tokens.spacing.sm),
+                .pad_x(crate::material::CARD_INSET)
+                .pad_y(cx.theme().tokens.spacing.sm),
             header,
-            div()
+            block()
                 .id("pr-agent-tools-scroll")
                 .when(share > 0., |list| list.grow_min_h())
                 .child(
@@ -1712,11 +1716,11 @@ impl PullRequestsPanel {
                 )
                 .overflow_y_scroll_area()
         )
-        .into_any_element()
+        .widget()
     }
 }
-impl Render for PullRequestsPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for PullRequestsPanel {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let open = (!self.window_state.read(cx).compact)
             .then(|| {
                 let session = self.session_id.clone()?;
@@ -1734,38 +1738,35 @@ impl Render for PullRequestsPanel {
             return self.list(window, cx);
         };
         if page.progress() >= 1. {
-            return div()
-                .size_full()
-                .child(self.detail.clone())
-                .into_any_element();
+            return block().fill().child(self.detail.clone()).widget();
         }
         let progress = page.progress();
         kids!(
-            div().relative().size_full().overflow_hidden(),
-            div()
+            block().fill().clip(),
+            block()
                 .absolute()
-                .top_0()
-                .bottom_0()
-                .left(gpui::relative(-0.25 * progress))
-                .right(gpui::relative(0.25 * progress))
+                .top(0.0)
+                .bottom(0.0)
+                .left(crate::scene::fraction(-0.25 * progress))
+                .right(crate::scene::fraction(0.25 * progress))
                 .child(self.list(window, cx)),
-            div()
+            block()
                 .absolute()
-                .top_0()
-                .bottom_0()
-                .left(gpui::relative(1. - progress))
-                .right(gpui::relative(progress - 1.))
+                .top(0.0)
+                .bottom(0.0)
+                .left(crate::scene::fraction(1. - progress))
+                .right(crate::scene::fraction(progress - 1.))
                 .opacity(if page.leaving() { 1. } else { progress })
-                .bg(crate::material::content_surface(cx))
+                .background(crate::material::content_surface(cx))
                 .child(self.detail.clone()),
-            div().fill_abs().occlude()
+            block().fill_abs().intercept_pointer()
         )
-        .into_any_element()
+        .widget()
     }
 }
 
 impl PullRequestsPanel {
-    fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn list(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> Widget {
         let store = self.store.read(cx);
         let session = self.session_id.clone();
         let links = session
@@ -1808,15 +1809,15 @@ impl PullRequestsPanel {
                         text,
                         credential,
                     } => kids!(crate::material::card(cx)
-                        .flex_row()
+                        .horizontal()
                         .items_center()
-                        .text_xs_tok(cx), div().grow_min().child(text.clone()), if *credential => Button::new(ss!("pr-settings-{host}"))
+                        .text_xs_tok(cx), block().grow_min().child(text.clone()), if *credential => Button::new(ss!("pr-settings-{host}"))
                                     .ghost_xs()
                                     .label(t!("open_settings"))
-                                    .on_click(|_, window, cx| {
+                                    .on_activate(|_, window, cx| {
                                         window.dispatch_action(Box::new(OpenSourceControl), cx)
                                     }))
-                        .into_any_element(),
+                        .widget(),
                     ListEntry::Caption {
                         stack,
                         operation,
@@ -1853,13 +1854,13 @@ impl PullRequestsPanel {
                         cx,
                     ),
                 };
-                div().full_min().pt_1().child(entry).into_any_element()
+                block().full_min().pad_top(4.0).child(entry).widget()
             },
         );
-        let rows = div()
+        let rows = block()
             .id("pull-request-rows")
             .full_min()
-            .child(entries.render(v_flex().full_min().mt(gpui::rems(-0.25))));
+            .child(entries.render(vstack().full_min().margin_top(crate::scene::em(-0.25))));
         let agent_tools = agent_tools.map(|tools| self.agent_tools(&tools, window, cx));
         let count = links.iter().filter(|link| link.visible()).count();
         let monitoring = crate::motion::shown(
@@ -1885,7 +1886,7 @@ impl PullRequestsPanel {
                 } else {
                     "pull_requests.pause_monitoring"
                 }))
-                .on_click(move |_, window, cx| {
+                .on_activate(move |_, window, cx| {
                     if let Some(session) = session.clone() {
                         set_watches_paused(&store, session, !paused, window, cx);
                     }
@@ -1899,14 +1900,14 @@ impl PullRequestsPanel {
                 .outline_sm()
                 .icon(IconName::Plus)
                 .label(t!("link_menu"))
-                .on_click(move |_, window, cx| {
+                .on_activate(move |_, window, cx| {
                     if let Some(id) = &session {
                         open_link_dialog(store.clone(), id.clone(), window, cx);
                     }
                 })
         };
         let emptied = crate::motion::step("pr-empty", if count == 0 { 1. } else { 0. }, window, cx);
-        let empty_state = |cx: &App| {
+        let empty_state = |cx: &ClientUi| {
             crate::material::empty_state(
                 Icon::new(IconName::GitPullRequest),
                 ts!("empty_title"),
@@ -1915,42 +1916,42 @@ impl PullRequestsPanel {
             )
         };
         let was_empty = (count > 0 && emptied > 0.)
-            .then(|| div().fill_abs().opacity(emptied).child(empty_state(cx)));
+            .then(|| block().fill_abs().opacity(emptied).child(empty_state(cx)));
         if count == 0 {
             let empty = empty_state(cx).opacity(emptied).when(!read_only, |empty| {
-                empty.child(div().pt_1().child(link_button("link-pr-empty")))
+                empty.child(block().pad_top(4.0).child(link_button("link-pr-empty")))
             });
             return kids!(on_actions!(
-                v_flex().size_full(), cx => Self::change_link, Self::change_watch, Self::run_lifecycle
-            ), rows.p_2(), empty, ..agent_tools)
-                .into_any_element();
+                vstack().fill(), cx => Self::change_link, Self::change_watch, Self::run_lifecycle
+            ), rows.pad(8.0), empty, ..agent_tools)
+                .widget();
         }
         let summary = self.summary(&links, count, cx);
-        let summary = div().flex_1().text_secondary(compact, cx).child(summary);
+        let summary = block().grow().text_secondary(compact, cx).child(summary);
         if compact {
             return kids!(on_actions!(
-                v_flex().relative().w_full().gap_3().children(was_empty), cx =>
+                vstack().fill_width().gap(12.0).children(was_empty), cx =>
                 Self::change_link, Self::change_watch, Self::run_lifecycle
-            ), rows, summary, ..agent_tools, ..monitoring.map(|(kept, button)| kept.fold(button.outline().w_full())), if !read_only => link_button("link-pr").w_full())
-            .into_any_element();
+            ), rows, summary, ..agent_tools, ..monitoring.map(|(kept, button)| kept.fold(button.outline().fill_width())), if !read_only => link_button("link-pr").fill_width())
+            .widget();
         }
         kids!(on_actions!(
-            v_flex().size_full().min_w_0(), cx => Self::change_link, Self::change_watch, Self::run_lifecycle
-        ), kids!(div()
-                    .relative()
-                    .grow_min_h(), div()
+            vstack().fill().min_width(0.0), cx => Self::change_link, Self::change_watch, Self::run_lifecycle
+        ), kids!(block()
+
+                    .grow_min_h(), block()
                             .id("pr-scroll")
-                            .size_full()
+                            .fill()
                             .opacity(1. - emptied)
-                            .child(rows.p_2())
+                            .child(rows.pad(8.0))
                             .overflow_y_scroll_area()
                             .track_scroll(&self.scroll), ..was_empty), ..agent_tools, kids!(crate::material::bar("pr-footer", crate::material::Bar::Toolbar, false, cx)
                     .items_center()
-                    .border_t_1()
+                    .border_top(1.)
                     .border_color(cx.theme().border), summary, ..monitoring.map(|(kept, button)| kept.fade(button.xsmall())), if !read_only => link_button("link-pr").ghost_xs().label(t!("link_short"))))
-            .into_any_element()
+            .widget()
     }
-    fn summary(&self, links: &[ThreadPullRequestLink], count: usize, cx: &App) -> String {
+    fn summary(&self, links: &[ThreadPullRequestLink], count: usize, cx: &ClientUi) -> String {
         let open = links
             .iter()
             .filter(|link| {
@@ -1988,9 +1989,9 @@ fn list_entries(
     links: &[ThreadPullRequestLink],
     operations: &[pull_request::PullRequestStackOperation],
     store: &WorkspaceStore,
-    cx: &App,
-) -> Vec<(SharedString, ListEntry)> {
-    let mut entries: Vec<(SharedString, ListEntry)> = Vec::new();
+    cx: &ClientUi,
+) -> Vec<(SmolStr, ListEntry)> {
+    let mut entries: Vec<(SmolStr, ListEntry)> = Vec::new();
     let mut hosts = Vec::new();
     for link in links {
         if !hosts.contains(&link.key.host) {
@@ -2085,27 +2086,27 @@ fn list_entries(
 }
 
 struct LinkDialog {
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     id: String,
-    input: Entity<InputState>,
+    input: Model<InputState>,
     pending: bool,
     error: Option<String>,
     _subscription: Subscription,
 }
 impl LinkDialog {
-    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn submit(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if self.pending {
             return;
         }
         let reference = self.input.read(cx).value().to_string();
         if reference.trim().is_empty() {
             self.error = Some(ts!("error_blank"));
-            cx.notify();
+            cx.changed();
             return;
         }
         self.pending = true;
         self.error = None;
-        cx.notify();
+        cx.changed();
         let task = self.store.update(cx, |store, cx| {
             store.command(
                 Command::LinkPullRequest {
@@ -2129,14 +2130,14 @@ impl LinkDialog {
                         }
                         _ => ts!("link_failed", reason = error.message),
                     });
-                    cx.notify();
+                    cx.changed();
                 }
             }
         });
     }
 }
-impl Render for LinkDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for LinkDialog {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let error = crate::motion::shown("pr-link-error", self.error.clone(), window, cx);
         let description = match self.store.read(cx).github_repository(&self.id, cx) {
             Some(repository) => {
@@ -2145,26 +2146,26 @@ impl Render for LinkDialog {
             None => t!("dialog_desc_url"),
         };
         kids!(
-            v_flex().gap_3(),
-            div()
+            vstack().gap(12.0),
+            block()
                 .text_body(false, cx)
                 .muted_fg(cx)
                 .child(description.into_owned()),
             Input::new(&self.input).disabled(self.pending),
-            div()
-                .min_h(cx.theme().tokens.typography.xs.line_height)
+            block()
+                .min_height(cx.theme().tokens.typography.xs.line_height)
                 .text_xs_tok(cx)
-                .text_color(cx.theme().danger_foreground)
+                .ink(cx.theme().danger_foreground)
                 .when_some(error, |slot, error| {
                     slot.child(error.fade(error.value.clone()))
                 }),
             kids!(
-                h_flex().gap_2().justify_end(),
+                hstack().gap(8.0).justify_end(),
                 Button::new("pr-cancel")
                     .outline_sm()
                     .disabled(self.pending)
                     .label(tr!("sidebar.cancel"))
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                    .on_activate(|_, window, cx| window.close_dialog(cx)),
                 Button::new("pr-link")
                     .primary_sm()
                     .disabled(self.pending || self.input.read(cx).value().trim().is_empty())
@@ -2173,19 +2174,19 @@ impl Render for LinkDialog {
                     } else {
                         "pull_requests.dialog_link"
                     }))
-                    .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
+                    .on_activate(cx.handler(|this, _, window, cx| this.submit(window, cx)))
             )
         )
     }
 }
 pub fn open_link_dialog(
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     id: String,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
-    let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("dialog_placeholder")));
-    let dialog = cx.new(|cx| {
+    let input = cx.model(|cx| InputState::new(window, cx).placeholder(t!("dialog_placeholder")));
+    let dialog = cx.model(|cx| {
         let subscription = cx.subscribe_in(
             &input,
             window,
@@ -2193,7 +2194,7 @@ pub fn open_link_dialog(
                 InputEvent::PressEnter { .. } => this.submit(window, cx),
                 InputEvent::Change => {
                     this.error = None;
-                    cx.notify();
+                    cx.changed();
                 }
                 _ => {}
             },

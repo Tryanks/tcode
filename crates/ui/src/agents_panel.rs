@@ -3,8 +3,10 @@ use crate::ui_prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::scene::Action;
+use crate::session::{Subscription, WeakModel};
 use agent::{ItemContent, ItemStatus, ProviderKind};
-use gpui::{Action, Hsla, Subscription, WeakEntity};
+use fuju::Color;
 use tcode_core::control::{RemoteChildOp, RemoteChildState};
 use tcode_core::notice::{CallbackEvent, HostNotice};
 use tcode_core::session::{EntryContent, LatestActivity};
@@ -13,12 +15,12 @@ use tcode_core::settlement::{AgentDelivery, AgentExecution};
 use crate::chat::ChatView;
 use crate::material::{self, StatusTone};
 use crate::overlay::ConfirmSpec;
+use crate::scene::Decorate as _;
 use crate::store::{Attention, SubThreadState, WorkspaceStore};
 use crate::widgets::menu::DropdownMenu as _;
+use crate::widgets::popover::PopoverState;
 use crate::widgets::spinner::Spinner;
 use crate::workflow_run::{Mirrors, PhaseHead, Run, RunAgent};
-use gpui_base::PopoverState;
-use gpui_base::StyledExt as _;
 
 crate::tr_scope!("agents.");
 crate::actions!(tcode_agents =>
@@ -229,7 +231,7 @@ pub(crate) struct Agents {
 }
 
 impl Agents {
-    pub(crate) fn of(store: &WorkspaceStore, parent_id: &str, cx: &App) -> Self {
+    pub(crate) fn of(store: &WorkspaceStore, parent_id: &str, cx: &ClientUi) -> Self {
         let live = store.sidebar_sessions();
         let parent = store.thread_meta(parent_id);
         let attention = |id: Option<&str>| {
@@ -501,7 +503,7 @@ impl Agents {
         mut self,
         store: &WorkspaceStore,
         parent_id: &str,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Self {
         let mut ended = std::collections::HashMap::new();
         let mut asked = std::collections::HashMap::new();
@@ -595,7 +597,7 @@ impl Agents {
             && self.done.is_empty()
     }
 
-    pub(crate) fn cue(&self, cx: &App) -> Option<Hsla> {
+    pub(crate) fn cue(&self, cx: &ClientUi) -> Option<Color> {
         let needs_you = self.listed().any(|row| {
             matches!(
                 row.state,
@@ -684,7 +686,7 @@ impl Agents {
                     ts!(
                         "summary_state",
                         count = count,
-                        state = state.label().as_ref()
+                        state = state.label().as_str()
                     )
                 })
             });
@@ -715,7 +717,7 @@ impl Agents {
 fn remote_row(
     child: &tcode_core::control::RemoteChild,
     operate: bool,
-    cx: &App,
+    cx: &ClientUi,
 ) -> (AgentDelivery, AgentRow) {
     let machine = crate::machines::machine(&child.machine, cx);
     let standing = crate::machines::standing(child, &machine, cx);
@@ -878,33 +880,33 @@ pub(crate) fn activity_line(
     surface: &str,
     key: &str,
     activity: Option<LatestActivity>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<AnyElement> {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Option<Widget> {
     let id = format!("{surface}-activity-{key}");
-    crate::motion::shown(SharedString::from(id.clone()), activity, window, cx).map(|shown| {
+    crate::motion::shown(SmolStr::from(id.clone()), activity, window, cx).map(|shown| {
         let text = crate::motion::cross_fade_part(
             ss!("{surface}-activity-text-{key}"),
             shown.value.clone(),
             window,
             cx,
             |activity: &LatestActivity, _, _| {
-                div()
-                    .w_full()
-                    .overflow_hidden()
+                block()
+                    .fill_width()
+                    .clip()
                     .child(fade_text(activity_label(activity)))
-                    .into_any_element()
+                    .widget()
             },
         );
         shown.fold(
-            div()
+            block()
                 .dbg(id)
-                .w_full()
-                .pt_0p5()
+                .fill_width()
+                .pad_top(2.0)
                 .text_secondary(false, cx)
                 .muted_fg(cx)
                 .child(text)
-                .into_any_element(),
+                .widget(),
         )
     })
 }
@@ -1005,13 +1007,13 @@ pub(crate) enum Listed<T> {
 
 impl<T> Listed<T> {
     /// How far the line sits in under the line that holds it.
-    pub(crate) fn indent(&self) -> Pixels {
+    pub(crate) fn indent(&self) -> f32 {
         let depth = match self {
             Listed::Agent(_, depth) => *depth,
             Listed::Run(..) => 0,
             Listed::Phase(..) => 1,
         };
-        px(depth as f32 * LISTED_STEP)
+        depth as f32 * LISTED_STEP
     }
 }
 
@@ -1020,49 +1022,49 @@ const LISTED_STEP: f32 = 16.;
 
 pub(crate) fn phase_line(
     surface: &str,
-    line: gpui::Div,
+    line: crate::scene::Block,
     phase: &PhaseHead,
     open: bool,
-    toggle: impl Fn(&mut App) + 'static,
-    cx: &App,
-) -> AnyElement {
+    toggle: impl Fn(&mut ClientUi) + 'static,
+    cx: &ClientUi,
+) -> Widget {
     let id = ss!("{surface}-phase-{}", phase.key);
     let radius = material::radius_card(cx);
     let started = phase.started();
     let line = kids!(
-        line.relative()
+        line
             .full_min()
-            .gap_1p5()
+            .gap(6.0)
             .items_center()
             .text_caption(cx),
         if started && !crate::window_seam::is_mobile(cx) => material::row_hover(radius, cx),
         crate::widgets::Chevron::new(ss!("{id}-chevron"), open)
             .when(!started, |chevron| chevron.invisible()),
-        div()
+        block()
             .grow_min()
-            .overflow_hidden()
+            .clip()
             .child(fade_text(phase.title.clone())),
         phase.counts(cx)
     );
     if !started {
-        return line.into_any_element();
+        return line.widget();
     }
     material::accessible_clickable(
         line,
         id.clone(),
-        gpui::Role::Button,
+        fuju::Role::Button,
         phase.title.clone(),
         cx,
     )
     .aria_expanded(open)
     .dbg(id.to_string())
-    .rounded(radius)
-    .cursor_pointer()
-    .on_click(move |_, _, cx| toggle(cx))
-    .into_any_element()
+    .round(radius)
+    .pointer()
+    .on_activate(move |_, _, cx| toggle(cx))
+    .widget()
 }
 
-fn panel_origin(id: String) -> SharedString {
+fn panel_origin(id: String) -> SmolStr {
     format!("agents-panel-{id}").into()
 }
 
@@ -1071,12 +1073,12 @@ fn compact(text: &str) -> String {
 }
 
 pub(crate) fn open_agent(
-    store: &Entity<WorkspaceStore>,
+    store: &Model<WorkspaceStore>,
     id: String,
-    host: Option<Entity<ChatView>>,
-    origin: Option<SharedString>,
-    window: &mut Window,
-    cx: &mut App,
+    host: Option<Model<ChatView>>,
+    origin: Option<SmolStr>,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     store.update(cx, |store, _| {
         if store
@@ -1103,15 +1105,19 @@ pub(crate) fn open_agent(
 }
 
 pub(crate) fn back_to_lead(
-    store: &Entity<WorkspaceStore>,
+    store: &Model<WorkspaceStore>,
     lead: String,
     agent: Option<String>,
-    cx: &mut App,
+    cx: &mut ClientUi,
 ) {
     store.update(cx, |store, cx| store.show_thread_replacing(lead, agent, cx));
 }
 
-fn confirm_cancel(window: &mut Window, cx: &mut App, cancel: impl Fn(&mut App) + 'static) {
+fn confirm_cancel(
+    window: &mut Surface,
+    cx: &mut ClientUi,
+    cancel: impl Fn(&mut ClientUi) + 'static,
+) {
     window.confirm_dialog(
         cx,
         ConfirmSpec::new(
@@ -1132,9 +1138,9 @@ pub(crate) fn status_mark(
     clock: crate::motion::Clock<'_>,
     key: &str,
     state: Option<SubThreadState>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let working = matches!(
         state,
         Some(SubThreadState::Starting | SubThreadState::Working | SubThreadState::Background)
@@ -1158,22 +1164,22 @@ pub(crate) fn status_mark(
             if *working {
                 Spinner::new()
                     .color(StatusTone::Info.foreground(cx))
-                    .into_any_element()
+                    .widget()
             } else {
-                crate::material::status_dot(color).into_any_element()
+                crate::material::status_dot(color).widget()
             }
         },
     )
 }
 
 pub struct AgentsPanel {
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     session_id: Option<String>,
     shown: bool,
     settled_expanded: bool,
     run_folds: RunFolds,
     hover: crate::motion::ListHover,
-    sheet: Option<WeakEntity<PopoverState>>,
+    sheet: Option<WeakModel<PopoverState>>,
     left: Rc<RefCell<crate::scroll::LeftRows<Entry>>>,
     focus: Rc<RefCell<ActionFocus>>,
     machines: crate::machines::Followed,
@@ -1182,9 +1188,9 @@ pub struct AgentsPanel {
 
 impl AgentsPanel {
     pub(crate) fn new(
-        store: Entity<WorkspaceStore>,
+        store: Model<WorkspaceStore>,
         session_id: Option<String>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         let subscriptions = vec![cx.on_release(|this, cx| {
             if this.shown {
@@ -1207,14 +1213,14 @@ impl AgentsPanel {
         }
     }
 
-    pub(crate) fn set_session(&mut self, session_id: Option<String>, cx: &mut Context<Self>) {
+    pub(crate) fn set_session(&mut self, session_id: Option<String>, cx: &mut ModelCx<Self>) {
         if self.session_id != session_id {
             self.session_id = session_id;
-            cx.notify();
+            cx.changed();
         }
     }
 
-    pub(crate) fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
+    pub(crate) fn set_shown(&mut self, shown: bool, cx: &mut ModelCx<Self>) {
         if shown == self.shown {
             return;
         }
@@ -1228,12 +1234,12 @@ impl AgentsPanel {
         });
     }
 
-    pub(crate) fn in_sheet(&mut self, sheet: WeakEntity<PopoverState>) {
+    pub(crate) fn in_sheet(&mut self, sheet: WeakModel<PopoverState>) {
         self.sheet = Some(sheet);
     }
 
-    fn on_open(&mut self, action: &AgentOpen, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(sheet) = self.sheet.as_ref().and_then(WeakEntity::upgrade) {
+    fn on_open(&mut self, action: &AgentOpen, window: &mut Surface, cx: &mut ModelCx<Self>) {
+        if let Some(sheet) = self.sheet.as_ref().and_then(WeakModel::upgrade) {
             sheet.update(cx, |sheet, cx| sheet.dismiss(window, cx));
         }
         let host = self.session_id.as_deref().and_then(|lead| {
@@ -1249,7 +1255,7 @@ impl AgentsPanel {
         );
     }
 
-    fn on_stop(&mut self, action: &AgentStop, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_stop(&mut self, action: &AgentStop, _: &mut Surface, cx: &mut ModelCx<Self>) {
         self.store
             .update(cx, |store, _| store.interrupt_session(action.0.clone()));
     }
@@ -1257,8 +1263,8 @@ impl AgentsPanel {
     fn on_stop_background(
         &mut self,
         action: &AgentStopBackground,
-        _: &mut Window,
-        cx: &mut Context<Self>,
+        _: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(lead) = self.session_id.clone() else {
             return;
@@ -1268,12 +1274,12 @@ impl AgentsPanel {
         });
     }
 
-    fn on_settle(&mut self, action: &AgentSettle, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_settle(&mut self, action: &AgentSettle, _: &mut Surface, cx: &mut ModelCx<Self>) {
         self.store
             .update(cx, |store, _| store.settle_session(action.0.clone()));
     }
 
-    fn on_cancel(&mut self, action: &AgentCancel, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_cancel(&mut self, action: &AgentCancel, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let store = self.store.clone();
         let id = action.0.clone();
         confirm_cancel(window, cx, move |cx| {
@@ -1284,8 +1290,8 @@ impl AgentsPanel {
     fn on_remote_op(
         &mut self,
         action: &AgentRemoteOp,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(lead) = self.session_id.clone() else {
             return;
@@ -1293,7 +1299,7 @@ impl AgentsPanel {
         let store = self.store.clone();
         let action = action.clone();
         let cancel = action.op == RemoteChildOp::Cancel;
-        let send = move |cx: &mut App| {
+        let send = move |cx: &mut ClientUi| {
             store.update(cx, |store, _| {
                 store.control_remote_child(
                     lead.clone(),
@@ -1310,8 +1316,8 @@ impl AgentsPanel {
         }
     }
 
-    fn row_actions(row: &AgentRow) -> Vec<(IconName, SharedString, Box<dyn Action>)> {
-        let mut actions: Vec<(IconName, SharedString, Box<dyn Action>)> = Vec::new();
+    fn row_actions(row: &AgentRow) -> Vec<(IconName, SmolStr, Box<dyn Action>)> {
+        let mut actions: Vec<(IconName, SmolStr, Box<dyn Action>)> = Vec::new();
         if let Some(remote) = &row.remote {
             let op = |op| -> Box<dyn Action> {
                 Box::new(AgentRemoteOp {
@@ -1386,34 +1392,34 @@ impl AgentsPanel {
         actions
     }
 
-    fn archived_badge(cx: &App) -> gpui::Div {
+    fn archived_badge(cx: &ClientUi) -> crate::scene::Block {
         let theme = cx.theme();
         material::semantic_chip(
             t!("archived"),
-            gpui::transparent_black(),
+            fuju::Color::TRANSPARENT,
             theme.muted_foreground,
             cx,
         )
-        .rounded_full()
-        .border_1()
+        .pill()
+        .border(1.)
         .border_color(theme.border)
     }
 
-    fn render_empty(cx: &App) -> AnyElement {
+    fn render_empty(cx: &ClientUi) -> Widget {
         material::empty_state(
             Icon::new(IconName::Users),
             t!("empty_title"),
             String::new(),
             cx,
         )
-        .into_any_element()
+        .widget()
     }
 }
 
 #[derive(Clone)]
 struct Entries {
-    panel: WeakEntity<AgentsPanel>,
-    store: Entity<WorkspaceStore>,
+    panel: WeakModel<AgentsPanel>,
+    store: Model<WorkspaceStore>,
     session_id: Option<String>,
     hover: crate::motion::ListHover,
     focus: Rc<RefCell<ActionFocus>>,
@@ -1421,10 +1427,15 @@ struct Entries {
 }
 
 #[derive(Default)]
-struct ActionFocus(std::collections::HashMap<String, Vec<gpui::FocusHandle>>);
+struct ActionFocus(std::collections::HashMap<String, Vec<crate::session::Focus>>);
 
 impl ActionFocus {
-    fn handles(&mut self, key: &str, count: usize, cx: &mut App) -> Vec<gpui::FocusHandle> {
+    fn handles(
+        &mut self,
+        key: &str,
+        count: usize,
+        cx: &mut ClientUi,
+    ) -> Vec<crate::session::Focus> {
         let handles = self.0.entry(key.to_owned()).or_default();
         while handles.len() < count {
             handles.push(cx.focus_handle());
@@ -1432,7 +1443,7 @@ impl ActionFocus {
         handles[..count].to_vec()
     }
 
-    fn holds_keyboard(&self, key: &str, window: &Window) -> bool {
+    fn holds_keyboard(&self, key: &str, window: &Surface) -> bool {
         window.last_input_was_keyboard()
             && self
                 .0
@@ -1442,58 +1453,58 @@ impl ActionFocus {
 }
 
 impl Entries {
-    fn render_entry(&self, entry: &Entry, window: &mut Window, cx: &mut App) -> AnyElement {
+    fn render_entry(&self, entry: &Entry, window: &mut Surface, cx: &mut ClientUi) -> Widget {
         let compact = self.compact;
-        let inset = px(if compact {
+        let inset = if compact {
             material::COMPACT_PAGE_INSET
         } else {
             material::CARD_INSET
-        });
+        };
         let indent = match entry {
             Entry::Row(_, indent) | Entry::Phase(_, _, indent) => *indent,
-            _ => px(0.),
+            _ => 0.,
         };
         let entry = match entry {
             Entry::SettleAll { disabled } => {
                 let parent_id = self.session_id.clone();
-                div()
-                    .px(inset)
-                    .py_2()
+                block()
+                    .pad_x(inset)
+                    .pad_y(8.0)
                     .dbg("agents-settle-all")
                     .child(
                         Button::new("agents-settle-all")
-                            .w_full()
+                            .fill_width()
                             .outline_sm()
                             .label(t!("settle_all"))
                             .touch(compact)
                             .disabled(*disabled)
-                            .on_click(clone_move!(store = self.store => move |_, _, cx| {
+                            .on_activate(clone_move!(store = self.store => move |_, _, cx| {
                                 if let Some(id) = parent_id.clone() {
                                     store.update(cx, |store, _| store.settle_children(id));
                                 }
                             })),
                     )
-                    .into_any_element()
+                    .widget()
             }
-            Entry::Summary(summary) => div()
-                .px(inset)
-                .py_2()
+            Entry::Summary(summary) => block()
+                .pad_x(inset)
+                .pad_y(8.0)
                 .text_secondary(compact, cx)
                 .dbg("agents-summary")
                 .child(summary.clone())
-                .into_any_element(),
+                .widget(),
             Entry::Row(row, _) => self.render_row(row, compact, window, cx),
             Entry::Run(run, open) => self.render_run(run, *open, compact, window, cx),
             Entry::Phase(phase, open, _) => {
                 let open = *open;
-                let line = h_flex()
-                    .h(px(material::bar_height(material::Bar::Section, compact)))
-                    .px(inset);
-                let toggle = clone_move!(panel = self.panel, key = phase.key => move |cx: &mut App| {
+                let line = hstack()
+                    .height(material::bar_height(material::Bar::Section, compact))
+                    .pad_x(inset);
+                let toggle = clone_move!(panel = self.panel, key = phase.key => move |cx: &mut ClientUi| {
                     panel
                         .update(cx, |this, cx| {
                             this.run_folds.set(key.clone(), !open);
-                            cx.notify();
+                            cx.changed();
                         })
                         .ok();
                 });
@@ -1511,51 +1522,55 @@ impl Entries {
                 compact,
                 cx,
             )
-            .into_any_element(),
-            Entry::ReadOnly => div()
-                .px(inset)
-                .py_1()
+            .widget(),
+            Entry::ReadOnly => block()
+                .pad_x(inset)
+                .pad_y(4.0)
                 .text_secondary(compact, cx)
                 .child(t!("readonly"))
-                .into_any_element(),
+                .widget(),
             Entry::SettledHeader { count, expanded } => {
-                let label: SharedString = ts!("settled_count", count = *count).into();
-                gpui_base::Button::new("agents-settled")
-                    .accessibility_label(label.clone())
+                let label: SmolStr = ts!("settled_count", count = *count).into();
+                block()
+                    .id("agents-settled")
+                    .role(fuju::Role::Button)
+                    .aria_label(label.clone())
                     .aria_expanded(*expanded)
-                    .w_full()
-                    .h(px(material::bar_height(material::Bar::Section, compact)))
-                    .px(inset)
-                    .flex()
+                    .fill_width()
+                    .height(material::bar_height(material::Bar::Section, compact))
+                    .pad_x(inset)
+                    .horizontal()
                     .items_center()
-                    .rounded(material::radius_card(cx))
+                    .round(material::radius_card(cx))
                     .when(!crate::window_seam::is_mobile(cx), |header| {
-                        header
-                            .relative()
-                            .child(material::row_hover(material::radius_card(cx), cx))
+                        header.child(material::row_hover(material::radius_card(cx), cx))
                     })
-                    .on_click(clone_move!(panel = self.panel => move |_, _, cx| {
+                    .on_activate(clone_move!(panel = self.panel => move |_, _, cx| {
                         panel
                             .update(cx, |this, cx| {
                                 this.settled_expanded = !this.settled_expanded;
-                                cx.notify();
+                                cx.changed();
                             })
                             .ok();
                     }))
                     .child(kids!(
-                        h_flex().w_full().gap_1p5().items_center().text_caption(cx),
+                        hstack()
+                            .fill_width()
+                            .gap(6.0)
+                            .items_center()
+                            .text_caption(cx),
                         crate::widgets::Chevron::new("agents-settled-chevron", *expanded,),
                         fade_text(label)
                     ))
-                    .into_any_element()
+                    .widget()
             }
         };
-        div()
-            .w_full()
-            .pl(indent)
-            .pb_0p5()
+        block()
+            .fill_width()
+            .pad_left(indent)
+            .pad_bottom(2.0)
             .child(entry)
-            .into_any_element()
+            .widget()
     }
 
     fn render_run(
@@ -1563,9 +1578,9 @@ impl Entries {
         run: &RunHead,
         open: bool,
         compact: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ClientUi,
+    ) -> Widget {
         let key = &run.key;
         let stop = run
             .stop_task
@@ -1579,7 +1594,7 @@ impl Entries {
                     .icon(Icon::new(IconName::Square).muted_fg(cx))
                     .aria_label(label.clone())
                     .tooltip(label)
-                    .on_click(move |_, window, cx| {
+                    .on_activate(move |_, window, cx| {
                         cx.stop_propagation();
                         window.dispatch_action(Box::new(AgentStopBackground(task.clone())), cx);
                     })
@@ -1592,22 +1607,22 @@ impl Entries {
             cx,
         );
         let title = kids!(
-            h_flex()
+            hstack()
                 .full_min()
-                .gap_1p5()
+                .gap(6.0)
                 .items_center()
                 .text_body(compact, cx),
             crate::widgets::Chevron::new(ss!("agent-run-chevron-{key}"), open)
-                .text_color(cx.theme().muted_foreground),
-            div()
+                .ink(cx.theme().muted_foreground),
+            block()
                 .grow_min()
-                .overflow_hidden()
+                .clip()
                 .fg(cx)
                 .font_medium()
                 .child(fade_text(run.title.clone())),
-            ..elapsed.map(|elapsed| div()
-                .flex_none()
-                .whitespace_nowrap()
+            ..elapsed.map(|elapsed| block()
+                .fixed()
+                .single_line()
                 .text_secondary(compact, cx)
                 .child(elapsed)),
             ..stop
@@ -1617,13 +1632,13 @@ impl Entries {
             run.state,
             window,
             cx,
-            |state, _, cx| div().flex_none().child(state.chip(cx)).into_any_element(),
+            |state, _, cx| block().fixed().child(state.chip(cx)).widget(),
         );
         let progress = kids!(
-            h_flex()
+            hstack()
                 .full_min()
-                .gap_1p5()
-                .pt_0p5()
+                .gap(6.0)
+                .pad_top(2.0)
                 .items_center()
                 .text_secondary(compact, cx),
             state,
@@ -1632,29 +1647,29 @@ impl Entries {
         let label = format!("{}, {}", run.title, run.state.label());
         kids!(
             material::panel_row(ss!("agent-run-{key}"), label.into(), compact, cx),
-            kids!(v_flex().grow_min(), title, progress)
+            kids!(vstack().grow_min(), title, progress)
         )
         .aria_expanded(open)
         .dbg(format!("agent-run-{key}"))
-        .cursor_pointer()
-        .on_click(clone_move!(panel = self.panel, key => move |_, _, cx| {
+        .pointer()
+        .on_activate(clone_move!(panel = self.panel, key => move |_, _, cx| {
             panel
                 .update(cx, |this, cx| {
                     this.run_folds.set(key.clone(), !open);
-                    cx.notify();
+                    cx.changed();
                 })
                 .ok();
         }))
-        .into_any_element()
+        .widget()
     }
 
     fn render_row(
         &self,
         row: &AgentRow,
         compact: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ClientUi,
+    ) -> Widget {
         let muted = cx.theme().muted_foreground;
         let group = ss!("agent-row-{}", row.key);
         let title = if row.title.trim().is_empty() {
@@ -1676,9 +1691,9 @@ impl Entries {
                     self.store.read(cx).host_moment_here(started),
                     |elapsed| crate::chat::format_elapsed_seconds(elapsed).into(),
                 )
-                .into_any_element(),
+                .widget(),
             ),
-            None => row.elapsed().map(IntoElement::into_any_element),
+            None => row.elapsed().map(IntoWidget::widget),
         }
         .filter(|_| !(inline_actions && coarse));
         let focus = self.focus.borrow_mut().handles(&row.key, actions.len(), cx);
@@ -1697,40 +1712,39 @@ impl Entries {
         let trailing = (inline_actions || elapsed.is_some()).then(|| {
             let cluster_width =
                 actions.len() as f32 * 20. + actions.len().saturating_sub(1) as f32 * 2.;
-            div()
-                .relative()
-                .flex_none()
-                .h(px(20.))
-                .when(inline_actions, |slot| slot.min_w(px(cluster_width)))
+            block()
+                .fixed()
+                .height(20.)
+                .when(inline_actions, |slot| slot.min_width(cluster_width))
                 .when_some(elapsed, |slot, elapsed| {
                     slot.child(
-                        h_flex()
-                            .h_full()
+                        hstack()
+                            .fill_height()
                             .justify_end()
                             .items_center()
-                            .whitespace_nowrap()
+                            .single_line()
                             .text_secondary(compact, cx)
                             .when(inline_actions, |time| time.opacity(1. - reveal))
                             .child(elapsed),
                     )
                 })
                 .child_if(inline_actions, || {
-                    h_flex()
+                    hstack()
                         .absolute()
-                        .right_0()
-                        .top_0()
-                        .gap_0p5()
+                        .right(0.0)
+                        .top(0.0)
+                        .gap(2.0)
                         .when(!coarse, |cluster| cluster.opacity(reveal))
                         .children(actions.iter().enumerate().map(
                             |(index, (icon, label, action))| {
                                 let action = action.boxed_clone();
                                 Button::new(ss!("agent-action-{}-{index}", row.key))
                                     .ghost_xs()
-                                    .icon(Icon::new(icon.clone()).text_color(muted))
+                                    .icon(Icon::new(*icon).ink(muted))
                                     .aria_label(label.clone())
                                     .tooltip(label.clone())
-                                    .track_focus(&focus[index])
-                                    .on_click(move |_, window, cx| {
+                                    .focus_target(&focus[index])
+                                    .on_activate(move |_, window, cx| {
                                         cx.stop_propagation();
                                         window.dispatch_action(action.boxed_clone(), cx);
                                     })
@@ -1739,7 +1753,7 @@ impl Entries {
                 })
         });
         let line_one = kids!(
-            h_flex().full_min().items_center().text_body(compact, cx),
+            hstack().full_min().items_center().text_body(compact, cx),
             status_mark(
                 crate::motion::Clock::Element,
                 &row.key,
@@ -1747,22 +1761,22 @@ impl Entries {
                 window,
                 cx
             ),
-            div()
+            block()
                 .grow_min()
-                .pl_2()
-                .overflow_hidden()
-                .text_color(cx.theme().foreground)
+                .pad_left(8.0)
+                .clip()
+                .ink(cx.theme().foreground)
                 .font_medium()
                 .child(fade_text(title.clone())),
-            ..row.archived.then(|| div()
-                .flex_none()
-                .pl_2()
+            ..row.archived.then(|| block()
+                .fixed()
+                .pad_left(8.0)
                 .child(AgentsPanel::archived_badge(cx))),
-            ..trailing.map(|trailing| div().pl_2().child(trailing))
+            ..trailing.map(|trailing| block().pad_left(8.0).child(trailing))
         );
-        let line_two = h_flex()
+        let line_two = hstack()
             .full_min()
-            .gap_1()
+            .gap(4.0)
             .items_center()
             .text_secondary(compact, cx)
             .when_some(row.provider, |line, provider| {
@@ -1772,7 +1786,7 @@ impl Entries {
                         provider,
                         row.profile_id.as_deref(),
                     )
-                    .flex_none(),
+                    .fixed(),
                 )
             })
             .child(fade_box(row.detail()))
@@ -1781,17 +1795,17 @@ impl Entries {
                 row.state,
                 window,
                 cx,
-                |state, _, cx| div().flex_none().child(state.chip(cx)).into_any_element(),
+                |state, _, cx| block().fixed().child(state.chip(cx)).widget(),
             ));
         let activity = activity_line("agent", &row.key, row.activity.clone(), window, cx);
         let note = row.note.clone().map(|note| {
             let key = row.key.clone();
-            div()
+            block()
                 .dbg(format!("agent-note-{key}"))
-                .w_full()
-                .pt_0p5()
+                .fill_width()
+                .pad_top(2.0)
                 .text_secondary(false, cx)
-                .text_color(muted)
+                .ink(muted)
                 .child(note)
         });
         let failed = row.state == SubThreadState::Failed;
@@ -1799,13 +1813,13 @@ impl Entries {
             crate::motion::shown(ss!("agent-preview-{}", row.key), row.result(), window, cx).map(
                 |shown| {
                     shown.fold(
-                        div().w_full().pt_0p5().child(
-                            div()
-                                .w_full()
+                        block().fill_width().pad_top(2.0).child(
+                            block()
+                                .fill_width()
                                 .text_secondary(false, cx)
                                 .line_clamp(2)
-                                .overflow_hidden()
-                                .text_color(if failed {
+                                .clip()
+                                .ink(if failed {
                                     cx.theme().danger_foreground
                                 } else {
                                     muted
@@ -1816,14 +1830,14 @@ impl Entries {
                 },
             );
         let content = kids!(
-            v_flex().grow_min(),
+            vstack().grow_min(),
             line_one,
-            line_two.pt_0p5(),
+            line_two.pad_top(2.0),
             ..activity,
             ..note,
             ..preview
         );
-        let label = SharedString::from(title);
+        let label = SmolStr::from(title);
         let open = row.open.clone();
         let readonly = row.managed_by.and(row.agent_type.clone());
         let base = kids!(
@@ -1837,7 +1851,7 @@ impl Entries {
                 .iter()
                 .map(|id| {
                     (
-                        SharedString::from(ts!("open")),
+                        SmolStr::from(ts!("open")),
                         Box::new(AgentOpen(id.clone())) as Box<dyn Action>,
                     )
                 })
@@ -1868,31 +1882,30 @@ impl Entries {
             .map(|chat| chat.read(cx).side_origins().clone());
         let origin = open.clone().map(panel_origin);
         let row_el = base
-            .group(group)
-            .debug_selector(clone_move!(key = row.key => move || format!("agent-row-{key}")))
+            .test_id(clone_move!(key = row.key => move || format!("agent-row-{key}")))
             .when_some(open, |row_el, id| {
-                row_el.cursor_pointer().on_click(move |_, window, cx| {
+                row_el.pointer().on_activate(move |_, window, cx| {
                     window.dispatch_action(Box::new(AgentOpen(id.clone())), cx);
                 })
             })
             .when_some(row.elsewhere.clone(), |row_el, (machine, thread)| {
-                row_el.cursor_pointer().on_click(move |_, window, cx| {
+                row_el.pointer().on_activate(move |_, window, cx| {
                     crate::machines::open_thread(&machine, &thread, None, window, cx);
                 })
             })
             .when_some(readonly, |row_el, text| row_el.with_text_tooltip(text))
-            .into_any_element();
+            .widget();
         match (origins, origin) {
             (Some(origins), Some(origin)) => origins
                 .mark(origin, material::radius_card(cx), row_el)
-                .into_any_element(),
+                .widget(),
             _ => row_el,
         }
     }
 }
 
-impl Render for AgentsPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for AgentsPanel {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let compact = crate::window_seam::window_is_compact(window, cx);
         let machines: Vec<String> = self
             .session_id
@@ -1906,7 +1919,7 @@ impl Render for AgentsPanel {
             })
             .unwrap_or_default();
         let mut followed = std::mem::take(&mut self.machines);
-        followed.follow(machines, |_, cx| cx.notify(), cx);
+        followed.follow(machines, |_, cx| cx.changed(), cx);
         self.machines = followed;
         let agents = {
             let store = self.store.read(cx);
@@ -1916,7 +1929,7 @@ impl Render for AgentsPanel {
                 .unwrap_or_default()
         };
         let root = crate::on_actions!(
-            v_flex().id("agents-panel").size_full().min_w_0(),
+            vstack().id("agents-panel").fill().min_width(0.0),
             cx =>
             Self::on_open,
             Self::on_stop,
@@ -1940,7 +1953,7 @@ impl Render for AgentsPanel {
             |window, cx| self.render_list(&agents, compact, window, cx),
         )
         .grow_min_h()
-        .w_full();
+        .fill_width();
         root.child(body)
     }
 }
@@ -1949,12 +1962,12 @@ impl Render for AgentsPanel {
 enum Entry {
     SettleAll { disabled: bool },
     Summary(String),
-    Row(Box<AgentRow>, Pixels),
+    Row(Box<AgentRow>, f32),
     NativeCaption(Option<&'static str>),
     ReadOnly,
     SettledHeader { count: usize, expanded: bool },
     Run(RunHead, bool),
-    Phase(PhaseHead, bool, Pixels),
+    Phase(PhaseHead, bool, f32),
 }
 
 impl AgentsPanel {
@@ -1962,10 +1975,10 @@ impl AgentsPanel {
         &mut self,
         agents: &Agents,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let mut entries: Vec<(SharedString, Entry)> = vec![(
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
+        let mut entries: Vec<(SmolStr, Entry)> = vec![(
             "settle-all".into(),
             Entry::SettleAll {
                 disabled: agents.needs_settle.is_empty(),
@@ -1986,7 +1999,7 @@ impl AgentsPanel {
                 .iter()
                 .chain(&agents.running)
                 .chain(&agents.done)
-                .map(|member| row(member, px(0.))),
+                .map(|member| row(member, 0.)),
         );
         if !(agents.native.is_empty() && agents.runs.is_empty()) {
             let harness = agents.harness;
@@ -2020,7 +2033,7 @@ impl AgentsPanel {
                 },
             ));
             if expanded {
-                entries.extend(agents.settled.iter().map(|member| row(member, px(0.))));
+                entries.extend(agents.settled.iter().map(|member| row(member, 0.)));
             }
         }
         let keys: Rc<[u64]> = entries
@@ -2046,7 +2059,7 @@ impl AgentsPanel {
             .borrow_mut()
             .update(keys.iter().copied().zip(entries.iter().cloned()), cx);
         let drawer = Entries {
-            panel: cx.weak_entity(),
+            panel: cx.weak(),
             store: self.store.clone(),
             session_id: self.session_id.clone(),
             hover: self.hover.clone(),
@@ -2054,10 +2067,10 @@ impl AgentsPanel {
             compact,
         };
         let left = self.left.clone();
-        let draw = clone_move!(drawer => move |index: usize, window: &mut Window, cx: &mut App| {
+        let draw = clone_move!(drawer => move |index: usize, window: &mut Surface, cx: &mut ClientUi| {
             drawer.render_entry(&entries[index], window, cx)
         });
-        let leaving = move |key: u64, window: &mut Window, cx: &mut App| {
+        let leaving = move |key: u64, window: &mut Surface, cx: &mut ClientUi| {
             let entry = left.borrow().get(key)?.clone();
             Some(drawer.render_entry(&entry, window, cx))
         };
@@ -2066,15 +2079,15 @@ impl AgentsPanel {
             .measure_all()
             .page()
             .reveal(focused)
-            .size_full()
-            .min_w_0()
-            .px(if compact {
-                px(0.)
+            .fill()
+            .min_width(0.0)
+            .pad_x(if compact {
+                0.
             } else {
                 cx.theme().tokens.spacing.sm
             })
-            .pb_3()
-            .into_any_element()
+            .pad_bottom(12.0)
+            .widget()
     }
 }
 

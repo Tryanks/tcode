@@ -11,12 +11,11 @@ use std::{
     },
 };
 
+use crate::session::Focus;
 use crate::widgets::copy::CopiedMark;
-use gpui::{
-    Bounds, ClipboardItem, FocusHandle, ImageSource, ListAlignment, ListState, Point, ScrollHandle,
-    SharedUri, Size,
-};
-use gpui_base::ElementExt as _;
+use fuju::{Point, Rect, Size};
+
+use crate::scene::Scroller;
 
 use crate::motion::Instant;
 
@@ -25,21 +24,21 @@ use super::{
     mermaid,
     nodes::{BlockNode, TextPosition},
     render::{self, RootItem},
-    selection::{Membership, PaintedRun, PaintedRuns, RunOrigin, SelectionDocument, span_in_run},
+    selection::{Membership, PaintedRuns, RunOrigin, SelectionDocument, span_in_run},
     stream_fade::{FadeFrame, Fades, StreamFade},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PendingLinkMenu {
     pub(super) target: LinkTarget,
-    pub(super) text: SharedString,
-    pub(super) raw_url: SharedString,
+    pub(super) text: SmolStr,
+    pub(super) raw_url: SmolStr,
 }
 
 #[derive(Clone, Default)]
 pub(super) struct CodeScroll {
-    pub(super) handle: ScrollHandle,
-    pub(super) width: Rc<Cell<Pixels>>,
+    pub(super) handle: Scroller,
+    pub(super) width: Rc<Cell<f32>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,15 +46,15 @@ pub(super) enum PendingContextTarget {
     Link(PendingLinkMenu),
     CodeBlock {
         code: String,
-        lang: Option<SharedString>,
+        lang: Option<SmolStr>,
     },
     Image {
-        url: SharedUri,
+        url: std::sync::Arc<str>,
         title: String,
     },
     Diagram {
         code: String,
-        picture: Option<std::sync::Arc<gpui::RenderImage>>,
+        picture: Option<std::sync::Arc<crate::scene::Frames>>,
     },
     Math {
         path: String,
@@ -65,8 +64,14 @@ pub(super) enum PendingContextTarget {
 }
 
 pub type ImageSourceFn = Rc<dyn Fn(&str) -> Option<crate::store::images::RemoteImage>>;
-pub type ImageStandInFn =
-    Rc<dyn Fn(&str, &str, &mut gpui::Window, &mut gpui::App) -> Option<gpui::AnyElement>>;
+pub type ImageStandInFn = Rc<
+    dyn Fn(
+        &str,
+        &str,
+        &mut crate::session::Surface,
+        &mut crate::session::ClientUi,
+    ) -> Option<crate::scene::Widget>,
+>;
 
 #[derive(Clone)]
 pub struct ImageResolver {
@@ -75,8 +80,8 @@ pub struct ImageResolver {
 }
 
 pub struct MarkdownState {
-    pub(super) focus_handle: FocusHandle,
-    pub(super) bounds: Bounds<Pixels>,
+    pub(super) focus_handle: Focus,
+    pub(super) bounds: Rect,
     pub(super) compact_headings: bool,
     pub(super) base_dir: Option<PathBuf>,
     pub(super) image_host: crate::store::ImageHost,
@@ -88,19 +93,18 @@ pub struct MarkdownState {
     pub(super) diagram_sources: std::collections::HashSet<String>,
     pub(super) diagrams: mermaid::Diagrams,
     pub(super) pages: HashMap<String, crate::chat::components::visualize::Visual>,
-    pub(super) page_resizes: Vec<gpui::Subscription>,
+    pub(super) page_resizes: Vec<crate::session::Subscription>,
     held: String,
     pub(super) streaming: bool,
     last_append_burst: bool,
-    pub(super) link_press_origin: Option<Point<Pixels>>,
+    pub(super) link_press_origin: Option<Point>,
     text: String,
     parsed: Rc<BlockNode>,
-    items: Rc<[RootItem]>,
+    pub(super) items: Rc<[RootItem]>,
     root_block_starts: Option<Vec<usize>>,
     defines_links: bool,
-    pub(super) list_state: ListState,
     item_heights: Rc<RefCell<render::ItemHeights>>,
-    image_sizes: HashMap<String, Size<Pixels>>,
+    image_sizes: HashMap<String, Size>,
     glides: RefCell<HashMap<String, crate::motion::GlideState>>,
     code_scrolls: RefCell<HashMap<String, CodeScroll>>,
     motion: crate::motion::owned::Owned,
@@ -109,13 +113,12 @@ pub struct MarkdownState {
     highlighted_span: Option<Range<usize>>,
     highlighted: Option<(TextPosition, TextPosition)>,
     owns_selection: bool,
-    own_selection_focus_out: Option<gpui::Subscription>,
+    own_selection_focus_out: Option<crate::session::Subscription>,
     pub(super) runs: PaintedRuns,
     drawn: bool,
     scene: crate::motion::InScene,
     stream_fade: StreamFade,
     fade_frame: Option<Rc<FadeFrame>>,
-    unrevealed: Cell<Pixels>,
     render_fallback: Arc<AtomicBool>,
 }
 
@@ -125,10 +128,10 @@ pub struct QuoteOpened {
     pub text: String,
 }
 
-impl gpui::EventEmitter<QuoteOpened> for MarkdownState {}
+impl crate::session::Emits<QuoteOpened> for MarkdownState {}
 
 impl MarkdownState {
-    pub fn new(text: &str, cx: &mut Context<Self>) -> Self {
+    pub fn new(text: &str, cx: &mut ModelCx<Self>) -> Self {
         let parsed_document = super::parse::parse_document(text);
         Self::from_parsed(text, parsed_document, cx)
     }
@@ -136,18 +139,13 @@ impl MarkdownState {
     pub(crate) fn from_parsed(
         text: &str,
         parsed_document: super::parse::ParsedDocument,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
-        let owner = cx.entity_id();
-        cx.on_release(move |_, cx| {
-            render::clear_code_measurements(owner, cx);
-        })
-        .detach();
         let parsed = parsed_document.root;
         let items = root_items(&parsed);
         Self {
             focus_handle: cx.focus_handle(),
-            bounds: Bounds::default(),
+            bounds: Rect::default(),
             compact_headings: false,
             base_dir: None,
             image_host: crate::store::ImageHost::NONE,
@@ -168,7 +166,6 @@ impl MarkdownState {
             parsed: Rc::new(parsed),
             root_block_starts: parsed_document.root_starts,
             defines_links: parsed_document.defines_links,
-            list_state: ListState::new(items.len(), ListAlignment::Top, px(1000.)).measure_all(),
             item_heights: Rc::new(RefCell::new(render::ItemHeights::new(items.len()))),
             items,
             image_sizes: HashMap::new(),
@@ -186,13 +183,8 @@ impl MarkdownState {
             scene: Default::default(),
             stream_fade: StreamFade::default(),
             fade_frame: None,
-            unrevealed: Cell::new(px(0.)),
             render_fallback: Arc::new(AtomicBool::new(parsed_document.fallback)),
         }
-    }
-
-    pub(super) fn render_fallback_flag(&self) -> Arc<AtomicBool> {
-        self.render_fallback.clone()
     }
 
     pub(super) fn mark_render_fallback(&self) {
@@ -211,7 +203,7 @@ impl MarkdownState {
         }
     }
 
-    pub fn push_str(&mut self, text: &str, cx: &mut Context<Self>) {
+    pub fn push_str(&mut self, text: &str, cx: &mut ModelCx<Self>) {
         if text.is_empty() {
             return;
         }
@@ -227,7 +219,7 @@ impl MarkdownState {
         }
     }
 
-    pub fn set_streaming(&mut self, streaming: bool, cx: &mut Context<Self>) {
+    pub fn set_streaming(&mut self, streaming: bool, cx: &mut ModelCx<Self>) {
         if self.streaming == streaming {
             return;
         }
@@ -236,10 +228,10 @@ impl MarkdownState {
             self.text.push_str(&std::mem::take(&mut self.held));
             self.reparse_append(cx);
         }
-        cx.notify();
+        cx.changed();
     }
 
-    pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
+    pub fn set_text(&mut self, text: &str, cx: &mut ModelCx<Self>) {
         if self.text == text {
             return;
         }
@@ -258,23 +250,23 @@ impl MarkdownState {
         with_trailing_newline(self.parsed.text())
     }
 
-    pub fn set_selectable(&mut self, selectable: bool, cx: &mut Context<Self>) {
+    pub fn set_selectable(&mut self, selectable: bool, cx: &mut ModelCx<Self>) {
         if selectable == self.selection.is_some() {
             return;
         }
         self.selection = selectable.then(|| Membership {
-            document: super::selection::own_document(cx.entity().downgrade(), cx),
+            document: super::selection::own_document(cx.owner().downgrade(), cx),
             entry: 0,
         });
         self.owns_selection = selectable;
         self.own_selection_focus_out = None;
-        cx.notify();
+        cx.changed();
     }
 
     pub(super) fn clear_own_selection_on_focus_out(
         &mut self,
-        window: &mut Window,
-        cx: &mut gpui::App,
+        window: &mut Surface,
+        cx: &mut crate::session::ClientUi,
     ) {
         if !self.wants_focus_out_watch() {
             return;
@@ -282,11 +274,19 @@ impl MarkdownState {
         let Some(document) = self.own_document() else {
             return;
         };
-        self.own_selection_focus_out = Some(window.on_focus_out(
-            &self.focus_handle,
-            cx,
-            update_cb!(document => |document, cx| document.clear(cx)),
-        ));
+        let focus = self.focus_handle.clone();
+        self.own_selection_focus_out =
+            Some(
+                window.on_focus_out(&self.focus_handle, cx, move |_, _, cx| {
+                    let focus = focus.clone();
+                    let document = document.clone();
+                    cx.after_requests(move |window, cx| {
+                        if !focus.contains_focused(window, cx) {
+                            document.update(cx, |document, cx| document.clear(cx));
+                        }
+                    });
+                }),
+            );
     }
 
     pub(super) fn wants_focus_out_watch(&self) -> bool {
@@ -295,7 +295,7 @@ impl MarkdownState {
 
     pub(crate) fn is_selection_entry(
         &self,
-        document: &gpui::Entity<SelectionDocument>,
+        document: &crate::session::Model<SelectionDocument>,
         entry: u64,
     ) -> bool {
         self.selection
@@ -305,9 +305,9 @@ impl MarkdownState {
 
     pub fn set_selection_entry(
         &mut self,
-        document: &gpui::Entity<SelectionDocument>,
+        document: &crate::session::Model<SelectionDocument>,
         entry: u64,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         if self.is_selection_entry(document, entry) {
             return;
@@ -318,20 +318,20 @@ impl MarkdownState {
         });
         self.owns_selection = false;
         self.own_selection_focus_out = None;
-        cx.notify();
+        cx.changed();
     }
 
     pub(crate) fn set_highlighted_span(
         &mut self,
         span: Option<Range<usize>>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         if self.highlighted_span == span {
             return;
         }
         self.highlighted_span = span;
         self.resolve_highlight();
-        cx.notify();
+        cx.changed();
     }
 
     fn resolve_highlight(&mut self) {
@@ -346,13 +346,13 @@ impl MarkdownState {
         span_in_run(start, end, origin, len)
     }
 
-    pub(crate) fn highlight_top(&self) -> Option<Pixels> {
+    pub(crate) fn highlight_top(&self) -> Option<f32> {
         let (start, _) = self.highlighted.as_ref()?;
         let item = render::item_at(&self.items, &start.path, start.line);
         Some(self.item_heights.borrow().top_of(item))
     }
 
-    pub(super) fn own_document(&self) -> Option<gpui::Entity<SelectionDocument>> {
+    pub(super) fn own_document(&self) -> Option<crate::session::Model<SelectionDocument>> {
         self.owns_selection
             .then(|| self.selection.as_ref().map(|m| m.document.clone()))
             .flatten()
@@ -362,39 +362,39 @@ impl MarkdownState {
         self.parsed.clone()
     }
 
-    pub fn set_compact_headings(&mut self, compact: bool, cx: &mut Context<Self>) {
+    pub fn set_compact_headings(&mut self, compact: bool, cx: &mut ModelCx<Self>) {
         if self.compact_headings == compact {
             return;
         }
         self.compact_headings = compact;
-        cx.notify();
+        cx.changed();
     }
 
-    pub fn set_base_dir(&mut self, base_dir: Option<PathBuf>, cx: &mut Context<Self>) {
+    pub fn set_base_dir(&mut self, base_dir: Option<PathBuf>, cx: &mut ModelCx<Self>) {
         if self.base_dir == base_dir {
             return;
         }
         self.base_dir = base_dir;
-        cx.notify();
+        cx.changed();
     }
 
-    pub(crate) fn set_image_host(&mut self, host: crate::store::ImageHost, cx: &mut Context<Self>) {
+    pub(crate) fn set_image_host(&mut self, host: crate::store::ImageHost, cx: &mut ModelCx<Self>) {
         if self.image_host != host {
             self.image_host = host;
-            cx.notify();
+            cx.changed();
         }
     }
 
-    pub fn set_image_resolver(&mut self, resolver: Option<ImageResolver>, cx: &mut Context<Self>) {
+    pub fn set_image_resolver(&mut self, resolver: Option<ImageResolver>, cx: &mut ModelCx<Self>) {
         self.image_resolver = resolver;
-        cx.notify();
+        cx.changed();
     }
 
     pub(super) fn base_dir(&self) -> Option<&Path> {
         self.base_dir.as_deref()
     }
 
-    pub(super) fn resolve_link(&self, url: &str, cx: &App) -> LinkTarget {
+    pub(super) fn resolve_link(&self, url: &str, cx: &ClientUi) -> LinkTarget {
         let elsewhere = crate::store::images::HostImages::link(self.image_host, cx)
             .is_some_and(|link| link.is_remote());
         let home = self
@@ -404,18 +404,26 @@ impl MarkdownState {
             .written_from(home.as_deref())
     }
 
-    pub(super) fn conversation(&self, cx: &App) -> Option<Entity<crate::store::WorkspaceStore>> {
+    pub(super) fn conversation(
+        &self,
+        cx: &ClientUi,
+    ) -> Option<Model<crate::store::WorkspaceStore>> {
         crate::address::conversation_of(self.image_host, cx)
     }
 
-    pub(super) fn open_link(view: &Entity<Self>, url: &str, window: &mut Window, cx: &mut App) {
+    pub(super) fn open_link(
+        view: &Model<Self>,
+        url: &str,
+        window: &mut Surface,
+        cx: &mut ClientUi,
+    ) {
         let state = view.read(cx);
         let (target, host) = (state.resolve_link(url, cx), state.image_host);
         let conversation = state.conversation(cx);
         target.open(host, conversation.as_ref(), window, cx);
     }
 
-    pub(super) fn image_source(&self, uri: &SharedUri) -> ImageSource {
+    pub(super) fn image_source(&self, uri: &std::sync::Arc<str>) -> crate::scene::PictureSource {
         self.resolve_image(uri, |path| {
             crate::store::image_preview(
                 self.image_host,
@@ -426,7 +434,10 @@ impl MarkdownState {
         })
     }
 
-    pub(super) fn opened_image_source(&self, uri: &SharedUri) -> crate::image_viewer::ViewerSource {
+    pub(super) fn opened_image_source(
+        &self,
+        uri: &std::sync::Arc<str>,
+    ) -> crate::image_viewer::ViewerSource {
         self.resolve_image(uri, |path| {
             crate::image_viewer::ViewerSource::original(
                 self.image_host,
@@ -438,7 +449,7 @@ impl MarkdownState {
 
     fn resolve_image<T: From<crate::store::images::RemoteImage>>(
         &self,
-        uri: &SharedUri,
+        uri: &std::sync::Arc<str>,
         host_file: impl FnOnce(PathBuf) -> T,
     ) -> T {
         if let Some(source) = self
@@ -507,7 +518,7 @@ impl MarkdownState {
         self.motion.clone()
     }
 
-    pub(super) fn image_layout(&self, path: &str) -> (usize, Option<Size<Pixels>>) {
+    pub(super) fn image_layout(&self, path: &str) -> (usize, Option<Size>) {
         (self.layout_revision, self.image_sizes.get(path).copied())
     }
 
@@ -515,8 +526,8 @@ impl MarkdownState {
         &mut self,
         path: String,
         revision: usize,
-        size: Size<Pixels>,
-        cx: &mut Context<Self>,
+        size: Size,
+        cx: &mut ModelCx<Self>,
     ) {
         if revision != self.layout_revision {
             return;
@@ -532,7 +543,7 @@ impl MarkdownState {
         self.remeasure(items, cx);
     }
 
-    pub(super) fn set_math_source(&mut self, path: &str, source: bool, cx: &mut Context<Self>) {
+    pub(super) fn set_math_source(&mut self, path: &str, source: bool, cx: &mut ModelCx<Self>) {
         if let Some(membership) = &self.selection {
             membership
                 .document
@@ -556,7 +567,7 @@ impl MarkdownState {
             ..self.items.partition_point(|item| item.block <= block)
     }
 
-    pub(super) fn set_diagram_source(&mut self, path: &str, source: bool, cx: &mut Context<Self>) {
+    pub(super) fn set_diagram_source(&mut self, path: &str, source: bool, cx: &mut ModelCx<Self>) {
         let showing_source = self.diagram_sources.contains(path);
         if showing_source == source {
             return;
@@ -566,12 +577,8 @@ impl MarkdownState {
                 .document
                 .update(cx, |document, cx| document.clear(cx));
         }
-        self.diagrams.toggle(
-            path,
-            showing_source,
-            cx.background_executor().now(),
-            cx.reduce_motion(),
-        );
+        self.diagrams
+            .toggle(path, showing_source, cx.clock().now(), cx.reduce_motion());
         if source {
             self.diagram_sources.insert(path.into());
         } else {
@@ -581,34 +588,33 @@ impl MarkdownState {
         self.remeasure(items, cx);
     }
 
-    pub(super) fn remeasure_all(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn remeasure_all(&mut self, cx: &mut ModelCx<Self>) {
         self.remeasure(0..self.items.len(), cx);
     }
 
-    fn remeasure(&mut self, items: Range<usize>, cx: &mut Context<Self>) {
+    fn remeasure(&mut self, items: Range<usize>, cx: &mut ModelCx<Self>) {
         self.item_heights.borrow_mut().invalidate(items.clone());
-        self.list_state.remeasure_items(items);
-        cx.notify();
+        cx.changed();
     }
 
-    pub(super) fn copy_code(&mut self, path: String, code: String, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(code));
+    pub(super) fn copy_code(&mut self, path: String, code: String, cx: &mut ModelCx<Self>) {
+        cx.copy_text(code);
         self.copied.mark(path, |state| &mut state.copied, cx);
     }
 
     pub(super) fn set_pending_context(
         &mut self,
         pending_context: Option<PendingContextTarget>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         if self.pending_context == pending_context {
             return;
         }
         self.pending_context = pending_context;
-        cx.notify();
+        cx.changed();
     }
 
-    fn reparse_append(&mut self, cx: &mut Context<Self>) {
+    fn reparse_append(&mut self, cx: &mut ModelCx<Self>) {
         let mut reparse_start = self.incremental_reparse_start();
         let mut parsed_document = super::parse::parse_document(&self.text[reparse_start..]);
         if reparse_start > 0 && parsed_document.defines_links {
@@ -678,7 +684,7 @@ impl MarkdownState {
                 &old_suffix,
                 &blocks[unchanged..],
                 unchanged,
-                cx.background_executor().now(),
+                cx.clock().now(),
             )
         } else {
             self.stream_fade.clear();
@@ -710,14 +716,11 @@ impl MarkdownState {
         self.layout_revision = self.layout_revision.wrapping_add(1);
 
         if invalid < old_item_count || invalid < self.items.len() {
-            self.list_state
-                .splice(invalid..old_item_count, self.items.len() - invalid);
-            self.list_state.remeasure_items(invalid..self.items.len());
             self.item_heights
                 .borrow_mut()
                 .splice(invalid, self.items.len());
         }
-        cx.notify();
+        cx.changed();
     }
 
     fn incremental_reparse_start(&self) -> usize {
@@ -735,12 +738,11 @@ impl MarkdownState {
             .unwrap_or(0)
     }
 
-    fn reparse_reset(&mut self, cx: &mut Context<Self>) {
+    fn reparse_reset(&mut self, cx: &mut ModelCx<Self>) {
         self.stream_fade.clear();
         self.image_sizes.clear();
         self.glides.borrow_mut().clear();
         self.code_scrolls.borrow_mut().clear();
-        render::clear_code_measurements(cx.entity_id(), cx);
         let parsed_document = super::parse::parse_document(&self.text);
         self.items = root_items(&parsed_document.root);
         self.parsed = Rc::new(parsed_document.root);
@@ -748,11 +750,10 @@ impl MarkdownState {
         self.root_block_starts = parsed_document.root_starts;
         self.defines_links = parsed_document.defines_links;
         self.layout_revision = self.layout_revision.wrapping_add(1);
-        self.list_state.reset(self.items.len());
         self.item_heights.borrow_mut().reset(self.items.len());
         self.render_fallback
             .store(parsed_document.fallback, Ordering::Relaxed);
-        cx.notify();
+        cx.changed();
     }
 
     pub(crate) fn drawing_first_diagrams(&self) -> bool {
@@ -767,7 +768,7 @@ impl MarkdownState {
         &self,
         origin: &RunOrigin,
         len: usize,
-        cx: &gpui::App,
+        cx: &crate::session::ClientUi,
     ) -> Option<Range<usize>> {
         self.selection.as_ref()?.selected_range(origin, len, cx)
     }
@@ -782,23 +783,22 @@ impl MarkdownState {
         !self.stream_fade.is_empty() || self.fade_frame.is_some()
     }
 
-    pub(crate) fn settle(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn settle(&mut self, cx: &mut ModelCx<Self>) {
         self.stream_fade.clear();
         self.fade_frame = None;
-        cx.notify();
+        cx.changed();
     }
 
-    pub(crate) fn unrevealed(&self, now: Instant) -> Option<(Pixels, Instant)> {
+    pub(crate) fn unrevealed(&self, now: Instant) -> Option<(f32, Instant)> {
         let drains_at = self.stream_fade.drains_at().filter(|at| *at > now)?;
-        Some((self.unrevealed.get(), drains_at))
+        Some((self.measure_unrevealed(), drains_at))
     }
 
-    pub(super) fn measure_unrevealed(&self) {
-        let unrevealed = self
-            .fade_frame
+    fn measure_unrevealed(&self) -> f32 {
+        self.fade_frame
             .as_ref()
             .and_then(|frame| frame.frontier())
-            .map_or(px(0.), |(path, line, offset)| {
+            .map_or(0., |(path, line, offset)| {
                 let heights = self.item_heights.borrow();
                 let runs = self.runs.borrow();
                 let painted = runs
@@ -808,36 +808,27 @@ impl MarkdownState {
                         (run.origin.base..=run.origin.base + run.text.len()).contains(&offset)
                     })
                     .find_map(|run| {
-                        let top = run.layout.position_for_index(offset - run.origin.base)?.y;
-                        Some(top + run.layout.line_height() - self.bounds.top())
+                        Some(
+                            run.layout
+                                .text()?
+                                .caret(fuju::TextHit {
+                                    offset: run.at + offset - run.origin.base,
+                                    ..Default::default()
+                                })
+                                .bottom()
+                                - self.bounds.y,
+                        )
                     });
                 let item = render::item_at(&self.items, path, line);
                 let bottom = painted.unwrap_or_else(|| {
                     let whole = render::draws_no_text(&self.parsed, &self.items[item]);
                     heights.top_of(item + usize::from(whole))
                 });
-                (heights.total() - bottom).max(px(0.))
-            });
-        self.unrevealed.set(unrevealed);
+                (heights.total() - bottom).max(0.)
+            })
     }
 
-    pub(super) fn register_edges(&self, cx: &gpui::App) {
-        let Some(membership) = &self.selection else {
-            return;
-        };
-        for run in self.runs.borrow().iter() {
-            if let Some(selected) = membership.selected_range(&run.origin, run.text.len(), cx) {
-                membership.register_edge(run, &selected, cx);
-            }
-        }
-    }
-
-    pub(super) fn register_run(&self, run: PaintedRun) {
-        self.runs.push(run);
-    }
-
-    fn begin_prepaint(&mut self, bounds: Bounds<Pixels>) {
-        self.runs.clear();
+    fn place(&mut self, bounds: Rect) {
         self.bounds = bounds;
     }
 }
@@ -857,8 +848,8 @@ fn root_items(root: &BlockNode) -> Rc<[RootItem]> {
     items.into()
 }
 
-impl Render for MarkdownState {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for MarkdownState {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         self.enter_scene();
         let first_draw = !self.drawn;
         self.drawn = true;
@@ -868,7 +859,7 @@ impl Render for MarkdownState {
             &mermaid::Env {
                 streaming: self.streaming,
                 dark: cx.theme().mode.is_dark(),
-                now: cx.background_executor().now(),
+                now: cx.clock().now(),
                 still: first_draw || cx.reduce_motion(),
                 burst: self.last_append_burst,
                 sources: &self.diagram_sources,
@@ -878,9 +869,8 @@ impl Render for MarkdownState {
         for path in diagrams.remeasure {
             let items = self.items_of(&path);
             self.item_heights.borrow_mut().invalidate(items.clone());
-            self.list_state.remeasure_items(items);
         }
-        let now = cx.background_executor().now();
+        let now = cx.clock().now();
         let gliding: Vec<String> = self
             .glides
             .borrow()
@@ -891,18 +881,15 @@ impl Render for MarkdownState {
         for path in &gliding {
             let items = self.items_of(path);
             self.item_heights.borrow_mut().invalidate(items.clone());
-            self.list_state.remeasure_items(items);
         }
         if diagrams.moving || !gliding.is_empty() {
             window.request_animation_frame();
         }
-        self.fade_frame = self
-            .stream_fade
-            .frame(cx.background_executor().now(), cx.reduce_motion());
+        self.fade_frame = self.stream_fade.frame(cx.clock().now(), cx.reduce_motion());
         if self.fade_frame.is_some() {
             window.request_animation_frame();
         }
-        let state = cx.entity();
+        let state = cx.owner();
         if self.render_fallback.load(Ordering::Relaxed) {
             return self.render_plain_fallback(&state, cx);
         }
@@ -910,7 +897,6 @@ impl Render for MarkdownState {
             render::render_root(
                 self.parsed.clone(),
                 self.items.clone(),
-                self.list_state.clone(),
                 self.item_heights.clone(),
                 &state,
                 window,
@@ -924,69 +910,72 @@ impl Render for MarkdownState {
                 return self.render_plain_fallback(&state, cx);
             }
         };
-        v_flex()
-            .w_full()
-            .on_prepaint(move |bounds, _, cx| {
-                state.update(cx, |state, _| state.begin_prepaint(bounds));
+        vstack()
+            .fill_width()
+            .on_layout(move |bounds, _, cx| {
+                state.update(cx, |state, _| state.place(bounds));
             })
             .child(rendered)
-            .into_any_element()
+            .widget()
     }
 }
 
 impl MarkdownState {
     fn render_plain_fallback(
         &self,
-        state: &gpui::Entity<Self>,
-        cx: &gpui::App,
-    ) -> gpui::AnyElement {
+        state: &crate::session::Model<Self>,
+        cx: &crate::session::ClientUi,
+    ) -> crate::scene::Widget {
         let state = state.clone();
         kids!(
-            v_flex().w_full().gap_1(),
+            vstack().fill_width().gap(4.0),
             crate::typography::secondary(tr!("markdown.render_fallback"), false, cx,),
-            div().w_full().whitespace_normal().child(self.text.clone())
+            block()
+                .fill_width()
+                .whitespace_normal()
+                .child(self.text.clone())
         )
-        .on_prepaint(move |bounds, _, cx| {
-            state.update(cx, |state, _| state.begin_prepaint(bounds));
+        .on_layout(move |bounds, _, cx| {
+            state.update(cx, |state, _| state.place(bounds));
         })
-        .into_any_element()
+        .widget()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use gpui::{
-        AppContext as _, Context, Entity, IntoElement, Render, TestAppContext, VisualTestContext,
-        Window, div, px,
-    };
+    use crate::scene::{Component, IntoWidget, block};
+    use crate::session::{Model, ModelCx, Surface};
+    use crate::test_frames::Driver;
 
     use super::*;
 
     struct SelectAllRoot {
-        markdown: Entity<MarkdownState>,
+        markdown: Model<MarkdownState>,
     }
 
     impl SelectAllRoot {
-        fn new(text: &str, cx: &mut Context<Self>) -> Self {
+        fn new(text: &str, cx: &mut ModelCx<Self>) -> Self {
             let text = text.to_string();
             Self {
-                markdown: cx.new(|cx| MarkdownState::new(&text, cx)),
+                markdown: cx.model(|cx| MarkdownState::new(&text, cx)),
             }
         }
     }
 
-    impl Render for SelectAllRoot {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .w(px(400.))
+    impl Component for SelectAllRoot {
+        fn view(&mut self, _: &mut Surface, _: &mut ModelCx<Self>) -> impl IntoWidget {
+            block()
+                .width(400.)
                 .child(super::super::MarkdownView::new(&self.markdown).selectable(true))
         }
     }
 
-    #[gpui::test]
-    fn streamed_appends_match_full_parse(cx: &mut TestAppContext) {
-        cx.update(crate::test_client::init);
-        cx.update(super::super::init);
+    #[test]
+    fn streamed_appends_match_full_parse() {
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
+        cx.with_client(super::super::init);
         let documents = [
             "plain paragraph\ncontinued line\n\n# atx heading\n\nSetext heading\n===\n",
             "- outer\n  - nested one\n  - nested two\n\n1. ordered\n   1. nested ordered\n\n> quoted\n>\n> - with a list\n",
@@ -1001,10 +990,10 @@ mod tests {
         ];
 
         for document in documents {
-            let expected = cx.update(|cx| cx.new(|cx| MarkdownState::new(document, cx)));
+            let expected = cx.with_client(|cx| cx.model(|cx| MarkdownState::new(document, cx)));
             let expected_tree = expected.read_with(cx, |state, _| state.parsed.clone());
             for chunk_size in [1, 7, 64] {
-                let streamed = cx.update(|cx| cx.new(|cx| MarkdownState::new("", cx)));
+                let streamed = cx.with_client(|cx| cx.model(|cx| MarkdownState::new("", cx)));
                 for chunk in document.as_bytes().chunks(chunk_size) {
                     let chunk = std::str::from_utf8(chunk).expect("test corpus is ASCII");
                     streamed.update(cx, |state, cx| state.push_str(chunk, cx));
@@ -1026,7 +1015,7 @@ mod tests {
                             .iter()
                             .flat_map(|inline| &inline.marks)
                             .filter_map(|(_, mark)| {
-                                mark.link.as_ref().map(|link| link.url.as_ref())
+                                mark.link.as_ref().map(|link| link.url.as_str())
                             })
                             .collect::<Vec<_>>();
                         assert_eq!(urls, ["https://example.com"], "chunk size {chunk_size}");
@@ -1037,18 +1026,19 @@ mod tests {
     }
 
     fn drag(
-        view: &Entity<SelectAllRoot>,
-        start: gpui::Point<gpui::Pixels>,
-        end: gpui::Point<gpui::Pixels>,
-        cx: &mut VisualTestContext,
+        view: &Model<SelectAllRoot>,
+        start: fuju::Point,
+        end: fuju::Point,
+        cx: &mut Driver,
     ) -> String {
-        use gpui::{Modifiers, MouseButton};
-        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        use crate::scene::PointerButton;
+        use fuju::Modifiers;
+        cx.press(start, PointerButton::Primary, Modifiers::default());
+        crate::test_frames::draw(cx);
+        cx.move_to(end, Modifiers::default());
+        crate::test_frames::draw(cx);
+        cx.release(end, PointerButton::Primary, Modifiers::default());
+        crate::test_frames::draw(cx);
         view.read_with(cx, |root, cx| {
             let state = root.markdown.read(cx);
             let document = &state.selection.as_ref().unwrap().document;
@@ -1056,21 +1046,18 @@ mod tests {
         })
     }
 
-    fn open<'a>(
-        text: &str,
-        cx: &'a mut TestAppContext,
-    ) -> (Entity<SelectAllRoot>, &'a mut VisualTestContext) {
-        cx.update(crate::test_client::init);
-        cx.update(super::super::init);
+    fn open<'a>(text: &str, cx: &'a mut Driver) -> (Model<SelectAllRoot>, &'a mut Driver) {
+        cx.with_client(crate::test_client::init);
+        cx.with_client(super::super::init);
         let text = text.to_string();
-        let (view, cx) = cx.add_window_view(|_, cx| SelectAllRoot::new(&text, cx));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let (view, cx) = cx.mount(|_, cx| SelectAllRoot::new(&text, cx));
+        crate::test_frames::draw(cx);
         (view, cx)
     }
 
-    #[gpui::test]
-    fn a_drag_through_a_table_takes_each_cell_whole_before_the_next(cx: &mut TestAppContext) {
-        use gpui::point;
+    #[test]
+    fn a_drag_through_a_table_takes_each_cell_whole_before_the_next() {
+        let cx = &mut crate::test_frames::Driver::new();
 
         let (view, cx) = open(
             "| name | value |\n| --- | --- |\n\
@@ -1078,10 +1065,10 @@ mod tests {
              because the window is far narrower than it | x |",
             cx,
         );
-        let first = cx.debug_bounds("markdown-table-cell-content-1-0").unwrap();
-        let second = cx.debug_bounds("markdown-table-cell-content-1-1").unwrap();
-        let start = point(first.left() + px(1.), first.top() + px(4.));
-        let end = point(second.right() - px(1.), second.top() + px(4.));
+        let first = cx.bounds("markdown-table-cell-content-1-0").unwrap();
+        let second = cx.bounds("markdown-table-cell-content-1-1").unwrap();
+        let start = fuju::Point::new(first.x + 1., first.y + 4.);
+        let end = fuju::Point::new(second.right() - 1., second.y + 4.);
         assert_eq!(
             drag(&view, start, end, cx),
             "a long first cell whose words wrap over several rows of the table, because the \

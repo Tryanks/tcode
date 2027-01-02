@@ -1,6 +1,6 @@
-use crate::ui_prelude::*;
 #[cfg(not(any(target_os = "android", target_os = "windows")))]
-use gpui_webview::WebView;
+use crate::preview_panel::document::WebView;
+use crate::ui_prelude::*;
 use serde_json::Value;
 use tcode_protocol::PreviewResponse;
 
@@ -63,7 +63,7 @@ impl ElementBox {
 
 const NO_AREA: &str = "the element has no visible area to capture";
 
-pub(super) fn capture(view: &Entity<WebView>, region: Region, reply: ReplyTx, cx: &mut App) {
+pub(super) fn capture(view: &Model<WebView>, region: Region, reply: ReplyTx, cx: &mut ClientUi) {
     let picture = imp::capture(view, region, cx);
     cx.spawn(async move |_| {
         let result = futures_lite::future::or(async { Some(picture.await) }, async {
@@ -121,7 +121,7 @@ mod imp {
 
     use super::*;
 
-    pub(super) fn capture(view: &Entity<WebView>, region: Region, cx: &App) -> Picture {
+    pub(super) fn capture(view: &Model<WebView>, region: Region, cx: &ClientUi) -> Picture {
         let webview = view.read(cx).raw().webview();
         let frame = webview.frame();
         if frame.size.width <= 0. || frame.size.height <= 0. {
@@ -214,7 +214,7 @@ mod imp {
 mod imp {
     use super::*;
 
-    pub(super) fn capture(view: &Entity<WebView>, region: Region, cx: &App) -> Picture {
+    pub(super) fn capture(view: &Model<WebView>, region: Region, cx: &ClientUi) -> Picture {
         let crop = match region {
             Region::Viewport => None,
             Region::Element(element) => match element.visible() {
@@ -244,7 +244,7 @@ mod imp {
             .screenshot(crop.as_deref().unwrap_or(""));
         Box::pin(async move {
             match request.await? {
-                gpui_android::webview::Reply::Png(bytes) => Ok(bytes),
+                crate::android_preview::Reply::Png(bytes) => Ok(bytes),
                 _ => Err("preview screenshot returned no image".into()),
             }
         })
@@ -263,7 +263,7 @@ mod imp {
     use super::*;
     use crate::preview_panel::page_agent;
 
-    pub(super) fn capture(view: &Entity<WebView>, region: Region, cx: &App) -> Picture {
+    pub(super) fn capture(view: &Model<WebView>, region: Region, cx: &ClientUi) -> Picture {
         let webview = view.read(cx).raw().webview().clone();
         match region {
             Region::Viewport => preview(&webview),
@@ -391,7 +391,7 @@ mod imp {
 
     use super::*;
 
-    pub(super) fn capture(view: &Entity<WebView>, region: Region, cx: &App) -> Picture {
+    pub(super) fn capture(view: &Model<WebView>, region: Region, cx: &ClientUi) -> Picture {
         let (snapshot, crop) = match region {
             Region::Viewport => (SnapshotRegion::Visible, None),
             Region::Element(element) => match element.visible() {

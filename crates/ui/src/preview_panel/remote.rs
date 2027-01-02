@@ -4,8 +4,8 @@ use std::{
     rc::Rc,
 };
 
-use gpui::Task;
-use gpui_webview::WebView;
+use crate::preview_panel::document::WebView;
+use crate::session::Task;
 use objc2::{
     DefinedClass as _, MainThreadOnly, define_class, msg_send,
     rc::Retained,
@@ -108,9 +108,9 @@ define_class!(
 
 impl RemoteBrowser {
     pub(super) fn install(
-        view: &Entity<WebView>,
+        view: &Model<WebView>,
         endpoint: tcode_traverse::preview::PreviewEndpoint,
-        cx: &mut Context<BrowserLifecycle>,
+        cx: &mut ModelCx<BrowserLifecycle>,
     ) -> Self {
         let routes = Rc::new(RefCell::new(PreviewRoutes::new(endpoint)));
         let generation = Rc::new(Cell::new(0_u64));
@@ -140,7 +140,7 @@ impl RemoteBrowser {
             {
                 let result = this.update(cx, |lifecycle, cx| {
                     let Some(navigation) = navigation else {
-                        cx.notify();
+                        cx.changed();
                         return;
                     };
                     if live_generation.get() != navigation.generation {
@@ -155,7 +155,7 @@ impl RemoteBrowser {
                             raw.webview().loadRequest(&request);
                         }
                     }
-                    cx.notify();
+                    cx.changed();
                 });
                 if result.is_err() {
                     break;

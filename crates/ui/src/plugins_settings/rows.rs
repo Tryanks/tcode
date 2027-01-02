@@ -14,8 +14,8 @@ impl PluginsSettingsPanel {
         &self,
         accounts: &[Account],
         kind: ProviderKind,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+        cx: &mut ModelCx<Self>,
+    ) -> Vec<Widget> {
         let mut notices = Vec::new();
         for account in accounts {
             let errors: Vec<String> = account
@@ -41,14 +41,14 @@ impl PluginsSettingsPanel {
             let id = format!("plugins-failure-{}", account.id);
             notices.push(
                 material::notice(tone, cx)
-                    .debug_selector(move || id.clone())
+                    .test_id(move || id.clone())
                     .child(
-                        kids!(h_flex()
-                            .w_full()
+                        kids!(hstack()
+                            .fill_width()
                             .items_start()
-                            .gap_3(), kids!(v_flex()
+                            .gap(12.0), kids!(vstack()
                                     .grow_min()
-                                    .gap_1(), crate::typography::body(
+                                    .gap(4.0), crate::typography::body(
                                         if failed {
                                             tr_s!(
                                                 "providers.plugins.list_failed",
@@ -73,13 +73,13 @@ impl PluginsSettingsPanel {
                                         .outline()
                                         .small()
                                         .label(tr!("providers.plugins.retry"))
-                                        .on_click(
-                                            cx.listener(move |this, _, _, cx| {
+                                        .on_activate(
+                                            cx.handler(move |this, _, _, cx| {
                                                 this.relist(kind, cx)
                                             }),
                                         )),
                     )
-                    .into_any_element(),
+                    .widget(),
             );
         }
         notices
@@ -91,7 +91,7 @@ impl PluginsSettingsPanel {
         kind: ProviderKind,
         accounts: &[Account],
         compact: bool,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> Button {
         let management = plugins_of(self.store.read(cx), kind);
         let by_source = management.source_install;
@@ -104,7 +104,7 @@ impl PluginsSettingsPanel {
         Button::new(id)
             .primary()
             .when(!compact, |button| button.small())
-            .when(compact, |button| button.w_full())
+            .when(compact, |button| button.fill_width())
             .icon(if by_source {
                 IconName::Plus
             } else {
@@ -115,7 +115,7 @@ impl PluginsSettingsPanel {
             } else {
                 tr_s!("providers.plugins.browse")
             })
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_activate(cx.handler(move |this, _, window, cx| {
                 if by_source {
                     this.open_add_source(
                         AddedSource::Package,
@@ -134,14 +134,14 @@ impl PluginsSettingsPanel {
         &self,
         kind: ProviderKind,
         accounts: &[Account],
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let installs = plugins_of(self.store.read(cx), kind).supports(PluginActionKind::Install);
         material::grouped(
             vec![
                 kids!(material::group_row_stacked(cx)
                 .items_center()
-                .gap_2(), div().text_secondary(self.touch, cx).muted_fg(cx).child(tr!(
+                .gap(8.0), block().text_secondary(self.touch, cx).muted_fg(cx).child(tr!(
                     "providers.plugins.no_installed",
                     name = kind.display_name()
                 )), if installs => self.install_button(
@@ -151,60 +151,56 @@ impl PluginsSettingsPanel {
                         false,
                         cx,
                     ))
-                .into_any_element(),
+                .widget(),
             ],
             cx,
         )
-        .into_any_element()
+        .widget()
     }
 
     #[allow(clippy::too_many_arguments)]
     pub(super) fn section(
         &self,
         caption: String,
-        lead: Option<AnyElement>,
+        lead: Option<Widget>,
         columns: &[Account],
         compact: bool,
-        body: AnyElement,
+        body: Widget,
         note: Option<String>,
-        cx: &App,
-    ) -> AnyElement {
+        cx: &ClientUi,
+    ) -> Widget {
         let headings = (!compact).then(|| {
             kids!(
-                h_flex().flex_none(),
+                hstack().fixed(),
                 ..columns.iter().map(|account| {
                     kids!(
-                        h_flex()
-                            .w(px(CELL_WIDTH))
-                            .justify_center()
-                            .gap_1()
-                            .overflow_hidden(),
+                        hstack().width(CELL_WIDTH).justify_center().gap(4.0).clip(),
                         material::status_dot(account.color),
-                        div()
+                        block()
                             .clip_min()
                             .text_caption(cx)
                             .child(fade_text(account.name.clone()))
                     )
                 }),
-                div().w(px(MENU_WIDTH))
+                block().width(MENU_WIDTH)
             )
         });
         kids!(
-            v_flex().w_full(),
+            vstack().fill_width(),
             kids!(
-                h_flex()
-                    .w_full()
+                hstack()
+                    .fill_width()
                     .items_center()
-                    .pl(px(material::CARD_INSET))
-                    .pr(px(material::CARD_INSET))
-                    .pb(cx.theme().tokens.spacing.sm)
-                    .gap_2(),
+                    .pad_left(material::CARD_INSET)
+                    .pad_right(material::CARD_INSET)
+                    .pad_bottom(cx.theme().tokens.spacing.sm)
+                    .gap(8.0),
                 kids!(
-                    h_flex()
+                    hstack()
                         .grow_min()
                         .flex_wrap()
                         .items_center()
-                        .gap_2()
+                        .gap(8.0)
                         .text_caption(cx),
                     caption,
                     ..lead
@@ -213,15 +209,15 @@ impl PluginsSettingsPanel {
             ),
             body,
             ..note.map(|note| {
-                div()
-                    .pt_2()
-                    .pl(px(material::CARD_INSET))
+                block()
+                    .pad_top(8.0)
+                    .pad_left(material::CARD_INSET)
                     .text_secondary(self.touch, cx)
                     .muted_fg(cx)
                     .child(note)
             })
         )
-        .into_any_element()
+        .widget()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -233,20 +229,16 @@ impl PluginsSettingsPanel {
         scope: PluginScope,
         kind: ProviderKind,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let id = format!("plugin-rows-{}", scope_key(scope));
         let rows = rows
             .into_iter()
-            .map(|row| (SharedString::from(row.entry.id.clone()), Rc::new(row)));
+            .map(|row| (SmolStr::from(row.entry.id.clone()), Rc::new(row)));
         if compact {
-            let cards = crate::motion::keyed(
-                SharedString::from(id),
-                rows,
-                window,
-                cx,
-                |_, row, window, cx| {
+            let cards =
+                crate::motion::keyed(SmolStr::from(id), rows, window, cx, |_, row, window, cx| {
                     let rcx = RowCtx {
                         columns,
                         row,
@@ -254,17 +246,16 @@ impl PluginsSettingsPanel {
                         scope,
                         kind,
                     };
-                    div()
-                        .w_full()
-                        .pb_3()
+                    block()
+                        .fill_width()
+                        .pad_bottom(12.0)
                         .child(self.plugin_card(rcx, window, cx))
-                        .into_any_element()
-                },
-            );
-            return cards.render(v_flex().w_full()).into_any_element();
+                        .widget()
+                });
+            return cards.render(vstack().fill_width()).widget();
         }
         let rows = crate::settings_rows::grouped_keyed(
-            SharedString::from(id),
+            SmolStr::from(id),
             rows,
             window,
             cx,
@@ -282,38 +273,38 @@ impl PluginsSettingsPanel {
                 )
             },
         );
-        material::group(cx).child(rows).into_any_element()
+        material::group(cx).child(rows).widget()
     }
 
     pub(super) fn plugin_summary(
         &self,
         row: &Row,
         scope: PluginScope,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let entry = &row.entry;
         let expanded = self.expanded.contains(&entry.id);
         let id = entry.id.clone();
         let toggle_id = format!("plugin-details-{}-{}", scope_key(scope), entry.id);
         let muted = cx.theme().muted_foreground;
         kids!(
-            v_flex()
+            vstack()
                 .grow_min()
-                .gap_0p5()
+                .gap(2.0)
                 .child(kids!(
-                    h_flex()
-                        .id(SharedString::from(toggle_id.clone()))
-                        .debug_selector(move || toggle_id.clone())
-                        .w_full()
+                    hstack()
+                        .id(SmolStr::from(toggle_id.clone()))
+                        .test_id(move || toggle_id.clone())
+                        .fill_width()
                         .flex_wrap()
                         .items_center()
-                        .gap_2()
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .gap(8.0)
+                        .pointer()
+                        .on_activate(cx.handler(move |this, _, _, cx| {
                             if !this.expanded.remove(&id) {
                                 this.expanded.insert(id.clone());
                             }
-                            cx.notify();
+                            cx.changed();
                         })),
                     fade_box(entry.name.clone())
                         .text_body(self.touch, cx)
@@ -325,28 +316,28 @@ impl PluginsSettingsPanel {
                         IconName::ChevronRight
                     })
                     .xsmall()
-                    .text_color(muted)
+                    .ink(muted)
                 ),)
                 .when_some(entry.description.clone(), |col, description| {
                     col.child(crate::typography::secondary(description, self.touch, cx))
                 }),
             ..components_line(entry, self.touch, cx),
             ..entry.errors.iter().map(|error| {
-                div()
+                block()
                     .text_secondary(self.touch, cx)
-                    .text_color(cx.theme().danger_foreground)
+                    .ink(cx.theme().danger_foreground)
                     .child(verbatim(error.clone(), cx))
             })
         )
-        .into_any_element()
+        .widget()
     }
 
     pub(super) fn plugin_row(
         &self,
         rcx: RowCtx<'_>,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        _: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let RowCtx {
             columns,
             row,
@@ -356,16 +347,16 @@ impl PluginsSettingsPanel {
         } = rcx;
         let row_id = format!("plugin-row-{}-{}", scope_key(scope), row.entry.id);
         let differ = row.versions_differ(scope);
-        let right: AnyElement = if project {
+        let right: Widget = if project {
             self.project_switches(rcx, cx)
         } else {
-            h_flex()
-                .flex_none()
+            hstack()
+                .fixed()
                 .items_start()
                 .children(columns.iter().zip(&row.cells).map(|(account, cell)| {
-                    div()
-                        .w(px(CELL_WIDTH))
-                        .flex()
+                    block()
+                        .width(CELL_WIDTH)
+                        .horizontal()
                         .justify_center()
                         .child(self.cell(
                             account,
@@ -377,16 +368,16 @@ impl PluginsSettingsPanel {
                             cx,
                         ))
                 }))
-                .into_any_element()
+                .widget()
         };
         let expanded = self.expanded.contains(&row.entry.id);
         let summary = self.plugin_summary(row, scope, cx);
         let readiness = project.then(|| self.readiness(rcx, cx));
         kids!(
-            material::group_row_stacked(cx).id_dbg(row_id).gap_2(),
+            material::group_row_stacked(cx).id_dbg(row_id).gap(8.0),
             kids!(
-                h_flex().w_full().items_start().gap_3(),
-                crate::muted_icon(IconName::Puzzle, cx).mt_0p5(),
+                hstack().fill_width().items_start().gap(12.0),
+                crate::muted_icon(IconName::Puzzle, cx).margin_top(2.0),
                 summary,
                 right,
                 self.row_menu(rcx, cx)
@@ -394,18 +385,18 @@ impl PluginsSettingsPanel {
             ..readiness,
             Collapsible::new(ss!("plugin-more-{}", row.entry.id), expanded)
                 .motion(&self.motion)
-                .w_full()
+                .fill_width()
                 .content(details(rcx, cx))
         )
-        .into_any_element()
+        .widget()
     }
 
     pub(super) fn plugin_card(
         &self,
         rcx: RowCtx<'_>,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        _: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let RowCtx {
             columns,
             row,
@@ -418,59 +409,59 @@ impl PluginsSettingsPanel {
         let expanded = self.expanded.contains(&row.entry.id);
         let mut lines = vec![
             kids!(
-                material::group_row_stacked(cx).gap_1(),
+                material::group_row_stacked(cx).gap(4.0),
                 kids!(
-                    h_flex().w_full().items_start().gap_2(),
+                    hstack().fill_width().items_start().gap(8.0),
                     self.plugin_summary(row, scope, cx),
                     self.row_menu(rcx, cx)
                 ),
                 Collapsible::new(ss!("plugin-more-{}", row.entry.id), expanded)
                     .motion(&self.motion)
-                    .w_full()
+                    .fill_width()
                     .content(details(rcx, cx))
             )
-            .into_any_element(),
+            .widget(),
         ];
         if project {
             lines.push(
                 kids!(
                     material::group_row(cx),
-                    div()
+                    block()
                         .grow_min()
                         .text_body(self.touch, cx)
                         .child(fade_text(tr!("providers.plugins.this_project_shared"))),
                     self.project_switches(rcx, cx)
                 )
-                .into_any_element(),
+                .widget(),
             );
             lines.push(
                 material::group_row_stacked(cx)
                     .child(self.readiness(rcx, cx))
-                    .into_any_element(),
+                    .widget(),
             );
         } else {
             for (account, cell) in columns.iter().zip(&row.cells) {
                 lines.push(
                     kids!(
                         material::group_row(cx)
-                            .when(self.touch, |row| row.min_h(px(material::TOUCH_TARGET)))
-                            .gap_2(),
+                            .when(self.touch, |row| row.min_height(material::TOUCH_TARGET))
+                            .gap(8.0),
                         material::status_dot(account.color),
-                        div()
+                        block()
                             .grow_clip()
                             .text_body(self.touch, cx)
                             .child(fade_text(account.name.clone())),
                         self.cell(account, cell.as_ref(), &row.entry, scope, differ, true, cx,)
                     )
-                    .into_any_element(),
+                    .widget(),
                 );
             }
         }
-        div()
+        block()
             .id_dbg(row_id)
-            .w_full()
+            .fill_width()
             .child(material::grouped(lines, cx))
-            .into_any_element()
+            .widget()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -482,27 +473,23 @@ impl PluginsSettingsPanel {
         scope: PluginScope,
         differ: bool,
         inline: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let muted = cx.theme().muted_foreground;
         let cell_id = format!("plugin-cell-{}-{}", account.id, described.id);
         let busy = account.busy();
         let lines = if inline {
-            h_flex().items_center().gap_2()
+            hstack().items_center().gap(8.0)
         } else {
-            v_flex().items_center().gap_0p5()
+            vstack().items_center().gap(2.0)
         };
         let lines = lines.dbg(cell_id.clone());
         let Some(catalog) = account.user.as_ref() else {
-            return lines
-                .child(Spinner::new().small().color(muted))
-                .into_any_element();
+            return lines.child(Spinner::new().small().color(muted)).widget();
         };
         let Some(entry) = entry else {
             if catalog.loading && catalog.entries.is_empty() {
-                return lines
-                    .child(Spinner::new().small().color(muted))
-                    .into_any_element();
+                return lines.child(Spinner::new().small().color(muted)).widget();
             }
             let reason = match described.source.marketplace.as_deref() {
                 Some(marketplace)
@@ -521,41 +508,41 @@ impl PluginsSettingsPanel {
             };
             return lines
                 .child(
-                    div()
+                    block()
                         .id(ss!("{cell_id}-none"))
-                        .text_color(muted)
+                        .ink(muted)
                         .child("—")
                         .with_tooltip({
                             let reason = reason.into_owned();
                             move |_, _| Tooltip::new(reason.clone())
                         }),
                 )
-                .into_any_element();
+                .widget();
         };
         let installed = installation(entry, scope);
         let pending = account.pending(&entry.id);
         let enable = PluginAction::Enable { scope };
         let disable = PluginAction::Disable { scope };
         let toggles = offers(entry, enable) || offers(entry, disable);
-        let control: AnyElement = if pending {
-            Spinner::new().small().color(muted).into_any_element()
+        let control: Widget = if pending {
+            Spinner::new().small().color(muted).widget()
         } else if installed.is_some() && toggles {
             let on = scope_enabled(entry, scope);
             let (account_id, entry_id) = (account.id.clone(), entry.id.clone());
             let action = if on { disable } else { enable };
-            div()
+            block()
                 .dbg(format!("plugin-switch-{}-{}", account.id, entry.id))
                 .child(
                     Switch::new(ss!("plugin-switch-{}-{}", account.id, entry.id))
                         .checked(on)
                         .disabled(busy || !offers(entry, action))
                         .tooltip(account.name.clone())
-                        .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                        .on_activate(cx.handler(move |this, checked: &bool, _, cx| {
                             let action = if *checked { enable } else { disable };
                             this.run(&account_id, &entry_id, action, None, cx);
                         })),
                 )
-                .into_any_element()
+                .widget()
         } else if installed.is_some() {
             material::semantic_chip(
                 tr!("providers.plugins.installed_state"),
@@ -563,7 +550,7 @@ impl PluginsSettingsPanel {
                 muted,
                 cx,
             )
-            .into_any_element()
+            .widget()
         } else if offers(entry, PluginAction::Install { scope }) {
             let (account_id, entry_id) = (account.id.clone(), entry.id.clone());
             Button::new_dbg(ss!("plugin-install-{}-{}", account.id, entry.id))
@@ -571,7 +558,7 @@ impl PluginsSettingsPanel {
                 .small()
                 .disabled(busy)
                 .label(tr!("providers.plugins.action.install"))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_activate(cx.handler(move |this, _, _, cx| {
                     this.run(
                         &account_id,
                         &entry_id,
@@ -580,32 +567,32 @@ impl PluginsSettingsPanel {
                         cx,
                     )
                 }))
-                .into_any_element()
+                .widget()
         } else {
-            div().text_color(muted).child("—").into_any_element()
+            block().ink(muted).child("—").widget()
         };
         let version = installed.and_then(|installation| installation.version.clone());
-        let fact: Option<AnyElement> = match (&entry.latest_version, installed) {
+        let fact: Option<Widget> = match (&entry.latest_version, installed) {
             (Some(latest), Some(_)) => Some(
-                div()
+                block()
                     .text_token(&cx.theme().tokens.typography.xs)
-                    .text_color(cx.theme().primary)
+                    .ink(cx.theme().primary)
                     .child(fade_text(tr!("providers.plugins.latest", version = latest)))
-                    .into_any_element(),
+                    .widget(),
             ),
             (None, Some(_)) if differ => Some(
-                div()
+                block()
                     .text_token(&cx.theme().tokens.typography.xs)
-                    .text_color(cx.theme().warning_foreground)
+                    .ink(cx.theme().warning_foreground)
                     .child(fade_text(tr!("providers.plugins.versions_differ")))
-                    .into_any_element(),
+                    .widget(),
             ),
             (_, None) if !inline => Some(
-                div()
+                block()
                     .text_token(&cx.theme().tokens.typography.xs)
-                    .text_color(muted)
+                    .ink(muted)
                     .child(fade_text(tr!("providers.plugins.not_installed")))
-                    .into_any_element(),
+                    .widget(),
             ),
             _ => None,
         };
@@ -618,15 +605,15 @@ impl PluginsSettingsPanel {
                     .xsmall()
                     .disabled(busy)
                     .label(tr!("providers.plugins.action.update"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_activate(cx.handler(move |this, _, _, cx| {
                         this.run(&account_id, &entry_id, update, None, cx)
                     }))
             });
         let version = version.map(|version| crate::typography::meta_mono(version, inline, cx));
         if inline {
-            kids!(lines, ..fact, ..version, ..update_button, control).into_any_element()
+            kids!(lines, ..fact, ..version, ..update_button, control).widget()
         } else {
-            kids!(lines, control, ..version, ..fact, ..update_button).into_any_element()
+            kids!(lines, control, ..version, ..fact, ..update_button).widget()
         }
     }
 }

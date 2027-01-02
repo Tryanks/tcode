@@ -1,9 +1,9 @@
 use crate::ui_prelude::*;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use gpui::{
-    AvailableSpace, Bounds, Div, Element, GlobalElementId, InspectorElementId, LayoutId, size,
-};
+use crate::scene::Block;
+use fuju::Rect;
+use fuju::{Element, Interpolate, LayoutChildren, Limits, Point, Size};
 
 #[derive(Clone, Default)]
 pub(crate) struct Origins {
@@ -14,12 +14,12 @@ pub(crate) struct Origins {
 #[derive(Default)]
 struct Marks {
     frame: u64,
-    marks: HashMap<SharedString, Mark>,
+    marks: HashMap<SmolStr, Mark>,
 }
 
 #[derive(Clone, Copy)]
 struct Mark {
-    shown: Option<(Bounds<Pixels>, Pixels)>,
+    shown: Option<(Rect, f32)>,
     frame: u64,
 }
 
@@ -46,7 +46,7 @@ impl Origins {
         marks.marks.retain(|_, mark| mark.frame + 2 >= frame);
     }
 
-    pub(crate) fn resolve(&self, key: &str) -> Option<(Bounds<Pixels>, Pixels)> {
+    pub(crate) fn resolve(&self, key: &str) -> Option<(Rect, f32)> {
         let marks = self.marks();
         marks
             .marks
@@ -55,10 +55,9 @@ impl Origins {
             .and_then(|mark| mark.shown)
     }
 
-    fn record(&self, key: SharedString, bounds: Bounds<Pixels>, radius: Pixels, window: &Window) {
-        let visible = bounds.intersect(&window.content_mask().bounds);
-        let shown = (visible.size.width > px(0.) && visible.size.height > px(0.))
-            .then_some((visible, radius));
+    fn record(&self, key: SmolStr, bounds: Rect, radius: f32, clip: Rect) {
+        let visible = bounds.intersection(clip);
+        let shown = (visible.width > 0. && visible.height > 0.).then_some((visible, radius));
         let mut marks = self.marks();
         let frame = marks.frame;
         marks.marks.insert(key, Mark { shown, frame });
@@ -66,43 +65,33 @@ impl Origins {
 
     pub(crate) fn mark(
         &self,
-        key: impl Into<SharedString>,
-        radius: Pixels,
-        child: impl IntoElement,
-    ) -> AnyElement {
+        key: impl Into<SmolStr>,
+        radius: f32,
+        child: impl IntoWidget,
+    ) -> Widget {
         let key = key.into();
         let origins = self.clone();
-        super::wrap_prepaint(
-            None,
-            child.into_any_element(),
-            move |_, bounds, child, window, cx| {
-                origins.record(key.clone(), bounds, radius, window);
-                child.as_mut().expect("child").prepaint(window, cx);
-            },
-        )
+        child
+            .widget()
+            .positioned(move |at, _, _| origins.record(key.clone(), at.bounds(), radius, at.clip))
     }
 }
 
 pub(crate) struct Morph {
-    from: Option<(Bounds<Pixels>, Pixels)>,
+    from: Option<(Rect, f32)>,
     growth: f32,
-    held: Option<(Bounds<Pixels>, Pixels)>,
-    laid: Option<Bounds<Pixels>>,
+    held: Option<(Rect, f32)>,
+    laid: Option<Rect>,
     surface: f32,
-    mark: Option<(Origins, SharedString, SharedString)>,
-    frame: Option<crate::material::Raised<Div>>,
-    radius: Pixels,
-    border: Pixels,
-    content: Option<AnyElement>,
+    mark: Option<(Origins, SmolStr, SmolStr)>,
+    frame: Block,
+    radius: f32,
+    border: f32,
+    content: Widget,
 }
 
 impl Morph {
-    pub(crate) fn new(
-        frame: crate::material::Raised<Div>,
-        radius: Pixels,
-        border: Pixels,
-        content: AnyElement,
-    ) -> Self {
+    pub(crate) fn new(frame: Block, radius: f32, border: f32, content: Widget) -> Self {
         Self {
             from: None,
             growth: 1.,
@@ -110,25 +99,25 @@ impl Morph {
             laid: None,
             surface: 1.,
             mark: None,
-            frame: Some(frame),
+            frame,
             radius,
             border,
-            content: Some(content),
+            content,
         }
     }
 
-    pub(crate) fn from(mut self, from: Option<(Bounds<Pixels>, Pixels)>, growth: f32) -> Self {
+    pub(crate) fn from(mut self, from: Option<(Rect, f32)>, growth: f32) -> Self {
         self.from = from;
         self.growth = growth;
         self
     }
 
-    pub(crate) fn held(mut self, held: Option<(Bounds<Pixels>, Pixels)>) -> Self {
+    pub(crate) fn held(mut self, held: Option<(Rect, f32)>) -> Self {
         self.held = held;
         self
     }
 
-    pub(crate) fn laid(mut self, laid: Option<Bounds<Pixels>>) -> Self {
+    pub(crate) fn laid(mut self, laid: Option<Rect>) -> Self {
         self.laid = laid;
         self
     }
@@ -141,116 +130,116 @@ impl Morph {
     pub(crate) fn mark(
         mut self,
         origins: &Origins,
-        frame: impl Into<SharedString>,
-        content: impl Into<SharedString>,
+        frame: impl Into<SmolStr>,
+        content: impl Into<SmolStr>,
     ) -> Self {
         self.mark = Some((origins.clone(), frame.into(), content.into()));
         self
     }
 }
 
-fn lerp(from: Pixels, to: Pixels, t: f32) -> Pixels {
-    from + (to - from) * t
+impl crate::scene::Control for Morph {
+    fn compose(self, _: &mut Surface, _: &mut ClientUi) -> impl IntoWidget {
+        let t = self.growth.clamp(0., 1.);
+        let rest = self.held.map_or(self.radius, |(_, radius)| radius);
+        let radius = self
+            .from
+            .map_or(rest, |(_, from)| from.interpolate(rest, t));
+        let border = self.border;
+        let measured = Rc::new(std::cell::Cell::new(Size::default()));
+        let layout = PanelMotion {
+            measured: measured.clone(),
+            from: self.from.map(|v| v.0),
+            t,
+            held: self.held.map(|v| v.0),
+            laid: self.laid,
+            border,
+        };
+        let position = Rc::new(std::cell::Cell::new(Point::ZERO));
+        let anchor = position.clone();
+        let frame = self
+            .frame
+            .fill()
+            .round(radius)
+            .opacity(self.surface.clamp(0., 1.));
+        let content = block()
+            .clip()
+            .round((radius - border).max(0.))
+            .layout_children(ContentSize(measured))
+            .child(
+                self.content
+                    .positioned(move |at, _, _| at.translate(position.get())),
+            );
+        let (held, from, laid) = (layout.held, layout.from, layout.laid);
+        block()
+            .fill()
+            .layout_children(layout)
+            .child(frame)
+            .child(content)
+            .widget()
+            .positioned(move |at, _, _| {
+                let place = at.bounds();
+                let rest = held.unwrap_or(place);
+                let now = from.map_or(rest, |from| from.interpolate(rest, t));
+                let laid = laid.unwrap_or(place);
+                if let Some((origins, frame, content)) = &self.mark {
+                    origins.record(frame.clone(), now, radius, at.clip);
+                    origins.record(content.clone(), laid, 0., at.clip);
+                }
+                at.translate(now.origin() - place.origin());
+                anchor.set(laid.origin() - now.origin());
+            })
+    }
 }
 
-impl Element for Morph {
-    crate::element_head!((), Option<AnyElement>);
+struct PanelMotion {
+    measured: Rc<std::cell::Cell<Size>>,
+    from: Option<Rect>,
+    t: f32,
+    held: Option<Rect>,
+    laid: Option<Rect>,
+    border: f32,
+}
 
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        let mut style = gpui::Style::default();
-        style.size.width = gpui::relative(1.).into();
-        style.size.height = gpui::relative(1.).into();
-        (window.request_layout(style, None, cx), ())
-    }
+fn inset(size: Size, border: f32) -> Size {
+    Size::new(
+        (size.width - 2. * border).max(0.),
+        (size.height - 2. * border).max(0.),
+    )
+}
 
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        place: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<AnyElement> {
-        let t = self.growth.clamp(0., 1.);
-        let (rest, rest_radius) = self.held.unwrap_or((place, self.radius));
-        let (now, radius) = match self.from.filter(|_| t < 1.) {
-            Some((from, from_radius)) => (
-                Bounds::from_corners(
-                    gpui::point(
-                        lerp(from.left(), rest.left(), t),
-                        lerp(from.top(), rest.top(), t),
-                    ),
-                    gpui::point(
-                        lerp(from.right(), rest.right(), t),
-                        lerp(from.bottom(), rest.bottom(), t),
-                    ),
-                ),
-                lerp(from_radius, rest_radius, t),
-            ),
-            None => (rest, rest_radius),
-        };
-        let laid = self.laid.unwrap_or(place);
-        if let Some((origins, frame, content)) = &self.mark {
-            origins.record(frame.clone(), now, radius, window);
-            origins.record(content.clone(), laid, px(0.), window);
+impl Element for PanelMotion {
+    fn layout(&mut self, limits: Limits, children: &mut LayoutChildren) -> Size {
+        let slot = limits.min;
+        let rest = self.held.map_or(slot, Rect::size);
+        let size = self
+            .from
+            .map_or(rest, |from| from.size().interpolate(rest, self.t));
+        if children.is_final() {
+            self.measured
+                .set(inset(self.laid.map_or(slot, Rect::size), self.border));
         }
-        let border = self.border;
-        let content = self.content.take()?;
-        let frame = self.frame.take()?.size_full().rounded(radius);
-        let held = div()
-            .absolute()
-            .left(border)
-            .top(border)
-            .w((now.size.width - border * 2.).max(px(0.)))
-            .h((now.size.height - border * 2.).max(px(0.)))
-            .rounded((radius - border).max(px(0.)))
-            .overflow_hidden()
-            .child(
-                div()
-                    .absolute()
-                    .left(laid.left() - now.left())
-                    .top(laid.top() - now.top())
-                    .w((laid.size.width - border * 2.).max(px(0.)))
-                    .h((laid.size.height - border * 2.).max(px(0.)))
-                    .child(content),
-            );
-        let mut surface = kids!(
-            div().relative().w(now.size.width).h(now.size.height),
-            frame.opacity(self.surface.clamp(0., 1.)),
-            held
-        )
-        .into_any_element();
-        surface.layout_as_root(
-            size(
-                AvailableSpace::Definite(now.size.width),
-                AvailableSpace::Definite(now.size.height),
+        children.place(0, size.into());
+        children.place(
+            1,
+            Rect::at(
+                Point::new(self.border, self.border),
+                inset(size, self.border),
             ),
-            window,
-            cx,
         );
-        surface.prepaint_at(now.origin, window, cx);
-        Some(surface)
+        slot
     }
+}
 
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        surface: &mut Option<AnyElement>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        if let Some(surface) = surface {
-            surface.paint(window, cx);
+struct ContentSize(Rc<std::cell::Cell<Size>>);
+
+impl Element for ContentSize {
+    fn layout(&mut self, limits: Limits, children: &mut LayoutChildren) -> Size {
+        let panel = limits.min;
+        let size = self.0.get();
+        for i in 0..children.len() {
+            children.place(i, size.into());
         }
+        panel
     }
 }

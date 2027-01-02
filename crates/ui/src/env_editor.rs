@@ -2,32 +2,33 @@ use crate::ui_prelude::*;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use gpui::{Focusable as _, Subscription};
+use crate::scene::Focusable as _;
+use crate::session::Subscription;
 
 use crate::settings::EnvVar;
 use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::switch::Switch;
 
-pub(crate) type CommitEnv = Rc<dyn Fn(Vec<EnvVar>, Vec<(String, Option<String>)>, &mut App)>;
+pub(crate) type CommitEnv = Rc<dyn Fn(Vec<EnvVar>, Vec<(String, Option<String>)>, &mut ClientUi)>;
 
 struct Row {
     key: u64,
-    name: Entity<InputState>,
-    value: Entity<InputState>,
+    name: Model<InputState>,
+    value: Model<InputState>,
     sensitive: bool,
     stored: bool,
     _subscriptions: [Subscription; 2],
 }
 
 impl Row {
-    fn variable_name(&self, cx: &App) -> Option<String> {
+    fn variable_name(&self, cx: &ClientUi) -> Option<String> {
         let name = self.name.read(cx).value().trim().to_owned();
         (!name.is_empty()).then_some(name)
     }
 }
 
 pub(crate) struct EnvEditor {
-    id: SharedString,
+    id: SmolStr,
     rows: Vec<Row>,
     next_key: u64,
     stored: HashSet<String>,
@@ -36,12 +37,12 @@ pub(crate) struct EnvEditor {
 
 impl EnvEditor {
     pub(crate) fn new(
-        id: impl Into<SharedString>,
+        id: impl Into<SmolStr>,
         env: &[EnvVar],
         stored: HashSet<String>,
         commit: CommitEnv,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         let mut editor = Self {
             id: id.into(),
@@ -58,8 +59,8 @@ impl EnvEditor {
         &mut self,
         env: &[EnvVar],
         stored: HashSet<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.rows = env
             .iter()
@@ -74,10 +75,10 @@ impl EnvEditor {
             })
             .collect();
         self.stored = stored;
-        cx.notify();
+        cx.changed();
     }
 
-    pub(crate) fn shows(&self, env: &[EnvVar], cx: &App) -> bool {
+    pub(crate) fn shows(&self, env: &[EnvVar], cx: &ClientUi) -> bool {
         let mut vars = env.iter();
         self.rows.iter().all(|row| {
             let Some(name) = row.variable_name(cx) else {
@@ -91,7 +92,7 @@ impl EnvEditor {
         }) && vars.next().is_none()
     }
 
-    pub(crate) fn focused(&self, window: &Window, cx: &App) -> bool {
+    pub(crate) fn focused(&self, window: &Surface, cx: &ClientUi) -> bool {
         self.rows.iter().any(|row| {
             row.name.read(cx).focus_handle(cx).is_focused(window)
                 || row.value.read(cx).focus_handle(cx).is_focused(window)
@@ -104,13 +105,13 @@ impl EnvEditor {
         value: &str,
         sensitive: bool,
         stored: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Row {
-        let input = |text: &str, masked: bool, window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| {
+        let input = |text: &str, masked: bool, window: &mut Surface, cx: &mut ModelCx<Self>| {
+            cx.model(|cx| {
                 let mut input = InputState::new(window, cx).masked(masked);
-                input.set_value(text.to_owned(), window, cx);
+                input.set_value(text, window, cx);
                 input
             })
         };
@@ -127,7 +128,7 @@ impl EnvEditor {
         }
     }
 
-    pub(crate) fn commit(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn commit(&mut self, cx: &mut ModelCx<Self>) {
         let mut env = Vec::new();
         let mut secrets = Vec::new();
         let mut sensitive = HashSet::new();
@@ -162,23 +163,23 @@ impl EnvEditor {
             .filter_map(|row| row.variable_name(cx))
             .collect();
         (self.commit)(env, secrets, cx);
-        cx.notify();
+        cx.changed();
     }
 
-    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn add(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let row = self.row("", "", true, false, window, cx);
         let name = row.name.clone();
         self.rows.push(row);
         name.update(cx, |input, cx| input.focus(window, cx));
-        cx.notify();
+        cx.changed();
     }
 
-    fn remove(&mut self, key: u64, cx: &mut Context<Self>) {
+    fn remove(&mut self, key: u64, cx: &mut ModelCx<Self>) {
         self.rows.retain(|row| row.key != key);
         self.commit(cx);
     }
 
-    fn toggle_sensitive(&mut self, key: u64, window: &mut Window, cx: &mut Context<Self>) {
+    fn toggle_sensitive(&mut self, key: u64, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(index) = self.rows.iter().position(|row| row.key == key) else {
             return;
         };
@@ -194,19 +195,19 @@ impl EnvEditor {
 
 fn leave(
     editor: &mut EnvEditor,
-    _: Entity<InputState>,
+    _: Model<InputState>,
     event: &InputEvent,
-    cx: &mut Context<EnvEditor>,
+    cx: &mut ModelCx<EnvEditor>,
 ) {
     if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
         editor.commit(cx);
     }
 }
 
-impl Render for EnvEditor {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for EnvEditor {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let id = self.id.clone();
-        let rows: Vec<(SharedString, Option<u64>)> = if self.rows.is_empty() {
+        let rows: Vec<(SmolStr, Option<u64>)> = if self.rows.is_empty() {
             vec![("env-empty".into(), None)]
         } else {
             self.rows
@@ -216,11 +217,11 @@ impl Render for EnvEditor {
         };
         let rows = crate::motion::keyed(ss!("{id}-rows"), rows, window, cx, |_, key, _, cx| {
             let Some(key) = *key else {
-                return div()
-                    .pt_2()
+                return block()
+                    .pad_top(8.0)
                     .text_secondary(false, cx)
                     .child(tr!("providers.env.empty"))
-                    .into_any_element();
+                    .widget();
             };
             let Some(row) = self.rows.iter().find(|row| row.key == key) else {
                 return crate::empty();
@@ -231,39 +232,36 @@ impl Render for EnvEditor {
                 tr!("providers.env.value_placeholder")
             };
             kids!(
-                h_flex().w_full().pt_2().gap_2().items_center(),
-                div().grow_min().dbg(format!("{id}-name-{key}")).child(
+                hstack().fill_width().pad_top(8.0).gap(8.0).items_center(),
+                block().grow_min().dbg(format!("{id}-name-{key}")).child(
                     Input::new(&row.name).placeholder(tr!("providers.env.name_placeholder")),
                 ),
-                div()
+                block()
                     .grow_min()
                     .child(Input::new(&row.value).placeholder(value_placeholder)),
-                div()
-                    .flex_none()
-                    .dbg(format!("{id}-sensitive-{key}"))
-                    .child(
-                        Switch::new(ss!("{id}-sensitive-{key}"))
-                            .checked(row.sensitive)
-                            .tooltip(tr!("providers.env.sensitive"))
-                            .on_click(cx.listener(move |this, _: &bool, window, cx| {
-                                this.toggle_sensitive(key, window, cx)
-                            }))
-                    ),
+                block().fixed().dbg(format!("{id}-sensitive-{key}")).child(
+                    Switch::new(ss!("{id}-sensitive-{key}"))
+                        .checked(row.sensitive)
+                        .tooltip(tr!("providers.env.sensitive"))
+                        .on_activate(cx.handler(move |this, _: &bool, window, cx| {
+                            this.toggle_sensitive(key, window, cx)
+                        }))
+                ),
                 Button::new(ss!("{id}-remove-{key}"))
                     .ghost_xs()
                     .icon(IconName::Delete)
                     .tooltip(tr!("providers.env.remove"))
-                    .on_click(cx.listener(move |this, _, _, cx| this.remove(key, cx)))
+                    .on_activate(cx.handler(move |this, _, _, cx| this.remove(key, cx)))
             )
-            .into_any_element()
+            .widget()
         });
         let any_sensitive = self.rows.iter().any(|row| row.sensitive);
         kids!(
-            v_flex().w_full(),
-            rows.render(v_flex().w_full().mt(gpui::rems(-0.5))),
+            vstack().fill_width(),
+            rows.render(vstack().fill_width().margin_top(crate::scene::em(-0.5))),
             kids!(
-                h_flex().w_full().pt_2().gap_2().items_center(),
-                div()
+                hstack().fill_width().pad_top(8.0).gap(8.0).items_center(),
+                block()
                     .grow_min()
                     .text_secondary(false, cx)
                     .child_if(any_sensitive, || tr!("providers.env.security_help")),
@@ -271,7 +269,7 @@ impl Render for EnvEditor {
                     .outline_xs()
                     .icon(IconName::Plus)
                     .label(tr!("providers.env.add"))
-                    .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)))
+                    .on_activate(cx.handler(|this, _, window, cx| this.add(window, cx)))
             )
         )
     }

@@ -6,9 +6,10 @@ use std::rc::Rc;
 
 use crate::markdown::{MarkdownState, MarkdownView};
 use crate::material::{StatusTone, event_card};
+use crate::scene::Block;
 use crate::widgets::input::{Textarea, TextareaState};
 use agent::{ApprovalRequest, UserInputQuestion};
-use gpui::{Div, Role};
+use fuju::Role;
 use tcode_core::notice::OrchestrateCallback;
 
 use super::super::model::one_line;
@@ -27,21 +28,21 @@ pub(crate) enum Tile {
 
 pub(crate) struct Sender {
     pub(crate) tile: Tile,
-    pub(crate) title: SharedString,
+    pub(crate) title: SmolStr,
     pub(crate) machine: Option<String>,
     pub(crate) on_open: Option<event_card::Toggle>,
 }
 
 pub(crate) enum Body {
     Markdown {
-        state: Entity<MarkdownState>,
+        state: Model<MarkdownState>,
         image_host: crate::store::ImageHost,
         cwd: PathBuf,
         text: String,
     },
     Text(String),
     Inline {
-        state: Entity<MarkdownState>,
+        state: Model<MarkdownState>,
         image_host: crate::store::ImageHost,
         text: String,
     },
@@ -57,13 +58,13 @@ impl Body {
 
 pub(crate) struct Fold {
     pub(crate) key: String,
-    pub(crate) label: SharedString,
-    pub(crate) text: SharedString,
+    pub(crate) label: SmolStr,
+    pub(crate) text: SmolStr,
     pub(crate) expanded: bool,
     pub(crate) on_toggle: event_card::Toggle,
 }
 
-pub(crate) type NoteOverflow = Rc<dyn Fn(bool, &mut App)>;
+pub(crate) type NoteOverflow = Rc<dyn Fn(bool, &mut ClientUi)>;
 
 /// Whether the body, drawn clamped, was taller than the clamp, and where to
 /// say so when a later drawing finds otherwise.
@@ -75,12 +76,12 @@ pub(crate) struct Overflow {
 pub(crate) struct MessageCard {
     pub(crate) key: String,
     pub(crate) sender: Sender,
-    pub(crate) kind: SharedString,
-    pub(crate) delivery: Option<SharedString>,
-    pub(crate) at: Option<SharedString>,
-    pub(crate) chip: Option<(StatusTone, SharedString)>,
+    pub(crate) kind: SmolStr,
+    pub(crate) delivery: Option<SmolStr>,
+    pub(crate) at: Option<SmolStr>,
+    pub(crate) chip: Option<(StatusTone, SmolStr)>,
     pub(crate) body: Option<Body>,
-    pub(crate) attachments: Option<AnyElement>,
+    pub(crate) attachments: Option<Widget>,
     pub(crate) fold: Option<Fold>,
     pub(crate) received: Option<event_card::Received>,
     pub(crate) request: Option<CallbackRequest>,
@@ -95,14 +96,14 @@ pub(crate) enum CallbackRequest {
     Approval {
         request: ApprovalRequest,
         answerable: bool,
-        refusal: SharedString,
+        refusal: SmolStr,
         enabled: bool,
         decide: crate::composer::Decide,
     },
     Question(QuestionForm),
     Settled(Vec<String>),
     Gone,
-    Elsewhere(SharedString),
+    Elsewhere(SmolStr),
 }
 
 pub(crate) enum QuestionAction {
@@ -116,12 +117,12 @@ pub(crate) struct QuestionForm {
     pub(crate) questions: Vec<UserInputQuestion>,
     pub(crate) index: usize,
     pub(crate) selections: HashMap<String, Vec<String>>,
-    pub(crate) input: Entity<TextareaState>,
+    pub(crate) input: Model<TextareaState>,
     pub(crate) enabled: bool,
     pub(crate) act: Act,
 }
 
-pub(crate) type Act = Rc<dyn Fn(QuestionAction, &mut Window, &mut App)>;
+pub(crate) type Act = Rc<dyn Fn(QuestionAction, &mut Surface, &mut ClientUi)>;
 
 fn columns(text: &str) -> usize {
     unicode_width::UnicodeWidthStr::width(text)
@@ -145,7 +146,7 @@ impl MessageCard {
     }
 }
 
-fn avatar(tile: Tile, cx: &App) -> Div {
+fn avatar(tile: Tile, cx: &ClientUi) -> Block {
     match tile {
         Tile::Glyph(glyph) => event_card::avatar(*glyph, cx),
         Tile::Icon(icon) => event_card::avatar(Icon::new(icon), cx),
@@ -155,11 +156,11 @@ fn avatar(tile: Tile, cx: &App) -> Div {
 fn header(
     key: &str,
     sender: Sender,
-    kind: SharedString,
-    chip: Option<(StatusTone, SharedString)>,
-    at: Option<SharedString>,
-    cx: &App,
-) -> Div {
+    kind: SmolStr,
+    chip: Option<(StatusTone, SmolStr)>,
+    at: Option<SmolStr>,
+    cx: &ClientUi,
+) -> Block {
     let theme = cx.theme();
     let Sender {
         tile,
@@ -169,7 +170,7 @@ fn header(
     } = sender;
     let on_open = on_open.map(|on_open| {
         Box::new(
-            move |event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+            move |event: &crate::scene::Activation, window: &mut Surface, cx: &mut ClientUi| {
                 on_open(event, window, cx)
             },
         ) as super::changed_files::ClickHandler
@@ -178,10 +179,10 @@ fn header(
         event_card::comment_header(cx),
         avatar(tile, cx),
         kids!(
-            h_flex().grow_min().gap_1p5().items_center(),
-            div()
-                .min_w_0()
-                .flex_shrink_1()
+            hstack().grow_min().gap(6.0).items_center(),
+            block()
+                .min_width(0.0)
+                .flex_shrink(1.)
                 .text_token(&theme.tokens.typography.sm)
                 .child(super::notices::thread_title(
                     format!("callback-card-title-{key}"),
@@ -189,21 +190,16 @@ fn header(
                     on_open,
                     cx,
                 )),
-            ..machine.map(|machine| crate::material::chip(machine, cx).flex_none()),
-            div()
-                .flex_none()
-                .text_color(theme.muted_foreground)
-                .child(SharedString::from(format!("· {kind}")))
+            ..machine.map(|machine| crate::material::chip(machine, cx).fixed()),
+            block()
+                .fixed()
+                .ink(theme.muted_foreground)
+                .child(SmolStr::from(format!("· {kind}")))
         ),
         ..chip.map(|(tone, label)| {
             crate::material::status_chip(tone, label, cx).dbg(format!("callback-card-chip-{key}"))
         }),
-        ..at.map(|at| {
-            div()
-                .flex_none()
-                .text_color(theme.muted_foreground)
-                .child(at)
-        })
+        ..at.map(|at| { block().fixed().ink(theme.muted_foreground).child(at) })
     )
 }
 
@@ -211,12 +207,12 @@ fn header(
 /// [`CLAMP_LINES`], with the drawn height measured against the cut. Read as
 /// plain lines every line is as tall as the next, so the cut falls between
 /// two lines; markdown's block gaps would put it through one.
-fn body_element(body: Body, clamp: Option<Overflow>, cx: &App) -> AnyElement {
+fn body_element(body: Body, clamp: Option<Overflow>, cx: &ClientUi) -> Widget {
     let theme = cx.theme();
-    let frame = div()
-        .w_full()
+    let frame = block()
+        .fill_width()
         .text_body(false, cx)
-        .text_color(theme.foreground);
+        .ink(theme.foreground);
     let Some(Overflow { known, note }) = clamp else {
         let content = match body {
             Body::Markdown {
@@ -229,17 +225,17 @@ fn body_element(body: Body, clamp: Option<Overflow>, cx: &App) -> AnyElement {
                 .compact_headings(true)
                 .image_host(image_host)
                 .base_dir(&cwd)
-                .into_any_element(),
-            Body::Text(text) => div().child(text).into_any_element(),
+                .widget(),
+            Body::Text(text) => block().child(text).widget(),
             Body::Inline {
                 state, image_host, ..
             } => MarkdownView::new(&state)
                 .selectable(true)
                 .compact_headings(true)
                 .image_host(image_host)
-                .into_any_element(),
+                .widget(),
         };
-        return frame.child(content).into_any_element();
+        return frame.child(content).widget();
     };
     let text = match body {
         Body::Markdown { state, text, .. } | Body::Inline { state, text, .. } => {
@@ -259,37 +255,37 @@ fn body_element(body: Body, clamp: Option<Overflow>, cx: &App) -> AnyElement {
         .join("\n");
     let limit = theme.tokens.typography.sm.line_height * CLAMP_LINES;
     frame
-        .max_h(limit)
-        .overflow_hidden()
-        .on_children_prepainted(move |bounds, _, cx| {
+        .max_height(limit)
+        .clip()
+        .on_children_layout(move |bounds, _, cx| {
             let Some(drawn) = bounds.first() else {
                 return;
             };
-            let over = drawn.size.height > limit + px(0.5);
+            let over = drawn.height > limit + 0.5;
             if over != known {
                 note(over, cx);
             }
         })
-        .child(div().w_full().flex_none().child(text))
-        .into_any_element()
+        .child(block().fill_width().fixed().child(text))
+        .widget()
 }
 
-fn body_frame(key: &str, shown: AnyElement, expanded: bool) -> AnyElement {
+fn body_frame(key: &str, shown: Widget, expanded: bool) -> Widget {
     if expanded {
-        div()
+        block()
             .id(ss!("callback-body-{key}"))
-            .w_full()
-            .max_h(px(BODY_MAX_HEIGHT))
+            .fill_width()
+            .max_height(BODY_MAX_HEIGHT)
             .overflow_y_scroll_area()
             .dbg(format!("callback-card-body-{key}"))
             .child(shown)
-            .into_any_element()
+            .widget()
     } else {
-        div()
-            .w_full()
+        block()
+            .fill_width()
             .dbg(format!("callback-card-body-{key}"))
             .child(shown)
-            .into_any_element()
+            .widget()
     }
 }
 
@@ -301,7 +297,7 @@ pub(crate) struct Brief {
     pub(crate) overflow: Overflow,
 }
 
-pub(super) fn brief_card(brief: Brief, cx: &App) -> AnyElement {
+pub(super) fn brief_card(brief: Brief, cx: &ClientUi) -> Widget {
     let Brief {
         key,
         body,
@@ -315,24 +311,24 @@ pub(super) fn brief_card(brief: Brief, cx: &App) -> AnyElement {
         event_card::comment_card(cx).gap(event_card::Beat::Meta.space()),
         body_frame(&key, shown, expanded),
         ..long.then(|| {
-            h_flex()
+            hstack()
                 .text_xs_tok(cx)
-                .text_color(cx.theme().muted_foreground)
+                .ink(cx.theme().muted_foreground)
                 .child(expand_link(&key, expanded, on_expand, cx))
         })
     )
-    .into_any_element()
+    .widget()
 }
 
 fn expand_link(
     key: &str,
     expanded: bool,
     on_expand: event_card::Toggle,
-    cx: &App,
-) -> impl gpui::IntoElement {
-    let label: SharedString = t_if!(expanded, "show_less", "show_all").into_owned().into();
+    cx: &ClientUi,
+) -> impl crate::scene::IntoWidget {
+    let label: SmolStr = t_if!(expanded, "show_less", "show_all").into_owned().into();
     crate::material::accessible_clickable(
-        div(),
+        block(),
         ss!("callback-card-toggle-{key}"),
         Role::Button,
         label.clone(),
@@ -340,14 +336,14 @@ fn expand_link(
     )
     .aria_expanded(expanded)
     .dbg(format!("callback-card-toggle-{key}"))
-    .flex_none()
-    .cursor_pointer()
+    .fixed()
+    .pointer()
     .hover(|link| link.underline())
-    .on_click(move |event, window, cx| on_expand(event, window, cx))
+    .on_activate(move |event, window, cx| on_expand(event, window, cx))
     .child(label)
 }
 
-pub(crate) fn message_card(card: MessageCard) -> AnyElement {
+pub(crate) fn message_card(card: MessageCard) -> Widget {
     let compact = card.compact();
     crate::motion::Sampled::new(move |window, cx| {
         let MessageCard {
@@ -373,12 +369,12 @@ pub(crate) fn message_card(card: MessageCard) -> AnyElement {
         let long = !compact && overflow.known;
         let body = body.filter(|_| !form_shown).map(|body| {
             let shown = if compact {
-                div()
-                    .min_w_0()
+                block()
+                    .min_width(0.0)
                     .text_body(false, cx)
-                    .text_color(cx.theme().foreground)
+                    .ink(cx.theme().foreground)
                     .child(fade_text(one_line(body.text())))
-                    .into_any_element()
+                    .widget()
             } else {
                 body_element(body, (!expanded).then_some(overflow), cx)
             };
@@ -414,35 +410,34 @@ pub(crate) fn message_card(card: MessageCard) -> AnyElement {
                             &motion,
                             decide,
                         )
-                        .into_any_element(),
+                        .widget(),
                     );
                 } else {
-                    decided =
-                        Some(crate::typography::secondary(refusal, false, cx).into_any_element());
+                    decided = Some(crate::typography::secondary(refusal, false, cx).widget());
                 }
             }
             Some(CallbackRequest::Question(form)) => {
                 actions = Some(question_form(&key, form, &motion, cx));
             }
             Some(CallbackRequest::Settled(lines)) => {
-                decided = Some(settled(&key, lines, cx).into_any_element());
+                decided = Some(settled(&key, lines, cx).widget());
             }
             Some(CallbackRequest::Elsewhere(text)) => {
                 note = Some(
-                    div()
-                        .min_w_0()
+                    block()
+                        .min_width(0.0)
                         .dbg(format!("callback-card-elsewhere-{key}"))
                         .child(text)
-                        .into_any_element(),
+                        .widget(),
                 );
             }
             Some(CallbackRequest::Gone) => {
                 note = Some(
-                    div()
-                        .flex_none()
+                    block()
+                        .fixed()
                         .dbg(format!("callback-card-gone-{key}"))
                         .child(t!("no_longer_pending"))
-                        .into_any_element(),
+                        .widget(),
                 );
             }
         }
@@ -453,15 +448,10 @@ pub(crate) fn message_card(card: MessageCard) -> AnyElement {
 
         let meta = event_card::meta_line(
             delivery
-                .map(|delivery| {
-                    div()
-                        .min_w_0()
-                        .child(fade_text(delivery))
-                        .into_any_element()
-                })
+                .map(|delivery| block().min_width(0.0).child(fade_text(delivery)).widget())
                 .into_iter()
                 .chain(note)
-                .chain(long.then(|| expand_link(&key, expanded, on_expand, cx).into_any_element()))
+                .chain(long.then(|| expand_link(&key, expanded, on_expand, cx).widget()))
                 .chain(
                     received
                         .as_ref()
@@ -486,17 +476,17 @@ pub(crate) fn message_card(card: MessageCard) -> AnyElement {
             ..meta,
             ..received_fold
         )
-        .into_any_element()
+        .widget()
     })
-    .into_any_element()
+    .widget()
 }
 
 pub(crate) fn appended_footer(
     fold: Fold,
     motion: &crate::motion::owned::Owned,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let Fold {
         key,
         label,
@@ -507,7 +497,7 @@ pub(crate) fn appended_footer(
     let muted = cx.theme().muted_foreground;
     let row = kids!(
         crate::material::accessible_clickable(
-            h_flex(),
+            hstack(),
             ss!("{key}-toggle"),
             Role::Button,
             label.clone(),
@@ -515,31 +505,31 @@ pub(crate) fn appended_footer(
         )
         .aria_expanded(expanded)
         .dbg(key.clone())
-        .min_w_0()
-        .gap_1()
+        .min_width(0.0)
+        .gap(4.0)
         .items_center()
         .text_xs_tok(cx)
-        .text_color(muted)
-        .cursor_pointer()
-        .on_click(move |event, window, cx| {
+        .ink(muted)
+        .pointer()
+        .on_activate(move |event, window, cx| {
             cx.stop_propagation();
             on_toggle(event, window, cx)
         }),
-        div().min_w_0().child(fade_text(label)),
+        block().min_width(0.0).child(fade_text(label)),
         crate::widgets::Chevron::owned_icon(motion, ss!("{key}-chevron"), expanded, window, cx)
-            .flex_none()
-            .size(px(13.))
+            .fixed()
+            .size(13.)
     );
     let text = appended_text(&text).to_owned();
     let body = motion.fold_if(key, expanded, window, cx, |_, cx| {
-        div()
-            .w_full()
-            .pt(event_card::Beat::Fold.space())
+        block()
+            .fill_width()
+            .pad_top(event_card::Beat::Fold.space())
             .text_xs_tok(cx)
-            .text_color(cx.theme().muted_foreground)
+            .ink(cx.theme().muted_foreground)
             .child(text)
     });
-    kids!(v_flex().w_full().items_start(), row, ..body).into_any_element()
+    kids!(vstack().fill_width().items_start(), row, ..body).widget()
 }
 
 fn appended_text(footer: &str) -> &str {
@@ -557,23 +547,23 @@ pub(crate) fn callback_body(callback: &OrchestrateCallback) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-fn settled(key: &str, lines: Vec<String>, cx: &App) -> impl gpui::IntoElement {
+fn settled(key: &str, lines: Vec<String>, cx: &ClientUi) -> impl crate::scene::IntoWidget {
     let theme = cx.theme();
     let mut lines = lines.into_iter();
     let first = lines.next().unwrap_or_default();
     kids!(
-        v_flex()
+        vstack()
             .dbg(format!("callback-card-settled-{key}"))
-            .w_full()
-            .gap_1(),
+            .fill_width()
+            .gap(4.0),
         kids!(
-            h_flex().gap_2().items_center(),
+            hstack().gap(8.0).items_center(),
             Icon::new(IconName::Check)
-                .size(px(14.))
-                .text_color(theme.muted_foreground),
+                .size(14.)
+                .ink(theme.muted_foreground),
             crate::typography::body(first, false, cx)
         ),
-        ..lines.map(|line| div().pl_6().text_secondary(false, cx).child(line))
+        ..lines.map(|line| block().pad_left(24.0).text_secondary(false, cx).child(line))
     )
 }
 
@@ -581,8 +571,8 @@ fn question_form(
     key: &str,
     form: QuestionForm,
     motion: &crate::motion::owned::Owned,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     let theme = cx.theme();
     let QuestionForm {
         questions,
@@ -611,13 +601,13 @@ fn question_form(
             .icon(icon)
             .disabled(disabled)
             .tooltip(tooltip)
-            .on_click(move |_, window, cx| act(QuestionAction::Go(delta), window, cx))
+            .on_activate(move |_, window, cx| act(QuestionAction::Go(delta), window, cx))
     };
-    let strip = kids!(h_flex()
-        .w_full()
-        .gap_2()
-        .items_center(), div().grow_min().text_title(cx).child(title), if question.optional => div()
-                    .flex_none()
+    let strip = kids!(hstack()
+        .fill_width()
+        .gap(8.0)
+        .items_center(), block().grow_min().text_title(cx).child(title), if question.optional => block()
+                    .fixed()
                     .text_secondary(false, cx)
                     .child(tr!("userinput.optional")))
     .when(total > 1, |strip| {
@@ -630,7 +620,7 @@ fn question_form(
                 index == 0,
                 tr!("userinput.previous"),
             ),
-            div().flex_none().text_secondary(false, cx).child(tr!(
+            block().fixed().text_secondary(false, cx).child(tr!(
                 "userinput.question_count",
                 index = index + 1,
                 total = total
@@ -646,12 +636,12 @@ fn question_form(
     });
 
     let selected = selections.get(&question.id).cloned().unwrap_or_default();
-    let mut options = v_flex()
+    let mut options = vstack()
         .id(ss!("callback-question-options-{key}"))
         .role(Role::ListBox)
         .aria_label(question.question.clone())
-        .w_full()
-        .gap_1();
+        .fill_width()
+        .gap(4.0);
     for (option_index, option) in question.options.iter().enumerate() {
         let chosen = selected.iter().any(|label| label == &option.label);
         let label = option.label.clone();
@@ -673,9 +663,9 @@ fn question_form(
                 cx,
             )
             .dbg(format!("callback-card-option-{key}-{option_index}"))
-            .when(chosen, |row| row.bg(theme.list_active))
+            .when(chosen, |row| row.background(theme.list_active))
             .when(enabled, |row| {
-                row.cursor_pointer().on_click(move |_, window, cx| {
+                row.pointer().on_activate(move |_, window, cx| {
                     act(QuestionAction::Choose(label.clone()), window, cx)
                 })
             }),
@@ -693,7 +683,7 @@ fn question_form(
             .disabled(!enabled || (!typed && !skips))
             .tooltip(question_send_tooltip(skips))
             .dbg(format!("callback-card-send-{key}"))
-            .on_click(move |_, window, cx| act(QuestionAction::SendTyped, window, cx))
+            .on_activate(move |_, window, cx| act(QuestionAction::SendTyped, window, cx))
     };
     let typed_answer = question_custom_box(
         Textarea::new(&input)
@@ -719,26 +709,26 @@ fn question_form(
                     tr!("userinput.next_question")
                 })
                 .dbg(format!("callback-card-confirm-{key}"))
-                .on_click(move |_, window, cx| act(QuestionAction::Confirm, window, cx))
+                .on_activate(move |_, window, cx| act(QuestionAction::Confirm, window, cx))
         });
     let footer = kids!(
-        h_flex().w_full().items_center(),
-        div()
+        hstack().fill_width().items_center(),
+        block()
             .grow_min()
             .text_secondary(false, cx)
             .child_if(multi, || tr!("userinput.multi_hint")),
         ..confirm
     );
 
-    kids!(v_flex()
+    kids!(vstack()
         .dbg(format!("callback-card-question-{key}"))
-        .w_full()
+        .fill_width()
         .gap(theme.tokens.spacing.sm), strip, crate::typography::body(
             question.question.clone(),
             false,
             cx,
         ), if !question.options.is_empty() => options, typed_answer, footer)
-    .into_any_element()
+    .widget()
 }
 
 pub(crate) fn settled_lines(

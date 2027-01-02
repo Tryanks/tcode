@@ -1,7 +1,5 @@
 use std::sync::Arc;
 
-use gpui::Global;
-
 use super::*;
 use tcode_protocol::SettingsPatch;
 
@@ -10,23 +8,21 @@ crate::tr_scope!("settings.");
 pub(super) struct LaunchAtLogin {
     system: Arc<dyn tcode_client::host::LaunchAtLogin>,
     enabled: bool,
-    failure: Option<SharedString>,
+    failure: Option<SmolStr>,
     outdated: bool,
     work: Work,
 }
 
 enum Work {
     Idle,
-    Reading { _task: gpui::Task<()> },
-    Setting { _task: gpui::Task<()> },
+    Reading { _task: crate::session::Task<()> },
+    Setting { _task: crate::session::Task<()> },
 }
 
-struct Shared(Entity<LaunchAtLogin>);
-
-impl Global for Shared {}
+struct Shared(Model<LaunchAtLogin>);
 
 impl LaunchAtLogin {
-    pub(super) fn shared(cx: &mut App) -> Option<Entity<Self>> {
+    pub(super) fn shared(cx: &mut ClientUi) -> Option<Model<Self>> {
         if let Some(shared) = cx.try_global::<Shared>() {
             return Some(shared.0.clone());
         }
@@ -34,7 +30,7 @@ impl LaunchAtLogin {
             .try_global::<crate::attachment::ClientAttachment>()?
             .host()
             .launch_at_login()?;
-        let shared = cx.new(|_| Self {
+        let shared = cx.model(|_| Self {
             system,
             enabled: false,
             failure: None,
@@ -45,20 +41,18 @@ impl LaunchAtLogin {
         Some(shared)
     }
 
-    pub(super) fn mark_outdated(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn mark_outdated(&mut self, cx: &mut ModelCx<Self>) {
         self.outdated = true;
-        cx.notify();
+        cx.changed();
     }
 
-    fn read_if_outdated(&mut self, cx: &mut Context<Self>) {
+    fn read_if_outdated(&mut self, cx: &mut ModelCx<Self>) {
         if !self.outdated || !matches!(self.work, Work::Idle) {
             return;
         }
         self.outdated = false;
         let system = self.system.clone();
-        let read = cx
-            .background_executor()
-            .spawn(async move { system.enabled() });
+        let read = crate::session::blocking(move || system.enabled());
         self.work = Work::Reading {
             _task: cx.spawn(async move |this, cx| {
                 let enabled = read.await;
@@ -68,25 +62,25 @@ impl LaunchAtLogin {
                         this.enabled = enabled;
                         this.failure = None;
                     }
-                    cx.notify();
+                    cx.changed();
                 });
             }),
         };
     }
 
-    fn set(&mut self, enabled: bool, cx: &mut Context<Self>) {
+    fn set(&mut self, enabled: bool, cx: &mut ModelCx<Self>) {
         self.enabled = enabled;
         self.failure = None;
         if !matches!(self.work, Work::Setting { .. }) {
             self.apply(cx);
         }
-        cx.notify();
+        cx.changed();
     }
 
-    fn apply(&mut self, cx: &mut Context<Self>) {
+    fn apply(&mut self, cx: &mut ModelCx<Self>) {
         let requested = self.enabled;
         let system = self.system.clone();
-        let applied = cx.background_executor().spawn(async move {
+        let applied = crate::session::blocking(move || {
             let failure = system.set_enabled(requested).err();
             (failure, system.enabled())
         });
@@ -102,7 +96,7 @@ impl LaunchAtLogin {
                     this.enabled = enabled;
                     this.failure =
                         failure.map(|error| t!("launch_at_login.failed", error = error).into());
-                    cx.notify();
+                    cx.changed();
                 });
             }),
         };
@@ -112,9 +106,9 @@ impl LaunchAtLogin {
 impl SettingsPage {
     pub(super) fn render_general(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         let language = DevicePreferences::language(cx);
         let theme = DevicePreferences::theme(cx);
         let device_name_overridden = DevicePreferences::device_name_overridden(cx);
@@ -131,11 +125,7 @@ impl SettingsPage {
             self.device_name_row(device_name_overridden, cx),
             self.remote_attachment_limit_row(attachment_limit_overridden, cx),
         ];
-        if cfg!(not(any(
-            target_family = "wasm",
-            target_os = "ios",
-            target_os = "android"
-        ))) {
+        if !cx.is_browser() && cfg!(not(any(target_os = "ios", target_os = "android"))) {
             device.push(self.system_notifications_row(cx));
             device.push(self.tray_row(cx));
         }
@@ -148,7 +138,7 @@ impl SettingsPage {
             }
         }
         kids!(
-            v_flex().gap(crate::material::section_gap(cx)),
+            vstack().gap(crate::material::section_gap(cx)),
             crate::settings_rows::settings_group(t!("appearance_section"), appearance, cx,),
             crate::settings_rows::settings_group(t!("device_section"), device, cx,)
         )
@@ -157,20 +147,20 @@ impl SettingsPage {
     pub(super) fn storage_migration_group(
         &self,
         migration: &tcode_protocol::StorageMigration,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         let compact = self.window_state.read(cx).compact;
         let percent = 100. * migration.moved as f32 / migration.total.max(1) as f32;
         let row = kids!(crate::material::group_row_stacked(cx)
-        .dbg("storage-migration"), kids!(gpui_base::h_flex()
-                .w_full()
+        .dbg("storage-migration"), kids!(crate::scene::hstack()
+                .fill_width()
                 .items_start()
                 .justify_between()
-                .gap_3(), crate::typography::caption(
+                .gap(12.0), crate::typography::caption(
                     fade_text(t!("storage_migration.title")),
                     cx,
-                ), div()
-                        .flex_none()
+                ), block()
+                        .fixed()
                         .text_meta_mono(compact, cx)
                         .child(format!("{}%", percent.floor() as u32))), crate::widgets::progress::Progress::new("storage-migration-progress")
                 .small()
@@ -181,12 +171,12 @@ impl SettingsPage {
             ));
         crate::settings_rows::settings_group(
             t!("storage_migration.section"),
-            vec![row.into_any_element()],
+            vec![row.widget()],
             cx,
         )
     }
 
-    pub(super) fn restore_all_row(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn restore_all_row(&self, cx: &mut ModelCx<Self>) -> Widget {
         let row = self.flip_row("restore-all", cx);
         let layout = row.row(
             crate::settings_rows::row_labels(
@@ -200,7 +190,7 @@ impl SettingsPage {
                 .danger()
                 .outline_sm()
                 .label(t!("restore"))
-                .on_click(cx.listener(|this, _, window, cx| {
+                .on_activate(cx.handler(|this, _, window, cx| {
                     this.confirm_restore(window, cx);
                 })),
             cx,
@@ -208,7 +198,7 @@ impl SettingsPage {
         row.render(layout)
     }
 
-    pub(super) fn title_generation_row(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn title_generation_row(&self, cx: &mut ModelCx<Self>) -> Widget {
         let chosen = self.store.read(cx).settings().title_generation.is_some();
         let reset = self.reset_patch(
             "reset-title-generation",
@@ -224,16 +214,16 @@ impl SettingsPage {
             ),
             reset,
             None,
-            |_, _| self.title_model_picker.clone().into_any_element(),
+            |_, _| self.title_model_picker.clone().widget(),
             cx,
         )
     }
 
-    pub(super) fn device_name_row(&self, overridden: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn device_name_row(&self, overridden: bool, cx: &mut ModelCx<Self>) -> Widget {
         let reset = crate::settings_rows::reset_action(
             "reset-device-name",
             overridden,
-            cx.listener(|this, _, window, cx| {
+            cx.handler(|this, _, window, cx| {
                 DevicePreferences::set_device_name(None, cx);
                 let name = DevicePreferences::device_name(cx);
                 this.device_name_input.push(name, window, cx);
@@ -250,13 +240,13 @@ impl SettingsPage {
                         .placeholder(t!("device_name.placeholder")),
                     cx,
                 )
-                .into_any_element()
+                .widget()
             },
             cx,
         )
     }
 
-    fn glass_effect_row(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn glass_effect_row(&self, cx: &mut ModelCx<Self>) -> Widget {
         let enabled = DevicePreferences::glass_effect(cx);
         ToggleRow::new(
             "glass-effect",
@@ -271,10 +261,10 @@ impl SettingsPage {
             !enabled,
             |_, _, cx| DevicePreferences::set_glass_effect(true, cx),
         ))
-        .into_any_element()
+        .widget()
     }
 
-    pub(super) fn system_notifications_row(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn system_notifications_row(&self, cx: &mut ModelCx<Self>) -> Widget {
         let enabled = DevicePreferences::system_notifications(cx);
         let compact = self.window_state.read(cx).compact;
         ToggleRow::new(
@@ -290,10 +280,10 @@ impl SettingsPage {
             enabled,
             |_, _, cx| DevicePreferences::set_system_notifications(false, cx),
         ))
-        .into_any_element()
+        .widget()
     }
 
-    pub(super) fn tray_row(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn tray_row(&self, cx: &mut ModelCx<Self>) -> Widget {
         let enabled = DevicePreferences::tray(cx);
         let compact = self.window_state.read(cx).compact;
         ToggleRow::new(
@@ -319,14 +309,10 @@ impl SettingsPage {
             enabled,
             |_, _, cx| DevicePreferences::set_tray(false, cx),
         ))
-        .into_any_element()
+        .widget()
     }
 
-    fn launch_at_login_row(
-        &self,
-        launch: &Entity<LaunchAtLogin>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn launch_at_login_row(&self, launch: &Model<LaunchAtLogin>, cx: &mut ModelCx<Self>) -> Widget {
         let LaunchAtLogin {
             enabled, failure, ..
         } = launch.read(cx);
@@ -355,10 +341,10 @@ impl SettingsPage {
             enabled,
             move |_, _, cx| reset.update(cx, |launch, cx| launch.set(false, cx)),
         ))
-        .into_any_element()
+        .widget()
     }
 
-    fn start_in_tray_row(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn start_in_tray_row(&self, cx: &mut ModelCx<Self>) -> Widget {
         let enabled = DevicePreferences::start_in_tray(cx);
         ToggleRow::new(
             "start-in-tray",
@@ -383,18 +369,18 @@ impl SettingsPage {
             enabled,
             |_, _, cx| DevicePreferences::set_start_in_tray(false, cx),
         ))
-        .into_any_element()
+        .widget()
     }
 
     pub(super) fn remote_attachment_limit_row(
         &self,
         overridden: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let reset = crate::settings_rows::reset_action(
             "reset-remote-attachment-limit",
             overridden,
-            cx.listener(|this, _, window, cx| {
+            cx.handler(|this, _, window, cx| {
                 DevicePreferences::set_remote_attachment_limit_mib(None, cx);
                 let limit = remote_attachment_limit_value(cx);
                 this.remote_attachment_limit_input.push(limit, window, cx);
@@ -411,7 +397,7 @@ impl SettingsPage {
             |_, _| {
                 crate::widgets::input::NumberInput::new(&self.remote_attachment_limit_input.state)
                     .accessibility_label(t!("remote_attachment_limit.title"))
-                    .into_any_element()
+                    .widget()
             },
             cx,
         )

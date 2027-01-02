@@ -1,4 +1,5 @@
-pub(crate) type ToggleHandler = std::rc::Rc<dyn Fn(&bool, &mut gpui::Window, &mut gpui::App)>;
+pub(crate) type ToggleHandler =
+    std::rc::Rc<dyn Fn(&bool, &mut crate::session::Surface, &mut crate::session::ClientUi)>;
 
 pub mod breathing;
 pub mod button;
@@ -9,17 +10,17 @@ pub(crate) mod clock;
 mod collapsible;
 pub(crate) mod copy;
 mod fade_text;
-pub(crate) mod handle_reset;
 pub mod input;
 pub mod kbd;
 pub mod menu;
-mod popover;
+pub(crate) mod popover;
 pub mod progress;
 pub mod radio;
 pub(crate) mod ring;
 pub(crate) mod scrollbar;
 pub mod slider;
 pub mod spinner;
+pub(crate) mod split;
 pub mod switch;
 pub mod tabs;
 pub mod tooltip;

@@ -1,7 +1,13 @@
 use super::*;
 
 impl WorkspaceStore {
-    pub(super) fn receive(&mut self, envelope: EventEnvelope, cx: &mut Context<Self>) {
+    fn accept_index_session(&mut self, meta: &mut SessionMeta) {
+        self.family_tasks.remove(&meta.id);
+        self.family_unread.remove(&meta.id);
+        title_draft(meta);
+    }
+
+    pub(super) fn receive(&mut self, envelope: EventEnvelope, cx: &mut ModelCx<Self>) {
         let event = match envelope.event {
             ServerEvent::Runtime(event) => return cx.emit(event),
             ServerEvent::Unreadable(error) => {
@@ -33,7 +39,7 @@ impl WorkspaceStore {
             topic: TopicKind::from(&envelope.topic),
         };
         match self.apply_domain_event(EventEnvelope { event, ..envelope }, cx) {
-            Reach::Store => cx.notify(),
+            Reach::Store => cx.changed(),
             Reach::Thread(session_id, parts) => {
                 if let Some(thread) = self.threads.get(&session_id) {
                     for part in parts {
@@ -54,7 +60,7 @@ impl WorkspaceStore {
     pub(super) fn apply_domain_event(
         &mut self,
         envelope: EventEnvelope,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> Reach {
         if !self.host.subscription_reply_is_current(&envelope) {
             return Reach::Store;
@@ -266,9 +272,7 @@ impl WorkspaceStore {
                     reach = Reach::Thread(session_id.clone(), &[Part::Outputs]);
                 }
                 (Topic::Index, ServerEvent::IndexUpsertSession(meta)) => {
-                    title_draft(meta);
-                    self.family_tasks.remove(&meta.id);
-                    self.family_unread.remove(&meta.id);
+                    self.accept_index_session(meta);
                     if let Some(archived) = &mut self.archived_replica {
                         archived.sessions.retain(|archived| archived.id != meta.id);
                     }
@@ -359,7 +363,9 @@ impl WorkspaceStore {
                             );
                         }
                     }
-                    snapshot.sessions.iter_mut().for_each(title_draft);
+                    for meta in &mut snapshot.sessions {
+                        self.accept_index_session(meta);
+                    }
                     let unvouched = self.keep_outside_index(&mut snapshot.sessions);
                     self.index_replica = (
                         std::mem::take(&mut snapshot.sessions),
@@ -507,7 +513,7 @@ impl WorkspaceStore {
                     if let Some(thread) = self.threads.get_mut(session_id) {
                         let status = status.as_ref().clone();
                         let drawer = (status.terminal_open, status.terminal_height);
-                        thread.set_status(status, cx.background_executor().now());
+                        thread.set_status(status, cx.clock().now());
                         if thread.open {
                             thread.resettle();
                             let destination = thread.destination.clone();

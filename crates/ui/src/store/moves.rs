@@ -1,7 +1,7 @@
 use crate::ui_prelude::*;
 use std::collections::HashMap;
 
-use gpui::Task;
+use crate::session::Task;
 use tcode_protocol::{
     Command, EndedProjectMove, MoveOutcome, ProjectMovePreview, ProjectMoveStatus,
     ProjectMovesState, ProtocolError, Query, QueryResponse, Topic,
@@ -29,7 +29,7 @@ impl WorkspaceStore {
     pub(crate) fn thread_project_move(
         &self,
         session_id: &str,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<&ProjectMoveStatus> {
         if self.project_moves.list.is_empty() {
             return None;
@@ -111,7 +111,7 @@ impl WorkspaceStore {
         &self,
         project_id: String,
         machine: String,
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) -> Task<Result<ProjectMovePreview, ProtocolError>> {
         let host = self.host.clone();
         cx.spawn(async move |_| {
@@ -131,7 +131,7 @@ impl WorkspaceStore {
     pub(crate) fn moved_thread(
         &self,
         thread_id: String,
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) -> Task<Result<Option<String>, ProtocolError>> {
         let host = self.host.clone();
         cx.spawn(
@@ -146,7 +146,7 @@ impl WorkspaceStore {
         &mut self,
         project_id: String,
         force: bool,
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) -> Task<Result<tcode_protocol::CommandResponse, ProtocolError>> {
         self.command(Command::CancelProjectMove { project_id, force }, cx)
     }
@@ -154,7 +154,7 @@ impl WorkspaceStore {
     pub(super) fn apply_project_moves(
         &mut self,
         state: &ProjectMovesState,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let moves = &mut self.project_moves;
         let fresh: Vec<EndedProjectMove> = if moves.synced {

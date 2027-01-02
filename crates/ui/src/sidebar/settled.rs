@@ -11,17 +11,14 @@ pub(super) fn shelf_section<R>(
     Some(header..header + 1 + count)
 }
 
-pub(super) fn keep_in_view(list: &ListState, header: Option<usize>) {
-    if let Some(item_ix) = header.filter(|header| *header <= list.logical_scroll_top().item_ix) {
-        list.scroll_to(gpui::ListOffset {
-            item_ix,
-            offset_in_item: px(0.),
-        });
+pub(super) fn keep_in_view(list: &RowList, header: Option<usize>) {
+    if let Some(index) = header.filter(|header| *header <= list.top().index) {
+        list.restore(crate::scene::ListPosition { index, offset: 0. });
     }
 }
 
 impl SessionsSidebar {
-    pub(super) fn reveal_selected_settled(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn reveal_selected_settled(&mut self, cx: &mut ModelCx<Self>) {
         let selected = self.current_row(cx);
         if selected == self.last_selected {
             return;
@@ -60,10 +57,10 @@ impl SessionsSidebar {
 
     pub(super) fn reveal_pinned_row(
         &mut self,
-        list: &ListState,
+        list: &RowList,
         scroll: &crate::motion::ListScroll,
         row: Option<(usize, bool)>,
-        cx: &App,
+        cx: &ClientUi,
     ) {
         match row {
             Some((index, true)) => {
@@ -127,14 +124,14 @@ impl SessionsSidebar {
         &self,
         shelf: &Shelf,
         count: usize,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Widget {
         let key = self.shelf_name(shelf);
         let shelf = shelf.clone();
         let compact = self.compact(cx);
         selectable_row(
             crate::material::accessible_clickable(
-                h_flex(),
+                hstack(),
                 ss!("settled-more-{key}"),
                 Role::Button,
                 tr!("sidebar.show_more_settled", count = count),
@@ -144,25 +141,25 @@ impl SessionsSidebar {
             compact,
             cx,
         )
-        .debug_selector(move || format!("settled-more-{key}"))
-        .w_full()
+        .test_id(move || format!("settled-more-{key}"))
+        .fill_width()
         .text_secondary(compact, cx)
-        .cursor_pointer()
+        .pointer()
         .child(Icon::new(IconName::Plus))
         .child(fade_text(tr!("sidebar.show_more_settled", count = count)))
-        .on_click(cx.listener(move |this, _, _, cx| {
+        .on_activate(cx.handler(move |this, _, _, cx| {
             *this.settled_limits.entry(shelf.clone()).or_insert(10) += 25;
             this.compact_model_dirty = true;
-            cx.notify();
+            cx.changed();
         }))
-        .into_any_element()
+        .widget()
     }
 
-    pub(super) fn render_active_empty(&self, cx: &App) -> gpui::AnyElement {
-        empty_row(tr!("sidebar.active_empty"), cx).into_any_element()
+    pub(super) fn render_active_empty(&self, cx: &ClientUi) -> crate::scene::Widget {
+        empty_row(tr!("sidebar.active_empty"), cx).widget()
     }
 
-    fn keep_settled_header(&self, shelf: &Shelf, cx: &App) {
+    fn keep_settled_header(&self, shelf: &Shelf, cx: &ClientUi) {
         if self.compact(cx) {
             let header = self.compact_model.as_ref().and_then(|model| {
                 model.rows.iter().position(
@@ -191,9 +188,9 @@ impl SessionsSidebar {
         shelf: &Shelf,
         count: usize,
         scope: Option<&ProjectKey>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Widget {
         let expanded = self.expanded_settled.contains(shelf);
         let key = self.shelf_name(shelf);
         let color = match &self.drag {
@@ -207,27 +204,27 @@ impl SessionsSidebar {
         let compact = self.compact(cx);
         let spacing = &cx.theme().tokens.spacing;
         let inset = if compact {
-            px(COMPACT_PAGE_INSET)
+            COMPACT_PAGE_INSET
         } else {
             spacing.sm
         };
         crate::material::accessible_clickable(
-            h_flex(),
+            hstack(),
             ss!("settled-{key}"),
             Role::Button,
             tr!("sidebar.settled"),
             cx,
         )
         .aria_expanded(expanded)
-        .debug_selector(move || format!("settled-{key}"))
-        .w_full()
-        .h(px(bar_height(Bar::Section, compact)))
-        .px(inset)
+        .test_id(move || format!("settled-{key}"))
+        .fill_width()
+        .height(bar_height(Bar::Section, compact))
+        .pad_x(inset)
         .gap(spacing.sm)
         .text_caption(cx)
-        .text_color(color)
-        .cursor_pointer()
-        .on_click(cx.listener(move |this, _, _, cx| {
+        .ink(color)
+        .pointer()
+        .on_activate(cx.handler(move |this, _, _, cx| {
             if this.expanded_settled.remove(&shelf) {
                 this.keep_settled_header(&shelf, cx);
             } else {
@@ -235,11 +232,11 @@ impl SessionsSidebar {
                 this.expanded_settled.insert(shelf.clone());
             }
             this.compact_model_dirty = true;
-            cx.notify();
+            cx.changed();
         }))
-        .child(collapse_chevron(turned, cx).text_color(color))
+        .child(collapse_chevron(turned, cx).ink(color))
         .child(fade_text(tr!("sidebar.settled")))
         .child(count.to_string())
-        .into_any_element()
+        .widget()
     }
 }

@@ -1,20 +1,21 @@
 use super::*;
 use crate::test_client::{LiveHost, Recognizer, Recorder, ScratchDir, ScriptedHost, draft_status};
+use crate::test_frames::Driver;
 use crate::test_frames::{click_draw, draw, draw_settled, resize_desktop, tap, touch};
-use gpui::{Modifiers, TestAppContext, VisualTestContext};
+use fuju::Modifiers;
 use std::time::Duration;
 use tcode_protocol::{
     Command, CommandResponse, Query, QueryResponse, QueuedMessageStatus, ServerEvent,
     SessionStatus, Topic, test_support::session_snapshot,
 };
 
-fn attach(cx: &mut TestAppContext) -> (ScriptedHost, SessionStatus) {
+fn attach(cx: &mut Driver) -> (ScriptedHost, SessionStatus) {
     attach_as(crate::store::WorkspaceAttachment::Local, cx)
 }
 
 fn attach_as(
     attachment: crate::store::WorkspaceAttachment,
-    cx: &mut TestAppContext,
+    cx: &mut Driver,
 ) -> (ScriptedHost, SessionStatus) {
     let host = match attachment {
         crate::store::WorkspaceAttachment::Local => ScriptedHost::local(cx),
@@ -22,7 +23,7 @@ fn attach_as(
             ScriptedHost::remote(&host_id, &host_name, cx)
         }
     };
-    cx.update(crate::markdown::init);
+    cx.with_client(crate::markdown::init);
     let status = draft_status();
     host.store.update(cx, |store, cx| {
         store.show_alone(status.session_id.clone(), cx)
@@ -30,27 +31,27 @@ fn attach_as(
     (host, status)
 }
 
-fn paint(cx: &mut VisualTestContext) {
-    cx.update(|window, cx| window.draw(cx).clear(cx));
+fn paint(cx: &mut Driver) {
+    crate::test_frames::draw(cx);
 }
 
-fn focus_composer(composer: &Entity<Composer>, cx: &mut VisualTestContext) {
+fn focus_composer(composer: &Model<Composer>, cx: &mut Driver) {
+    crate::test_frames::draw(cx);
     cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
         composer.update(cx, |composer, cx| composer.focus(window, cx));
     });
 }
 
 fn composer_view<'a>(
-    store: &Entity<WorkspaceStore>,
+    store: &Model<WorkspaceStore>,
     session_id: Option<String>,
-    cx: &'a mut TestAppContext,
-) -> (Entity<Composer>, &'a mut VisualTestContext) {
+    cx: &'a mut Driver,
+) -> (Model<Composer>, &'a mut Driver) {
     let store = store.clone();
     let (composer, cx) = crate::test_client::add_root_view(cx, move |window, cx| {
-        cx.new(|cx| Composer::new(store, session_id, window, cx))
+        cx.model(|cx| Composer::new(store, session_id, window, cx))
     });
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     resize_desktop(cx);
     focus_composer(&composer, cx);
     draw_settled(cx);
@@ -60,12 +61,12 @@ fn composer_view<'a>(
 fn composer_on<'a>(
     host: &ScriptedHost,
     mut status: SessionStatus,
-    cx: &'a mut TestAppContext,
-) -> (Entity<Composer>, &'a mut VisualTestContext) {
+    cx: &'a mut Driver,
+) -> (Model<Composer>, &'a mut Driver) {
     status.draft = false;
     let session_id = status.session_id.clone();
     host.seed_status(status);
-    cx.run_until_parked();
+    cx.flush();
     composer_view(&host.store, Some(session_id), cx)
 }
 
@@ -97,14 +98,9 @@ fn queued(
     }
 }
 
-fn drop_paths(paths: Vec<PathBuf>, cx: &mut VisualTestContext) {
-    let position = cx.debug_bounds("composer-card").unwrap().center();
-    cx.simulate_event(gpui::FileDropEvent::Entered {
-        position,
-        paths: ExternalPaths(paths.into()),
-    });
-    cx.simulate_event(gpui::FileDropEvent::Pending { position });
-    cx.simulate_event(gpui::FileDropEvent::Submit { position });
+fn drop_paths(paths: Vec<PathBuf>, cx: &mut Driver) {
+    let position = cx.bounds("composer-card").unwrap().center();
+    cx.drop_files(position, paths);
     draw_settled(cx);
 }
 
@@ -123,7 +119,7 @@ fn sent_turns(host: &ScriptedHost) -> Vec<(String, Vec<PathBuf>)> {
     })
 }
 
-fn field_text(composer: &Entity<Composer>, cx: &VisualTestContext) -> String {
+fn field_text(composer: &Model<Composer>, cx: &Driver) -> String {
     composer.read_with(cx, |composer, cx| {
         composer.input.read(cx).value().to_string()
     })
@@ -174,8 +170,9 @@ fn scratch_file(tag: &str, name: &str, body: &str) -> (ScratchDir, PathBuf) {
     (root, path)
 }
 
-#[gpui::test]
-fn a_local_file_goes_whole_and_a_folder_or_large_file_as_its_path(cx: &mut TestAppContext) {
+#[test]
+fn a_local_file_goes_whole_and_a_folder_or_large_file_as_its_path() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, status) = attach(cx);
     let (root, notes) = scratch_file("composer-local-file", "notes.txt", "notes");
     let large = root.join("large.log");
@@ -185,10 +182,10 @@ fn a_local_file_goes_whole_and_a_folder_or_large_file_as_its_path(cx: &mut TestA
         .unwrap();
     let (_composer, cx) = composer_on(&host, status, cx);
     drop_paths(vec![notes.clone(), root.0.clone(), large.clone()], cx);
-    assert!(cx.debug_bounds("attached-file-2").is_some());
+    assert!(cx.bounds("attached-file-2").is_some());
     let _ = host.drain_outgoing();
-    cx.simulate_input("read these");
-    cx.simulate_keystrokes("enter");
+    cx.type_text("read these");
+    cx.keys("enter");
     draw_settled(cx);
     assert_eq!(
         sent_turns(&host),
@@ -197,11 +194,12 @@ fn a_local_file_goes_whole_and_a_folder_or_large_file_as_its_path(cx: &mut TestA
             vec![notes.clone()]
         )]
     );
-    assert!(cx.debug_bounds("attached-file-0").is_none());
+    assert!(cx.bounds("attached-file-0").is_none());
 }
 
-#[gpui::test]
-fn attachments_stay_with_the_thread_they_were_added_to(cx: &mut TestAppContext) {
+#[test]
+fn attachments_stay_with_the_thread_they_were_added_to() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, status) = attach(cx);
     let first = status.session_id.clone();
     let mut other = status.clone();
@@ -221,16 +219,16 @@ fn attachments_stay_with_the_thread_they_were_added_to(cx: &mut TestAppContext) 
     });
     let (saved, removed) = answer_images(&host, cx);
     assert_eq!((saved.len(), removed.len()), (1, 0));
-    assert!(cx.debug_bounds("attached-file-0").is_none());
-    assert!(cx.debug_bounds("attached-image-0").is_none());
+    assert!(cx.bounds("attached-file-0").is_none());
+    assert!(cx.bounds("attached-image-0").is_none());
 
     let (composer, cx) = composer_view(&host.store, Some(first), cx);
-    assert!(cx.debug_bounds("attached-file-0").is_some());
-    assert!(cx.debug_bounds("attached-image-0").is_some());
+    assert!(cx.bounds("attached-file-0").is_some());
+    assert!(cx.bounds("attached-image-0").is_some());
     let _ = host.drain_outgoing();
     focus_composer(&composer, cx);
-    cx.simulate_input("read these");
-    cx.simulate_keystrokes("enter");
+    cx.type_text("read these");
+    cx.keys("enter");
     draw_settled(cx);
     let turns = sent_turns(&host);
     assert_eq!(turns.len(), 1);
@@ -239,28 +237,23 @@ fn attachments_stay_with_the_thread_they_were_added_to(cx: &mut TestAppContext) 
 }
 
 #[cfg(feature = "native-dialogs")]
-#[gpui::test]
-fn the_desktop_plus_attaches_picked_files_as_a_drop_would(cx: &mut TestAppContext) {
+#[test]
+fn the_desktop_plus_attaches_picked_files_as_a_drop_would() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, status) = attach(cx);
     let (root, notes) = scratch_file("composer-picked-files", "notes.txt", "notes");
     let plan = root.join("plan.md");
     std::fs::write(&plan, "plan").unwrap();
     let (_composer, cx) = composer_on(&host, status, cx);
-    let plus = cx
-        .debug_bounds("attach-files")
-        .expect("the desktop draws a +");
-    cx.simulate_click(plus.center(), gpui::Modifiers::default());
-    assert!(cx.did_prompt_for_paths());
-    cx.simulate_path_prompt_response(|options| {
-        assert!(options.files && options.multiple);
-        Some(vec![notes.clone(), plan.clone()])
-    });
+    let plus = cx.bounds("attach-files").expect("the desktop draws a +");
+    cx.click_at(plus.center(), fuju::Modifiers::default());
+    cx.choose_attachments(vec![notes.clone(), plan.clone()]);
     draw_settled(cx);
-    assert!(cx.debug_bounds("attached-file-0").is_some());
-    assert!(cx.debug_bounds("attached-file-1").is_some());
+    assert!(cx.bounds("attached-file-0").is_some());
+    assert!(cx.bounds("attached-file-1").is_some());
     let _ = host.drain_outgoing();
-    cx.simulate_input("read these");
-    cx.simulate_keystrokes("enter");
+    cx.type_text("read these");
+    cx.keys("enter");
     draw_settled(cx);
     assert_eq!(
         sent_turns(&host),
@@ -268,33 +261,34 @@ fn the_desktop_plus_attaches_picked_files_as_a_drop_would(cx: &mut TestAppContex
     );
 }
 
-#[gpui::test]
-fn a_pasted_file_is_attached_rather_than_refused(cx: &mut TestAppContext) {
+#[test]
+fn a_pasted_file_is_attached_rather_than_refused() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, status) = attach(cx);
     let (_root, notes) = scratch_file("composer-pasted-file", "notes.txt", "notes");
     let (composer, cx) = composer_on(&host, status, cx);
     cx.update(|window, cx| {
-        let item = gpui::ClipboardItem {
-            entries: vec![gpui::ClipboardEntry::ExternalPaths(ExternalPaths(
-                vec![notes.clone()].into(),
-            ))],
-        };
+        use crate::pasteboard::{Attachments, Contents};
+        cx.set_global(Attachments(Box::new(move || {
+            Some(Contents::Paths(vec![notes.clone()]))
+        })));
         composer.update(cx, |composer, cx| {
-            assert!(composer.paste_images(&item, window, cx));
+            assert!(composer.paste_attachments(window, cx));
         });
     });
     draw_settled(cx);
-    assert!(cx.debug_bounds("attached-file-0").is_some());
+    assert!(cx.bounds("attached-file-0").is_some());
 }
 
-#[gpui::test]
-fn a_remote_file_uploads_in_chunks_and_a_failure_can_be_retried(cx: &mut TestAppContext) {
+#[test]
+fn a_remote_file_uploads_in_chunks_and_a_failure_can_be_retried() {
+    let cx = &mut crate::test_frames::Driver::new();
     for library in [false, true] {
         retry_remote_upload(library, cx);
     }
 }
 
-fn retry_remote_upload(library: bool, cx: &mut TestAppContext) {
+fn retry_remote_upload(library: bool, cx: &mut Driver) {
     use crate::test_frames::click;
 
     let (host, status) = attach_as(remote(), cx);
@@ -310,7 +304,7 @@ fn retry_remote_upload(library: bool, cx: &mut TestAppContext) {
     std::fs::write(&path, &content).unwrap();
     let (picked, media) = async_channel::bounded(1);
     if library {
-        cx.update(|cx| {
+        cx.with_client(|cx| {
             crate::test_client::attach(
                 Rc::new(crate::test_client::TestHost {
                     media: Some(media),
@@ -351,7 +345,7 @@ fn retry_remote_upload(library: bool, cx: &mut TestAppContext) {
     draw_settled(cx);
 
     focus_composer(&composer, cx);
-    cx.simulate_input("read this");
+    cx.type_text("read this");
     draw_settled(cx);
     click(cx, "send-message");
     let first =
@@ -362,10 +356,7 @@ fn retry_remote_upload(library: bool, cx: &mut TestAppContext) {
             if bytes.len() == tcode_core::attachments::UPLOAD_CHUNK_BYTES
     ));
     draw_settled(cx);
-    assert!(
-        cx.debug_bounds("attached-file-0").is_some(),
-        "the file stays"
-    );
+    assert!(cx.bounds("attached-file-0").is_some(), "the file stays");
     click(cx, "send-message");
     assert_eq!(sent_texts(&host), Vec::<String>::new());
 
@@ -402,8 +393,9 @@ fn retry_remote_upload(library: bool, cx: &mut TestAppContext) {
     );
 }
 
-#[gpui::test]
-fn a_remote_client_refuses_folders_and_files_over_the_link_ceiling(cx: &mut TestAppContext) {
+#[test]
+fn a_remote_client_refuses_folders_and_files_over_the_link_ceiling() {
+    let cx = &mut crate::test_frames::Driver::new();
     let path = |direct, lan| tcode_protocol::PathInfo {
         direct,
         relay: (!direct).then(|| "https://relay.example.invalid".into()),
@@ -432,19 +424,15 @@ fn a_remote_client_refuses_folders_and_files_over_the_link_ceiling(cx: &mut Test
             .unwrap();
         let (_composer, cx) = composer_on(&host, status, cx);
         drop_paths(vec![root.0.clone(), large], cx);
-        assert_eq!(
-            cx.debug_bounds("attached-file-0").is_some(),
-            attached,
-            "{path:?}"
-        );
-        assert!(cx.debug_bounds("attached-file-1").is_none(), "{path:?}");
+        assert_eq!(cx.bounds("attached-file-0").is_some(), attached, "{path:?}");
+        assert!(cx.bounds("attached-file-1").is_none(), "{path:?}");
         if !attached {
             assert_eq!(answer_upload(&host, |_| Err("unexpected".into())), None);
         }
     }
 }
 
-fn answer_images(host: &ScriptedHost, cx: &mut VisualTestContext) -> (Vec<Vec<u8>>, Vec<PathBuf>) {
+fn answer_images(host: &ScriptedHost, cx: &mut Driver) -> (Vec<Vec<u8>>, Vec<PathBuf>) {
     let (mut saved, mut removed) = (Vec::new(), Vec::new());
     loop {
         draw_settled(cx);
@@ -472,10 +460,9 @@ fn answer_images(host: &ScriptedHost, cx: &mut VisualTestContext) -> (Vec<Vec<u8
     }
 }
 
-#[gpui::test]
-fn a_long_image_goes_whole_on_the_local_network_and_elsewhere_once_confirmed(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn a_long_image_goes_whole_on_the_local_network_and_elsewhere_once_confirmed() {
+    let cx = &mut crate::test_frames::Driver::new();
     let tall = image::DynamicImage::new_rgb8(100, tcode_core::attachments::MAX_EDGE_PX * 2);
     let mut original = std::io::Cursor::new(Vec::new());
     tall.write_to(&mut original, image::ImageFormat::Png)
@@ -507,10 +494,10 @@ fn a_long_image_goes_whole_on_the_local_network_and_elsewhere_once_confirmed(
         }
         let scaled = saved;
         for sent in [std::slice::from_ref(&original), &scaled] {
-            let image = cx.debug_bounds("attached-image-0").unwrap().center();
-            cx.simulate_click(image, Modifiers::none());
+            let image = cx.bounds("attached-image-0").unwrap().center();
+            cx.click_at(image, Default::default());
             assert_eq!(answer_images(&host, cx).0, Vec::<Vec<u8>>::new());
-            cx.simulate_keystrokes("enter");
+            cx.keys("enter");
             let (saved, removed) = answer_images(&host, cx);
             assert_eq!(saved, sent);
             assert_eq!(removed.len(), 1, "the size it replaces leaves the host");
@@ -518,23 +505,24 @@ fn a_long_image_goes_whole_on_the_local_network_and_elsewhere_once_confirmed(
     }
 }
 
-#[gpui::test]
-fn a_rewound_prompt_goes_before_the_draft_of_the_client_that_asked(cx: &mut TestAppContext) {
+#[test]
+fn a_rewound_prompt_goes_before_the_draft_of_the_client_that_asked() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, status) = attach(cx);
     let session_id = status.session_id.clone();
     let topic = Topic::SessionStatus {
         session_id: session_id.clone(),
     };
     host.seed_status(status);
-    cx.run_until_parked();
+    cx.flush();
     let own = host
         .store
         .read_with(cx, |store, _| store.client_id().to_owned());
-    let (composer, cx) = cx.add_window_view(|window, cx| {
+    let (composer, cx) = cx.mount(|window, cx| {
         Composer::new(host.store.clone(), Some(session_id.clone()), window, cx)
     });
     focus_composer(&composer, cx);
-    cx.simulate_input("and also this");
+    cx.type_text("and also this");
     for (client_id, text) in [
         ("another-client", "asked elsewhere"),
         (own.as_str(), "the restored prompt"),
@@ -548,11 +536,11 @@ fn a_rewound_prompt_goes_before_the_draft_of_the_client_that_asked(cx: &mut Test
                 attachments: Vec::new(),
             },
         );
-        cx.run_until_parked();
+        cx.flush();
         paint(cx);
     }
     let _ = host.drain_outgoing();
-    cx.simulate_keystrokes("enter");
+    cx.keys("enter");
     draw_settled(cx);
     assert_eq!(sent_texts(&host), ["the restored prompt\n\nand also this"]);
 }
@@ -568,10 +556,9 @@ fn quoted() -> (tcode_core::quote::QuoteSource, &'static str) {
     )
 }
 
-#[gpui::test]
-fn a_quote_is_a_one_line_handle_in_the_field_and_the_whole_passage_when_sent(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn a_quote_is_a_one_line_handle_in_the_field_and_the_whole_passage_when_sent() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, status) = attach(cx);
     let (composer, cx) = composer_on(&host, status, cx);
     let (source, passage) = quoted();
@@ -580,10 +567,10 @@ fn a_quote_is_a_one_line_handle_in_the_field_and_the_whole_passage_when_sent(
             composer.insert_quote(&source, passage, window, cx)
         })
     });
-    cx.simulate_input("why?");
+    cx.type_text("why?");
     draw_settled(cx);
     assert!(!field_text(&composer, cx).contains('\n'));
-    cx.simulate_keystrokes("enter");
+    cx.keys("enter");
     draw_settled(cx);
     assert_eq!(
         sent_texts(&host),
@@ -594,10 +581,9 @@ fn a_quote_is_a_one_line_handle_in_the_field_and_the_whole_passage_when_sent(
     );
 }
 
-#[gpui::test]
-fn a_quote_that_comes_back_to_the_field_is_a_handle_again_and_still_sent_whole(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn a_quote_that_comes_back_to_the_field_is_a_handle_again_and_still_sent_whole() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, status) = attach(cx);
     let session_id = status.session_id.clone();
     let (composer, cx) = composer_on(&host, status, cx);
@@ -617,22 +603,21 @@ fn a_quote_that_comes_back_to_the_field_is_a_handle_again_and_still_sent_whole(
             attachments: Vec::new(),
         },
     );
-    cx.run_until_parked();
+    cx.flush();
     draw_settled(cx);
     assert!(!field_text(&composer, cx).contains('\n'));
-    cx.simulate_keystrokes("enter");
+    cx.keys("enter");
     draw_settled(cx);
     assert_eq!(sent_texts(&host), [restored]);
 }
 
-#[gpui::test]
-fn a_passage_offered_from_a_selection_is_written_where_the_caret_was_once_the_field_is_clicked(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn a_passage_offered_from_a_selection_is_written_where_the_caret_was_once_the_field_is_clicked() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, status) = attach(cx);
     let (composer, cx) = composer_on(&host, status, cx);
     let (source, passage) = quoted();
-    let offer = |passage: &str, cx: &mut VisualTestContext| {
+    let offer = |passage: &str, cx: &mut Driver| {
         composer.update(cx, |composer, cx| {
             composer.offer_quote(Some((&source, passage)), cx)
         });
@@ -641,121 +626,135 @@ fn a_passage_offered_from_a_selection_is_written_where_the_caret_was_once_the_fi
 
     offer(passage, cx);
     focus_composer(&composer, cx);
-    cx.simulate_input("why?");
-    cx.simulate_keystrokes("enter");
+    cx.type_text("why?");
+    cx.keys("enter");
     draw_settled(cx);
     assert_eq!(sent_texts(&host), ["why?"]);
 
-    cx.simulate_input("ab");
-    cx.simulate_keystrokes("left");
+    cx.type_text("ab");
+    cx.keys("left");
     offer(&passage[..9], cx);
     offer(passage, cx);
-    let card = cx.debug_bounds("composer-card").unwrap();
-    cx.simulate_click(
-        gpui::point(card.left() + px(80.), card.top() + px(24.)),
+    let card = cx.bounds("composer-card").unwrap();
+    cx.click_at(
+        fuju::Point::new(card.x + 80., card.y + 24.),
         Modifiers::default(),
     );
-    cx.simulate_keystrokes("enter");
+    cx.keys("enter");
     draw_settled(cx);
     let quote = tcode_core::quote::link(passage, &source);
     assert_eq!(sent_texts(&host).last(), Some(&format!("a {quote} b")));
 }
 
-#[gpui::test]
-fn a_suggested_prompt_is_written_by_tab_and_sent_only_by_the_user(cx: &mut TestAppContext) {
+#[test]
+fn a_suggested_prompt_is_written_by_tab_and_sent_only_by_the_user() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     status.prompt_suggestion = Some("run the tests".into());
     let (composer, cx) = composer_on(&host, status, cx);
 
-    cx.simulate_input("why?");
-    cx.simulate_keystrokes("home right");
+    cx.type_text("why?");
+    cx.keys("home right");
     assert_eq!(field_text(&composer, cx), "why?");
     composer.update_in(cx, |composer, window, cx| {
         composer.set_input_text(String::new(), window, cx)
     });
     draw_settled(cx);
 
-    cx.simulate_keystrokes("tab");
+    cx.keys("tab");
     draw_settled(cx);
     assert_eq!(field_text(&composer, cx), "run the tests");
     assert!(sent_texts(&host).is_empty());
 
-    cx.simulate_keystrokes("enter");
+    cx.keys("enter");
     draw_settled(cx);
     assert_eq!(sent_texts(&host), ["run the tests"]);
-    cx.simulate_keystrokes("tab");
+    cx.keys("tab");
     assert_ne!(field_text(&composer, cx), "run the tests");
 }
 
-#[gpui::test]
-fn composer_history_survives_submission_and_destination_switches(cx: &mut TestAppContext) {
+#[test]
+fn composer_history_survives_submission_and_destination_switches() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     let store = host.store.clone();
     let session_id = Some(status.session_id.clone());
     let restored_status = status.clone();
     host.seed_status(status.clone());
-    cx.run_until_parked();
-    let (composer, cx) = cx
-        .add_window_view(|window, cx| Composer::new(store.clone(), session_id.clone(), window, cx));
+    cx.flush();
+    let (composer, cx) =
+        cx.mount(|window, cx| Composer::new(store.clone(), session_id.clone(), window, cx));
     focus_composer(&composer, cx);
-    cx.simulate_input("Keep this prompt");
+    cx.type_text("Keep this prompt");
     paint(cx);
-    let send = cx.debug_bounds("send-message").expect("send button");
-    cx.simulate_click(send.center(), Modifiers::default());
+    cx.keys(crate::test_frames::SELECT_ALL);
+    assert_eq!(
+        cx.text_input().unwrap().selection.range(),
+        0.."Keep this prompt".len()
+    );
+    cx.keys("enter");
+    paint(cx);
     focus_composer(&composer, cx);
     assert_eq!(sent_texts(&host), ["Keep this prompt"]);
-    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+    cx.keys(if cfg!(target_os = "macos") {
         "cmd-z"
     } else {
         "ctrl-z"
     });
-    let switch = |s: &SessionStatus, cx: &mut gpui::VisualTestContext| {
+    let switch = |s: &SessionStatus, cx: &mut crate::test_frames::Driver| {
         store.update(cx, |store, cx| store.show_alone(s.session_id.clone(), cx));
         composer.update(cx, |composer, cx| {
             composer.set_session(Some(s.session_id.clone()), cx)
         });
         host.seed_status(s.clone());
-        cx.run_until_parked();
+        cx.flush();
     };
     status.session_id = "other-thread".into();
     switch(&status, cx);
     focus_composer(&composer, cx);
-    cx.simulate_input("Other destination draft");
+    cx.type_text("Other destination draft");
     let field = composer.read_with(cx, |composer, _| composer.input.clone());
-    cx.update(|window, cx| {
+    cx.update(|_window, cx| {
         field.update(cx, |input, cx| {
-            use gpui::EntityInputHandler as _;
-            input.replace_and_mark_text_in_range(None, "，你好", None, window, cx);
+            input.apply(
+                fuju::TextEdit::Mark {
+                    range: None,
+                    text: "，你好".into(),
+                    selection: None,
+                },
+                cx,
+            );
         });
-        window.draw(cx).clear(cx);
     });
+    crate::test_frames::draw(cx);
     switch(&restored_status, cx);
-    cx.run_until_parked();
+    cx.flush();
     focus_composer(&composer, cx);
-    cx.simulate_keystrokes("enter");
+    cx.keys("enter");
     paint(cx);
     assert_eq!(sent_texts(&host), ["Keep this prompt"]);
 
     switch(&status, cx);
-    cx.run_until_parked();
+    cx.flush();
     focus_composer(&composer, cx);
-    cx.simulate_input("x");
-    cx.simulate_keystrokes("enter");
+    cx.type_text("x");
+    cx.keys("enter");
     paint(cx);
     assert_eq!(sent_texts(&host), ["Other destination draft，你好x"]);
 }
 
-#[gpui::test]
-fn a_send_during_dictation_goes_with_the_recognizers_last_words(cx: &mut TestAppContext) {
+#[test]
+fn a_send_during_dictation_goes_with_the_recognizers_last_words() {
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_client::speech::SpeechEvent;
     let (host, status) = attach(cx);
     let recognizer = std::rc::Rc::new(Recognizer::default());
-    cx.update(|cx| crate::test_client::dictate_with(recognizer.clone(), cx));
+    cx.with_client(|cx| crate::test_client::dictate_with(recognizer.clone(), cx));
     let (_composer, cx) = composer_on(&host, status, cx);
-    cx.simulate_input("Note: ");
+    cx.type_text("Note: ");
     draw_settled(cx);
-    let mic = cx.debug_bounds("voice-mic").expect("mic button");
-    cx.simulate_click(mic.center(), Modifiers::default());
+    let mic = cx.bounds("voice-mic").expect("mic button");
+    cx.click_at(mic.center(), Modifiers::default());
     let events = recognizer
         .events
         .borrow()
@@ -767,13 +766,12 @@ fn a_send_during_dictation_goes_with_the_recognizers_last_words(cx: &mut TestApp
         SpeechEvent::Phrase("fix the bug".into()),
     ] {
         events.try_send(event).unwrap();
-        cx.run_until_parked();
+        cx.flush();
     }
 
     draw_settled(cx);
-    let send = cx.debug_bounds("send-message").expect("send button");
-    cx.simulate_click(send.center(), Modifiers::default());
-    cx.run_until_parked();
+    cx.keys("enter");
+    cx.flush();
     assert!(
         sent_texts(&host).is_empty(),
         "the send waits for what is spoken but not yet written"
@@ -787,17 +785,18 @@ fn a_send_during_dictation_goes_with_the_recognizers_last_words(cx: &mut TestApp
         .try_send(SpeechEvent::Phrase(" before lunch".into()))
         .unwrap();
     events.try_send(SpeechEvent::Finished).unwrap();
-    cx.run_until_parked();
+    cx.flush();
     assert_eq!(sent_texts(&host), ["Note: fix the bug before lunch"]);
 }
 
-#[gpui::test]
-fn a_recording_for_a_model_that_hears_is_sent_only_when_the_user_stops_it(cx: &mut TestAppContext) {
+#[test]
+fn a_recording_for_a_model_that_hears_is_sent_only_when_the_user_stops_it() {
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_client::speech::SpeechEvent;
     let (host, mut status) = attach(cx);
     let dictation = std::rc::Rc::new(Recognizer::default());
     let recorder = std::rc::Rc::new(Recorder::default());
-    cx.update(|cx| {
+    cx.with_client(|cx| {
         let client = crate::test_client::TestHost {
             speech: Some(dictation.clone()),
             recorder: Some(recorder.clone()),
@@ -825,18 +824,18 @@ fn a_recording_for_a_model_that_hears_is_sent_only_when_the_user_stops_it(cx: &m
     );
     status.requested_model = Some("hears".into());
     let (_composer, cx) = composer_on(&host, status.clone(), cx);
-    cx.simulate_resize(gpui::size(px(340.), px(800.)));
+    cx.resize(fuju::Size::new(340., 800.));
     draw_settled(cx);
-    let speak = |cx: &mut VisualTestContext| {
+    let speak = |cx: &mut Driver| {
         let events = recorder.events.borrow().clone().expect("a recording");
         events.try_send(SpeechEvent::Ready).unwrap();
-        cx.run_until_parked();
+        cx.flush();
         draw_settled(cx);
         events
     };
-    let sent_after_upload = |cx: &mut VisualTestContext| {
+    let sent_after_upload = |cx: &mut Driver| {
         let mut sent = Vec::new();
-        cx.run_until_parked();
+        cx.flush();
         while let Ok(line) = host.outgoing.try_recv() {
             let message = tcode_protocol::decode_client_line(&line).unwrap();
             let answer = match message.payload {
@@ -857,17 +856,17 @@ fn a_recording_for_a_model_that_hears_is_sent_only_when_the_user_stops_it(cx: &m
                 _ => continue,
             };
             host.reply_query(message.id, Ok(answer));
-            cx.run_until_parked();
+            cx.flush();
         }
         draw_settled(cx);
         sent
     };
-    let use_model = |id: &str, cx: &mut VisualTestContext| {
+    let use_model = |id: &str, cx: &mut Driver| {
         let mut status = status.clone();
         status.draft = false;
         status.requested_model = Some(id.into());
         host.seed_status(status);
-        cx.run_until_parked();
+        cx.flush();
         draw_settled(cx);
     };
 
@@ -878,10 +877,7 @@ fn a_recording_for_a_model_that_hears_is_sent_only_when_the_user_stops_it(cx: &m
     );
     click_draw(cx, "voice-use-recording");
     cx.update(|window, cx| {
-        window.dispatch_action(
-            Box::new(gpui_base::actions::Confirm { secondary: false }),
-            cx,
-        )
+        window.dispatch_action(Box::new(crate::shortcut::Confirm { secondary: false }), cx)
     });
     draw_settled(cx);
     let events = speak(cx);
@@ -891,7 +887,7 @@ fn a_recording_for_a_model_that_hears_is_sent_only_when_the_user_stops_it(cx: &m
         "a row with no room for its other controls still has the one that stops the recording"
     );
     events.try_send(SpeechEvent::Recorded(vec![1])).unwrap();
-    cx.run_until_parked();
+    cx.flush();
     draw_settled(cx);
     recorder.events.take();
     click_draw(cx, "voice-mic");
@@ -914,21 +910,21 @@ fn a_recording_for_a_model_that_hears_is_sent_only_when_the_user_stops_it(cx: &m
         "a discarded recording is not sent"
     );
     assert!(
-        cx.debug_bounds("attached-file-0").is_none(),
+        cx.bounds("attached-file-0").is_none(),
         "a discarded recording is not kept in the draft"
     );
-    cx.simulate_input("typed");
-    cx.simulate_keystrokes("enter");
+    cx.type_text("typed");
+    cx.keys("enter");
     assert_eq!(
         sent_after_upload(cx),
         [("typed".to_string(), Vec::new())],
         "the field is back where the waveform stood and has the keyboard"
     );
 
-    cx.simulate_input("kept");
+    cx.type_text("kept");
     click_draw(cx, "voice-mic");
     let events = speak(cx);
-    cx.simulate_keystrokes("escape");
+    cx.keys("escape");
     let _ = events.try_send(SpeechEvent::Recorded(vec![4]));
     assert_eq!(
         sent_after_upload(cx),
@@ -936,13 +932,13 @@ fn a_recording_for_a_model_that_hears_is_sent_only_when_the_user_stops_it(cx: &m
         "Escape discards the recording from the keyboard"
     );
     assert!(
-        cx.debug_bounds("attached-file-0").is_none(),
+        cx.bounds("attached-file-0").is_none(),
         "a recording discarded from the keyboard is not kept in the draft"
     );
-    cx.simulate_input("!");
+    cx.type_text("!");
     click_draw(cx, "voice-mic");
     let events = speak(cx);
-    cx.simulate_keystrokes("enter");
+    cx.keys("enter");
     events.try_send(SpeechEvent::Recorded(vec![5])).unwrap();
     assert_eq!(
         sent_after_upload(cx),
@@ -967,7 +963,7 @@ fn a_recording_for_a_model_that_hears_is_sent_only_when_the_user_stops_it(cx: &m
         .expect("a model that cannot hear gets text whatever was chosen")
         .try_send(SpeechEvent::Finished)
         .unwrap();
-    cx.run_until_parked();
+    cx.flush();
 
     use_model("hears", cx);
     click_draw(cx, "voice-mic");
@@ -978,7 +974,7 @@ fn a_recording_for_a_model_that_hears_is_sent_only_when_the_user_stops_it(cx: &m
         [],
         "a recording that was cut off is not sent"
     );
-    assert!(cx.debug_bounds("attached-file-0").is_some());
+    assert!(cx.bounds("attached-file-0").is_some());
 }
 
 #[derive(Default)]
@@ -1014,10 +1010,9 @@ impl tcode_client::speech::SpeechModel for AbsentModel {
     fn delete(&self) {}
 }
 
-#[gpui::test]
-fn the_mic_asks_before_downloading_a_missing_model_and_records_nothing_without_it(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn the_mic_asks_before_downloading_a_missing_model_and_records_nothing_without_it() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, status) = attach(cx);
     let recognizer = std::rc::Rc::new(Recognizer::default());
     let model = std::sync::Arc::new(AbsentModel::default());
@@ -1025,7 +1020,7 @@ fn the_mic_asks_before_downloading_a_missing_model_and_records_nothing_without_i
         recognizer: recognizer.clone(),
         model: model.clone(),
     };
-    cx.update(|cx| {
+    cx.with_client(|cx| {
         let client = crate::test_client::TestHost {
             model_speech: Some(speech),
             ..Default::default()
@@ -1043,16 +1038,13 @@ fn the_mic_asks_before_downloading_a_missing_model_and_records_nothing_without_i
         0,
         "nothing is fetched before the user agrees"
     );
-    cx.update(|window, cx| window.dispatch_action(Box::new(gpui_base::actions::Cancel), cx));
+    cx.update(|window, cx| window.dispatch_action(Box::new(crate::shortcut::Cancel), cx));
     draw_settled(cx);
     assert_eq!(model.downloads(), 0);
 
     click_draw(cx, "voice-mic");
     cx.update(|window, cx| {
-        window.dispatch_action(
-            Box::new(gpui_base::actions::Confirm { secondary: false }),
-            cx,
-        )
+        window.dispatch_action(Box::new(crate::shortcut::Confirm { secondary: false }), cx)
     });
     draw_settled(cx);
     assert_eq!(model.downloads(), 1, "agreeing starts the download");
@@ -1066,8 +1058,9 @@ fn the_mic_asks_before_downloading_a_missing_model_and_records_nothing_without_i
     );
 }
 
-#[gpui::test]
-fn unavailable_permission_rows_cannot_be_chosen(cx: &mut TestAppContext) {
+#[test]
+fn unavailable_permission_rows_cannot_be_chosen() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     let session_id = Some(status.session_id.clone());
     let mut descriptor = agent::permission_control(status.provider).unwrap();
@@ -1082,7 +1075,7 @@ fn unavailable_permission_rows_cannot_be_chosen(cx: &mut TestAppContext) {
             .retain(|existing| !matches!(existing, OptionDescriptor::Select { id: existing, .. } if *existing == id));
     status.provider_option_descriptors.push(descriptor);
     host.seed_status(status);
-    cx.run_until_parked();
+    cx.flush();
     let (_composer, cx) = composer_view(&host.store, session_id, cx);
     let _ = host.drain_outgoing();
     let sent = || {
@@ -1095,7 +1088,7 @@ fn unavailable_permission_rows_cannot_be_chosen(cx: &mut TestAppContext) {
     click_draw(cx, "permission-row-1");
     assert_eq!(sent(), []);
     assert!(
-        cx.debug_bounds("permission-pane").is_some(),
+        cx.bounds("permission-pane").is_some(),
         "the menu stays open"
     );
     click_draw(cx, "permission-row-0");
@@ -1109,7 +1102,7 @@ struct DraftHost {
 }
 
 fn draft_host(
-    cx: &mut TestAppContext,
+    cx: &mut Driver,
     name: &str,
     configure: impl FnOnce(
         &tcode_services::store::SessionStore,
@@ -1118,8 +1111,8 @@ fn draft_host(
     ),
 ) -> DraftHost {
     use agent::ProviderKind;
-    cx.update(|cx| cx.set_reduce_motion(true));
-    cx.update(crate::markdown::init);
+    cx.set_reduce_motion(true);
+    cx.with_client(crate::markdown::init);
     let scripted = tcode_runtime::app::scripted_provider(ProviderKind::ClaudeCode);
     let launches = scripted.launches.clone();
     let services = tcode_runtime::pipe::HostServices {
@@ -1159,7 +1152,7 @@ fn draft_host(
     }
 }
 
-fn two_accounts(cx: &mut TestAppContext, name: &str) -> DraftHost {
+fn two_accounts(cx: &mut Driver, name: &str) -> DraftHost {
     draft_host(cx, name, |_, _, settings| {
         settings.profiles.insert(
             "second-account".to_owned(),
@@ -1174,35 +1167,34 @@ fn two_accounts(cx: &mut TestAppContext, name: &str) -> DraftHost {
     })
 }
 
-fn show_rail(composer: &Entity<Composer>, rail: PickerRail, cx: &mut gpui::VisualTestContext) {
+fn show_rail(composer: &Model<Composer>, rail: PickerRail, cx: &mut crate::test_frames::Driver) {
     composer.update(cx, |composer, cx| {
         composer.picker_rail = Some(rail);
-        cx.notify();
+        cx.changed();
     });
     draw_settled(cx);
 }
 
-fn open_picker(cx: &mut gpui::VisualTestContext) {
+fn open_picker(cx: &mut crate::test_frames::Driver) {
     crate::test_frames::click(cx, "model-picker");
 }
 
 fn star_in_rail_and_open_favorites<'a>(
     env: &mut DraftHost,
-    cx: &'a mut TestAppContext,
+    cx: &'a mut Driver,
     rail: PickerRail,
-    check_favorites: impl FnOnce(&mut gpui::VisualTestContext, &Entity<WorkspaceStore>),
+    check_favorites: impl FnOnce(&mut crate::test_frames::Driver, &Model<WorkspaceStore>),
     picked: impl Fn(agent::ProviderKind, Option<&str>, Option<&str>, Option<&str>) -> bool,
-) -> (Entity<Composer>, &'a mut gpui::VisualTestContext) {
+) -> (Model<Composer>, &'a mut crate::test_frames::Driver) {
     let store = env.live.store.clone();
     let session_id = env.session_id.clone();
-    let (composer, cx) = cx.add_window_view(|window, cx| {
-        Composer::new(store.clone(), Some(session_id.clone()), window, cx)
-    });
+    let (composer, cx) =
+        cx.mount(|window, cx| Composer::new(store.clone(), Some(session_id.clone()), window, cx));
     resize_desktop(cx);
     open_picker(cx);
     show_rail(&composer, rail, cx);
-    let star = cx.debug_bounds("model-fav-1").expect("row star");
-    cx.simulate_click(star.center(), Modifiers::default());
+    let star = cx.bounds("model-fav-1").expect("row star");
+    cx.click_at(star.center(), Modifiers::default());
     env.live.wait_until(cx, "the star to reach the host", |cx| {
         store.read_with(cx, |store, _| !store.settings().favorite_models.is_empty())
     });
@@ -1210,16 +1202,13 @@ fn star_in_rail_and_open_favorites<'a>(
     check_favorites(cx, &store);
 
     show_rail(&composer, PickerRail::Favorites, cx);
-    assert!(cx.debug_bounds("model-fav-0").is_some());
-    assert!(cx.debug_bounds("model-fav-1").is_none());
+    assert!(cx.bounds("model-fav-0").is_some());
+    assert!(cx.bounds("model-fav-1").is_none());
     open_picker(cx);
-    assert!(
-        cx.debug_bounds("model-fav-0").is_none(),
-        "the picker closed"
-    );
+    assert!(cx.bounds("model-fav-0").is_none(), "the picker closed");
     open_picker(cx);
     show_rail(&composer, PickerRail::Favorites, cx);
-    cx.simulate_keystrokes("secondary-1");
+    cx.keys("secondary-1");
     env.live.wait_until(cx, "the favourite's pick", |cx| {
         store.read_with(cx, |store, cx| {
             store
@@ -1238,21 +1227,21 @@ fn star_in_rail_and_open_favorites<'a>(
     (composer, cx)
 }
 
-#[gpui::test]
-fn a_model_is_selected_under_the_account_it_was_picked_on(cx: &mut TestAppContext) {
+#[test]
+fn a_model_is_selected_under_the_account_it_was_picked_on() {
+    let cx = &mut crate::test_frames::Driver::new();
     use agent::ProviderKind;
 
     let mut env = two_accounts(cx, "account-selection");
     let store = env.live.store.clone();
     let session_id = env.session_id.clone();
-    let (composer, cx) = cx.add_window_view(|window, cx| {
-        Composer::new(store.clone(), Some(session_id.clone()), window, cx)
-    });
+    let (composer, cx) =
+        cx.mount(|window, cx| Composer::new(store.clone(), Some(session_id.clone()), window, cx));
     resize_desktop(cx);
 
     open_picker(cx);
     show_rail(&composer, PickerRail::Profile("second-account".into()), cx);
-    cx.simulate_keystrokes("secondary-2");
+    cx.keys("secondary-2");
     draw_settled(cx);
     env.live
         .wait_until(cx, "the pick to reach the thread", |cx| {
@@ -1270,15 +1259,15 @@ fn a_model_is_selected_under_the_account_it_was_picked_on(cx: &mut TestAppContex
 
     open_picker(cx);
     assert!(
-        cx.debug_bounds("model-row-current").is_some(),
+        cx.bounds("model-row-current").is_some(),
         "the account the model was picked on shows it selected"
     );
     show_rail(&composer, PickerRail::Profile("claude".into()), cx);
     assert!(
-        cx.debug_bounds("model-row-current").is_none(),
+        cx.bounds("model-row-current").is_none(),
         "the other account lists the same id, unselected"
     );
-    cx.simulate_keystrokes("escape");
+    cx.keys("escape");
     draw_settled(cx);
 
     store.update(cx, |store, _| {
@@ -1301,8 +1290,9 @@ fn a_model_is_selected_under_the_account_it_was_picked_on(cx: &mut TestAppContex
     env.live.shutdown(cx);
 }
 
-#[gpui::test]
-fn a_favorite_under_the_second_account_stars_only_that_row(cx: &mut TestAppContext) {
+#[test]
+fn a_favorite_under_the_second_account_stars_only_that_row() {
+    let cx = &mut crate::test_frames::Driver::new();
     let mut env = two_accounts(cx, "account-favorites");
     let (_, cx) = star_in_rail_and_open_favorites(
         &mut env,
@@ -1329,8 +1319,9 @@ fn a_favorite_under_the_second_account_stars_only_that_row(cx: &mut TestAppConte
     env.live.shutdown(cx);
 }
 
-#[gpui::test]
-fn an_acp_model_can_be_starred_and_picked_from_favorites(cx: &mut TestAppContext) {
+#[test]
+fn an_acp_model_can_be_starred_and_picked_from_favorites() {
+    let cx = &mut crate::test_frames::Driver::new();
     use agent::ProviderKind;
 
     let mut env = draft_host(cx, "acp-favorites", |disk, models, settings| {
@@ -1399,12 +1390,12 @@ fn an_acp_model_can_be_starred_and_picked_from_favorites(cx: &mut TestAppContext
 
     composer.update(cx, |composer, cx| {
         composer.picker_rail = None;
-        cx.notify();
+        cx.changed();
     });
     draw_settled(cx);
     open_picker(cx);
     assert!(
-        cx.debug_bounds("model-row-current").is_some(),
+        cx.bounds("model-row-current").is_some(),
         "Favorites opens on the running ACP model"
     );
     let store = env.live.store.clone();
@@ -1437,18 +1428,19 @@ fn an_acp_model_can_be_starred_and_picked_from_favorites(cx: &mut TestAppContext
         assert_eq!(store.picker_models_for_acp("custom:beta").len(), 2);
     });
     show_rail(&composer, PickerRail::Favorites, cx);
-    assert!(cx.debug_bounds("model-fav-0").is_none());
+    assert!(cx.bounds("model-fav-0").is_none());
     show_rail(&composer, PickerRail::Acp("custom:alpha".into()), cx);
     assert!(
-        cx.debug_bounds("model-row-current").is_none(),
+        cx.bounds("model-row-current").is_none(),
         "hiding every model must not expose the agent-only fallback"
     );
     env.live.shutdown(cx);
 }
 
-#[gpui::test]
-fn the_phone_queue_buttons_release_height_sends_steer_queue_or_nothing(cx: &mut TestAppContext) {
-    use gpui::{TouchPhase, point};
+#[test]
+fn the_phone_queue_buttons_release_height_sends_steer_queue_or_nothing() {
+    let cx = &mut crate::test_frames::Driver::new();
+    use fuju::Touch;
 
     let (host, mut status) = attach(cx);
     status.activity.turn_running = true;
@@ -1475,14 +1467,14 @@ fn the_phone_queue_buttons_release_height_sends_steer_queue_or_nothing(cx: &mut 
         },
         session_snapshot(Vec::new(), 0),
     );
-    cx.run_until_parked();
-    let (composer, cx) = cx.add_window_view(|window, cx| {
+    cx.flush();
+    let (composer, cx) = cx.mount(|window, cx| {
         Composer::new(host.store.clone(), Some(session_id.clone()), window, cx)
     });
     composer.update(cx, |composer, cx| composer.set_compact(true, cx));
-    cx.simulate_resize(gpui::size(px(393.), px(800.)));
-    let sent = |cx: &mut gpui::VisualTestContext| {
-        cx.run_until_parked();
+    cx.resize(fuju::Size::new(393., 800.));
+    let sent = |cx: &mut crate::test_frames::Driver| {
+        cx.flush();
         host.commands()
             .into_iter()
             .filter_map(|(_, command)| match command {
@@ -1503,93 +1495,90 @@ fn the_phone_queue_buttons_release_height_sends_steer_queue_or_nothing(cx: &mut 
         ("steer-sideways", "steer"),
     ] {
         composer.update_in(cx, |composer, window, cx| composer.focus(window, cx));
-        cx.simulate_input(gesture);
+        cx.type_text(gesture);
         draw(cx);
-        let button = cx
-            .debug_bounds("steer-turn")
-            .expect("the Queue button is shown");
+        let button = cx.bounds("steer-turn").expect("the Queue button is shown");
         let center = button.center();
-        touch(cx, 1, TouchPhase::Started, center);
+        touch(cx, 1, Touch::Start, center);
         let mut lift = center;
         if matches!(gesture, "hold" | "hold-slide" | "hold-sideways") {
-            cx.executor()
-                .advance_clock(gpui::GestureTuning::default().long_press_duration);
+            cx.advance(fuju::GestureSettings::default().long_press);
             draw(cx);
         }
         if matches!(gesture, "slide" | "steer-sideways") {
             touch(
                 cx,
                 1,
-                TouchPhase::Moved,
-                point(center.x, button.top() - px(1.)),
+                Touch::Move,
+                fuju::Point::new(center.x, button.y - 1.),
             );
         }
         if gesture != "tap" {
             let upper = cx
-                .debug_bounds("steer-gesture-steer")
+                .bounds("steer-gesture-steer")
                 .expect("holding reveals the upper Steer button");
             let lower = cx
-                .debug_bounds("steer-gesture-queue")
+                .bounds("steer-gesture-queue")
                 .expect("holding reveals the lower Queue button");
             lift = match gesture {
-                "hold-sideways" => point(center.x - px(120.), lower.top() - px(4.)),
-                "steer-sideways" => point(center.x - px(120.), upper.top() - px(40.)),
+                "hold-sideways" => fuju::Point::new(center.x - 120., lower.y - 4.),
+                "steer-sideways" => fuju::Point::new(center.x - 120., upper.y - 40.),
                 "slide" | "hold-slide" => upper.center(),
                 _ => lift,
             };
-            touch(cx, 1, TouchPhase::Moved, lift);
+            touch(cx, 1, Touch::Move, lift);
         }
         assert!(
             sent(cx).is_empty(),
             "nothing is sent before the finger lifts"
         );
-        touch(cx, 1, TouchPhase::Ended, lift);
+        touch(cx, 1, Touch::End, lift);
         assert_eq!(sent(cx), vec![(expected, gesture.to_string())], "{gesture}");
     }
 
     composer.update_in(cx, |composer, window, cx| composer.focus(window, cx));
-    cx.simulate_input("kept");
+    cx.type_text("kept");
     for gesture in ["down", "cancel"] {
         draw(cx);
-        let button = cx.debug_bounds("steer-turn").unwrap();
-        touch(cx, 1, TouchPhase::Started, button.center());
-        let away = point(button.center().x - px(120.), button.bottom() + px(1.));
+        let button = cx.bounds("steer-turn").unwrap();
+        touch(cx, 1, Touch::Start, button.center());
+        let away = fuju::Point::new(button.center().x - 120., button.bottom() + 1.);
         if gesture == "cancel" {
             touch(
                 cx,
                 1,
-                TouchPhase::Moved,
-                point(button.center().x, button.top() - px(1.)),
+                Touch::Move,
+                fuju::Point::new(button.center().x, button.y - 1.),
             );
-            let upper = cx.debug_bounds("steer-gesture-steer").unwrap();
-            touch(cx, 1, TouchPhase::Moved, upper.center());
-            touch(cx, 1, TouchPhase::Cancelled, upper.center());
+            let upper = cx.bounds("steer-gesture-steer").unwrap();
+            touch(cx, 1, Touch::Move, upper.center());
+            touch(cx, 1, Touch::Cancel, upper.center());
         } else {
-            touch(cx, 1, TouchPhase::Moved, away);
-            touch(cx, 1, TouchPhase::Ended, away);
+            touch(cx, 1, Touch::Move, away);
+            touch(cx, 1, Touch::End, away);
         }
         assert!(sent(cx).is_empty(), "{gesture} sends nothing");
     }
 
     host.seed_status(unsupported);
-    cx.run_until_parked();
+    cx.flush();
     draw(cx);
-    let button = cx.debug_bounds("steer-turn").unwrap();
-    touch(cx, 1, TouchPhase::Started, button.center());
-    cx.executor()
-        .advance_clock(gpui::GestureTuning::default().long_press_duration);
+    let button = cx.bounds("steer-turn").unwrap();
+    touch(cx, 1, Touch::Start, button.center());
+    cx.advance(fuju::GestureSettings::default().long_press);
     draw(cx);
-    assert!(cx.debug_bounds("steer-gesture-steer").is_none());
-    assert!(cx.debug_bounds("steer-gesture-queue").is_none());
-    touch(cx, 1, TouchPhase::Cancelled, button.center());
+    assert!(cx.bounds("steer-gesture-steer").is_none());
+    assert!(cx.bounds("steer-gesture-queue").is_none());
+    touch(cx, 1, Touch::Cancel, button.center());
     assert!(sent(cx).is_empty());
 
     tap(cx, 1, button.center());
     assert_eq!(sent(cx), vec![("queue", "kept".to_string())]);
 }
 
-#[gpui::test]
-fn a_goal_wraps_after_a_long_thread_link_and_folds_to_one_row(cx: &mut TestAppContext) {
+#[test]
+fn a_goal_wraps_after_a_long_thread_link_and_folds_to_one_row() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     status.draft = false;
     status.goal = Some(agent::Goal {
@@ -1603,8 +1592,7 @@ fn a_goal_wraps_after_a_long_thread_link_and_folds_to_one_row(cx: &mut TestAppCo
     });
     let (_composer, cx) = composer_on(&host, status.clone(), cx);
     crate::test_frames::resize(cx, 420., 800.);
-    let height =
-        |cx: &mut VisualTestContext| cx.debug_bounds("composer-panels").unwrap().size.height;
+    let height = |cx: &mut Driver| cx.bounds("composer-panels").unwrap().height;
     let before = height(cx);
 
     status.goal.as_mut().unwrap().objective.push_str(
@@ -1632,13 +1620,14 @@ fn a_goal_wraps_after_a_long_thread_link_and_folds_to_one_row(cx: &mut TestAppCo
     assert!(height(cx) > collapsed);
 }
 
-#[gpui::test]
-fn an_unanswered_stop_offers_force_terminate_behind_a_confirmation(cx: &mut TestAppContext) {
+#[test]
+fn an_unanswered_stop_offers_force_terminate_behind_a_confirmation() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     let session_id = Some(status.session_id.clone());
     status.preparing_turn = true;
     host.seed_status(status.clone());
-    cx.run_until_parked();
+    cx.flush();
     let (_composer, cx) = composer_view(&host.store, session_id, cx);
     let _ = host.drain_outgoing();
     let has_cmd =
@@ -1652,9 +1641,9 @@ fn an_unanswered_stop_offers_force_terminate_behind_a_confirmation(cx: &mut Test
     status.stopping_since = Some(1);
     host.seed_status(status);
     draw(cx);
-    assert!(cx.debug_bounds("force-terminate").is_none());
+    assert!(cx.bounds("force-terminate").is_none());
 
-    cx.executor().advance_clock(crate::composer::UNANSWERED);
+    cx.advance(crate::composer::UNANSWERED);
     draw(cx);
     let _ = host.drain_outgoing();
     click_draw(cx, "force-terminate");
@@ -1662,8 +1651,9 @@ fn an_unanswered_stop_offers_force_terminate_behind_a_confirmation(cx: &mut Test
     assert!(!has_cmd(|c| matches!(c, Command::ForceTerminate { .. })));
 }
 
-#[gpui::test]
-fn a_chosen_option_is_the_answer_whatever_the_custom_field_holds(cx: &mut TestAppContext) {
+#[test]
+fn a_chosen_option_is_the_answer_whatever_the_custom_field_holds() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     let option = |label: &str| agent::UserInputOption {
         label: label.into(),
@@ -1686,9 +1676,9 @@ fn a_chosen_option_is_the_answer_whatever_the_custom_field_holds(cx: &mut TestAp
     });
     let (_composer, cx) = composer_on(&host, status, cx);
     let _ = host.drain_outgoing();
-    cx.simulate_keystrokes("2");
-    cx.executor().advance_clock(Duration::from_millis(200));
-    cx.run_until_parked();
+    cx.keys("2");
+    cx.advance(Duration::from_millis(200));
+    cx.flush();
     assert_eq!(
         respond_user_inputs(&host),
         [serde_json::Map::from_iter([(
@@ -1698,8 +1688,9 @@ fn a_chosen_option_is_the_answer_whatever_the_custom_field_holds(cx: &mut TestAp
     );
 }
 
-#[gpui::test]
-fn an_optional_question_is_submitted_empty(cx: &mut TestAppContext) {
+#[test]
+fn an_optional_question_is_submitted_empty() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     let question = |id: &str, optional| UserInputQuestion {
         id: id.into(),
@@ -1719,13 +1710,13 @@ fn an_optional_question_is_submitted_empty(cx: &mut TestAppContext) {
     });
     let (_composer, cx) = composer_on(&host, status, cx);
     let _ = host.drain_outgoing();
-    let answer = |text: &str, cx: &mut VisualTestContext| {
+    let answer = |text: &str, cx: &mut Driver| {
         if !text.is_empty() {
-            cx.simulate_input(text);
+            cx.type_text(text);
         }
-        cx.simulate_keystrokes("enter");
-        cx.executor().advance_clock(Duration::from_millis(200));
-        cx.run_until_parked();
+        cx.keys("enter");
+        cx.advance(Duration::from_millis(200));
+        cx.flush();
         respond_user_inputs(&host)
     };
     assert!(answer("", cx).is_empty());
@@ -1739,8 +1730,9 @@ fn an_optional_question_is_submitted_empty(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui::test]
-fn queue_edit_waits_for_host_removal_and_in_flight_actions_are_disabled(cx: &mut TestAppContext) {
+#[test]
+fn queue_edit_waits_for_host_removal_and_in_flight_actions_are_disabled() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     let session_id = status.session_id.clone();
     status.queued_messages = vec![queued(
@@ -1750,14 +1742,13 @@ fn queue_edit_waits_for_host_removal_and_in_flight_actions_are_disabled(cx: &mut
         Some(u64::MAX),
     )];
     host.seed_status(status.clone());
-    cx.run_until_parked();
-    let (composer, cx) = cx.add_window_view(|window, cx| {
-        Composer::new(host.store.clone(), Some(session_id), window, cx)
-    });
-    cx.simulate_resize(gpui::size(px(1024.), px(768.)));
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.flush();
+    let (composer, cx) =
+        cx.mount(|window, cx| Composer::new(host.store.clone(), Some(session_id), window, cx));
+    cx.resize(fuju::Size::new(1024., 768.));
+    cx.set_reduce_motion(true);
     draw(cx);
-    let send = |cx: &mut VisualTestContext| {
+    let send = |cx: &mut Driver| {
         click_draw(cx, "send-message");
         sent_texts(&host)
     };
@@ -1774,7 +1765,7 @@ fn queue_edit_waits_for_host_removal_and_in_flight_actions_are_disabled(cx: &mut
     );
     status.queued_messages[0].editable = true;
     host.seed_status(status.clone());
-    cx.run_until_parked();
+    cx.flush();
     draw(cx);
     click_draw(cx, "queue-drop-7");
     assert!(
@@ -1782,12 +1773,12 @@ fn queue_edit_waits_for_host_removal_and_in_flight_actions_are_disabled(cx: &mut
             .then_some(()))
         .is_empty()
     );
-    assert!(cx.debug_bounds("queued-row-7").is_some());
+    assert!(cx.bounds("queued-row-7").is_some());
     status.queued_messages.clear();
     host.seed_status(status.clone());
-    cx.run_until_parked();
+    cx.flush();
     draw(cx);
-    assert!(cx.debug_bounds("queue-drop-7").is_none());
+    assert!(cx.bounds("queue-drop-7").is_none());
     assert_eq!(
         send(cx),
         ["Keep this queued until the host accepts the edit"]
@@ -1798,13 +1789,13 @@ fn queue_edit_waits_for_host_removal_and_in_flight_actions_are_disabled(cx: &mut
     message.attachments = attachments.map(String::from).to_vec();
     status.queued_messages.push(message);
     host.seed_status(status.clone());
-    cx.run_until_parked();
+    cx.flush();
     draw(cx);
-    assert!(cx.debug_bounds("queued-attachments-9").is_some());
+    assert!(cx.bounds("queued-attachments-9").is_some());
     click_draw(cx, "queue-drop-9");
     status.queued_messages.clear();
     host.seed_status(status.clone());
-    cx.run_until_parked();
+    cx.flush();
     draw(cx);
     let _ = host.drain_outgoing();
     click_draw(cx, "send-message");
@@ -1817,45 +1808,39 @@ fn queue_edit_waits_for_host_removal_and_in_flight_actions_are_disabled(cx: &mut
         .queued_messages
         .push(queued(8, true, "Queued text", None));
     host.seed_status(status.clone());
-    cx.run_until_parked();
+    cx.flush();
     draw(cx);
     click_draw(cx, "queue-drop-8");
     focus_composer(&composer, cx);
-    cx.simulate_input("New draft while the drop is pending");
-    cx.run_until_parked();
+    cx.type_text("New draft while the drop is pending");
+    cx.flush();
     status.queued_messages.clear();
     host.seed_status(status);
-    cx.run_until_parked();
+    cx.flush();
     draw(cx);
     assert_eq!(send(cx), ["New draft while the drop is pending"]);
 }
 
-#[gpui::test]
-fn dragging_a_queued_row_moves_it_in_the_host_queue(cx: &mut TestAppContext) {
+#[test]
+fn dragging_a_queued_row_moves_it_in_the_host_queue() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     let session_id = Some(status.session_id.clone());
     status.queued_messages = (1..=3)
         .map(|id| queued(id, true, &format!("Queued {id}"), None))
         .collect();
     host.seed_status(status);
-    cx.run_until_parked();
+    cx.flush();
     let (_composer, cx) = composer_view(&host.store, session_id, cx);
-    let left = gpui::MouseButton::Left;
-    let drag = |cx: &mut VisualTestContext, id: u64, to: gpui::Point<gpui::Pixels>| {
-        let start = cx
-            .debug_bounds(format!("queued-row-{id}").leak())
-            .unwrap()
-            .center();
-        cx.simulate_mouse_down(start, left, Modifiers::default());
-        cx.simulate_mouse_move(
-            start + gpui::point(px(0.), px(8.)),
-            left,
-            Modifiers::default(),
-        );
+    let left = crate::scene::PointerButton::Primary;
+    let drag = |cx: &mut Driver, id: u64, to: fuju::Point| {
+        let start = cx.bounds(&format!("queued-row-{id}")).unwrap().center();
+        cx.press(start, left, Modifiers::default());
+        cx.move_to(start + fuju::Point::new(0., 8.), Modifiers::default());
         draw(cx);
-        cx.simulate_mouse_move(to, left, Modifiers::default());
+        cx.move_to(to, Modifiers::default());
         draw(cx);
-        cx.simulate_mouse_up(to, left, Modifiers::default());
+        cx.release(to, left, Modifiers::default());
         draw(cx);
     };
     let moves = || {
@@ -1865,21 +1850,22 @@ fn dragging_a_queued_row_moves_it_in_the_host_queue(cx: &mut TestAppContext) {
         })
     };
 
-    let first = cx.debug_bounds("queued-row-1").unwrap();
-    drag(cx, 3, gpui::point(first.center().x, first.top() + px(2.)));
+    let first = cx.bounds("queued-row-1").unwrap();
+    drag(cx, 3, fuju::Point::new(first.center().x, first.y + 2.));
     assert_eq!(moves(), [(3, Some(1))]);
 
-    let last = cx.debug_bounds("queued-row-3").unwrap();
-    drag(cx, 1, gpui::point(last.center().x, last.bottom() - px(2.)));
+    let last = cx.bounds("queued-row-3").unwrap();
+    drag(cx, 1, fuju::Point::new(last.center().x, last.bottom() - 2.));
     assert_eq!(moves(), [(1, None)]);
 
-    let second = cx.debug_bounds("queued-row-2").unwrap().center();
+    let second = cx.bounds("queued-row-2").unwrap().center();
     drag(cx, 2, second);
     assert!(moves().is_empty(), "a row dropped in place stays");
 }
 
-#[gpui::test]
-fn an_at_thread_is_written_into_the_message_as_a_link(cx: &mut TestAppContext) {
+#[test]
+fn an_at_thread_is_written_into_the_message_as_a_link() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     let session_id = status.session_id.clone();
     status.control = Some(tcode_protocol::ControlStatus {
@@ -1892,24 +1878,23 @@ fn an_at_thread_is_written_into_the_message_as_a_link(cx: &mut TestAppContext) {
     other.title = "Release notes".into();
     host.seed_index(Vec::new(), vec![other]);
     host.seed_status(status);
-    cx.run_until_parked();
+    cx.flush();
     let (_composer, cx) = composer_view(&host.store, Some(session_id), cx);
-    cx.simulate_input("@release");
+    cx.type_text("@release");
     draw_settled(cx);
     click_draw(cx, "menu-row-0");
-    cx.simulate_input("go");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    cx.type_text("go");
+    cx.keys("enter");
+    cx.flush();
     assert_eq!(
         sent_texts(&host),
         ["[@Release notes](tcode-thread://release-thread) go"]
     );
 }
 
-#[gpui::test]
-fn settled_threads_a_title_names_are_offered_only_after_their_last_row_is_opened(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn settled_threads_a_title_names_are_offered_only_after_their_last_row_is_opened() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     let session_id = status.session_id.clone();
     status.control = Some(tcode_protocol::ControlStatus {
@@ -1927,10 +1912,10 @@ fn settled_threads_a_title_names_are_offered_only_after_their_last_row_is_opened
     settled.settled_at = Some(1);
     host.seed_index(Vec::new(), vec![thread("release-thread", "Release notes")]);
     host.seed_status(status);
-    cx.run_until_parked();
+    cx.flush();
     let (composer, cx) = composer_view(&host.store, Some(session_id), cx);
-    cx.simulate_input("@release");
-    cx.run_until_parked();
+    cx.type_text("@release");
+    cx.flush();
     let (asked, _) = host
         .queries()
         .into_iter()
@@ -1947,10 +1932,10 @@ fn settled_threads_a_title_names_are_offered_only_after_their_last_row_is_opened
     );
     draw_settled(cx);
 
-    let enter = |cx: &mut VisualTestContext| {
+    let enter = |cx: &mut Driver| {
         cx.update(|window, cx| {
             window.dispatch_action(
-                Box::new(gpui_base::input::Enter {
+                Box::new(crate::widgets::input::Enter {
                     secondary: false,
                     shift: false,
                 }),
@@ -1959,26 +1944,25 @@ fn settled_threads_a_title_names_are_offered_only_after_their_last_row_is_opened
         });
         draw_settled(cx);
     };
-    cx.simulate_keystrokes("down");
+    cx.keys("down");
     enter(cx);
     assert_eq!(
         composer.read_with(cx, |composer, cx| composer.input.read(cx).value()),
         "@release"
     );
     enter(cx);
-    cx.simulate_input("go");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    cx.type_text("go");
+    cx.keys("enter");
+    cx.flush();
     assert_eq!(
         sent_texts(&host),
         ["[@Release plan](tcode-thread://release-plan) go"]
     );
 }
 
-#[gpui::test]
-fn an_at_agent_mention_inserts_an_agent_link_without_changing_the_threads_model(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn an_at_agent_mention_inserts_an_agent_link_without_changing_the_threads_model() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     let session_id = status.session_id.clone();
     status.provider = ProviderKind::ClaudeCode;
@@ -2016,19 +2000,19 @@ fn an_at_agent_mention_inserts_an_agent_link_without_changing_the_threads_model(
         })),
     );
     host.seed_status(status.clone());
-    cx.run_until_parked();
+    cx.flush();
 
     let (_composer, cx) = composer_view(&host.store, Some(session_id), cx);
-    cx.simulate_input("@g");
+    cx.type_text("@g");
     draw_settled(cx);
-    assert!(cx.debug_bounds("menu-row-0").is_none());
+    assert!(cx.bounds("menu-row-0").is_none());
 
-    cx.simulate_input("pt");
+    cx.type_text("pt");
     draw_settled(cx);
     click_draw(cx, "menu-row-0");
-    cx.simulate_input("review");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    cx.type_text("review");
+    cx.keys("enter");
+    cx.flush();
 
     assert_eq!(
         sent_texts(&host),
@@ -2046,14 +2030,15 @@ fn an_at_agent_mention_inserts_an_agent_link_without_changing_the_threads_model(
         tools_offered: false,
     });
     host.seed_status(status);
-    cx.run_until_parked();
-    cx.simulate_input("@gpt");
+    cx.flush();
+    cx.type_text("@gpt");
     draw_settled(cx);
-    assert!(cx.debug_bounds("menu-row-0").is_none());
+    assert!(cx.bounds("menu-row-0").is_none());
 }
 
-#[gpui::test]
-fn at_agent_mentions_respect_control_scope_and_collaborations(cx: &mut TestAppContext) {
+#[test]
+fn at_agent_mentions_respect_control_scope_and_collaborations() {
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_core::collaboration::{Collaboration, CollaborationMember, ModelRef};
     use tcode_core::control::{AgentGrant, AgentScope, ModelGrant};
 
@@ -2109,24 +2094,24 @@ fn at_agent_mentions_respect_control_scope_and_collaborations(cx: &mut TestAppCo
         })),
     );
     host.seed_status(status.clone());
-    cx.run_until_parked();
+    cx.flush();
 
     let (_composer, cx) = composer_view(&host.store, Some(session_id), cx);
-    cx.simulate_input("@opus");
+    cx.type_text("@opus");
     draw_settled(cx);
-    assert!(cx.debug_bounds("menu-row-0").is_none());
+    assert!(cx.bounds("menu-row-0").is_none());
 
-    cx.simulate_keystrokes("secondary-a backspace");
-    cx.simulate_input("@mini");
+    cx.keys("secondary-a backspace");
+    cx.type_text("@mini");
     draw_settled(cx);
-    assert!(cx.debug_bounds("menu-row-0").is_none());
+    assert!(cx.bounds("menu-row-0").is_none());
 
-    cx.simulate_keystrokes("secondary-a backspace");
-    cx.simulate_input("@gpt");
+    cx.keys("secondary-a backspace");
+    cx.type_text("@gpt");
     draw_settled(cx);
     click_draw(cx, "menu-row-0");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    cx.keys("enter");
+    cx.flush();
     assert_eq!(
         sent_texts(&host),
         ["[@GPT-5.4](tcode-agent://codex/gpt-5.4)"]
@@ -2159,26 +2144,27 @@ fn at_agent_mentions_respect_control_scope_and_collaborations(cx: &mut TestAppCo
     host.seed_settings(settings);
     status.collaboration_id = Some("team".into());
     host.seed_status(status);
-    cx.run_until_parked();
+    cx.flush();
 
-    cx.simulate_input("@opus");
+    cx.type_text("@opus");
     draw_settled(cx);
-    assert!(cx.debug_bounds("menu-row-0").is_none());
+    assert!(cx.bounds("menu-row-0").is_none());
 
-    cx.simulate_keystrokes("secondary-a backspace");
-    cx.simulate_input("@gpt");
+    cx.keys("secondary-a backspace");
+    cx.type_text("@gpt");
     draw_settled(cx);
     click_draw(cx, "menu-row-0");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    cx.keys("enter");
+    cx.flush();
     assert_eq!(
         sent_texts(&host),
         ["[@GPT-5.4 Mini](tcode-agent://codex/gpt-5.4-mini)"]
     );
 }
 
-#[gpui::test]
-fn a_dual_thread_may_mention_any_agent_and_leaves_effort_to_its_scheme(cx: &mut TestAppContext) {
+#[test]
+fn a_dual_thread_may_mention_any_agent_and_leaves_effort_to_its_scheme() {
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_protocol::{DualSeat, DualStatus};
 
     let (host, mut status) = attach(cx);
@@ -2237,15 +2223,16 @@ fn a_dual_thread_may_mention_any_agent_and_leaves_effort_to_its_scheme(cx: &mut 
     });
     let (_composer, cx) = composer_on(&host, status, cx);
 
-    assert!(cx.debug_bounds("traits-chip").is_none());
-    assert!(cx.debug_bounds("permission-chip").is_some());
-    cx.simulate_input("@third");
+    assert!(cx.bounds("traits-chip").is_none());
+    assert!(cx.bounds("permission-chip").is_some());
+    cx.type_text("@third");
     draw_settled(cx);
-    assert!(cx.debug_bounds("menu-row-0").is_some());
+    assert!(cx.bounds("menu-row-0").is_some());
 }
 
-#[gpui::test]
-fn a_mention_is_one_chip_the_caret_steps_over_and_one_backspace_takes(cx: &mut TestAppContext) {
+#[test]
+fn a_mention_is_one_chip_the_caret_steps_over_and_one_backspace_takes() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     let session_id = status.session_id.clone();
     status.control = Some(tcode_protocol::ControlStatus {
@@ -2258,15 +2245,15 @@ fn a_mention_is_one_chip_the_caret_steps_over_and_one_backspace_takes(cx: &mut T
     other.title = "Release notes".into();
     host.seed_index(Vec::new(), vec![other]);
     host.seed_status(status);
-    cx.run_until_parked();
+    cx.flush();
     let (composer, cx) = composer_view(&host.store, Some(session_id), cx);
-    cx.simulate_input("@release");
+    cx.type_text("@release");
     draw_settled(cx);
     click_draw(cx, "menu-row-0");
     draw_settled(cx);
 
     let input = composer.read_with(cx, |composer, _| composer.input.clone());
-    let chips = |cx: &mut VisualTestContext| {
+    let chips = |cx: &mut Driver| {
         input.read_with(cx, |state, _| {
             state
                 .tokens()
@@ -2292,14 +2279,14 @@ fn a_mention_is_one_chip_the_caret_steps_over_and_one_backspace_takes(cx: &mut T
         "the written link shows as one chip"
     );
 
-    cx.simulate_keystrokes("left left");
+    cx.keys("left left");
     assert_eq!(
         input.read_with(cx, |state, _| state.selected_range()),
         0..0,
         "the caret steps over the chip, never into it"
     );
 
-    cx.simulate_keystrokes("right right backspace backspace");
+    cx.keys("right right backspace backspace");
     draw_settled(cx);
     assert_eq!(
         input.read_with(cx, |state, _| state.value().to_string()),
@@ -2309,8 +2296,9 @@ fn a_mention_is_one_chip_the_caret_steps_over_and_one_backspace_takes(cx: &mut T
     assert!(chips(cx).is_empty());
 }
 
-#[gpui::test]
-fn an_at_project_is_written_as_a_project_link(cx: &mut TestAppContext) {
+#[test]
+fn an_at_project_is_written_as_a_project_link() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     let session_id = status.session_id.clone();
     status.control = Some(tcode_protocol::ControlStatus {
@@ -2326,18 +2314,19 @@ fn an_at_project_is_written_as_a_project_link(cx: &mut TestAppContext) {
         Vec::new(),
     );
     host.seed_status(status);
-    cx.run_until_parked();
+    cx.flush();
     let (_composer, cx) = composer_view(&host.store, Some(session_id), cx);
-    cx.simulate_input("@ledger");
+    cx.type_text("@ledger");
     draw_settled(cx);
     click_draw(cx, "menu-row-0");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    cx.keys("enter");
+    cx.flush();
     assert_eq!(sent_texts(&host), ["[@Ledger](tcode-project://app)"]);
 }
 
-#[gpui::test]
-fn an_at_collaboration_is_written_as_the_preset_for_the_agent_to_dispatch(cx: &mut TestAppContext) {
+#[test]
+fn an_at_collaboration_is_written_as_the_preset_for_the_agent_to_dispatch() {
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_core::collaboration::{Collaboration, CollaborationMember, ModelRef};
 
     let (host, mut status) = attach(cx);
@@ -2373,23 +2362,22 @@ fn an_at_collaboration_is_written_as_the_preset_for_the_agent_to_dispatch(cx: &m
         ..tcode_core::settings::Settings::default()
     });
     host.seed_status(status);
-    cx.run_until_parked();
+    cx.flush();
     let (_composer, cx) = composer_view(&host.store, Some(session_id), cx);
-    cx.simulate_input("@delivery");
+    cx.type_text("@delivery");
     draw_settled(cx);
     click_draw(cx, "menu-row-0");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    cx.keys("enter");
+    cx.flush();
     assert_eq!(
         sent_texts(&host),
         ["[@Delivery panel](tcode-agent://collab/delivery)"]
     );
 }
 
-#[gpui::test]
-fn draft_composer_follows_host_edits_across_live_cached_and_committed_states(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn draft_composer_follows_host_edits_across_live_cached_and_committed_states() {
+    let cx = &mut crate::test_frames::Driver::new();
     let mut env = two_accounts(cx, "draft-sync");
     let draft_id = env.session_id.clone();
     let store = env.live.store.clone();
@@ -2402,7 +2390,7 @@ fn draft_composer_follows_host_edits_across_live_cached_and_committed_states(
         .expect("draft project id");
     let (composer, cx) = composer_view(&store, Some(draft_id.clone()), cx);
 
-    let set_remote = |env: &mut DraftHost, cx: &mut VisualTestContext, text: &str| {
+    let set_remote = |env: &mut DraftHost, cx: &mut Driver, text: &str| {
         let link = env.live.driver.link.clone();
         env.live
             .driver
@@ -2421,7 +2409,7 @@ fn draft_composer_follows_host_edits_across_live_cached_and_committed_states(
         });
         draw_settled(cx);
     };
-    let switch_to = |env: &mut DraftHost, cx: &mut VisualTestContext, id: &str| {
+    let switch_to = |env: &mut DraftHost, cx: &mut Driver, id: &str| {
         store.update(cx, |store, cx| store.show_alone(id.to_owned(), cx));
         composer.update(cx, |c, cx| c.set_session(Some(id.to_owned()), cx));
         env.live.wait_until(cx, "draft status", |cx| {
@@ -2481,8 +2469,9 @@ fn draft_composer_follows_host_edits_across_live_cached_and_committed_states(
     env.live.shutdown(cx);
 }
 
-#[gpui::test]
-fn draft_composer_ignores_stale_host_echoes_while_typing(cx: &mut TestAppContext) {
+#[test]
+fn draft_composer_ignores_stale_host_echoes_while_typing() {
+    let cx = &mut crate::test_frames::Driver::new();
     let (host, mut status) = attach(cx);
     status.draft = true;
     let session_id = status.session_id.clone();
@@ -2491,7 +2480,7 @@ fn draft_composer_ignores_stale_host_echoes_while_typing(cx: &mut TestAppContext
     meta.draft_text = Some(String::new());
     host.seed_index(Vec::new(), vec![meta.clone()]);
     host.seed_status(status);
-    cx.run_until_parked();
+    cx.flush();
     let (composer, cx) = composer_view(&host.store, Some(session_id), cx);
 
     let take_draft_saves = || {
@@ -2518,31 +2507,30 @@ fn draft_composer_ignores_stale_host_echoes_while_typing(cx: &mut TestAppContext
         );
     };
 
-    cx.simulate_input("h");
+    cx.type_text("h");
     let first = take_save_ids();
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].1, "h");
 
-    cx.simulate_input("ello");
+    cx.type_text("ello");
     assert!(take_draft_saves().is_empty());
 
-    cx.background_executor
-        .advance_clock(DRAFT_SAVE_PAUSE + Duration::from_millis(50));
-    cx.run_until_parked();
+    cx.advance(DRAFT_SAVE_PAUSE + Duration::from_millis(50));
+    cx.flush();
     let second = take_save_ids();
     assert_eq!(second.len(), 1);
     assert_eq!(second[0].1, "hello");
 
     host.ack(first[0].0, Ok(CommandResponse::Unit));
     host.ack(second[0].0, Ok(CommandResponse::Unit));
-    cx.run_until_parked();
+    cx.flush();
     for (remote_text, expected) in [
         ("h", "hello"),
         ("hello", "hello"),
         ("hello from peer", "hello from peer"),
     ] {
         upsert(remote_text);
-        cx.run_until_parked();
+        cx.flush();
         paint(cx);
         assert_eq!(field_text(&composer, cx), expected);
     }

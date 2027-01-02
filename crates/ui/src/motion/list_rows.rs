@@ -3,10 +3,7 @@ use std::{collections::HashMap, ops::Range, rc::Rc, time::Duration};
 
 use crate::motion::Instant;
 
-use gpui::{
-    AvailableSpace, Bounds, ContentMask, Element, GlobalElementId, InspectorElementId, LayoutId,
-    Style, point, relative, size,
-};
+use crate::scene::Control;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Arrival {
@@ -172,8 +169,8 @@ impl<A: Copy, V> ListRows<A, V> {
         (left(Attach::Above), left(Attach::Below))
     }
 
-    pub(crate) fn settle(&mut self, window: &mut Window, cx: &App) -> Vec<u64> {
-        let now = cx.background_executor().now();
+    pub(crate) fn settle(&mut self, window: &mut Surface, cx: &ClientUi) -> Vec<u64> {
+        let now = cx.clock().now();
         self.enter();
         let mut ended = std::mem::take(&mut self.ended);
         self.arrivals.retain(|key, arrived| {
@@ -213,12 +210,12 @@ impl<A: Copy, V> ListRows<A, V> {
         new: &[u64],
         mut arrives: impl FnMut(usize, Arrival) -> Option<A>,
         mut left: impl FnMut(usize) -> Option<V>,
-        cx: &App,
+        cx: &ClientUi,
     ) {
         if cx.reduce_motion() || old == new {
             return;
         }
-        let at = cx.background_executor().now();
+        let at = cx.clock().now();
         let Changes {
             arrived,
             left: gone,
@@ -235,11 +232,11 @@ impl<A: Copy, V> ListRows<A, V> {
         }
     }
 
-    pub(crate) fn around(&self, key: u64, cx: &App) -> Around<V>
+    pub(crate) fn around(&self, key: u64, cx: &ClientUi) -> Around<V>
     where
         V: Clone,
     {
-        let now = cx.background_executor().now();
+        let now = cx.clock().now();
         let (above, below) = self.leaving(key, now);
         let owned = |left: Vec<Left<'_, V>>| {
             left.into_iter()
@@ -255,14 +252,14 @@ impl<A: Copy, V> ListRows<A, V> {
 
     pub(crate) fn settle_list(
         &mut self,
-        list: &gpui::ListState,
+        list: &crate::scene::RowList,
         keys: &[u64],
-        window: &mut Window,
-        cx: &App,
+        window: &mut Surface,
+        cx: &ClientUi,
     ) {
         for key in self.settle(window, cx) {
             if let Some(index) = keys.iter().position(|row| *row == key) {
-                list.remeasure_items(index..index + 1);
+                list.remeasure_rows(index..index + 1);
             }
         }
     }
@@ -280,17 +277,17 @@ impl<V> Around<V> {
         id: &'static str,
         key: u64,
         rest: Glide,
-        content: impl IntoElement,
-        mut build: impl FnMut(&V, &mut Window) -> AnyElement,
-        window: &mut Window,
-    ) -> AnyElement {
+        content: impl IntoWidget,
+        mut build: impl FnMut(&V, &mut Surface) -> Widget,
+        window: &mut Surface,
+    ) -> Widget {
         let glide = self.entering.map_or(rest, Glide::Enter);
         if self.entering.is_none() && self.above.is_empty() && self.below.is_empty() {
-            return RowGlide::new((id, key), glide, content).into_any_element();
+            return RowGlide::new((id, key), glide, content).widget();
         }
         window.request_animation_frame();
-        let mut fold = |(key, value, progress): (u64, V, f32), window: &mut Window| {
-            RowGlide::leaving((id, key), progress, build(&value, window)).into_any_element()
+        let mut fold = |(key, value, progress): (u64, V, f32), window: &mut Surface| {
+            RowGlide::leaving((id, key), progress, build(&value, window)).widget()
         };
         let above: Vec<_> = self
             .above
@@ -303,12 +300,12 @@ impl<V> Around<V> {
             .map(|left| fold(left, window))
             .collect();
         kids!(
-            div().w_full().flex().flex_col(),
+            block().fill_width().vertical(),
             ..above,
             RowGlide::new((id, key), glide, content),
             ..below
         )
-        .into_any_element()
+        .widget()
     }
 }
 
@@ -399,11 +396,11 @@ pub(crate) enum Glide {
 }
 
 pub(crate) struct RowGlide {
-    id: ElementId,
+    id: ViewKey,
     glide: Glide,
     owner: Option<Owner>,
-    withheld: Pixels,
-    child: AnyElement,
+    withheld: f32,
+    child: Widget,
 }
 
 struct Owner {
@@ -412,11 +409,10 @@ struct Owner {
 }
 
 impl RowGlide {
-    pub(crate) fn new(id: impl Into<ElementId>, glide: Glide, child: impl IntoElement) -> Self {
-        let child = div()
-            .w_full()
-            .flex()
-            .flex_col()
+    pub(crate) fn new(id: impl Into<ViewKey>, glide: Glide, child: impl IntoWidget) -> Self {
+        let child = block()
+            .fill_width()
+            .vertical()
             .when_some(
                 match glide {
                     Glide::Enter(progress) | Glide::Leave(progress) if progress < 1. => {
@@ -427,17 +423,17 @@ impl RowGlide {
                 |child, progress| child.opacity(opacity(progress)),
             )
             .child(child)
-            .into_any_element();
+            .widget();
         Self {
             id: id.into(),
             glide,
             owner: None,
-            withheld: px(0.),
+            withheld: 0.,
             child,
         }
     }
 
-    pub(crate) fn withheld(mut self, withheld: Pixels) -> Self {
+    pub(crate) fn withheld(mut self, withheld: f32) -> Self {
         self.withheld = withheld;
         self
     }
@@ -451,36 +447,11 @@ impl RowGlide {
         self
     }
 
-    fn measured<R>(
-        &self,
-        global_id: &GlobalElementId,
-        window: &mut Window,
-        f: impl FnOnce(&mut Measured) -> R,
-    ) -> R {
-        match &self.owner {
-            Some(owner) => {
-                let mut state = owner.measured.get();
-                let result = f(&mut state);
-                owner.measured.set(state);
-                result
-            }
-            None => window.with_element_state(global_id, |state, _| {
-                let mut state: Measured = state.unwrap_or_default();
-                let result = f(&mut state);
-                (result, state)
-            }),
-        }
-    }
-
-    pub(crate) fn leaving(
-        id: impl Into<ElementId>,
-        progress: f32,
-        child: impl IntoElement,
-    ) -> Self {
+    pub(crate) fn leaving(id: impl Into<ViewKey>, progress: f32, child: impl IntoWidget) -> Self {
         Self::new(
             id,
             Glide::Leave(progress),
-            kids!(div().relative().w_full(), child, super::shield()),
+            kids!(block().fill_width(), child, super::shield()),
         )
     }
 }
@@ -492,44 +463,42 @@ fn opacity(progress: f32) -> f32 {
 
 #[derive(Clone, Copy, Default)]
 struct Measured {
-    height: Option<Pixels>,
+    height: Option<f32>,
     content: Option<u64>,
-    target: Option<Pixels>,
-    aim: Pixels,
+    target: Option<f32>,
+    aim: f32,
     retarget: bool,
     gliding: bool,
     scope: Option<u64>,
-    run: Option<(Pixels, Instant)>,
+    run: Option<(f32, Instant)>,
 }
 
-pub(crate) enum GlideLayout {
-    Plain,
-    Clipped { lift: Pixels, clip: bool },
+fn measure<R>(measured: &std::cell::Cell<Measured>, change: impl FnOnce(&mut Measured) -> R) -> R {
+    let mut state = measured.get();
+    let result = change(&mut state);
+    measured.set(state);
+    result
 }
 
-impl Element for RowGlide {
-    crate::element_head!(GlideLayout, (), this => Some(this.id.clone()));
-
-    fn request_layout(
-        &mut self,
-        global_id: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, GlideLayout) {
-        let global_id = global_id.expect("RowGlide has an id");
+impl Control for RowGlide {
+    fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
+        let measured = self
+            .owner
+            .as_ref()
+            .map_or_else(|| window.remember(self.id.clone()), |o| o.measured.clone());
+        let owner = window.current_projection().clone();
         let height = match self.glide {
             Glide::Rest => None,
             Glide::Height { .. } if cx.reduce_motion() => None,
             Glide::Height { scope } => {
-                let state = self.measured(global_id, window, |state| {
+                let state = measure(&measured, |state| {
                     if state.scope != Some(scope) {
                         state.run = None;
                     }
                     state.scope = Some(scope);
                     *state
                 });
-                let now = cx.background_executor().now();
+                let now = cx.clock().now();
                 state.height.map(|height| {
                     let shown = match state.run {
                         Some((from, at)) => {
@@ -542,14 +511,14 @@ impl Element for RowGlide {
                         }
                         None => height,
                     };
-                    (shown, px(0.))
+                    (shown, 0.)
                 })
             }
             Glide::Enter(progress) | Glide::Leave(progress) => {
                 let withheld = self.withheld;
-                let measured = self.measured(global_id, window, |state| {
+                let measured = measure(&measured, |state| {
                     let shown = state.height.unwrap_or_default() - withheld;
-                    state.aim = shown.max(px(0.)) * progress;
+                    state.aim = shown.max(0.) * progress;
                     state.height.map(|_| state.aim)
                 });
                 match (measured, self.glide) {
@@ -559,8 +528,8 @@ impl Element for RowGlide {
             }
             Glide::Tail { content } => {
                 let withheld = self.withheld;
-                let held = withheld > px(0.);
-                let state = self.measured(global_id, window, |state| {
+                let held = withheld > 0.;
+                let state = measure(&measured, |state| {
                     if state.content.is_some_and(|seen| seen != content) {
                         state.retarget = true;
                     }
@@ -571,126 +540,65 @@ impl Element for RowGlide {
                     *state
                 });
                 match (state.height, state.target) {
-                    (Some(measured), Some(target)) if state.retarget || state.gliding || held => {
+                    (Some(actual), Some(target)) if state.retarget || state.gliding || held => {
                         let aim = (target - withheld).max(state.aim).min(target);
                         let clock =
                             super::Clock::from(self.owner.as_ref().map(|owner| &owner.motion));
                         let (glided, settled) =
                             clock.glide("tail", aim, &super::Curve::STEP, window, cx);
-                        self.measured(global_id, window, |state| {
+                        measure(&measured, |state| {
                             state.aim = aim;
                             state.gliding = !settled || held;
                         });
-                        Some(((glided + measured - target).max(px(0.)), px(0.)))
+                        Some(((glided + actual - target).max(0.), 0.))
                     }
                     _ => None,
                 }
             }
         };
-        match height {
-            None => (self.child.request_layout(window, cx), GlideLayout::Plain),
-            Some((height, lift)) => {
-                let mut style = Style::default();
-                style.size.width = relative(1.).into();
-                style.size.height = height.into();
-                (
-                    window.request_layout(style, None, cx),
-                    GlideLayout::Clipped { lift, clip: true },
-                )
-            }
-        }
-    }
-
-    fn prepaint(
-        &mut self,
-        global_id: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        layout: &mut GlideLayout,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let lift = match layout {
-            GlideLayout::Plain => {
-                self.child.prepaint(window, cx);
-                if self.owner.is_some()
-                    || matches!(
-                        self.glide,
-                        Glide::Tail { .. } | Glide::Leave(_) | Glide::Height { .. }
-                    )
-                {
-                    let size = bounds.size;
-                    self.measured(global_id.expect("RowGlide has an id"), window, |state| {
-                        state.height = Some(size.height);
-                        state.target = Some(size.height);
-                        state.aim = size.height;
-                        state.retarget = false;
-                        state.gliding = false;
-                    });
+        let glide = self.glide;
+        let held = self.withheld > 0.;
+        let keep = self.owner.is_some() || !matches!(glide, Glide::Rest);
+        let content = block()
+            .fill_width()
+            .fixed()
+            .child(self.child)
+            .on_layout(move |bounds, _, cx| {
+                if !keep {
+                    return;
                 }
-                return;
-            }
-            GlideLayout::Clipped { lift, .. } => *lift,
-        };
-        let measured = self
-            .child
-            .layout_as_root(
-                size(
-                    AvailableSpace::Definite(bounds.size.width),
-                    AvailableSpace::MinContent,
-                ),
-                window,
-                cx,
-            )
-            .height;
-        let now = cx.background_executor().now();
-        let height_glide = matches!(self.glide, Glide::Height { .. });
-        let held = self.withheld > px(0.);
-        let moved = self.measured(global_id.expect("RowGlide has an id"), window, |state| {
-            let mut moved = state.height != Some(measured);
-            if height_glide && moved && state.height.is_some() {
-                state.run = Some((bounds.size.height, now));
-            }
-            state.height = Some(measured);
-            if state.retarget || held {
-                moved |= state.target != Some(measured);
-                state.target = Some(measured);
-                state.retarget = false;
-                state.gliding = true;
-            }
-            moved
-        });
-        if moved {
-            window.request_animation_frame();
-        }
-        let clip =
-            !matches!(self.glide, Glide::Height { .. }) || bounds.size.height + px(0.5) < measured;
-        if let GlideLayout::Clipped { clip: clipped, .. } = layout {
-            *clipped = clip;
-        }
-        window.with_content_mask(clip.then_some(ContentMask { bounds }), |window| {
-            self.child
-                .prepaint_at(bounds.origin + point(px(0.), lift), window, cx);
-        });
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        layout: &mut GlideLayout,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        match layout {
-            GlideLayout::Plain => self.child.paint(window, cx),
-            GlideLayout::Clipped { clip, .. } => {
-                window.with_content_mask(clip.then_some(ContentMask { bounds }), |window| {
-                    self.child.paint(window, cx);
-                });
-            }
+                let actual = bounds.height;
+                let mut state = measured.get();
+                let moved = state.height != Some(actual);
+                if let Some((shown, _)) = height {
+                    if moved && state.height.is_some() && matches!(glide, Glide::Height { .. }) {
+                        state.run = Some((shown, cx.clock().now()));
+                    }
+                    if state.retarget || held {
+                        state.target = Some(actual);
+                        state.retarget = false;
+                        state.gliding = true;
+                    }
+                } else {
+                    state.target = Some(actual);
+                    state.aim = actual;
+                    state.retarget = false;
+                    state.gliding = false;
+                }
+                state.height = Some(actual);
+                measured.set(state);
+                if moved && height.is_some() {
+                    owner.redraw(cx);
+                }
+            })
+            .widget();
+        let mut wrapper = block().id(self.id).fill_width().fixed();
+        if let Some((shown, lift)) = height {
+            wrapper = wrapper.height(shown).clip();
+            wrapper
+                .child(content.positioned(move |at, _, _| at.translate(fuju::Point::new(0., lift))))
+        } else {
+            wrapper.child(content)
         }
     }
 }

@@ -7,13 +7,11 @@ rustflags = ["-C", "target-feature=+crt-static"]
 rustflags = ["-C", "target-feature=+crt-static"]
 
 [alias]
-platform-tests = "nextest run -p tcode-services -p agent -p term -p computer-use-mcp -p tcode-traverse -p tcode-speech --tests"
+platform-tests = "nextest run -p tcode-services -p agent -p term -p computer-use-mcp -p tcode-traverse -p tcode-speech -p fuju -p tcode-ui -p tcode --tests"
 
 [env]
 MACOSX_DEPLOYMENT_TARGET = "27.0"
 IPHONEOS_DEPLOYMENT_TARGET = "27.0"
-# GPUI lays out and paints the element tree recursively. The app does it on its
-# 8 MiB main thread (crates/app/build.rs); a test's thread gets the same.
 RUST_MIN_STACK = "8388608"
 # The speech engine's C++ is compiled for a processor family, not for the one
 # that happens to build it, and on Windows against the static C runtime the
@@ -35,4 +33,4 @@ zstd-safe = { opt-level = 3 }
 zstd-sys = { opt-level = 3 }
 turso_core = { opt-level = 3 }
 turso_parser = { opt-level = 3 }
-gpui-fast = { opt-level = 1 }
+fuju = { opt-level = 1 }

@@ -1,6 +1,7 @@
-# Rust resolves these callbacks and the preview host by name through JNI.
--keepclassmembers class com.tryanks.tcode.GpuiActivity {
-    public *** gpui*(...);
+-keep class rs.fuju.FujuInput { *; }
+-keep class rs.fuju.FujuClipboard { *; }
+-keepclassmembers class com.tryanks.tcode.TcodeActivity {
+    public *** tcode*(...);
     public com.tryanks.tcode.PreviewHost previewHost;
 }
 -keep class com.tryanks.tcode.PreviewHost {

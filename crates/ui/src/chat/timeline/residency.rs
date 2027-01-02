@@ -125,7 +125,7 @@ impl TimelineView {
     pub(in crate::chat) fn sync_markdown_residency(
         &mut self,
         one_shot_row_target: Option<usize>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let running = self
             .workspace_store
@@ -243,14 +243,14 @@ impl TimelineView {
             if row == range.end {
                 range.end += 1;
             } else {
-                self.list_state.remeasure_items(range);
+                self.list_state.remeasure_rows(range);
                 range = row..row + 1;
             }
         }
-        self.list_state.remeasure_items(range);
+        self.list_state.remeasure_rows(range);
     }
 
-    fn sync_visual(&mut self, entry: &Arc<TimelineEntry>, cx: &mut Context<Self>) -> bool {
+    fn sync_visual(&mut self, entry: &Arc<TimelineEntry>, cx: &mut ModelCx<Self>) -> bool {
         use components::visualize::{FileRead, Visual};
         let Some(visualization) = tools::visualize::card(entry) else {
             return false;
@@ -281,7 +281,7 @@ impl TimelineView {
         made
     }
 
-    fn read_visual(&self, id: String, path: &str, cx: &mut Context<Self>) -> Option<Task<()>> {
+    fn read_visual(&self, id: String, path: &str, cx: &mut ModelCx<Self>) -> Option<Task<()>> {
         let host = self.workspace_store.read(cx).image_host();
         let transfer = crate::store::images::HostImages::link(host, cx)?.read_original(
             tcode_protocol::OriginalTarget::File {
@@ -300,7 +300,7 @@ impl TimelineView {
         &mut self,
         id: &str,
         read: Result<String, components::visualize::Unread>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         use components::visualize::FileRead;
         let Some(visual) = self.visuals.get_mut(id) else {
@@ -317,15 +317,15 @@ impl TimelineView {
             .markdown_row(id, cx)
             .filter(|row| *row < self.rows.len())
         {
-            self.list_state.remeasure_items(row..row + 1);
+            self.list_state.remeasure_rows(row..row + 1);
         }
-        cx.notify();
+        cx.changed();
     }
 
     pub(super) fn watch_quotes(
         &self,
-        state: &Entity<crate::markdown::MarkdownState>,
-        cx: &mut Context<Self>,
+        state: &Model<crate::markdown::MarkdownState>,
+        cx: &mut ModelCx<Self>,
     ) -> Subscription {
         cx.subscribe(
             state,
@@ -335,7 +335,7 @@ impl TimelineView {
         )
     }
 
-    fn place_messages_in_selection(&self, cx: &mut Context<Self>) {
+    fn place_messages_in_selection(&self, cx: &mut ModelCx<Self>) {
         let (places, pages) = self
             .workspace_store
             .read(cx)
@@ -376,7 +376,7 @@ impl TimelineView {
         }
     }
 
-    pub(in crate::chat) fn markdown_row(&self, id: &str, cx: &App) -> Option<usize> {
+    pub(in crate::chat) fn markdown_row(&self, id: &str, cx: &ClientUi) -> Option<usize> {
         self.workspace_store
             .read(cx)
             .with_timeline_for(
@@ -395,7 +395,7 @@ impl TimelineView {
             .flatten()
     }
 
-    fn spawn_markdown_build(&mut self, id: String, text: String, cx: &mut Context<Self>) {
+    fn spawn_markdown_build(&mut self, id: String, text: String, cx: &mut ModelCx<Self>) {
         self.next_md_build_generation = self.next_md_build_generation.wrapping_add(1);
         let generation = self.next_md_build_generation;
         self.pending_md_builds.insert(
@@ -409,10 +409,10 @@ impl TimelineView {
         let parse_text = text;
         cx.spawn(async move |this, cx| {
             let parsed_text = parse_text.clone();
-            let parsed = cx
-                .background_executor()
-                .spawn(async move { crate::markdown::parse::parse_document(&parse_text) })
-                .await;
+            let parsed = crate::session::blocking(move || {
+                crate::markdown::parse::parse_document(&parse_text)
+            })
+            .await;
             let _ = this.update(cx, |chat, cx| {
                 chat.finish_markdown_build(id, generation, parsed_text, parsed, cx);
             });
@@ -426,7 +426,7 @@ impl TimelineView {
         generation: u64,
         parsed_text: String,
         parsed: crate::markdown::parse::ParsedDocument,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(pending) = self.pending_md_builds.get(&id) else {
             return;
@@ -452,15 +452,15 @@ impl TimelineView {
         self.place_messages_in_selection(cx);
         self.sync_quote_highlight(cx);
         if let Some(row) = row.filter(|row| *row < self.rows.len()) {
-            self.list_state.remeasure_items(row..row + 1);
+            self.list_state.remeasure_rows(row..row + 1);
         }
-        cx.notify();
+        cx.changed();
     }
 
     pub(in crate::chat) fn set_markdown_visible_rows(
         &mut self,
         visible_rows: Range<usize>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         self.painted_tail_start = None;
         let row_count = self.rows.len();
@@ -471,12 +471,16 @@ impl TimelineView {
         }
         self.markdown_visible_rows = visible_rows;
         self.sync_markdown_residency(None, cx);
-        cx.notify();
+        cx.changed();
     }
 
-    pub(in crate::chat) fn sync_markdown_scroll_position(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::chat) fn sync_markdown_scroll_position(&mut self, cx: &mut ModelCx<Self>) {
         let row_count = self.rows.len();
-        let scroll_top = self.list_state.logical_scroll_top().item_ix.min(row_count);
+        let scroll_top = if self.list_state.following() {
+            row_count
+        } else {
+            self.list_state.top().index.min(row_count)
+        };
         if self.markdown_scroll_top == Some(scroll_top) {
             return;
         }
@@ -504,8 +508,8 @@ impl TimelineView {
     ) -> Option<PaintedRowsChange> {
         let row_count = self.rows.len();
         let painted = painted.start.min(row_count)..painted.end.min(row_count);
-        let tail_start = (self.list_state.is_following_tail() && painted.end == row_count)
-            .then_some(painted.start);
+        let tail_start =
+            (self.list_state.following() && painted.end == row_count).then_some(painted.start);
         let window = &self.markdown_visible_rows;
         let missed = painted.start < window.start || window.end < painted.end;
         (missed || tail_start != self.painted_tail_start).then(|| PaintedRowsChange {
@@ -517,13 +521,13 @@ impl TimelineView {
     pub(in crate::chat) fn adopt_painted_rows(
         &mut self,
         change: PaintedRowsChange,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         self.painted_tail_start = change.tail_start;
         if let Some(visible) = change.visible {
             self.markdown_visible_rows = visible;
             self.sync_markdown_residency(None, cx);
-            cx.notify();
+            cx.changed();
         }
     }
 }
@@ -540,7 +544,7 @@ fn entry_markdown(entry: &TimelineEntry) -> Option<String> {
 }
 
 impl TimelineView {
-    fn page_text(&self, entry: &TimelineEntry, cx: &App) -> Option<Rc<crate::html::PageText>> {
+    fn page_text(&self, entry: &TimelineEntry, cx: &ClientUi) -> Option<Rc<crate::html::PageText>> {
         let width = self
             .visual_width()
             .unwrap_or(crate::material::CHAT_CONTENT_MAX_WIDTH);
@@ -557,10 +561,10 @@ impl TimelineView {
 }
 
 pub(in crate::chat) fn transcript_selection(
-    timeline: gpui::WeakEntity<TimelineView>,
-    cx: &mut App,
-) -> Entity<SelectionDocument> {
-    cx.new(|_| {
+    timeline: crate::session::WeakModel<TimelineView>,
+    cx: &mut ClientUi,
+) -> Model<SelectionDocument> {
+    cx.model(|_| {
         SelectionDocument::new(Rc::new(move |range, cx| {
             let Some(chat) = timeline.upgrade() else {
                 return Vec::new();
@@ -639,8 +643,8 @@ pub(in crate::chat) struct PaintedRowsChange {
 mod tests {
     use super::*;
     use crate::chat::tests::*;
+
     use crate::test_frames::draw_settled;
-    use gpui::TestAppContext;
 
     #[test]
     fn a_marker_shows_what_it_says_and_text_that_is_no_marker_shows_as_written() {
@@ -698,9 +702,11 @@ mod tests {
         assert_eq!(visible(user_item(done)), done);
     }
 
-    #[gpui::test]
-    fn in_flight_markdown_update_finishes_with_latest_text(cx: &mut TestAppContext) {
-        use gpui::{VisualTestContext, px, size};
+    #[test]
+    fn in_flight_markdown_update_finishes_with_latest_text() {
+        let parse = crate::test_frames::hold_background();
+        let cx = &mut crate::test_frames::Driver::new();
+
         let original = large_markdown("original");
         let latest = format!("{}\n```\nedited\n```\n", large_markdown("edited"));
         let mut thread = ScriptedThread::new(
@@ -709,14 +715,13 @@ mod tests {
             0,
             false,
         );
-        cx.run_until_parked();
+        cx.flush();
         let store = thread.store.clone();
-        let window_state = cx.new(|_| WindowState::default());
-        let window = cx.add_window(|window, cx| {
+        let window_state = cx.model(|_| WindowState::default());
+        let (_, cx) = cx.mount(|window, cx| {
             ChatView::new(store, window_state, Some(THREAD.to_owned()), window, cx)
         });
-        let cx = &mut VisualTestContext::from_window(window.into(), cx);
-        cx.simulate_resize(size(px(1_024.), px(700.)));
+        cx.resize(fuju::Size::new(1_024., 700.));
         assert!(
             painted_markdown_block(cx).is_none(),
             "the original's parse is in flight"
@@ -724,30 +729,31 @@ mod tests {
 
         thread.stream(vec![answer_event("large", &latest)]);
         thread.deliver(cx);
+        drop(parse);
         draw_settled(cx);
         assert!(
-            cx.debug_bounds("markdown-code-line-0").is_some(),
+            cx.bounds("markdown-code-line-0").is_some(),
             "the message settled on the text its parse started from"
         );
     }
 
-    #[gpui::test]
-    fn session_switch_does_not_resurrect_in_flight_markdown(cx: &mut TestAppContext) {
-        use gpui::{VisualTestContext, px, size};
+    #[test]
+    fn session_switch_does_not_resurrect_in_flight_markdown() {
+        let parse = crate::test_frames::hold_background();
+        let cx = &mut crate::test_frames::Driver::new();
+
         let text = format!("{}\n```\nstale\n```\n", large_markdown("stale session"));
         let mut threads = seed_two_threads(
             cx,
             single_assistant_timeline("large", &text),
             single_assistant_timeline("large", "The replacement."),
         );
-        let window_state = cx.new(|_| WindowState::default());
+        let window_state = cx.model(|_| WindowState::default());
         let store = threads.store.clone();
-        let window = cx.add_window(|window, cx| {
+        let (view, cx) = cx.mount(|window, cx| {
             ChatView::new(store, window_state, Some(threads.first.clone()), window, cx)
         });
-        let view = window.root(cx).expect("the chat is the window's root");
-        let cx = &mut VisualTestContext::from_window(window.into(), cx);
-        cx.simulate_resize(size(px(1_024.), px(700.)));
+        cx.resize(fuju::Size::new(1_024., 700.));
         assert!(
             painted_markdown_block(cx).is_none(),
             "the stale message's parse is in flight"
@@ -755,6 +761,7 @@ mod tests {
 
         let second = threads.second.clone();
         threads.bind(&view, &second, cx);
+        drop(parse);
         draw_settled(cx);
 
         assert!(
@@ -762,24 +769,14 @@ mod tests {
             "the replacement message"
         );
         assert!(
-            cx.debug_bounds("markdown-code-line-0").is_none(),
+            cx.bounds("markdown-code-line-0").is_none(),
             "the switched-away message came back"
         );
         threads.shutdown(cx);
     }
 
-    fn painted_markdown_block(
-        cx: &mut gpui::VisualTestContext,
-    ) -> Option<gpui::Bounds<gpui::Pixels>> {
-        static SELECTORS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
-        SELECTORS
-            .get_or_init(|| {
-                (0..256)
-                    .map(|ix| &*format!("markdown-block-{ix}").leak())
-                    .collect()
-            })
-            .iter()
-            .find_map(|selector| cx.debug_bounds(selector))
+    fn painted_markdown_block(cx: &mut crate::test_frames::Driver) -> Option<fuju::Rect> {
+        (0..256).find_map(|ix| cx.bounds(&format!("markdown-block-{ix}")))
     }
 
     fn large_markdown(marker: &str) -> String {

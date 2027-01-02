@@ -4,9 +4,6 @@ use std::{
     rc::Rc,
 };
 
-use gpui::{Bounds, ContentMask, Element, GlobalElementId, InspectorElementId, LayoutId, point};
-use gpui_base::ScrollBounceMotion;
-
 use super::Instant;
 
 #[derive(Clone, Default)]
@@ -14,7 +11,7 @@ pub(crate) struct BounceState(Rc<RefCell<State>>);
 
 #[derive(Default)]
 struct State {
-    parent: Option<GlobalElementId>,
+    parent: Option<usize>,
     seen: [Option<(f32, Instant)>; 2],
     carried: Option<Carried>,
 }
@@ -27,7 +24,7 @@ struct Carried {
 }
 
 fn omega() -> Option<f32> {
-    let seconds = ScrollBounceMotion::default().response().as_secs_f32();
+    let seconds = super::STEP.as_secs_f32();
     (seconds > 0.).then_some(std::f32::consts::TAU / seconds)
 }
 
@@ -67,122 +64,72 @@ impl Carried {
     }
 }
 
-pub(crate) struct Bounce {
-    id: ElementId,
-    state: BounceState,
-    probe: Rc<Cell<Option<Pixels>>>,
-    bounce: AnyElement,
-}
-
 impl BounceState {
-    pub(crate) fn render<E: IntoElement>(
+    pub(crate) fn render<E: IntoWidget>(
         &self,
-        id: impl Into<ElementId>,
-        child: impl IntoElement,
-        bounce: impl FnOnce(AnyElement) -> E,
-    ) -> Bounce {
-        let probe = Rc::new(Cell::new(None));
-        let at = probe.clone();
-        let probed = super::wrap_prepaint(
-            None,
-            child.into_any_element(),
-            move |_, bounds, child, window, cx| {
-                at.set(Some(bounds.top()));
-                child.as_mut().expect("child").prepaint(window, cx);
-            },
-        );
-        Bounce {
-            id: super::child_id(&id.into(), "kept"),
-            state: self.clone(),
-            probe,
-            bounce: bounce(probed).into_any_element(),
-        }
-    }
-}
-
-impl Element for Bounce {
-    crate::element_head!((), (), this => Some(this.id.clone()));
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.bounce.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        id: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let now = cx.background_executor().now();
-        let carry = {
-            let mut state = self.state.0.borrow_mut();
-            let moved = id.is_some_and(|id| state.parent.as_ref().is_some_and(|last| last != id));
-            state.parent = id.cloned();
-            match omega().filter(|_| !cx.reduce_motion()) {
-                None => {
-                    *state = State {
-                        parent: state.parent.take(),
-                        ..State::default()
-                    };
-                }
-                Some(omega) => {
-                    if moved
-                        && let [Some(last), before] = state.seen
-                        && last.0 != 0.
-                    {
-                        let carried = state
-                            .carried
-                            .and_then(|carried| carried.step(last.1, omega))
-                            .map_or(0., |carried| carried.position);
-                        let mut from = Carried::from(last, before, omega);
-                        from.position += carried;
-                        state.carried = Some(from);
-                        state.seen = [None, None];
-                    }
-                    state.carried = state.carried.and_then(|carried| carried.step(now, omega));
-                }
+        id: impl Into<ViewKey>,
+        child: impl IntoWidget,
+        bounce: impl FnOnce(Widget) -> E,
+    ) -> Widget {
+        let id = id.into();
+        let probe = Rc::new(Cell::new(0.));
+        let top = probe.clone();
+        let inner = self.clone();
+        let probed = child.widget().positioned(move |at, _, cx| {
+            let drawn = at.bounds().y - top.get();
+            let drawn = if drawn.abs() < 0.1 { 0. } else { drawn };
+            let mut state = inner.0.borrow_mut();
+            let now = cx.clock().now();
+            if state.seen[0].is_none_or(|(_, at)| at != now) {
+                state.seen[1] = state.seen[0];
             }
-            state.carried.map_or(0., |carried| carried.position)
-        };
-        if carry != 0. {
-            window.request_animation_frame();
-        }
-        let mask = ContentMask { bounds };
-        window.with_content_mask(Some(mask), |window| {
-            window.with_element_offset(point(px(0.), px(carry)), |window| {
-                self.bounce.prepaint(window, cx)
+            state.seen[0] = Some((drawn, now));
+        });
+        let state = self.clone();
+        let content = bounce(probed).widget();
+        Widget::build(move |window, _| {
+            let token = window.remember::<Rc<()>>(id);
+            content.positioned(move |at, window, cx| {
+                let id = Rc::as_ptr(&token) as usize;
+                let now = cx.clock().now();
+                let carry = {
+                    let mut state = state.0.borrow_mut();
+                    let moved = state.parent.is_some_and(|last| last != id);
+                    state.parent = Some(id);
+                    match omega().filter(|_| !cx.reduce_motion()) {
+                        None => {
+                            *state = State {
+                                parent: state.parent.take(),
+                                ..State::default()
+                            };
+                        }
+                        Some(omega) => {
+                            if moved
+                                && let [Some(last), before] = state.seen
+                                && last.0 != 0.
+                            {
+                                let carried = state
+                                    .carried
+                                    .and_then(|carried| carried.step(last.1, omega))
+                                    .map_or(0., |carried| carried.position);
+                                let mut from = Carried::from(last, before, omega);
+                                from.position += carried;
+                                state.carried = Some(from);
+                                state.seen = [None, None];
+                            }
+                            state.carried =
+                                state.carried.and_then(|carried| carried.step(now, omega));
+                        }
+                    }
+                    state.carried.map_or(0., |carried| carried.position)
+                };
+                if carry != 0. {
+                    window.request_animation_frame();
+                }
+                at.clip = at.bounds();
+                at.translate(fuju::Point::new(0., carry));
+                probe.set(at.bounds().y);
             })
-        });
-        let drawn = self
-            .probe
-            .get()
-            .map_or(0., |top| f32::from(top - bounds.top()) - carry);
-        let drawn = if drawn.abs() < 0.1 { 0. } else { drawn };
-        let mut state = self.state.0.borrow_mut();
-        state.seen = [Some((drawn, now)), state.seen[0]];
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            self.bounce.paint(window, cx)
-        });
+        })
     }
 }

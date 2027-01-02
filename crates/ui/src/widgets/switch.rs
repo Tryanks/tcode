@@ -1,51 +1,48 @@
+use crate::scene::{Control, Skin};
 use crate::ui_prelude::*;
-use gpui::{RenderOnce, StyleRefinement};
-use gpui_base::StyledExt as _;
-use gpui_base::{SwitchThumb, SwitchTrack};
 
-#[derive(IntoElement)]
 pub struct Switch {
-    id: ElementId,
-    style: StyleRefinement,
+    id: ViewKey,
+    style: Skin,
     checked: bool,
     disabled: bool,
     small: bool,
-    label: Option<SharedString>,
-    aria_label: Option<SharedString>,
-    on_click: Option<super::ToggleHandler>,
-    tooltip: Option<SharedString>,
+    label: Option<SmolStr>,
+    aria_label: Option<SmolStr>,
+    on_activate: Option<super::ToggleHandler>,
+    tooltip: Option<SmolStr>,
 }
 
 impl Switch {
-    pub fn new(id: impl Into<ElementId>) -> Self {
+    pub fn new(id: impl Into<ViewKey>) -> Self {
         Self {
             id: id.into(),
-            style: StyleRefinement::default(),
+            style: Skin::default(),
             checked: false,
             disabled: false,
             small: false,
             label: None,
             aria_label: None,
-            on_click: None,
+            on_activate: None,
             tooltip: None,
         }
     }
     crate::builders!(val => pub checked(bool), pub disabled(bool));
     crate::builders!(flag => pub small);
-    crate::builders!(into into => pub label(impl Into<SharedString>), pub aria_label(impl Into<SharedString>), pub tooltip(impl Into<SharedString>));
-    crate::builders!(rc => pub on_click(impl Fn(&bool, &mut Window, &mut App) + 'static));
+    crate::builders!(into into => pub label(impl Into<SmolStr>), pub aria_label(impl Into<SmolStr>), pub tooltip(impl Into<SmolStr>));
+    crate::builders!(rc => pub on_activate(impl Fn(&bool, &mut Surface, &mut ClientUi) + 'static));
 }
 crate::impl_styled!(Switch => style);
 
-impl RenderOnce for Switch {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl Control for Switch {
+    fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
         let checked = self.checked;
         let (width, height, thumb) = if self.small {
-            (px(28.), px(16.), px(12.))
+            (28., 16., 12.)
         } else {
-            (px(36.), px(20.), px(16.))
+            (36., 20., 16.)
         };
-        let inset = px(2.);
+        let inset = 2.;
         let checked_bg = cx.theme().primary;
         let unchecked_bg = if self.small {
             cx.theme().border
@@ -62,9 +59,9 @@ impl RenderOnce for Switch {
         let thumb_left = crate::motion::step(
             (self.id.clone(), "thumb-left"),
             if checked {
-                width - thumb - inset * 2
+                width - thumb - inset * 2.
             } else {
-                px(0.)
+                0.
             },
             window,
             cx,
@@ -76,49 +73,49 @@ impl RenderOnce for Switch {
             cx,
         );
         let focus = crate::motion::focus_ring::handle(&self.id, window, cx);
-        gpui_base::Switch::new(self.id.clone())
-            .track_focus(&focus)
+        hstack()
+            .id(self.id.clone())
+            .role(fuju::Role::Switch)
+            .when(!self.disabled, |this| this.focus_target(&focus).pointer())
             .checked(checked)
             .disabled(self.disabled)
             .when_some(
                 self.aria_label.or_else(|| self.label.clone()),
-                |this, label| this.accessibility_label(label),
+                |this, label| this.aria_label(label),
             )
-            .when_some(self.on_click, |this, handler| {
-                this.on_change(move |next, _, window, cx| handler(&next, window, cx))
-            })
-            .h_flex()
-            .gap_2()
+            .when_some(
+                self.on_activate.filter(|_| !self.disabled),
+                |this, handler| this.on_activate(move |_, w, cx| handler(&!checked, w, cx)),
+            )
+            .gap(8.0)
             .items_center()
             .refine_style(&self.style)
             .child(crate::motion::focus_ring::Ringed::new(
-                SwitchTrack::new((self.id, "track"))
-                    .checked(checked)
-                    .disabled(self.disabled)
-                    .w(width)
-                    .h(height)
-                    .rounded(height)
-                    .flex()
+                block()
+                    .id((self.id, "track"))
+                    .width(width)
+                    .height(height)
+                    .round(height)
+                    .horizontal()
                     .items_center()
                     .border(inset)
                     .border_color(cx.theme().background.opacity(0.))
-                    .bg(track_bg)
+                    .background(track_bg)
                     .opacity(opacity)
                     .child(
-                        SwitchThumb::new(checked)
-                            .disabled(self.disabled)
+                        block()
                             .size(thumb)
-                            .rounded(height)
-                            .bg(thumb_bg)
+                            .round(height)
+                            .background(thumb_bg)
                             .left(thumb_left),
                     )
                     .when_some(self.tooltip, |this, text| this.with_text_tooltip(text)),
                 &focus,
-                crate::motion::focus_ring::corners(height),
+                fuju::Corners::all(height),
                 cx,
             ))
             .when_some(self.label, |this, label| {
-                this.child(div().line_height(height).child(label))
+                this.child(block().line_height(height).child(label))
             })
     }
 }

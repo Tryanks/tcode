@@ -1,7 +1,8 @@
 use crate::ui_prelude::*;
 use std::collections::{HashMap, HashSet};
 
-use gpui::{Global, SystemNotification, SystemNotificationResponse, WeakEntity};
+use crate::session::WeakModel;
+use crate::session::{Notification, SystemRequest};
 
 use crate::device::DevicePreferences;
 use crate::store::WorkspaceStore;
@@ -12,7 +13,7 @@ pub(crate) struct ApprovalAttention {
 }
 
 impl ApprovalAttention {
-    pub(crate) fn update(&mut self, store: &Entity<WorkspaceStore>, cx: &mut App) -> bool {
+    pub(crate) fn update(&mut self, store: &Model<WorkspaceStore>, cx: &mut ClientUi) -> bool {
         let read = store.read(cx);
         let waiting: HashSet<String> = read
             .sidebar_sessions()
@@ -25,7 +26,7 @@ impl ApprovalAttention {
             Notices::withdraw(store, thread, cx);
         }
         self.waiting = waiting;
-        let away = cx.active_window().is_none();
+        let away = !cx.active();
         if away && DevicePreferences::system_notifications(cx) {
             for thread in &started {
                 Notices::post(store, thread, cx);
@@ -36,112 +37,62 @@ impl ApprovalAttention {
 }
 
 #[derive(Default)]
-struct Notices(HashMap<SharedString, (WeakEntity<WorkspaceStore>, String)>);
-
-impl Global for Notices {}
+struct Notices(HashMap<SmolStr, (WeakModel<WorkspaceStore>, String)>);
 
 impl Notices {
-    fn tag(store: &Entity<WorkspaceStore>, thread: &str, cx: &App) -> SharedString {
+    fn tag(store: &Model<WorkspaceStore>, thread: &str, cx: &ClientUi) -> SmolStr {
         format!("{}/{thread}", store.read(cx).host_key().name()).into()
     }
 
-    fn post(store: &Entity<WorkspaceStore>, thread: &str, cx: &mut App) {
+    fn post(store: &Model<WorkspaceStore>, thread: &str, cx: &mut ClientUi) {
         let tag = Self::tag(store, thread, cx);
         let read = store.read(cx);
         let Some(meta) = read.thread_meta(thread) else {
             return;
         };
-        let notification = SystemNotification {
+        let notification = Notification {
             tag: tag.clone(),
             title: meta.title.clone().into(),
             body: tr_s!("attention.waiting", harness = read.harness_name_of(meta)).into(),
-            actions: Vec::new(),
         };
         if !cx.has_global::<Self>() {
             cx.set_global(Self::default());
-            cx.on_system_notification_response(Self::open);
         }
         let posted = &mut cx.global_mut::<Self>().0;
         if posted.contains_key(&tag) {
             return;
         }
         posted.insert(tag, (store.downgrade(), thread.to_owned()));
-        cx.show_system_notification(notification);
+        cx.system(SystemRequest::Notify(notification));
     }
 
-    fn withdraw(store: &Entity<WorkspaceStore>, thread: &str, cx: &mut App) {
+    fn withdraw(store: &Model<WorkspaceStore>, thread: &str, cx: &mut ClientUi) {
         let tag = Self::tag(store, thread, cx);
         if cx
             .try_global::<Self>()
             .is_some_and(|posted| posted.0.contains_key(&tag))
         {
             cx.global_mut::<Self>().0.remove(&tag);
-            cx.dismiss_system_notification(&tag).detach();
+            cx.system(SystemRequest::Withdraw(tag));
         }
     }
-
-    fn open(response: SystemNotificationResponse, cx: &mut App) {
-        cx.activate(true);
-        let Some((store, thread)) = cx
-            .try_global::<Self>()
-            .and_then(|posted| posted.0.get(&response.tag))
-            .cloned()
-        else {
-            return;
-        };
-        let _ = store.update(cx, |store, cx| store.show_thread(thread, cx));
-    }
 }
-
-pub(crate) fn request(window: &Window) {
-    #[cfg(all(target_os = "windows", feature = "window-attention"))]
-    {
-        flash_until_foreground(window);
-    }
-    #[cfg(not(any(
-        all(target_os = "windows", feature = "window-attention"),
-        target_family = "wasm",
-        target_os = "ios",
-        target_os = "android"
-    )))]
-    {
-        window.request_attention();
-    }
-    #[cfg(any(target_family = "wasm", target_os = "ios", target_os = "android"))]
-    {
-        let _ = window;
-    }
-}
-
-#[cfg(all(target_os = "windows", feature = "window-attention"))]
-fn flash_until_foreground(window: &Window) {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO, FlashWindowEx,
-    };
-    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+pub(crate) fn open(tag: &str, cx: &mut ClientUi) {
+    let Some((store, thread)) = cx
+        .try_global::<Notices>()
+        .and_then(|posted| posted.0.get(tag))
+        .cloned()
+    else {
         return;
     };
-    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
-        return;
-    };
-    let info = FLASHWINFO {
-        cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
-        hwnd: HWND(handle.hwnd.get() as *mut _),
-        dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG,
-        uCount: 0,
-        dwTimeout: 0,
-    };
-    // SAFETY: `info` is a valid FLASHWINFO for this window's own HWND; the
-    // return value only says whether the button was highlighted before.
-    let _ = unsafe { FlashWindowEx(&info) };
+    cx.activate();
+    let _ = store.update(cx, |store, cx| store.show_thread(thread, cx));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::TestAppContext;
+    use crate::test_frames::Driver;
     use std::collections::HashMap;
     use tcode_core::project::SessionMeta;
     use tcode_protocol::{
@@ -172,44 +123,43 @@ mod tests {
     }
 
     fn away(
-        cx: &mut TestAppContext,
+        cx: &mut Driver,
     ) -> (
-        Entity<WorkspaceStore>,
+        Model<WorkspaceStore>,
         async_channel::Sender<String>,
         SessionMeta,
-        &mut gpui::VisualTestContext,
+        &mut crate::test_frames::Driver,
     ) {
         let (store, _outgoing, incoming, _link, pump) =
             crate::test_client::scripted_store(crate::store::WorkspaceAttachment::Local, cx);
         pump.detach();
         let meta = SessionMeta::new(agent::ProviderKind::Codex, "/work".into(), None);
-        let window: &mut gpui::VisualTestContext = cx.add_empty_window();
-        window.deactivate_window();
-        window.run_until_parked();
+        let window: &mut crate::test_frames::Driver = cx.empty_window();
+        window.set_active(false);
+        window.flush();
         (store, incoming, meta, window)
     }
 
     fn show(
         attention: &mut ApprovalAttention,
-        store: &Entity<WorkspaceStore>,
+        store: &Model<WorkspaceStore>,
         incoming: &async_channel::Sender<String>,
         meta: &SessionMeta,
         waiting: bool,
-        cx: &mut gpui::VisualTestContext,
+        cx: &mut crate::test_frames::Driver,
     ) -> bool {
         incoming.try_send(index(meta, waiting)).unwrap();
-        cx.run_until_parked();
-        cx.run_until_parked();
+        cx.flush();
+        cx.flush();
         cx.update(|_, cx| attention.update(store, cx))
     }
 
-    #[gpui::test]
-    fn a_thread_starting_to_wait_while_tcode_is_away_asks_for_attention_once(
-        cx: &mut TestAppContext,
-    ) {
+    #[test]
+    fn a_thread_starting_to_wait_while_tcode_is_away_asks_for_attention_once() {
+        let cx = &mut crate::test_frames::Driver::new();
         let (store, incoming, meta, window) = away(cx);
         let mut attention = ApprovalAttention::default();
-        let mut show = |waiting, cx: &mut gpui::VisualTestContext| {
+        let mut show = |waiting, cx: &mut crate::test_frames::Driver| {
             show(&mut attention, &store, &incoming, &meta, waiting, cx)
         };
 
@@ -219,19 +169,17 @@ mod tests {
         assert!(show(true, window), "waiting again asks again");
         assert!(!show(false, window));
 
-        window.update(|window, _| window.activate_window());
-        window.run_until_parked();
+        window.set_active(true);
+        window.flush();
         assert!(!show(true, window), "the window shows it");
     }
 
-    #[gpui::test]
-    fn a_device_that_turned_notifications_on_is_told_and_a_click_opens_the_thread(
-        cx: &mut TestAppContext,
-    ) {
-        cx.update(|cx| cx.set_app_identity("com.tryanks.tcode", "Tcode"));
+    #[test]
+    fn a_device_that_turned_notifications_on_is_told_and_a_click_opens_the_thread() {
+        let cx = &mut crate::test_frames::Driver::new();
         let (store, incoming, meta, window) = away(cx);
         let mut attention = ApprovalAttention::default();
-        let mut show = |waiting, cx: &mut gpui::VisualTestContext| {
+        let mut show = |waiting, cx: &mut crate::test_frames::Driver| {
             show(&mut attention, &store, &incoming, &meta, waiting, cx)
         };
 
@@ -245,7 +193,7 @@ mod tests {
         show(true, window);
         let shown = window.shown_system_notifications();
         assert_eq!(shown.len(), 1, "a thread still waiting is posted once");
-        assert_eq!(shown[0].title.as_ref(), meta.title);
+        assert_eq!(shown[0].title.as_str(), meta.title);
 
         let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let _opened = window.update({
@@ -256,11 +204,8 @@ mod tests {
                 })
             }
         });
-        window.simulate_system_notification_response(gpui::SystemNotificationResponse {
-            tag: shown[0].tag.clone(),
-            action_id: None,
-        });
-        window.run_until_parked();
+        window.update(|_, cx| cx.notification_clicked(&shown[0].tag));
+        window.flush();
         assert_eq!(*opened.borrow(), std::slice::from_ref(&meta.id));
 
         show(false, window);

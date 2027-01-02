@@ -159,9 +159,9 @@ impl LinkTarget {
     pub(super) fn open(
         self,
         host: crate::store::ImageHost,
-        conversation: Option<&gpui::Entity<crate::store::WorkspaceStore>>,
-        window: &mut gpui::Window,
-        cx: &mut gpui::App,
+        conversation: Option<&crate::session::Model<crate::store::WorkspaceStore>>,
+        window: &mut crate::session::Surface,
+        cx: &mut crate::session::ClientUi,
     ) {
         match self {
             Self::Web(url) => cx.open_url(&url),

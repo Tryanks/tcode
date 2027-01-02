@@ -3,9 +3,9 @@ use super::*;
 impl SettingsPage {
     pub(super) fn render_archived(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         let groups = self.store.read(cx).archived_groups();
         let failure = self.store.read(cx).archived_failure().map(str::to_owned);
         let slot = if !groups.is_empty() {
@@ -22,13 +22,11 @@ impl SettingsPage {
             crate::motion::cross_fade("archived-body", slot, window, cx, |slot, window, cx| {
                 match *slot {
                     "list" => match groups.take() {
-                        Some(groups) => self
-                            .render_archived_list(groups, window, cx)
-                            .into_any_element(),
+                        Some(groups) => self.render_archived_list(groups, window, cx).widget(),
                         None => crate::empty(),
                     },
                     slot => kids!(
-                        v_flex().gap(crate::material::section_gap(cx)),
+                        vstack().gap(crate::material::section_gap(cx)),
                         crate::material::group_caption(tr!("settings.archived_section"), cx,),
                         (if slot == "loading" {
                             crate::material::empty_row(tr!("settings.archived_loading"), cx)
@@ -49,26 +47,26 @@ impl SettingsPage {
                             )
                         })
                     )
-                    .into_any_element(),
+                    .widget(),
                 }
             });
-        v_flex().child(body)
+        vstack().child(body)
     }
 
     pub(super) fn render_archived_list(
         &mut self,
         groups: Vec<tcode_core::project::ProjectGroup>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         let full = self.store.read(cx).may_operate();
 
-        let flat: Vec<((SharedString, SharedString), SessionMeta)> = groups
+        let flat: Vec<((SmolStr, SmolStr), SessionMeta)> = groups
             .into_iter()
             .flat_map(|group| {
                 let project = (
-                    SharedString::from(group.project.id),
-                    SharedString::from(group.project.name),
+                    SmolStr::from(group.project.id),
+                    SmolStr::from(group.project.name),
                 );
                 group
                     .sessions
@@ -83,10 +81,10 @@ impl SettingsPage {
         let now = self.store.read(cx).host_now_secs(cx);
         let gap = crate::material::section_gap(cx);
         let col = kids!(
-            v_flex(),
-            kids!(gpui_base::h_flex()
+            vstack(),
+            kids!(crate::scene::hstack()
             .items_center()
-            .gap_2()
+            .gap(8.0)
             .child(crate::typography::secondary(
                 fade_text(tr!(
                     "settings.archived_range",
@@ -101,29 +99,29 @@ impl SettingsPage {
                     .outline_sm()
                     .label(tr!("settings.archived_prev"))
                     .disabled(page == 0)
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_activate(cx.handler(|this, _, _, cx| {
                         this.archived_page = this.archived_page.saturating_sub(1);
-                        cx.notify();
+                        cx.changed();
                     })), Button::new("archived-next")
                     .outline_sm()
                     .label(tr!("settings.archived_next"))
                     .disabled(end >= total)
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_activate(cx.handler(|this, _, _, cx| {
                         this.archived_page += 1;
-                        cx.notify();
+                        cx.changed();
                     })), if full => Button::new("archived-delete-all")
                         .danger()
                         .small()
                         .label(tr!("settings.archived_delete_all"))
-                        .on_click(cx.listener(move |this, _, window, cx| {
+                        .on_activate(cx.handler(move |this, _, window, cx| {
                             this.confirm_delete_all_archived(window, cx);
                         }))),
-            div().pt(gap).child(crate::material::group_caption(
+            block().pad_top(gap).child(crate::material::group_caption(
                 tr!("settings.archived_section"),
                 cx,
             ))
         );
-        let mut projects: Vec<(SharedString, (SharedString, Vec<SessionMeta>))> = Vec::new();
+        let mut projects: Vec<(SmolStr, (SmolStr, Vec<SessionMeta>))> = Vec::new();
         for ((project_id, project_name), meta) in &flat[start..end] {
             match projects.last_mut() {
                 Some((id, (_, sessions))) if id == project_id => sessions.push(meta.clone()),
@@ -142,7 +140,7 @@ impl SettingsPage {
             |project_id, (project_name, sessions), window, cx| {
                 let rows = sessions
                     .iter()
-                    .map(|meta| (SharedString::from(meta.id.clone()), meta.clone()));
+                    .map(|meta| (SmolStr::from(meta.id.clone()), meta.clone()));
                 let rows = crate::motion::keyed(
                     ss!("archived-rows-{project_id}"),
                     rows,
@@ -151,14 +149,14 @@ impl SettingsPage {
                     |_, meta, _, cx| self.archived_row(meta, now, full, compact, cx),
                 );
                 kids!(
-                    v_flex().pt(gap),
+                    vstack().pad_top(gap),
                     crate::material::group_caption(project_name.clone(), cx),
                     rows.render(crate::material::group(cx))
                 )
-                .into_any_element()
+                .widget()
             },
         );
-        col.child(projects.render(v_flex().w_full()))
+        col.child(projects.render(vstack().fill_width()))
     }
 
     pub(super) fn archived_row(
@@ -167,8 +165,8 @@ impl SettingsPage {
         now: u64,
         full: bool,
         compact: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let created = tr!(
             "settings.archived_created",
             when = humanize_ago(now.saturating_sub(meta.created_at))
@@ -196,16 +194,16 @@ impl SettingsPage {
                 compact,
                 cx,
             ),
-            gpui_base::h_flex()
-                .flex_none()
-                .gap_2()
+            crate::scene::hstack()
+                .fixed()
+                .gap(8.0)
                 .when(!self.store.read(cx).view_only(), |row| {
                     row.child(
                         Button::new(ss!("unarchive-{}", meta.id))
                             .outline()
                             .small()
                             .label(tr!("settings.unarchive"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_activate(cx.handler(move |this, _, _, cx| {
                                 let id = id_unarchive.clone();
                                 this.store.update(cx, |store, _cx| {
                                     store.unarchive_session(id);
@@ -219,7 +217,7 @@ impl SettingsPage {
                             .danger()
                             .small()
                             .label(tr!("settings.delete_permanently"))
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                            .on_activate(cx.handler(move |this, _, window, cx| {
                                 this.confirm_delete_archived(&id_delete, &title, window, cx);
                             })),
                     )
@@ -233,8 +231,8 @@ impl SettingsPage {
         &self,
         session_id: &str,
         title: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         crate::sidebar::confirm_delete(
             self.store.clone(),
@@ -246,7 +244,7 @@ impl SettingsPage {
         );
     }
 
-    pub(super) fn confirm_delete_all_archived(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn confirm_delete_all_archived(&self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(deletion) = self.store.read(cx).archived_deletion() else {
             return;
         };

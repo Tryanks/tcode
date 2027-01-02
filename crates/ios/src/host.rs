@@ -35,6 +35,10 @@ static BROWSER: OnceLock<Arc<SystemBrowser>> = OnceLock::new();
 
 unsafe extern "C" {
     fn tcode_ios_host_set_app_background_dark(dark: u8);
+    fn tcode_ios_host_haptic_long_press();
+    fn tcode_ios_host_haptic_threshold();
+    fn tcode_ios_host_haptic_selection();
+    fn tcode_ios_host_open_url(bytes: *const u8, len: usize);
     fn tcode_ios_host_device_name(destination: *mut u8, capacity: usize) -> usize;
     fn tcode_ios_host_device_platform(destination: *mut u8, capacity: usize) -> usize;
     fn tcode_ios_host_system_locale(destination: *mut u8, capacity: usize) -> usize;
@@ -165,13 +169,39 @@ fn save_image(
     Box::pin(async move { saved.await.map(|_| ()) })
 }
 
-pub(crate) fn native_host(cx: &mut gpui::App) -> (Rc<NativeClientHost>, Option<String>) {
-    cx.observe_global::<tcode_ui::theme::Theme>(|cx| {
-        let dark = cx.global::<tcode_ui::theme::Theme>().mode.is_dark();
-        // SAFETY: GPUI's foreground observer runs on the UIKit main thread.
-        unsafe { tcode_ios_host_set_app_background_dark(u8::from(dark)) };
-    })
-    .detach();
+#[derive(Default)]
+pub(crate) struct Chrome {
+    pub(crate) dark: std::cell::Cell<Option<bool>>,
+    pub(crate) paste: std::cell::Cell<Option<fuju::NodeId>>,
+}
+
+impl Chrome {
+    pub(crate) fn system(&self, request: tcode_ui::session::SystemRequest) {
+        use tcode_ui::session::{Haptic, SystemRequest};
+
+        // SAFETY: The window dispatches on the UIKit main thread. Swift copies the URL inside this call.
+        unsafe {
+            match request {
+                SystemRequest::Haptic(Haptic::LongPress) => tcode_ios_host_haptic_long_press(),
+                SystemRequest::Haptic(Haptic::Threshold) => tcode_ios_host_haptic_threshold(),
+                SystemRequest::Haptic(Haptic::Selection) => tcode_ios_host_haptic_selection(),
+                SystemRequest::Url(url) => tcode_ios_host_open_url(url.as_ptr(), url.len()),
+                SystemRequest::PasteControl(id) => self.paste.set(Some(id)),
+                SystemRequest::DarkAppearance(dark) => {
+                    self.dark.set(Some(dark));
+                    tcode_ios_host_set_app_background_dark(u8::from(dark))
+                }
+                SystemRequest::Notify(_)
+                | SystemRequest::Withdraw(_)
+                | SystemRequest::Bell
+                | SystemRequest::Reveal(_)
+                | SystemRequest::Open(_) => {}
+            }
+        }
+    }
+}
+
+pub(crate) fn native_host() -> (Rc<NativeClientHost>, Option<String>) {
     let device_name = native_string(tcode_ios_host_device_name).unwrap_or_else(|| "iPhone".into());
     let platform = native_string(tcode_ios_host_device_platform).unwrap_or_else(|| "iOS".into());
     let system_locale = native_string(tcode_ios_host_system_locale);

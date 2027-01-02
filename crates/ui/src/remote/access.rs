@@ -1,7 +1,6 @@
 use crate::ui_prelude::*;
 use std::rc::Rc;
 
-use gpui::ClipboardItem;
 use tcode_protocol::{
     GroupAccess, GroupChoice, GroupDeviceAccess, GroupMachineInfo, Hidden, Inbound, MachineRoles,
 };
@@ -16,7 +15,7 @@ use crate::widgets::choice::{Choice, ChoiceGroup};
 
 crate::tr_scope!("remote.access.");
 
-pub(super) type SetRoles = Rc<dyn Fn(MachineRoles, &mut Window, &mut App)>;
+pub(super) type SetRoles = Rc<dyn Fn(MachineRoles, &mut Surface, &mut ClientUi)>;
 
 const INBOUND: [Inbound; 4] = [
     Inbound::Off,
@@ -25,7 +24,7 @@ const INBOUND: [Inbound; 4] = [
     Inbound::All,
 ];
 
-pub(super) fn own_interface(store: &Entity<WorkspaceStore>, cx: &App) -> bool {
+pub(super) fn own_interface(store: &Model<WorkspaceStore>, cx: &ClientUi) -> bool {
     store.read(cx).is_own()
 }
 
@@ -60,7 +59,7 @@ fn words(
     devices: Option<GroupDeviceAccess>,
     inbound: Option<Inbound>,
     projects: Option<bool>,
-) -> Option<SharedString> {
+) -> Option<SmolStr> {
     let mut words = Vec::new();
     match devices {
         Some(GroupDeviceAccess::Operate) => words.push(ts!("words.operate")),
@@ -79,7 +78,7 @@ fn words(
     (!words.is_empty()).then(|| words.join(" · ").into())
 }
 
-pub(super) fn roles_words(roles: MachineRoles) -> SharedString {
+pub(super) fn roles_words(roles: MachineRoles) -> SmolStr {
     if roles.invisible {
         return ts!("closed").into();
     }
@@ -95,7 +94,7 @@ pub(super) fn closed_to_group(machine: &GroupMachineInfo) -> bool {
     machine.hidden == Some(Hidden::FromGroup)
 }
 
-pub(super) fn machine_words(machine: &GroupMachineInfo) -> Option<SharedString> {
+pub(super) fn machine_words(machine: &GroupMachineInfo) -> Option<SmolStr> {
     if closed_to_group(machine) {
         return None;
     }
@@ -114,44 +113,43 @@ pub(super) fn machine_face(machine: &GroupMachineInfo, this: bool) -> MachineFac
     }
 }
 
-pub(super) fn machine_square(face: &MachineFace, compact: bool, cx: &App) -> gpui::Div {
-    crate::material::machine_square(face, px(if compact { 24. } else { 20. }), cx)
+pub(super) fn machine_square(
+    face: &MachineFace,
+    compact: bool,
+    cx: &ClientUi,
+) -> crate::scene::Block {
+    crate::material::machine_square(face, if compact { 24. } else { 20. }, cx)
 }
 
-fn value_row(
-    title: SharedString,
-    value: impl Into<SharedString>,
-    compact: bool,
-    cx: &App,
-) -> AnyElement {
+fn value_row(title: SmolStr, value: impl Into<SmolStr>, compact: bool, cx: &ClientUi) -> Widget {
     kids!(
-        flat_row(h_flex().items_center(), compact, cx),
+        flat_row(hstack().items_center(), compact, cx),
         flat_labels(title, None, compact, cx),
-        div()
-            .flex_none()
+        block()
+            .fixed()
             .text_secondary(compact, cx)
             .child(value.into())
     )
-    .into_any_element()
+    .widget()
 }
 
-pub(super) fn stacking_row(compact: bool, cx: &App) -> gpui::Div {
+pub(super) fn stacking_row(compact: bool, cx: &ClientUi) -> crate::scene::Block {
     let row = if compact {
-        v_flex().items_start()
+        vstack().items_start()
     } else {
-        h_flex().items_center()
+        hstack().items_center()
     };
     flat_row(row, compact, cx)
 }
 
 fn choice_row(
-    id: SharedString,
-    title: SharedString,
-    options: Vec<(SharedString, SharedString, bool, MachineRoles)>,
+    id: SmolStr,
+    title: SmolStr,
+    options: Vec<(SmolStr, SmolStr, bool, MachineRoles)>,
     set: &SetRoles,
     compact: bool,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     let choices = options.into_iter().map(|(id, label, selected, roles)| {
         let set = set.clone();
         Choice::new(id, label)
@@ -164,29 +162,29 @@ fn choice_row(
         ChoiceGroup::new(id)
             .outlined()
             .compact(compact)
-            .flex_none()
+            .fixed()
             .aria_label(title)
             .choices(choices)
-            .when(compact, |group| group.w_full())
+            .when(compact, |group| group.fill_width())
     )
-    .into_any_element()
+    .widget()
 }
 
 fn toggle_row(
-    id: SharedString,
-    title: SharedString,
+    id: SmolStr,
+    title: SmolStr,
     on: bool,
     with: impl Fn(bool) -> MachineRoles + 'static,
     set: Option<&SetRoles>,
     compact: bool,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     match set.cloned() {
         Some(set) => ToggleRow::new(id, title, on, compact, move |on: &bool, window, cx| {
             set(with(*on), window, cx)
         })
         .flat()
-        .into_any_element(),
+        .widget(),
         None => value_row(title, t_if!(on, "on", "off"), compact, cx),
     }
 }
@@ -196,17 +194,17 @@ pub(super) fn access_rows(
     roles: MachineRoles,
     set: Option<&SetRoles>,
     compact: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let roles = MachineRoles {
         listed: true,
         ..roles
     };
-    let people_title = SharedString::from(ts!("people.title"));
-    let threads_title = SharedString::from(ts!("threads.title"));
+    let people_title = SmolStr::from(ts!("people.title"));
+    let threads_title = SmolStr::from(ts!("threads.title"));
     let threads_label = |inbound| {
-        SharedString::from(tr_s!(&format!(
+        SmolStr::from(tr_s!(&format!(
             "remote.access.threads.{}",
             inbound_name(inbound)
         )))
@@ -298,17 +296,17 @@ pub(super) fn access_rows(
         compact,
         cx,
     );
-    kids!(v_flex().w_full(), people, ..updates, threads, projects).into_any_element()
+    kids!(vstack().fill_width(), people, ..updates, threads, projects).widget()
 }
 
 pub(super) fn default_block(
     roles: MachineRoles,
     set: Option<&SetRoles>,
-    error: Option<SharedString>,
+    error: Option<SmolStr>,
     compact: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> gpui::Div {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> crate::scene::Block {
     let title = ts!("title");
     let open = !roles.invisible;
     let top = match set.cloned() {
@@ -331,35 +329,35 @@ pub(super) fn default_block(
         )
         .flat()
         .error(error)
-        .into_any_element(),
+        .widget(),
         None => value_row(title.into(), t_if!(open, "on", "off"), compact, cx),
     };
     let children = crate::motion::fold_if("access-block", open, window, cx, |window, cx| {
         let rows = access_rows("access", roles, set, compact, window, cx);
         flat_children(rows, cx)
     });
-    kids!(v_flex().w_full(), top, ..children)
+    kids!(vstack().fill_width(), top, ..children)
 }
 
-pub(super) type NewInvitation = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(super) type NewInvitation = Rc<dyn Fn(&mut Surface, &mut ClientUi)>;
 
-pub(super) fn new_invitation_button(on_new: NewInvitation, compact: bool, cx: &App) -> Button {
+pub(super) fn new_invitation_button(on_new: NewInvitation, compact: bool, cx: &ClientUi) -> Button {
     outlined_action(Button::new_dbg("remote-new-invitation"), compact, cx)
         .label(tr!("remote.invite.new"))
-        .on_click(move |_, window, cx| on_new(window, cx))
+        .on_activate(move |_, window, cx| on_new(window, cx))
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn invitation_card(
     link: &str,
     remaining: u64,
-    by: Option<SharedString>,
+    by: Option<SmolStr>,
     actions: Vec<Button>,
     reflow: crate::motion::reflow::Reflow,
     compact: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> gpui::Div {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> crate::scene::Block {
     let copied = link.to_owned();
     let expires = tr_s!(
         "remote.invite.expires",
@@ -369,7 +367,7 @@ pub(super) fn invitation_card(
         Some(by) => format!("{expires} · {}", tr!("remote.invite.by", name = by)),
         None => expires,
     };
-    let qr_open = window.use_keyed_state("remote-invitation-qr-open", cx, |_, _| false);
+    let qr_open = window.local("remote-invitation-qr-open", cx, |_, _| false);
     let shows_qr = !compact || *qr_open.read(cx);
     let toggle_qr = compact.then(|| {
         let label = if shows_qr {
@@ -382,39 +380,39 @@ pub(super) fn invitation_card(
             compact,
             cx,
         )
-        .on_click(move |_, _, cx| {
+        .on_activate(move |_, _, cx| {
             qr_open.update(cx, |open, cx| {
                 *open = !*open;
-                cx.notify();
+                cx.changed();
             })
         })
     });
     let buttons = kids!(
-        h_flex()
-            .flex_none()
-            .max_w_full()
-            .gap_2()
+        hstack()
+            .fixed()
+            .max_width(crate::scene::fraction(1.))
+            .gap(8.0)
             .flex_wrap()
             .items_center(),
         outlined_action(Button::new_dbg("remote-copy-invitation"), compact, cx)
             .label(tr!("remote.invite.copy"))
-            .on_click(move |_, window, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+            .on_activate(move |_, window, cx| {
+                cx.copy_text(copied.clone());
                 window.notify_info(tr!("remote.invite.copied"), cx);
             }),
         ..actions,
         ..toggle_qr
     );
     let text = kids!(
-        h_flex().w_full().flex_wrap().gap_2().items_center(),
+        hstack().fill_width().flex_wrap().gap(8.0).items_center(),
         kids!(
-            v_flex().flex_1().min_w(px(200.)),
+            vstack().grow().min_width(200.),
             fade_mono(link.to_owned(), compact, cx),
             crate::typography::secondary(standing, compact, cx)
         ),
         buttons
     );
-    flat_row(v_flex(), compact, cx)
+    flat_row(vstack(), compact, cx)
         .child(beside_qr(
             "remote-invitation-qr",
             reflow,
@@ -427,8 +425,12 @@ pub(super) fn invitation_card(
         .dbg("remote-invitation")
 }
 
-pub(super) fn no_invitation_row(create: Button, compact: bool, cx: &App) -> gpui::Div {
-    flat_row(h_flex().items_center(), compact, cx)
+pub(super) fn no_invitation_row(
+    create: Button,
+    compact: bool,
+    cx: &ClientUi,
+) -> crate::scene::Block {
+    flat_row(hstack().items_center(), compact, cx)
         .dbg("remote-invitation-none")
         .child(create)
 }

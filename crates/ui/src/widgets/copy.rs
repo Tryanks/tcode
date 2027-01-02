@@ -1,13 +1,14 @@
 use crate::ui_prelude::*;
 use std::time::Duration;
 
-use gpui::{ClickEvent, Task};
+use crate::scene::Activation;
+use crate::session::Task;
 
 pub(crate) fn action_button(
-    id: impl Into<SharedString>,
+    id: impl Into<SmolStr>,
     icon: IconName,
-    label: impl Into<SharedString>,
-    cx: &App,
+    label: impl Into<SmolStr>,
+    cx: &ClientUi,
 ) -> Button {
     Button::new(id.into())
         .ghost_sm()
@@ -19,8 +20,8 @@ pub(crate) fn copy_button(
     key: &str,
     copied: bool,
     compact: bool,
-    on_copy: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
+    on_copy: impl Fn(&Activation, &mut Surface, &mut ClientUi) + 'static,
+    cx: &ClientUi,
 ) -> Button {
     action_button(
         ss!("copy-{key}"),
@@ -37,7 +38,7 @@ pub(crate) fn copy_button(
         cx,
     )
     .touch(compact)
-    .on_click(on_copy)
+    .on_activate(on_copy)
 }
 
 #[derive(Default)]
@@ -55,16 +56,16 @@ impl CopiedMark {
         &mut self,
         key: String,
         slot: impl Fn(&mut T) -> &mut CopiedMark + 'static,
-        cx: &mut Context<T>,
+        cx: &mut ModelCx<T>,
     ) {
         self.key = Some(key.clone());
         self._reset = Some(cx.spawn_after(Duration::from_secs(2), move |this, cx| {
             let mark = slot(this);
             if mark.key.as_deref() == Some(key.as_str()) {
                 mark.key = None;
-                cx.notify();
+                cx.changed();
             }
         }));
-        cx.notify();
+        cx.changed();
     }
 }

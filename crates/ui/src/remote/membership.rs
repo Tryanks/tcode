@@ -6,13 +6,13 @@ use super::*;
 crate::tr_scope!("hosts.");
 
 impl RemotePanel {
-    pub(super) fn complete_memberships(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn complete_memberships(&mut self, cx: &mut ModelCx<Self>) {
         let Ok(own) = self.client(cx).local_machine_groups() else {
             return;
         };
         self.considered
             .extend(own.into_iter().map(|group| group.id));
-        let half_joined: Vec<(Entity<Spaces>, String)> = self
+        let half_joined: Vec<(Model<Spaces>, String)> = self
             .followed
             .values()
             .flat_map(|(spaces, _)| {
@@ -31,13 +31,13 @@ impl RemotePanel {
         }
     }
 
-    fn joined(&self, group: &str, cx: &App) -> bool {
+    fn joined(&self, group: &str, cx: &ClientUi) -> bool {
         self.client(cx)
             .local_machine_groups()
             .is_ok_and(|own| own.iter().any(|known| known.id == group))
     }
 
-    fn complete_membership(&self, member: Entity<Spaces>, group: String, cx: &mut Context<Self>) {
+    fn complete_membership(&self, member: Model<Spaces>, group: String, cx: &mut ModelCx<Self>) {
         let Some(own) = self.own_spaces(cx) else {
             return;
         };
@@ -94,7 +94,7 @@ impl RemotePanel {
                                 let group = group.clone();
                                 Button::new("hosts-completed-group")
                                     .label(t!("manage"))
-                                    .on_click(move |_, _, cx| {
+                                    .on_activate(move |_, _, cx| {
                                         open_group_page(
                                             &window_state,
                                             HostKey::Local,

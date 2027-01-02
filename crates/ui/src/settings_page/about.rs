@@ -1,6 +1,5 @@
 use super::*;
 use crate::widgets::progress::Progress;
-use gpui_base::StyledExt as _;
 use tcode_client::host::AppUpdate;
 use tcode_protocol::{TcodeUpdateStatus, UpdateMode, UpdateProgress};
 
@@ -8,25 +7,25 @@ crate::tr_scope!("settings.about.");
 
 const RELEASES: &str = "https://github.com/Tryanks/tcode/releases";
 
-pub(crate) fn device_update(cx: &App) -> Option<Rc<dyn AppUpdate>> {
+pub(crate) fn device_update(cx: &ClientUi) -> Option<Rc<dyn AppUpdate>> {
     cx.try_global::<crate::attachment::ClientAttachment>()?
         .host()
         .app_update()
         .filter(|update| update.status().way.mode().updates_on_request())
 }
 
-pub(crate) fn update_offered(store: &WorkspaceStore, cx: &App) -> bool {
+pub(crate) fn update_offered(store: &WorkspaceStore, cx: &ClientUi) -> bool {
     (store.may_operate() && store.tcode_update_status().update_available)
         || device_update(cx).is_some_and(|update| update.status().update_available)
 }
 
-pub(crate) fn update_dot(cx: &App) -> gpui::Div {
+pub(crate) fn update_dot(cx: &ClientUi) -> crate::scene::Block {
     crate::material::status_chip_dot(cx.theme().primary)
 }
 
 #[derive(Clone)]
 pub(crate) enum Updater {
-    Machine(Entity<WorkspaceStore>),
+    Machine(Model<WorkspaceStore>),
     Device(Rc<dyn AppUpdate>),
 }
 
@@ -54,7 +53,7 @@ impl Act {
 }
 
 impl Updater {
-    pub(crate) fn own(stores: &[Entity<WorkspaceStore>], cx: &App) -> Option<Self> {
+    pub(crate) fn own(stores: &[Model<WorkspaceStore>], cx: &ClientUi) -> Option<Self> {
         let host = cx.global::<crate::attachment::ClientAttachment>().host();
         stores
             .iter()
@@ -64,16 +63,16 @@ impl Updater {
             .or_else(|| host.app_update().map(Self::Device))
     }
 
-    pub(crate) fn check(&self, cx: &mut App) {
+    pub(crate) fn check(&self, cx: &mut ClientUi) {
         self.run(Act::Check, cx);
     }
 
-    pub(crate) fn checked_ago(&self, cx: &App) -> Option<String> {
+    pub(crate) fn checked_ago(&self, cx: &ClientUi) -> Option<String> {
         let at = self.status(cx).checked_at?;
         Some(humanize_ago(self.now_secs(cx).saturating_sub(at)))
     }
 
-    pub(crate) fn status(&self, cx: &App) -> TcodeUpdateStatus {
+    pub(crate) fn status(&self, cx: &ClientUi) -> TcodeUpdateStatus {
         match self {
             Self::Machine(store) => store.read(cx).tcode_update_status(),
             Self::Device(update) => update.status(),
@@ -87,21 +86,21 @@ impl Updater {
         }
     }
 
-    fn now_secs(&self, cx: &App) -> u64 {
+    fn now_secs(&self, cx: &ClientUi) -> u64 {
         match self {
             Self::Machine(store) => store.read(cx).host_now_secs(cx),
             Self::Device(_) => crate::time::now_secs(cx),
         }
     }
 
-    fn offer(&self, status: &TcodeUpdateStatus, cx: &App) -> Offer {
+    fn offer(&self, status: &TcodeUpdateStatus, cx: &ClientUi) -> Offer {
         match self {
             Self::Machine(store) => machine_offer(status, store.read(cx).is_remote()),
             Self::Device(_) => device_offer(status),
         }
     }
 
-    fn run(&self, act: Act, cx: &mut App) {
+    fn run(&self, act: Act, cx: &mut ClientUi) {
         if act == Act::OpenReleasePage {
             let page = self.status(cx).release_url;
             return cx.open_url(page.as_deref().unwrap_or(RELEASES));
@@ -127,20 +126,20 @@ impl Updater {
 
 #[derive(Default)]
 struct Offer {
-    lines: Vec<SharedString>,
-    error: Option<SharedString>,
+    lines: Vec<SmolStr>,
+    error: Option<SmolStr>,
     command: Option<String>,
     underway: Option<Option<u32>>,
-    acts: Vec<(Act, SharedString)>,
+    acts: Vec<(Act, SmolStr)>,
 }
 
 impl Offer {
-    fn line(mut self, text: impl Into<SharedString>) -> Self {
+    fn line(mut self, text: impl Into<SmolStr>) -> Self {
         self.lines.push(text.into());
         self
     }
 
-    fn act(mut self, act: Act, label: impl Into<SharedString>) -> Self {
+    fn act(mut self, act: Act, label: impl Into<SmolStr>) -> Self {
         self.acts.push((act, label.into()));
         self
     }
@@ -254,10 +253,10 @@ fn device_offer(status: &TcodeUpdateStatus) -> Offer {
 impl SettingsPage {
     pub(super) fn render_about(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        let mut column = v_flex().gap(crate::material::section_gap(cx));
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
+        let mut column = vstack().gap(crate::material::section_gap(cx));
         let device = device_update(cx);
         let (apart_from_machine, operates) = {
             let store = self.store.read(cx);
@@ -280,7 +279,7 @@ impl SettingsPage {
         if !operates {
             return column;
         }
-        let machine_caption: SharedString = if shows_device {
+        let machine_caption: SmolStr = if shows_device {
             t!(
                 "machine_section",
                 name = crate::machines::host_title(&self.store, cx)
@@ -343,12 +342,12 @@ impl SettingsPage {
 
     fn updater_group(
         &self,
-        caption: SharedString,
+        caption: SmolStr,
         updater: Updater,
-        automatic: Option<AnyElement>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+        automatic: Option<Widget>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         let status = updater.status(cx);
         let mut rows = vec![self.version_row(&updater, &status, cx)];
         let offered = status.update_available.then(|| status.clone());
@@ -364,7 +363,7 @@ impl SettingsPage {
         crate::settings_rows::settings_group(caption, rows, cx)
     }
 
-    fn device_version_row(&self, cx: &App) -> AnyElement {
+    fn device_version_row(&self, cx: &ClientUi) -> Widget {
         let compact = self.window_state.read(cx).compact;
         crate::material::group_row(cx)
             .dbg("tcode-version-device")
@@ -373,15 +372,15 @@ impl SettingsPage {
                 compact,
                 cx,
             ))
-            .into_any_element()
+            .widget()
     }
 
     fn version_row(
         &self,
         updater: &Updater,
         status: &TcodeUpdateStatus,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let key = updater.key();
         let standing = if status.checking {
             t!("checking")
@@ -412,13 +411,13 @@ impl SettingsPage {
                 .filter(|_| !status.checking)
                 .map(|error| {
                     crate::typography::secondary(t!("check_failed", error = error), compact, cx)
-                        .text_color(cx.theme().warning_foreground)
+                        .ink(cx.theme().warning_foreground)
                         .dbg(ss!("tcode-check-failed-{key}"))
                 })
         );
         let check = updater.clone();
         let control = kids!(
-            h_flex().flex_none().gap_2(),
+            hstack().fixed().gap(8.0),
             crate::settings_rows::external_link(
                 ss!("tcode-releases-{key}"),
                 t!("release_notes").into(),
@@ -429,7 +428,7 @@ impl SettingsPage {
                 .touch_in_row(compact)
                 .loading(status.checking)
                 .label(t!("check"))
-                .on_click(move |_, _, cx| check.run(Act::Check, cx))
+                .on_activate(move |_, _, cx| check.run(Act::Check, cx))
         );
         let layout = row.row(labels, control, cx);
         row.render(layout)
@@ -439,8 +438,8 @@ impl SettingsPage {
         &self,
         updater: &Updater,
         status: &TcodeUpdateStatus,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let key = updater.key();
         let compact = self.window_state.read(cx).compact;
         let offer = updater.offer(status, cx);
@@ -456,14 +455,14 @@ impl SettingsPage {
             let copied = self.copied.is(&command);
             let copy = command.clone();
             kids!(
-                h_flex().w_full().gap_2(),
+                hstack().fill_width().gap(8.0),
                 crate::typography::code(command, cx).grow_min(),
                 crate::widgets::copy::copy_button(
                     "tcode-update-command",
                     copied,
                     compact,
-                    cx.listener(move |this, _, _, cx| {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
+                    cx.handler(move |this, _, _, cx| {
+                        cx.copy_text(copy.clone());
                         this.copied.mark(copy.clone(), |this| &mut this.copied, cx);
                     }),
                     cx,
@@ -485,7 +484,7 @@ impl SettingsPage {
                 let button = Button::new_dbg(ss!("tcode-{}-{key}", act.id()))
                     .label(label)
                     .touch_in_row(compact)
-                    .on_click(move |_, _, cx| updater.run(act, cx));
+                    .on_activate(move |_, _, cx| updater.run(act, cx));
                 if index == 0 {
                     button.primary_sm()
                 } else {
@@ -496,7 +495,7 @@ impl SettingsPage {
         kids!(
             crate::material::group_row_stacked(cx).dbg(ss!("tcode-update-offer-{key}")),
             kids!(
-                h_flex().w_full().justify_between().gap_3(),
+                hstack().fill_width().justify_between().gap(12.0),
                 crate::typography::body(
                     fade_text(t!("available", version = version)),
                     compact,
@@ -507,7 +506,7 @@ impl SettingsPage {
             ),
             ..offer.error.map(|error| {
                 crate::material::notice(crate::material::StatusTone::Warning, cx).child(
-                    div()
+                    block()
                         .grow_min()
                         .text_secondary(compact, cx)
                         .child(error),
@@ -519,8 +518,8 @@ impl SettingsPage {
                 .map(|line| crate::typography::secondary(line, compact, cx)),
             ..command,
             ..progress,
-            if !buttons.is_empty() => h_flex().gap_2().flex_wrap().children(buttons)
+            if !buttons.is_empty() => hstack().gap(8.0).flex_wrap().children(buttons)
         )
-        .into_any_element()
+        .widget()
     }
 }

@@ -9,10 +9,9 @@ use std::{
 
 use crate::motion::Instant;
 
-use gpui::{
-    AvailableSpace, Bounds, Element, GlobalElementId, InspectorElementId, LayoutId, ObjectFit,
-    RenderImage, Role, Style, StyledImage as _, SvgRenderer, Task, img, relative, size,
-};
+use crate::scene::{ImageFit, fraction};
+use crate::session::Task;
+use fuju::Role;
 use mermaid_rs_renderer::{
     LayoutConfig, Theme, compute_layout, measure_svg_dimensions, parse_mermaid_strict, render_svg,
 };
@@ -29,7 +28,7 @@ use crate::{
 };
 
 pub(super) fn is_mermaid(lang: Option<&str>) -> bool {
-    !cfg!(target_family = "wasm") && lang.is_some_and(|lang| lang.eq_ignore_ascii_case("mermaid"))
+    lang.is_some_and(|lang| lang.eq_ignore_ascii_case("mermaid"))
 }
 
 const REST: Duration = Duration::from_millis(150);
@@ -39,12 +38,12 @@ fn swap_interval() -> Duration {
 }
 
 enum Raster {
-    Drawn(Arc<RenderImage>, gpui::Size<Pixels>),
+    Drawn(Arc<crate::scene::Frames>, fuju::Size),
     Empty,
     Failed(String),
 }
 
-fn draw(source: &str, dark: bool, whole: bool, renderer: &SvgRenderer) -> Raster {
+fn draw(source: &str, dark: bool, whole: bool) -> Raster {
     let mut theme = if dark { Theme::dark() } else { Theme::modern() };
     theme.background = "transparent".to_string();
     let config = LayoutConfig::default();
@@ -58,10 +57,10 @@ fn draw(source: &str, dark: bool, whole: bool, renderer: &SvgRenderer) -> Raster
     }
     let dimensions = measure_svg_dimensions(&layout, &config, None);
     let svg = render_svg(&layout, &theme, &config);
-    let shown = (MAX_HEIGHT.as_f32() / dimensions.height).min(1.);
-    let scale = raster::scale(gpui::size(dimensions.width, dimensions.height), shown);
-    match raster::rasterize(svg.as_bytes(), scale, renderer) {
-        Ok((image, size)) => Raster::Drawn(image, size),
+    let shown = (MAX_HEIGHT / dimensions.height).min(1.);
+    let scale = raster::scale(fuju::Size::new(dimensions.width, dimensions.height), shown);
+    match raster::rasterize(svg.as_bytes(), scale) {
+        Ok((image, size)) => Raster::Drawn(Arc::new(image), size),
         Err(error) => Raster::Failed(error),
     }
 }
@@ -74,13 +73,13 @@ thread_local! {
 enum Outcome {
     Drawn(Picture),
     Empty,
-    Failed(SharedString),
+    Failed(SmolStr),
 }
 
 impl Outcome {
-    fn new(raster: Raster, cx: &mut App) -> Self {
+    fn new(raster: Raster, _: &mut ClientUi) -> Self {
         match raster {
-            Raster::Drawn(image, size) => Self::Drawn(Picture::new(image, size, cx)),
+            Raster::Drawn(image, size) => Self::Drawn(Picture::new(image, size)),
             Raster::Empty => Self::Empty,
             Raster::Failed(message) => Self::Failed(message.into()),
         }
@@ -88,8 +87,8 @@ impl Outcome {
 }
 
 struct Finals {
-    entries: raster::Recent<(SharedString, bool), Outcome>,
-    sizes: RecentCache<(SharedString, bool), gpui::Size<Pixels>>,
+    entries: raster::Recent<(SmolStr, bool), Outcome>,
+    sizes: RecentCache<(SmolStr, bool), fuju::Size>,
 }
 
 impl Default for Finals {
@@ -107,11 +106,11 @@ impl Default for Finals {
 const FINAL_SIZES_CAPACITY: usize = 512;
 
 impl Finals {
-    fn get(&mut self, key: &(SharedString, bool)) -> Option<Outcome> {
+    fn get(&mut self, key: &(SmolStr, bool)) -> Option<Outcome> {
         self.entries.get(key)
     }
 
-    fn insert(&mut self, key: (SharedString, bool), outcome: Outcome) {
+    fn insert(&mut self, key: (SmolStr, bool), outcome: Outcome) {
         if let Outcome::Drawn(picture) = &outcome {
             self.sizes
                 .get_or_insert_with(key.clone(), || picture.size());
@@ -129,26 +128,26 @@ pub(super) enum Layer {
 #[derive(Clone, Copy)]
 struct Swap {
     at: Instant,
-    from: Option<gpui::Size<Pixels>>,
+    from: Option<fuju::Size>,
     from_layer: Layer,
 }
 
 #[derive(Clone, PartialEq)]
 struct Attempt {
-    source: SharedString,
+    source: SmolStr,
     dark: bool,
     whole: bool,
 }
 
 struct Shown {
     picture: Picture,
-    source: SharedString,
+    source: SmolStr,
     dark: bool,
 }
 
 struct Ready {
     attempt: Attempt,
-    drawn: Result<Picture, SharedString>,
+    drawn: Result<Picture, SmolStr>,
     snap: bool,
 }
 
@@ -156,7 +155,7 @@ struct Ready {
 pub(super) struct Slot {
     shown: Option<Shown>,
     leaving: Option<Picture>,
-    failed: Option<SharedString>,
+    failed: Option<SmolStr>,
     generation: u64,
     swap: Option<Swap>,
     last_swap: Option<Instant>,
@@ -166,7 +165,7 @@ pub(super) struct Slot {
     timer: Option<(Instant, Task<()>)>,
     built: bool,
     opening: bool,
-    reserve: Option<gpui::Size<Pixels>>,
+    reserve: Option<fuju::Size>,
     glide: GlideState,
 }
 
@@ -216,7 +215,7 @@ impl Slot {
         code: &CodeBlock,
         env: &Env<'_>,
         frame: &mut Frame,
-        cx: &mut Context<MarkdownState>,
+        cx: &mut ModelCx<MarkdownState>,
     ) {
         let source = code.prepared().text.clone();
         let showing_source = env.sources.contains(path);
@@ -244,7 +243,7 @@ impl Slot {
         let candidate = if whole {
             Some(source.clone())
         } else if code.open_line {
-            complete_statements(source.strip_suffix('\n').unwrap_or(&source)).map(SharedString::new)
+            complete_statements(source.strip_suffix('\n').unwrap_or(&source)).map(SmolStr::new)
         } else {
             Some(source.clone()).filter(|source| !source.is_empty())
         };
@@ -346,11 +345,10 @@ impl Slot {
     }
 }
 
-fn spawn(path: &str, attempt: Attempt, snap: bool, cx: &mut Context<MarkdownState>) -> Task<()> {
-    let renderer = cx.svg_renderer();
-    let raster = cx.background_executor().spawn({
+fn spawn(path: &str, attempt: Attempt, snap: bool, cx: &mut ModelCx<MarkdownState>) -> Task<()> {
+    let raster = crate::session::blocking({
         let (source, dark, whole) = (attempt.source.clone(), attempt.dark, attempt.whole);
-        async move { draw(&source, dark, whole, &renderer) }
+        move || draw(&source, dark, whole)
     });
     let path = path.to_string();
     cx.spawn(async move |this, cx| {
@@ -361,8 +359,8 @@ fn spawn(path: &str, attempt: Attempt, snap: bool, cx: &mut Context<MarkdownStat
     })
 }
 
-fn wake(delay: Duration, cx: &mut Context<MarkdownState>) -> Task<()> {
-    cx.spawn_after(delay, |_, cx| cx.notify())
+fn wake(delay: Duration, cx: &mut ModelCx<MarkdownState>) -> Task<()> {
+    cx.spawn_after(delay, |_, cx| cx.changed())
 }
 
 fn complete_statements(source: &str) -> Option<&str> {
@@ -405,7 +403,7 @@ impl Diagrams {
         &mut self,
         root: &BlockNode,
         env: &Env<'_>,
-        cx: &mut Context<MarkdownState>,
+        cx: &mut ModelCx<MarkdownState>,
     ) -> Frame {
         let mut frame = Frame::default();
         let mut fences = HashSet::new();
@@ -433,7 +431,7 @@ impl Diagrams {
         attempt: Attempt,
         raster: Raster,
         snap: bool,
-        cx: &mut Context<MarkdownState>,
+        cx: &mut ModelCx<MarkdownState>,
     ) {
         let outcome = Outcome::new(raster, cx);
         if attempt.whole {
@@ -446,7 +444,7 @@ impl Diagrams {
             slot.in_flight = None;
             slot.accept(attempt, outcome, snap);
         }
-        cx.notify();
+        cx.changed();
     }
 
     pub(super) fn opening(&self) -> bool {
@@ -475,11 +473,11 @@ pub(super) fn block(
     code: &CodeBlock,
     path: &str,
     is_last: bool,
-    lines: impl FnOnce(&mut App) -> AnyElement,
-    view: &Entity<MarkdownState>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    lines: impl FnOnce(&mut ClientUi) -> Widget,
+    view: &Model<MarkdownState>,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let source = code.prepared().text.clone();
     let whole_code = source.strip_suffix('\n').unwrap_or(&source).to_string();
     let state = view.read(cx);
@@ -497,7 +495,7 @@ pub(super) fn block(
     let reserve = slot
         .and_then(|slot| slot.reserve)
         .filter(|_| layer == Layer::Source && shown.is_none() && failed.is_none());
-    let now = cx.background_executor().now();
+    let now = cx.clock().now();
     let progress = swap.map_or(1., |swap| {
         crate::motion::Curve::new(STEP).progress(now.saturating_duration_since(swap.at))
     });
@@ -511,29 +509,34 @@ pub(super) fn block(
         let failure = failed.as_ref().map(|message| {
             let text = tr_s!("markdown.mermaid_error_detail", message = message);
             let path = path.to_string();
-            div()
-                .pt_2()
+            crate::scene::block()
+                .pad_top(8.0)
                 .text_secondary(false, cx)
                 .child(text)
                 .dbg(format!("markdown-mermaid-error-{path}"))
         });
         let code = kids!(
-            div().w_full().p(px(super::render::CODE_BLOCK_PADDING)),
+            crate::scene::block()
+                .fill_width()
+                .pad(super::render::CODE_BLOCK_PADDING),
             lines(cx),
             ..failure
         );
         let code = match reserve {
             Some(size) => kids!(
-                div().relative().w_full().overflow_hidden(),
-                div().w_full().p_3().child(Fitted::<gpui::Img> {
-                    intrinsic: size,
-                    blend: None,
-                    image: None,
-                }),
-                code.absolute().top_0().left_0()
+                crate::scene::block().fill_width().clip(),
+                crate::scene::block()
+                    .fill_width()
+                    .pad(12.0)
+                    .child(Fitted::<Block> {
+                        intrinsic: size,
+                        blend: None,
+                        image: None,
+                    }),
+                code.absolute().top(0.0).left(0.0)
             )
-            .into_any_element(),
-            None => code.into_any_element(),
+            .widget(),
+            None => code.widget(),
         };
         layers.push((0, code));
     }
@@ -558,7 +561,7 @@ pub(super) fn block(
             opacity[at] = 1. - progress;
             pictures.push((at, picture(previous, blend, path, at, cx)));
         }
-        let diagram = div().w_full().p_3().child(
+        let diagram = crate::scene::block().fill_width().pad(12.0).child(
             CrossFade::sampled(
                 ss!("markdown-mermaid-pictures-{path}"),
                 place(generation),
@@ -571,7 +574,7 @@ pub(super) fn block(
             let path = path.to_string();
             diagram.dbg(format!("markdown-mermaid-{path}"))
         };
-        layers.push((1, diagram.into_any_element()));
+        layers.push((1, diagram.widget()));
     }
     let layer_opacity = match (layer, layer_fade) {
         (Layer::Source, Some(progress)) => vec![progress, 1. - progress],
@@ -597,8 +600,8 @@ pub(super) fn block(
     let reveal = hover.reveal(&hover_key, window, cx);
     let drawing = (layer == Layer::Source && shown.is_none() && failed.is_none() && streaming)
         .then(|| {
-            let label = div()
-                .px_2()
+            let label = crate::scene::block()
+                .pad_x(8.0)
                 .text_secondary(false, cx)
                 .child(fade_text(tr!("markdown.mermaid_drawing")));
             let path = path.to_string();
@@ -620,7 +623,7 @@ pub(super) fn block(
         )
         .touch(compact)
         .motion(&buttons)
-        .on_click(move |_, _, cx| {
+        .on_activate(move |_, _, cx| {
             cx.stop_propagation();
             view.update(cx, |state, cx| {
                 state.set_diagram_source(&path, !showing_source, cx)
@@ -646,16 +649,15 @@ pub(super) fn block(
     };
     let pinned = super::math::actions_pinned(view, path, compact, window, cx);
     let actions = kids!(
-        h_flex()
+        hstack()
             .id(ss!("markdown-mermaid-actions-{path}"))
             .on_hover(hover.on_hover(hover_key.clone()))
             .absolute()
-            .top_1()
-            .right_1()
+            .top(4.0)
+            .right(4.0)
             .items_center()
-            .block_mouse_except_scroll()
-            .rounded(crate::material::radius_card(cx))
-            .bg(cx.theme().tokens.colors.muted),
+            .round(crate::material::radius_card(cx))
+            .background(cx.theme().muted),
         ..drawing,
         ..toggle,
         copy
@@ -664,11 +666,10 @@ pub(super) fn block(
         actions.opacity(reveal + (1. - reveal) * pinned)
     });
     let card = kids!(
-        div()
-            .w_full()
-            .relative()
-            .rounded(px(super::render::CODE_BLOCK_RADIUS))
-            .bg(cx.theme().tokens.colors.muted),
+        crate::scene::block()
+            .fill_width()
+            .round(super::render::CODE_BLOCK_RADIUS)
+            .background(cx.theme().muted),
         SizeGlide::new(&glide, faces).gliding(swap.and_then(|swap| swap.from), progress),
         actions
     );
@@ -676,11 +677,11 @@ pub(super) fn block(
         .then(|| shown.as_ref().map(Picture::image))
         .flatten();
     let drawn = picture.is_some();
-    let block = div()
-        .id(SharedString::from(path.to_string()))
+    let block = crate::scene::block()
+        .id(SmolStr::from(path.to_string()))
         .on_hover(hover.on_hover(hover_key))
-        .w_full()
-        .when(!is_last, |block| block.pb(super::render::BLOCK_GAP))
+        .fill_width()
+        .when(!is_last, |block| block.pad_bottom(super::render::BLOCK_GAP))
         .child(card);
     MenuTarget::new(
         block,
@@ -691,30 +692,30 @@ pub(super) fn block(
         },
     )
     .long_press(drawn)
-    .into_any_element()
+    .widget()
 }
 
 fn picture(
     picture: &Picture,
-    blend: Option<(gpui::Size<Pixels>, gpui::Size<Pixels>, f32)>,
+    blend: Option<(fuju::Size, fuju::Size, f32)>,
     path: &str,
     place: usize,
-    cx: &mut App,
-) -> AnyElement {
-    let label: SharedString = tr!("markdown.mermaid_diagram").into();
+    cx: &mut ClientUi,
+) -> Widget {
+    let label: SmolStr = tr!("markdown.mermaid_diagram").into();
     let source = picture.source();
     let viewer = source.clone();
     let viewer_label = label.clone();
     let image = crate::material::accessible_clickable(
-        img(source),
+        crate::scene::picture(source),
         ss!("markdown-mermaid-picture-{path}-{place}"),
         Role::Button,
         label,
         cx,
     )
-    .object_fit(ObjectFit::Contain)
-    .cursor_pointer()
-    .on_click(move |_, window, cx| {
+    .object_fit(ImageFit::Contain)
+    .pointer()
+    .on_activate(move |_, window, cx| {
         cx.stop_propagation();
         crate::image_viewer::open(viewer.clone(), viewer_label.to_string(), window, cx);
     });
@@ -723,19 +724,19 @@ fn picture(
         blend,
         image: Some(image),
     }
-    .into_any_element()
+    .widget()
 }
 
 struct Fitted<E> {
-    intrinsic: gpui::Size<Pixels>,
-    blend: Option<(gpui::Size<Pixels>, gpui::Size<Pixels>, f32)>,
+    intrinsic: fuju::Size,
+    blend: Option<(fuju::Size, fuju::Size, f32)>,
     image: Option<E>,
 }
 
 impl<E> Fitted<E> {
-    fn size_at(&self, width: Option<Pixels>) -> gpui::Size<Pixels> {
-        let scale = |of: gpui::Size<Pixels>| {
-            if of.width <= Pixels::ZERO {
+    fn size_at(&self, width: Option<f32>) -> fuju::Size {
+        let scale = |of: fuju::Size| {
+            if of.width <= 0.0 {
                 return 1.;
             }
             fit(of, width).width / of.width
@@ -747,81 +748,33 @@ impl<E> Fitted<E> {
             }
             None => fitted,
         };
-        size(self.intrinsic.width * scale, self.intrinsic.height * scale)
+        fuju::Size::new(self.intrinsic.width * scale, self.intrinsic.height * scale)
     }
 }
 
-impl<E: IntoElement + Styled + 'static> Element for Fitted<E> {
-    crate::element_head!((), Option<AnyElement>);
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        _: &mut App,
-    ) -> (LayoutId, ()) {
-        let mut style = Style::default();
-        style.max_size.width = relative(1.).into();
+impl<E: IntoWidget> crate::scene::Control for Fitted<E> {
+    fn compose(self, _: &mut Surface, _: &mut ClientUi) -> impl IntoWidget {
         let sizing = Fitted::<()> {
             intrinsic: self.intrinsic,
             blend: self.blend,
             image: None,
         };
-        let layout_id = window.request_measured_layout(
-            style,
-            move |known_dimensions, available_space, _, _| {
-                let width = known_dimensions.width.or(match available_space.width {
-                    AvailableSpace::Definite(width) => Some(width),
-                    AvailableSpace::MinContent | AvailableSpace::MaxContent => None,
-                });
-                sizing.size_at(width)
-            },
-        );
-        (layout_id, ())
+        crate::scene::block()
+            .max_width(fraction(1.))
+            .layout_children(sizing)
+            .child(self.image)
     }
+}
 
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<AnyElement> {
-        let fitted = self.size_at(Some(bounds.size.width));
-        let mut image = self
-            .image
-            .take()?
-            .w(fitted.width)
-            .h(fitted.height)
-            .into_any_element();
-        image.prepaint_as_root(
-            bounds.origin,
-            size(
-                AvailableSpace::Definite(fitted.width),
-                AvailableSpace::Definite(fitted.height),
-            ),
-            window,
-            cx,
-        );
-        Some(image)
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        image: &mut Option<AnyElement>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        if let Some(image) = image {
-            image.paint(window, cx);
+impl fuju::Element for Fitted<()> {
+    fn layout(&mut self, limits: fuju::Limits, children: &mut fuju::LayoutChildren) -> fuju::Size {
+        let size = limits.constrain(self.size_at(Some(limits.max.width)));
+        if !children.is_empty() {
+            let fitted = self.size_at(Some(size.width));
+            children.measure(0, fuju::Limits::tight(fitted));
+            children.place(0, fitted.into());
         }
+        size
     }
 }
 
@@ -829,10 +782,9 @@ impl<E: IntoElement + Styled + 'static> Element for Fitted<E> {
 mod tests {
     use std::time::Duration;
 
-    use gpui::{
-        AppContext as _, Context, Entity, IntoElement, Render, TestAppContext, VisualTestContext,
-        Window, div, px,
-    };
+    use crate::scene::{Component, IntoWidget};
+    use crate::session::{Model, ModelCx, Surface};
+    use crate::test_frames::Driver;
 
     use super::*;
     use crate::markdown::MarkdownView;
@@ -845,68 +797,80 @@ mod tests {
 ";
 
     struct Root {
-        markdown: Entity<MarkdownState>,
+        markdown: Model<MarkdownState>,
     }
 
-    impl Render for Root {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .w(px(600.))
-                .flex()
-                .flex_col()
+    impl Component for Root {
+        fn view(&mut self, _: &mut Surface, _: &mut ModelCx<Self>) -> impl IntoWidget {
+            crate::scene::block()
+                .width(600.)
+                .vertical()
                 .child(MarkdownView::new(&self.markdown).selectable(true))
-                .child(div().h(px(20.)))
+                .child(crate::scene::block().height(20.))
         }
     }
 
     fn open<'a>(
         text: &str,
         streaming: bool,
-        cx: &'a mut TestAppContext,
-    ) -> (Entity<MarkdownState>, &'a mut VisualTestContext) {
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
+        cx: &'a mut Driver,
+    ) -> (Model<MarkdownState>, &'a mut Driver) {
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::markdown::init);
         let text = text.to_string();
-        let (root, cx) = cx.add_window_view(|_, cx| Root {
-            markdown: cx.new(|cx| {
+        let (root, cx) = cx.mount(|_, cx| Root {
+            markdown: cx.model(|cx| {
                 let mut state = MarkdownState::new(&text, cx);
                 state.set_streaming(streaming, cx);
                 state
             }),
         });
-        cx.simulate_resize(gpui::size(px(800.), px(2400.)));
+        cx.resize(fuju::Size::new(800., 2400.));
         draw(cx);
         let markdown = root.read_with(cx, |root, _| root.markdown.clone());
+        wait_for_diagrams(&markdown, cx);
         (markdown, cx)
     }
 
-    fn push(markdown: &Entity<MarkdownState>, text: &str, cx: &mut VisualTestContext) {
+    fn push(markdown: &Model<MarkdownState>, text: &str, cx: &mut Driver) {
         markdown.update(cx, |state, cx| state.push_str(text, cx));
     }
 
-    fn frame(cx: &mut VisualTestContext) {
-        cx.executor().advance_clock(FRAME);
+    fn wait_for_diagrams(markdown: &Model<MarkdownState>, cx: &mut Driver) {
+        cx.until(|cx| {
+            markdown.read_with(cx, |state, _| {
+                state
+                    .diagrams
+                    .slots
+                    .values()
+                    .all(|slot| slot.in_flight.is_none())
+                    .then_some(())
+            })
+        });
         draw(cx);
     }
 
-    fn frames(count: usize, cx: &mut VisualTestContext) {
+    fn frame(cx: &mut Driver) {
+        cx.advance(FRAME);
+        draw(cx);
+    }
+
+    fn frames(markdown: &Model<MarkdownState>, count: usize, cx: &mut Driver) {
         for _ in 0..count {
             frame(cx);
+            wait_for_diagrams(markdown, cx);
         }
     }
 
-    fn diagram_shown(cx: &mut VisualTestContext) -> bool {
-        cx.debug_bounds("markdown-mermaid-root-0").is_some()
+    fn diagram_shown(cx: &mut Driver) -> bool {
+        cx.bounds("markdown-mermaid-root-0").is_some()
     }
 
-    fn code_shown(cx: &mut VisualTestContext) -> bool {
-        cx.debug_bounds("markdown-code-line-0").is_some()
+    fn code_shown(cx: &mut Driver) -> bool {
+        cx.bounds("markdown-code-line-0").is_some()
     }
 
-    fn shown_source(
-        markdown: &Entity<MarkdownState>,
-        cx: &mut VisualTestContext,
-    ) -> Option<String> {
+    fn shown_source(markdown: &Model<MarkdownState>, cx: &mut Driver) -> Option<String> {
         markdown.read_with(cx, |state, _| {
             state
                 .diagrams
@@ -916,22 +880,23 @@ mod tests {
         })
     }
 
-    #[gpui::test]
-    fn a_statement_still_being_written_leaves_the_diagram_shown(cx: &mut TestAppContext) {
+    #[test]
+    fn a_statement_still_being_written_leaves_the_diagram_shown() {
+        let cx = &mut crate::test_frames::Driver::new();
         let (markdown, cx) = open("", true, cx);
         push(
             &markdown,
             "```mermaid\nsequenceDiagram\n    participant U as User\n    participant C as Client\n    U->>C: Type prompt\n",
             cx,
         );
-        frames(30, cx);
+        frames(&markdown, 30, cx);
         assert!(diagram_shown(cx) && !code_shown(cx), "the diagram is drawn");
         push(
             &markdown,
             "    loop Streaming\n        C-->>U: Text delta\n        U-->>C: Timeline update\n",
             cx,
         );
-        frames(30, cx);
+        frames(&markdown, 30, cx);
         assert!(
             diagram_shown(cx) && !code_shown(cx),
             "the diagram stays, never its code nor nothing"
@@ -941,7 +906,7 @@ mod tests {
             "the unfinished loop is not drawn"
         );
         push(&markdown, "    end\n", cx);
-        frames(30, cx);
+        frames(&markdown, 30, cx);
         assert!(diagram_shown(cx));
         assert!(
             shown_source(&markdown, cx).unwrap().contains("loop"),
@@ -949,16 +914,18 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn the_whole_source_is_drawn_when_the_fence_closes_or_the_reply_ends(cx: &mut TestAppContext) {
-        cx.update(|cx| cx.set_reduce_motion(true));
+    #[test]
+    fn the_whole_source_is_drawn_when_the_fence_closes_or_the_reply_ends() {
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.set_reduce_motion(true);
         let statements = "flowchart TD\n    A --> B\n    B --> C\n";
         let partial = "    C --> D[Archive";
 
         let (markdown, cx) = open("", true, cx);
         push(&markdown, &format!("```mermaid\n{statements}"), cx);
-        frames(10, cx);
+        frames(&markdown, 10, cx);
         push(&markdown, "```", cx);
+        wait_for_diagrams(&markdown, cx);
         draw_settled(cx);
         assert_eq!(
             shown_source(&markdown, cx).as_deref(),
@@ -967,7 +934,7 @@ mod tests {
         );
         assert!(diagram_shown(cx) && !code_shown(cx));
         assert!(
-            cx.debug_bounds("markdown-mermaid-drawing-root-0").is_none(),
+            cx.bounds("markdown-mermaid-drawing-root-0").is_none(),
             "no longer building"
         );
 
@@ -975,13 +942,14 @@ mod tests {
             state.set_text("", cx);
             state.push_str(&format!("```mermaid\n{statements}{partial}"), cx);
         });
-        frames(30, cx);
+        frames(&markdown, 30, cx);
         assert_eq!(
             shown_source(&markdown, cx).as_deref(),
             Some(statements),
             "while streaming, the statement still being written is not drawn"
         );
         markdown.update(cx, |state, cx| state.set_streaming(false, cx));
+        wait_for_diagrams(&markdown, cx);
         draw_settled(cx);
         assert!(
             shown_source(&markdown, cx).is_some_and(|source| source.contains("Archive")),
@@ -989,53 +957,59 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn a_source_that_never_parses_shows_its_message_only_once_complete(cx: &mut TestAppContext) {
+    #[test]
+    fn a_source_that_never_parses_shows_its_message_only_once_complete() {
+        let cx = &mut crate::test_frames::Driver::new();
         let (markdown, cx) = open("", true, cx);
         push(&markdown, "```mermaid\nnot a diagram\n", cx);
-        frames(30, cx);
+        frames(&markdown, 30, cx);
         assert!(code_shown(cx) && !diagram_shown(cx));
         assert!(
-            cx.debug_bounds("markdown-mermaid-drawing-root-0").is_some(),
+            cx.bounds("markdown-mermaid-drawing-root-0").is_some(),
             "the code says the diagram is being drawn"
         );
         assert!(
-            cx.debug_bounds("markdown-mermaid-error-root-0").is_none(),
+            cx.bounds("markdown-mermaid-error-root-0").is_none(),
             "no error while the source is still arriving"
         );
         push(&markdown, "still not\n```\n", cx);
+        wait_for_diagrams(&markdown, cx);
         draw_settled(cx);
         assert!(code_shown(cx) && !diagram_shown(cx));
-        assert!(cx.debug_bounds("markdown-mermaid-error-root-0").is_some());
+        assert!(cx.bounds("markdown-mermaid-error-root-0").is_some());
     }
 
-    #[gpui::test]
-    fn a_final_source_that_fails_after_a_diagram_shows_its_code(cx: &mut TestAppContext) {
+    #[test]
+    fn a_final_source_that_fails_after_a_diagram_shows_its_code() {
+        let cx = &mut crate::test_frames::Driver::new();
         let (markdown, cx) = open("", true, cx);
         push(&markdown, "```mermaid\nflowchart TD\n    A --> B\n", cx);
-        frames(30, cx);
+        frames(&markdown, 30, cx);
         assert!(diagram_shown(cx));
         push(&markdown, "    subgraph Late\n    B --> C\n```\n", cx);
-        frames(30, cx);
+        frames(&markdown, 30, cx);
         assert!(code_shown(cx) && !diagram_shown(cx));
-        assert!(cx.debug_bounds("markdown-mermaid-error-root-0").is_some());
+        assert!(cx.bounds("markdown-mermaid-error-root-0").is_some());
         assert!(
-            cx.debug_bounds("markdown-mermaid-toggle-root-0").is_none(),
+            cx.bounds("markdown-mermaid-toggle-root-0").is_none(),
             "nothing offers a picture of a source the model did not write"
         );
     }
 
-    #[gpui::test]
-    fn the_reader_switches_a_diagram_to_its_source_and_back(cx: &mut TestAppContext) {
-        let (_, cx) = open(&format!("```mermaid\n{FLOWCHART}```\n"), false, cx);
+    #[test]
+    fn the_reader_switches_a_diagram_to_its_source_and_back() {
+        let cx = &mut crate::test_frames::Driver::new();
+        let (markdown, cx) = open(&format!("```mermaid\n{FLOWCHART}```\n"), false, cx);
         let toggle = cx
-            .debug_bounds("markdown-mermaid-toggle-root-0")
+            .bounds("markdown-mermaid-toggle-root-0")
             .expect("a diagram offers its source");
-        cx.simulate_click(toggle.center(), Default::default());
+        cx.click_at(toggle.center(), Default::default());
+        wait_for_diagrams(&markdown, cx);
         draw_settled(cx);
         assert!(code_shown(cx) && !diagram_shown(cx), "the source");
-        let toggle = cx.debug_bounds("markdown-mermaid-toggle-root-0").unwrap();
-        cx.simulate_click(toggle.center(), Default::default());
+        let toggle = cx.bounds("markdown-mermaid-toggle-root-0").unwrap();
+        cx.click_at(toggle.center(), Default::default());
+        wait_for_diagrams(&markdown, cx);
         draw_settled(cx);
         assert!(diagram_shown(cx) && !code_shown(cx), "the diagram again");
     }

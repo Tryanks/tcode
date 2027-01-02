@@ -3,11 +3,11 @@ use std::{cell::RefCell, rc::Rc};
 
 use crate::motion::Instant;
 
-use gpui::{FollowMode, ListOffset, ListState};
+use crate::scene::{ListPosition, RowList};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum ScrollTarget {
-    Row(ListOffset),
+    Row(ListPosition),
     End,
 }
 
@@ -19,20 +19,20 @@ pub(crate) struct ListScroll(Rc<RefCell<Option<Run>>>);
 #[derive(Clone, Copy)]
 struct Run {
     target: ScrollTarget,
-    origin: ListOffset,
+    origin: ListPosition,
     at: Instant,
-    placed: ListOffset,
+    placed: ListPosition,
 }
 
 impl ListScroll {
-    pub(crate) fn scroll_to(&self, list: &ListState, target: ScrollTarget, cx: &App) {
-        let viewport = list.viewport_bounds().size.height;
-        if cx.reduce_motion() || viewport <= px(0.) {
+    pub(crate) fn scroll_to(&self, list: &RowList, target: ScrollTarget, cx: &ClientUi) {
+        let viewport = list.viewport().height;
+        if cx.reduce_motion() || viewport <= 0. {
             self.cancel();
             finish(list, target);
             return;
         }
-        list.pause_following_tail();
+        list.pause();
         let here = scrolled(list);
         let to = top_of(list, target);
         let reach = viewport * REACH;
@@ -41,58 +41,55 @@ impl ListScroll {
         } else {
             place(list, here);
         }
-        let origin = list.logical_scroll_top();
+        let origin = list.top();
         *self.0.borrow_mut() = Some(Run {
             target,
             origin,
-            at: cx.background_executor().now(),
+            at: cx.clock().now(),
             placed: origin,
         });
     }
 
-    pub(crate) fn reveal(&self, list: &ListState, index: usize, cx: &App) {
-        let here = list.logical_scroll_top();
-        list.scroll_to_reveal_item(index);
-        let to = list.logical_scroll_top();
-        list.scroll_to(here);
-        if to != here {
-            self.scroll_to(list, ScrollTarget::Row(to), cx);
+    pub(crate) fn reveal(&self, list: &RowList, index: usize, cx: &ClientUi) {
+        if let Some(y) = list.reveal_offset(index) {
+            if y != list.offset()
+                && let Some(to) = list.position(y)
+            {
+                self.scroll_to(list, ScrollTarget::Row(to), cx);
+            }
+        } else {
+            list.reveal(index);
         }
     }
 
-    pub(crate) fn step(&self, list: &ListState, window: &mut Window, cx: &App) {
+    pub(crate) fn step(&self, list: &RowList, window: &mut Surface, cx: &ClientUi) {
         let Some(run) = *self.0.borrow() else {
             return;
         };
-        if list.is_scrollbar_dragging() || list.logical_scroll_top() != run.placed {
+        if list.dragging() || list.top() != run.placed {
             self.cancel();
             return;
         }
         let progress = if cx.reduce_motion() {
             1.
         } else {
-            crate::motion::Curve::STEP.progress(
-                cx.background_executor()
-                    .now()
-                    .saturating_duration_since(run.at),
-            )
+            crate::motion::Curve::STEP.progress(cx.clock().now().saturating_duration_since(run.at))
         };
         if progress >= 1. {
             self.cancel();
             finish(list, run.target);
             return;
         }
-        list.scroll_to(run.origin);
-        let from = scrolled(list);
+        let from = list.offset_of(run.origin);
         let to = top_of(list, run.target);
         place(list, from + (to - from) * progress);
         if let Some(run) = self.0.borrow_mut().as_mut() {
-            run.placed = list.logical_scroll_top();
+            run.placed = list.top();
         }
         window.request_animation_frame();
     }
 
-    pub(crate) fn settle(&self, list: &ListState) {
+    pub(crate) fn settle(&self, list: &RowList) {
         if let Some(run) = self.0.borrow_mut().take() {
             finish(list, run.target);
         }
@@ -107,35 +104,27 @@ impl ListScroll {
     }
 }
 
-fn scrolled(list: &ListState) -> Pixels {
-    (-list.scroll_px_offset_for_scrollbar().y).min(list.max_offset_for_scrollbar().y)
+fn scrolled(list: &RowList) -> f32 {
+    (list.offset()).min(list.limit())
 }
 
-fn top_of(list: &ListState, target: ScrollTarget) -> Pixels {
-    let end = list.max_offset_for_scrollbar().y;
+fn top_of(list: &RowList, target: ScrollTarget) -> f32 {
+    let end = list.limit();
     match target {
         ScrollTarget::End => end,
-        ScrollTarget::Row(offset) => {
-            let here = list.logical_scroll_top();
-            list.scroll_to(offset);
-            let top = scrolled(list);
-            list.scroll_to(here);
-            top.min(end)
-        }
+        ScrollTarget::Row(position) => list.offset_of(position).clamp(0., end),
     }
 }
 
-fn place(list: &ListState, top: Pixels) {
-    list.scroll_to(ListOffset::default());
-    list.scroll_by(top.max(px(0.)));
+fn place(list: &RowList, top: f32) {
+    list.set_offset(top);
 }
 
-fn finish(list: &ListState, target: ScrollTarget) {
+fn finish(list: &RowList, target: ScrollTarget) {
     match target {
-        ScrollTarget::Row(offset) => list.scroll_to(offset),
+        ScrollTarget::Row(offset) => list.restore(offset),
         ScrollTarget::End => {
-            list.set_follow_mode(FollowMode::Tail);
-            list.scroll_to_end();
+            list.follow(true);
         }
     }
 }

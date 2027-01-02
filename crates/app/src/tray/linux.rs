@@ -4,8 +4,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use fuju::native::winit::window::Window;
 use futures_lite::{StreamExt as _, future};
-use gpui::{Image, ImageFormat, SvgRenderer, Window};
 use smol::lock::Mutex as AsyncMutex;
 use zbus::object_server::SignalEmitter;
 use zbus::{ObjectPath, Structure, Variant};
@@ -14,7 +14,7 @@ use super::Event;
 use super::menu::{Action, Entry, Menu};
 
 mod activation;
-pub(crate) use activation::activate;
+pub(crate) use activation::{activate, provide};
 
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 const ITEM_PATH: &str = "/StatusNotifierItem";
@@ -88,7 +88,7 @@ pub(crate) fn raise_running(data_dir: &Path) -> bool {
 }
 
 pub(crate) fn in_front(window: &Window) -> bool {
-    window.is_visible() && window.is_window_active()
+    window.is_visible().unwrap_or(true) && window.has_focus()
 }
 
 impl Icon {
@@ -122,18 +122,15 @@ impl Icon {
 }
 
 fn pixmap(png: &[u8]) -> Result<Pixmap, String> {
-    let image = Image::from_bytes(ImageFormat::Png, png.to_vec())
-        .to_image_data(SvgRenderer::new(Arc::new(())))
-        .map_err(|error| error.to_string())?;
-    let size = image.size(0);
-    let bgra = image.as_bytes(0).ok_or("the tray image has no frame")?;
-    let argb = bgra
+    let image = fuju::native::decode_image(png)?;
+    let argb = image
+        .pixels
         .as_chunks::<4>()
         .0
         .iter()
-        .flat_map(|&[blue, green, red, alpha]| [alpha, red, green, blue])
+        .flat_map(|&[red, green, blue, alpha]| [alpha, red, green, blue])
         .collect();
-    Ok((size.width.0, size.height.0, argb))
+    Ok((image.width as i32, image.height as i32, argb))
 }
 
 impl Shared {

@@ -14,19 +14,19 @@ fn same_passage(a: &str, b: &str) -> bool {
 }
 
 impl TimelineView {
-    pub(in crate::chat) fn quotable(&self, cx: &App) -> bool {
+    pub(in crate::chat) fn quotable(&self, cx: &ClientUi) -> bool {
         let store = self.workspace_store.read(cx);
         !store.view_only() && !store.native_subagent_readonly_for(self.session_id.as_deref(), cx)
     }
 
-    pub(in crate::chat) fn asks_side_questions(&self, cx: &App) -> bool {
+    pub(in crate::chat) fn asks_side_questions(&self, cx: &ClientUi) -> bool {
         self.workspace_store
             .read(cx)
             .session_status_for(self.session_id.as_deref(), cx)
             .is_some_and(|status| status.side_questions)
     }
 
-    pub(super) fn quote_items(&self, cx: &App) -> Vec<crate::touch_selection::EditMenuItem> {
+    pub(super) fn quote_items(&self, cx: &ClientUi) -> Vec<crate::touch_selection::EditMenuItem> {
         if !self.quotable(cx) || self.selected_reply(cx).is_none() {
             return Vec::new();
         }
@@ -34,7 +34,7 @@ impl TimelineView {
             |selector,
              icon,
              label: String,
-             act: fn(&mut ChatView, &mut Window, &mut Context<ChatView>)| {
+             act: fn(&mut ChatView, &mut Surface, &mut ModelCx<ChatView>)| {
                 let chat = self.chat.clone();
                 crate::touch_selection::EditMenuItem::new(selector, label, move |window, cx| {
                     let _ = chat.update(cx, |chat, cx| act(chat, window, cx));
@@ -58,12 +58,12 @@ impl TimelineView {
         items
     }
 
-    pub(in crate::chat) fn clear_selection(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::chat) fn clear_selection(&mut self, cx: &mut ModelCx<Self>) {
         self.selection
             .update(cx, |selection, cx| selection.clear(cx));
     }
 
-    fn selected_reply(&self, cx: &App) -> Option<(u64, String, usize)> {
+    fn selected_reply(&self, cx: &ClientUi) -> Option<(u64, String, usize)> {
         let entry = match self.selection.read(cx).span()? {
             (start, end) if start.entry == end.entry => start.entry,
             _ => return None,
@@ -85,7 +85,7 @@ impl TimelineView {
             .flatten()
     }
 
-    pub(in crate::chat) fn selected_quote(&self, cx: &App) -> Option<(QuoteSource, String)> {
+    pub(in crate::chat) fn selected_quote(&self, cx: &ClientUi) -> Option<(QuoteSource, String)> {
         let (reply, entry_id, turn) = self.selected_reply(cx)?;
         let (entry, span, text) = self.selection.read(cx).selected_span(cx)?;
         (entry == reply).then(|| {
@@ -107,7 +107,7 @@ impl TimelineView {
         &mut self,
         source: QuoteSource,
         text: String,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         self.pending_quote = None;
         let loaded_from = self
@@ -127,14 +127,14 @@ impl TimelineView {
         self.show_quote(source, text, cx);
     }
 
-    pub(super) fn land_pending_quote(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn land_pending_quote(&mut self, cx: &mut ModelCx<Self>) {
         if let Some((source, text)) = self.pending_quote.take() {
             self.highlighted_turn = None;
             self.show_quote(source, text, cx);
         }
     }
 
-    fn show_quote(&mut self, source: QuoteSource, text: String, cx: &mut Context<Self>) {
+    fn show_quote(&mut self, source: QuoteSource, text: String, cx: &mut ModelCx<Self>) {
         let quoted = self
             .workspace_store
             .read(cx)
@@ -165,7 +165,7 @@ impl TimelineView {
             self.quote_highlight = None;
             self.missing_quote = Some(crate::chat::model::one_line(&text).into());
             self.sync_quote_highlight(cx);
-            cx.notify();
+            cx.changed();
             return;
         }
         self.quote_highlight = Some(QuoteHighlight {
@@ -174,10 +174,10 @@ impl TimelineView {
             landed: false,
         });
         self.sync_quote_highlight(cx);
-        cx.notify();
+        cx.changed();
     }
 
-    pub(super) fn dismiss_quote_highlight(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn dismiss_quote_highlight(&mut self, cx: &mut ModelCx<Self>) -> bool {
         let dismissed = self.quote_highlight.take().is_some();
         if dismissed {
             self.sync_quote_highlight(cx);
@@ -185,7 +185,7 @@ impl TimelineView {
         dismissed
     }
 
-    pub(super) fn sync_quote_highlight(&self, cx: &mut App) {
+    pub(super) fn sync_quote_highlight(&self, cx: &mut ClientUi) {
         for (id, md) in &self.md_states {
             let span = self
                 .quote_highlight
@@ -197,7 +197,7 @@ impl TimelineView {
         }
     }
 
-    pub(super) fn land_quote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn land_quote(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         if let Some(text) = self.missing_quote.take() {
             window.push_notification(
                 crate::overlay::Notification::info(text).title(tr!("quote.missing")),
@@ -220,13 +220,13 @@ impl TimelineView {
         if let Some(highlight) = &mut self.quote_highlight {
             highlight.landed = true;
         }
-        let above = px(ABOVE_THE_PASSAGE);
+        let above = ABOVE_THE_PASSAGE;
         if top > above {
             self.list_scroll.scroll_to(
                 &self.list_state,
-                crate::motion::ScrollTarget::Row(ListOffset {
-                    item_ix: row,
-                    offset_in_item: top - above,
+                crate::motion::ScrollTarget::Row(ListPosition {
+                    index: row,
+                    offset: top - above,
                 }),
                 cx,
             );

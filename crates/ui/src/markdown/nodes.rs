@@ -3,9 +3,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock, Weak},
 };
 
-use gpui::{SharedString, SharedUri};
-
-use super::inline::InlineState;
+use smol_str::SmolStr;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct TextPosition {
@@ -351,8 +349,8 @@ fn floor_char_boundary(text: &str, offset: usize) -> usize {
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct LinkMark {
-    pub(crate) url: SharedString,
-    pub(crate) title: Option<SharedString>,
+    pub(crate) url: SmolStr,
+    pub(crate) title: Option<SmolStr>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -381,10 +379,10 @@ impl TextMark {
 
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ImageNode {
-    pub(crate) url: SharedUri,
+    pub(crate) url: std::sync::Arc<str>,
     pub(crate) link: Option<LinkMark>,
-    pub(crate) title: Option<SharedString>,
-    pub(crate) alt: Option<SharedString>,
+    pub(crate) title: Option<SmolStr>,
+    pub(crate) alt: Option<SmolStr>,
 }
 
 impl ImageNode {
@@ -405,24 +403,13 @@ impl PartialEq for ImageNode {
     }
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct InlineNode {
-    pub(crate) text: SharedString,
+    pub(crate) text: SmolStr,
     pub(crate) image: Option<ImageNode>,
     pub(super) math: Option<super::math_parse::MathSpan>,
     pub(super) directive: Option<super::directive::Directive>,
     pub(crate) marks: Vec<(Range<usize>, TextMark)>,
-    pub(super) state: Arc<Mutex<InlineState>>,
-}
-
-impl PartialEq for InlineNode {
-    fn eq(&self, other: &Self) -> bool {
-        self.text == other.text
-            && self.image == other.image
-            && self.math == other.math
-            && self.directive == other.directive
-            && self.marks == other.marks
-    }
 }
 
 impl InlineNode {
@@ -433,15 +420,10 @@ impl InlineNode {
             .unwrap_or_else(|| self.text.to_string())
     }
 
-    pub(crate) fn new(text: impl Into<SharedString>) -> Self {
-        let text = text.into();
+    pub(crate) fn new(text: impl Into<SmolStr>) -> Self {
         Self {
-            state: InlineState::shared(text.clone()),
-            text,
-            image: None,
-            math: None,
-            directive: None,
-            marks: vec![],
+            text: text.into(),
+            ..Self::default()
         }
     }
 
@@ -457,16 +439,9 @@ impl InlineNode {
     }
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct Paragraph {
     pub(crate) children: Vec<InlineNode>,
-    pub(super) state: Arc<Mutex<InlineState>>,
-}
-
-impl PartialEq for Paragraph {
-    fn eq(&self, other: &Self) -> bool {
-        self.children == other.children
-    }
 }
 
 impl Paragraph {
@@ -481,8 +456,8 @@ impl Paragraph {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CodeBlock {
     pub(super) formula: super::math_layout::FormulaSelection,
-    pub(crate) code: SharedString,
-    pub(crate) lang: Option<SharedString>,
+    pub(crate) code: SmolStr,
+    pub(crate) lang: Option<SmolStr>,
     pub(crate) closed: bool,
     pub(crate) open_line: bool,
     pub(super) prepared: Arc<OnceLock<PreparedCode>>,
@@ -492,7 +467,7 @@ pub(super) type CodeHighlightRuns = crate::highlight::HighlightedSource;
 
 #[derive(Debug)]
 pub(super) struct PreparedCode {
-    pub(super) text: SharedString,
+    pub(super) text: SmolStr,
     pub(super) lines: Vec<Range<usize>>,
     pub(super) previous_highlights: Mutex<Option<Arc<CodeHighlightRuns>>>,
     pub(super) highlights: Mutex<Option<(crate::highlight::HighlightTheme, HeldHighlights)>>,
@@ -531,7 +506,7 @@ impl PartialEq for CodeBlock {
 impl CodeBlock {
     pub(super) fn prepared(&self) -> &PreparedCode {
         self.prepared.get_or_init(|| {
-            let text: SharedString = if self.code.contains("\r\n") {
+            let text: SmolStr = if self.code.contains("\r\n") {
                 self.code.replace("\r\n", "\n").into()
             } else {
                 self.code.clone()
@@ -560,17 +535,17 @@ impl CodeBlock {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Table {
     pub(crate) children: Vec<TableRow>,
-    pub(crate) column_aligns: Vec<ColumnumnAlign>,
+    pub(crate) column_aligns: Vec<ColumnAlign>,
 }
 
 impl Table {
-    pub(crate) fn column_align(&self, index: usize) -> ColumnumnAlign {
+    pub(crate) fn column_align(&self, index: usize) -> ColumnAlign {
         self.column_aligns.get(index).copied().unwrap_or_default()
     }
 }
 
 #[derive(Debug, Default, Copy, Clone, PartialEq)]
-pub(crate) enum ColumnumnAlign {
+pub(crate) enum ColumnAlign {
     #[default]
     Left,
     Center,

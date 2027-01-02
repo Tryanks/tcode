@@ -9,7 +9,7 @@ pub(crate) struct DraftTarget {
 
 pub(crate) struct DraftChoice {
     pub target: DraftTarget,
-    pub host_name: Option<SharedString>,
+    pub host_name: Option<SmolStr>,
     pub label: String,
     pub updated_at: Option<u64>,
 }
@@ -112,7 +112,7 @@ impl WorkspaceStore {
             && (self.scope().is_full() || self.regular_projects().next().is_some())
     }
 
-    pub(crate) fn start_draft_in(&mut self, project_id: Option<String>, cx: &mut Context<Self>) {
+    pub(crate) fn start_draft_in(&mut self, project_id: Option<String>, cx: &mut ModelCx<Self>) {
         match project_id {
             Some(id) => {
                 if let Some(root) = self.project_root(&id) {

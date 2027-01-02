@@ -2,13 +2,23 @@ use super::*;
 
 const HISTORY_ACTIVITY_HEIGHT: f32 = 24.;
 
+#[derive(PartialEq)]
+struct Context {
+    layout: TimelineLayout,
+    latest: (Option<String>, Option<String>),
+    highlighted_turn: Option<usize>,
+    following: bool,
+    reservation: f32,
+    history_wanted: bool,
+    activity_top: f32,
+}
+
 impl TimelineView {
     pub(in crate::chat) fn render_timeline_list(
         &mut self,
-        cwd: &Path,
-        cx: &mut Context<Self>,
-    ) -> gpui::List {
-        let (last_user_id, last_assistant_id) = self
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
+        let latest = self
             .workspace_store
             .read(cx)
             .with_timeline_for(
@@ -25,9 +35,7 @@ impl TimelineView {
                 .absolute_turn_for(self.session_id.as_deref(), 0);
             turn.checked_sub(first)
         });
-        let item_count = self.rows.len();
-        let item_cwd = cwd.to_path_buf();
-        let following = self.list_state.is_following_tail();
+        let following = self.list_state.following();
         let reservation = self.history_placeholder_height;
         let history_wanted = self.session_id.as_deref().is_some_and(|session_id| {
             history_screens_covered(&self.list_state, self.leading_space()).is_some_and(|screens| {
@@ -37,20 +45,31 @@ impl TimelineView {
             })
         });
         let activity_top = {
-            let top = self.list_state.logical_scroll_top();
-            let height = self.list_state.viewport_bounds().size.height;
-            let foot = reservation - px(HISTORY_ACTIVITY_HEIGHT);
-            if top.item_ix == 0 {
-                (top.offset_in_item - px(TIMELINE_EDGE_PADDING)
-                    + (height - px(HISTORY_ACTIVITY_HEIGHT)) / 2.)
-                    .clamp(px(0.), foot.max(px(0.)))
+            let top = self.list_state.top();
+            let height = self.list_state.viewport().height;
+            let foot = reservation - HISTORY_ACTIVITY_HEIGHT;
+            if top.index == 0 {
+                (top.offset - TIMELINE_EDGE_PADDING + (height - HISTORY_ACTIVITY_HEIGHT) / 2.)
+                    .clamp(0., foot.max(0.))
             } else {
                 foot
             }
         };
-        list(
+        let context = Rc::new(Context {
+            layout: self.layout.clone(),
+            latest,
+            highlighted_turn,
+            following,
+            reservation,
+            history_wanted,
+            activity_top,
+        });
+        crate::scene::list_by(
             self.list_state.clone(),
+            Some(context.clone()),
             cx.processor(move |this, index: usize, window, cx| {
+                let item_cwd = &context.layout.cwd;
+                let (last_user_id, last_assistant_id) = &context.latest;
                 let Some(row) = this.rows.get(index).cloned() else {
                     return crate::empty();
                 };
@@ -58,7 +77,7 @@ impl TimelineView {
                     RowPart::WorkLogHeader { run } => run.clone(),
                     _ => row.entry_range.clone(),
                 };
-                let Some((turn, own, trailer)) = this.workspace_store.read(cx).with_timeline_for(
+                let Some((turn, own, trailer)) = this.workspace_store.read(cx).with_entries_for(
                     this.session_id.as_deref(),
                     |timeline| {
                         let entries = &timeline.entries;
@@ -80,7 +99,12 @@ impl TimelineView {
                 ) else {
                     return crate::empty();
                 };
-                let now = cx.background_executor().now();
+                let now = cx.clock().now();
+                let motion = window.remember_with(("row-motion", row.identity), || {
+                    crate::motion::owned::Owned::in_scene(&this.scene)
+                });
+                motion.sweep();
+                let parent = std::mem::replace(&mut this.motion, motion);
                 let (above, below) = this.rows_motion.leaving(row.identity, now);
                 let gone = |left: Vec<crate::motion::list_rows::Left<'_, LeftRow>>| {
                     left.into_iter()
@@ -91,12 +115,12 @@ impl TimelineView {
                 if !above.is_empty() || !below.is_empty() {
                     window.request_animation_frame();
                 }
-                let rem = gpui::rems(0.25).to_pixels(window.rem_size());
+                let rem = crate::scene::em(0.25);
                 let mut fold = |(key, left): (u64, LeftRow),
                                 progress: f32,
                                 above: bool,
-                                window: &mut Window,
-                                cx: &mut Context<Self>| {
+                                window: &mut Surface,
+                                cx: &mut ModelCx<Self>| {
                     let motion = this.motion.clone();
                     this.motion = motion.scope(format!("leaving-{key}"));
                     let content = this
@@ -104,7 +128,7 @@ impl TimelineView {
                             (
                                 &left.row,
                                 &left.turn,
-                                &item_cwd,
+                                item_cwd,
                                 &left.own,
                                 &[],
                                 1.,
@@ -118,13 +142,13 @@ impl TimelineView {
                     RowGlide::leaving(
                         ("timeline-row-leaving", key),
                         progress,
-                        div()
-                            .w_full()
-                            .map(|fold| if above { fold.pb(rem) } else { fold.pt(rem) })
+                        block()
+                            .fill_width()
+                            .map_view(|fold| if above { fold.pad_bottom(rem) } else { fold.pad_top(rem) })
                             .child(content),
                     )
                     .owned(&this.motion)
-                    .into_any_element()
+                    .widget()
                 };
                 let above: Vec<_> = above
                     .into_iter()
@@ -149,7 +173,7 @@ impl TimelineView {
                     (
                         &row,
                         &turn,
-                        &item_cwd,
+                        item_cwd,
                         &own,
                         &trailer,
                         trailer_gap,
@@ -164,7 +188,7 @@ impl TimelineView {
                         .then(|| this.rows_motion.entering(row.identity, now))
                         .flatten()
                 };
-                let revealing = (moving && following)
+                let revealing = (moving && context.following)
                     .then(|| own.last().and_then(|entry| this.md_states.get(&entry.id)))
                     .flatten()
                     .and_then(|md| md.state.read(cx).unrevealed(now));
@@ -174,7 +198,7 @@ impl TimelineView {
                     .and_then(arrival)
                     .filter(|(next, _)| next.arrival == Arrival::Appended)
                     .map(|(_, progress)| progress);
-                if entering.is_some() || below_arrival.is_some() {
+                if entering.is_some() || below_arrival.is_some() || revealing.is_some() {
                     window.request_animation_frame();
                 }
                 let glide = match entering {
@@ -182,8 +206,8 @@ impl TimelineView {
                     None if revealing.is_some()
                         || moving
                             && turn.running
-                            && following
-                            && (index + 1 == item_count || below_arrival.is_some()) =>
+                            && context.following
+                            && (index + 1 == this.rows.len() || below_arrival.is_some()) =>
                     {
                         Glide::Tail {
                             content: row.content,
@@ -194,14 +218,14 @@ impl TimelineView {
                 let padding = below_arrival.unwrap_or(1.) * opening;
                 let strip = this.layout.strip;
                 let edge_below = |next: Option<&TimelineRow>| match next {
-                    None => px(TIMELINE_EDGE_PADDING) + strip,
-                    Some(next) if next.turn != row.turn => px(TURN_GAP),
+                    None => TIMELINE_EDGE_PADDING + strip,
+                    Some(next) if next.turn != row.turn => TURN_GAP,
                     Some(next)
                         if matches!(next.part, RowPart::WorkLogActivity | RowPart::WorkLogLive) =>
                     {
                         rem
                     }
-                    Some(_) => px(SEGMENT_GAP),
+                    Some(_) => SEGMENT_GAP,
                 };
                 let inserted = |row: &TimelineRow| {
                     arrival(row)
@@ -218,7 +242,7 @@ impl TimelineView {
                     edge = before + (edge - before) * progress;
                 }
                 if rendered.hollow {
-                    edge = (edge - px(SEGMENT_GAP)).max(px(0.));
+                    edge = (edge - SEGMENT_GAP).max(0.);
                 }
                 if let Some((_, until)) = revealing {
                     this.rows_motion.hold(row.identity, until);
@@ -231,7 +255,7 @@ impl TimelineView {
                     )
                     .owned(&this.motion)
                 });
-                let highlighted = highlighted_turn == Some(row.turn);
+                let highlighted = context.highlighted_turn == Some(row.turn);
                 let highlight = cx.theme().list_active;
                 let highlight = this.motion.transition(
                     format!("timeline-highlight-{}", row.identity),
@@ -245,7 +269,7 @@ impl TimelineView {
                 );
                 let history_activity = (index == 0)
                     .then(|| {
-                        let loading = history_wanted
+                        let loading = context.history_wanted
                             || this
                                 .workspace_store
                                 .read(cx)
@@ -257,55 +281,46 @@ impl TimelineView {
                 let unreadable = (index == 0)
                     .then(|| this.compose_unreadable_banner(row.turn, cx))
                     .flatten();
-                let painted = this.painted_rows.clone();
                 let (left, right) = this.column_insets(cx);
                 let overhang = this.layout.overhang;
-                kids!(v_flex()
+                let item = kids!(vstack()
                     .id(("timeline-row", row.identity))
-                    .debug_selector(move || format!("timeline-row-{index}"))
-                    .on_prepaint(move |_, _, _| {
-                        painted.set(Some(
-                            painted.get().map_or((index, index + 1), |(start, end)| {
-                                (start.min(index), end.max(index + 1))
-                            }),
-                        ));
-                    })
-                    .relative()
-                    .w_full()
+                    .test_id(move || format!("timeline-row-{index}"))
+                    .fill_width()
                     .items_center()
-                    .pl(left)
-                    .pr(right)
-                    .when(highlight.a > 0., |item| {
+                    .pad_left(left)
+                    .pad_right(right)
+                    .when(highlight.a > 0, |item| {
                         item.child(
-                            div()
+                            block()
                                 .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .left_0()
+                                .top(0.0)
+                                .bottom(0.0)
+                                .left(0.0)
                                 .right(overhang)
-                                .rounded(crate::material::radius_card(cx))
-                                .bg(highlight),
+                                .round(crate::material::radius_card(cx))
+                                .background(highlight),
                         )
                     })
                     .when(highlighted, |item| {
                         item.capture_any_mouse_down(
-                            cx.listener(|this, _, _, cx| this.dismiss_highlight(cx)),
+                            cx.handler(|this, _, _, cx| this.dismiss_highlight(cx)),
                         )
                     })
-                    .when(index == 0, |item| item.pt(px(TIMELINE_EDGE_PADDING)))
-                    .pb(padding * edge), if index == 0 && reservation > px(0.) => div()
-                                .w_full()
-                                .h(reservation)
-                                .flex_none()
-                                .relative()
+                    .when(index == 0, |item| item.pad_top(TIMELINE_EDGE_PADDING))
+                    .pad_bottom(padding * edge), if index == 0 && context.reservation > 0. => block()
+                                .fill_width()
+                                .height(context.reservation)
+                                .fixed()
+
                                 .children(history_activity.map(|shown| {
                                     shown.fade(
-                                        div()
+                                        block()
                                             .id("history-activity")
                                             .absolute()
-                                            .top(activity_top)
-                                            .w_full()
-                                            .h(px(HISTORY_ACTIVITY_HEIGHT))
+                                            .top(context.activity_top)
+                                            .fill_width()
+                                            .height(HISTORY_ACTIVITY_HEIGHT)
                                             .center()
                                             .child(
                                                 crate::widgets::spinner::Spinner::new()
@@ -313,22 +328,23 @@ impl TimelineView {
                                                     .color(cx.theme().muted_foreground),
                                             ),
                                     )
-                                })), kids!(div()
+                                })), kids!(block()
+                            .id("turn-body")
                             .full_min()
-                            .max_w(px(CONTENT_MAX_WIDTH))
-                            .flex()
-                            .flex_col(), ..unreadable
-                                    .map(|banner| div().w_full().pb(px(SEGMENT_GAP)).child(banner)), ..above, RowGlide::new(
+                            .max_width(CONTENT_MAX_WIDTH)
+                            .vertical(), ..unreadable
+                                    .map(|banner| block().fill_width().pad_bottom(SEGMENT_GAP).child(banner)), ..above, RowGlide::new(
                                     ("timeline-row-glide", row.identity),
                                     glide,
                                     rendered.content,
                                 )
-                                .withheld(revealing.map_or(px(0.), |(height, _)| height))
+                                .withheld(revealing.map_or(0., |(height, _)| height))
                                 .owned(&this.motion), ..below, ..trailer))
-                    .into_any_element()
+                    .widget();
+                this.motion = parent;
+                item
             }),
         )
-        .with_sizing_behavior(gpui::ListSizingBehavior::Auto)
         .grow_min_h()
     }
 }
@@ -337,8 +353,8 @@ impl TimelineView {
     pub(super) fn render_compact_draft_empty(
         &self,
         cwd: &std::path::Path,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let store = self.workspace_store.read(cx);
         let project = store
             .projects()
@@ -375,15 +391,15 @@ impl TimelineView {
             tr!("mobile.draft_empty_body", model = model),
             cx,
         )
-        .into_any_element()
+        .widget()
     }
 
     pub(super) fn render_scroll_pill(
         &self,
         shown: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Option<Widget> {
         let compact = self.window_state.read(cx).compact;
         let back = compact && self.reading_origin.is_some();
         let shown = self.motion.shown_if(
@@ -395,25 +411,25 @@ impl TimelineView {
         let end = Button::new("scroll-to-end")
             .motion(&self.motion)
             .dbg("scroll-to-end")
-            .on_click(cx.listener(|this, _, _, cx| {
+            .on_activate(cx.handler(|this, _, _, cx| {
                 this.reading_origin = None;
                 this.located = None;
                 this.list_scroll
                     .scroll_to(&this.list_state, crate::motion::ScrollTarget::End, cx);
-                cx.notify();
+                cx.changed();
             }));
-        let corner = div().absolute().bottom(px(12.) + self.layout.strip);
+        let corner = block().absolute().bottom(12. + self.layout.strip);
         Some(if compact {
-            let radius = px(crate::material::TOUCH_TARGET / 2.);
+            let radius = crate::material::TOUCH_TARGET / 2.;
             let button = end
                 .ghost()
-                .with_size(px(crate::material::TOUCH_TARGET))
-                .rounded(radius)
+                .with_size(crate::material::TOUCH_TARGET)
+                .round(radius)
                 .icon_aria_tip(IconName::ChevronDown, tr_s!("chat.scroll_end"));
             corner
                 .right(self.column_insets(cx).1)
                 .child(shown.fade(floating_backing(radius, cx).child(button)))
-                .into_any_element()
+                .widget()
         } else {
             let button = end
                 .outline_sm()
@@ -421,21 +437,21 @@ impl TimelineView {
                 .label(tr!("chat.scroll_end"));
             let backing = floating_backing(crate::material::radius_button(cx), cx);
             corner
-                .left_0()
+                .left(0.0)
                 .right(self.layout.shift)
-                .flex()
+                .horizontal()
                 .justify_center()
                 .child(shown.fade(backing.child(button)))
-                .into_any_element()
+                .widget()
         })
     }
 
     pub(super) fn render_directory_pill(
         &self,
         shown: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Option<Widget> {
         let compact = self.window_state.read(cx).compact;
         let back = self.reading_origin.is_some();
         let directory = self.has_directory(cx);
@@ -446,9 +462,9 @@ impl TimelineView {
             cx,
         )?;
         let (directory, back) = shown.value;
-        let radius = px(crate::material::TOUCH_TARGET / 2.);
+        let radius = crate::material::TOUCH_TARGET / 2.;
         let pill = floating_backing(radius, cx)
-            .flex()
+            .horizontal()
             .items_center()
             .when(directory, |pill| {
                 pill.child(
@@ -458,9 +474,9 @@ impl TimelineView {
                         tr_s!("chat.message_directory"),
                         true,
                     )
-                    .rounded(radius)
+                    .round(radius)
                     .dbg("open-message-directory")
-                    .on_click(cx.listener(|this, _, window, cx| this.open_directory(window, cx))),
+                    .on_activate(cx.handler(|this, _, window, cx| this.open_directory(window, cx))),
                 )
             })
             .when(back, |pill| {
@@ -469,19 +485,19 @@ impl TimelineView {
                         .dbg("return-to-reading")
                         .ghost()
                         .touch(true)
-                        .rounded(radius)
+                        .round(radius)
                         .icon(IconName::Undo2)
                         .label(tr!("chat.directory_origin"))
-                        .on_click(cx.listener(|this, _, _, cx| this.return_to_reading(cx))),
+                        .on_activate(cx.handler(|this, _, _, cx| this.return_to_reading(cx))),
                 )
             });
         Some(
-            div()
+            block()
                 .absolute()
-                .bottom(px(12.) + self.layout.strip)
+                .bottom(12. + self.layout.strip)
                 .left(self.column_insets(cx).0)
                 .child(shown.fade(pill))
-                .into_any_element(),
+                .widget(),
         )
     }
 }
@@ -490,11 +506,12 @@ impl TimelineView {
 mod tests {
     use super::*;
     use crate::chat::tests::*;
+    use crate::scene::PointerButton;
+    use crate::session::Focus;
+    use crate::test_frames::Driver;
     use crate::test_frames::draw_settled;
     use crate::window_state::WindowState;
-    use gpui::{
-        FocusHandle, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, size,
-    };
+    use fuju::Modifiers;
     use tcode_core::session::TurnMeta;
 
     fn turns() -> Timeline {
@@ -515,51 +532,48 @@ mod tests {
     }
 
     struct Panes {
-        chat: Entity<ChatView>,
-        other: FocusHandle,
+        chat: Model<ChatView>,
+        other: Focus,
     }
 
-    impl Render for Panes {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            h_flex()
-                .size_full()
+    impl Component for Panes {
+        fn view(&mut self, _: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
+            hstack()
+                .fill()
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
+                    block()
+                        .grow()
+                        .min_width(0.0)
+                        .fill_height()
                         .child(self.chat.read(cx).frame()),
                 )
                 .child(
-                    div()
+                    block()
                         .id("other-pane")
-                        .track_focus(&self.other)
-                        .w(px(200.))
-                        .h_full(),
+                        .focus_target(&self.other)
+                        .width(200.)
+                        .fill_height(),
                 )
         }
     }
 
-    fn open(cx: &mut TestAppContext) -> (TwoThreads, Entity<Panes>, &mut VisualTestContext) {
+    fn open(cx: &mut Driver) -> (TwoThreads, Model<Panes>, &mut Driver) {
         open_on(turns(), cx)
     }
 
-    fn open_on(
-        timeline: Timeline,
-        cx: &mut TestAppContext,
-    ) -> (TwoThreads, Entity<Panes>, &mut VisualTestContext) {
+    fn open_on(timeline: Timeline, cx: &mut Driver) -> (TwoThreads, Model<Panes>, &mut Driver) {
         let threads = seed_two_threads(cx, timeline, single_assistant_timeline("other", "Other"));
-        cx.update(|cx| cx.set_reduce_motion(true));
+        cx.set_reduce_motion(true);
         let store = threads.store.clone();
-        let window_state = cx.new(|_| WindowState::default());
-        let (panes, cx) = cx.add_window_view(|window, cx| Panes {
-            chat: cx.new(|cx| {
+        let window_state = cx.model(|_| WindowState::default());
+        let (panes, cx) = cx.mount(|window, cx| Panes {
+            chat: cx.model(|cx| {
                 ChatView::new(store, window_state, Some(threads.first.clone()), window, cx)
             }),
             other: cx.focus_handle(),
         });
-        cx.simulate_resize(size(px(1_224.), px(900.)));
-        cx.update(|window, _| window.activate_window());
+        cx.resize(fuju::Size::new(1_224., 900.));
+        cx.set_active(true);
         draw_settled(cx);
         let chat = panes.read_with(cx, |panes, _| panes.chat.clone());
         chat.update_in(cx, |chat, window, cx| chat.focus_composer(window, cx));
@@ -567,7 +581,7 @@ mod tests {
         (threads, panes, cx)
     }
 
-    fn jump(threads: &TwoThreads, turn: usize, cx: &mut VisualTestContext) {
+    fn jump(threads: &TwoThreads, turn: usize, cx: &mut Driver) {
         let thread = threads.first.clone();
         threads.store.update(cx, |store, cx| {
             store.show_thread_at_turn(thread, turn, cx);
@@ -575,38 +589,35 @@ mod tests {
         draw_settled(cx);
     }
 
-    fn marked(panes: &Entity<Panes>, cx: &mut VisualTestContext) -> Option<usize> {
+    fn marked(panes: &Model<Panes>, cx: &mut Driver) -> Option<usize> {
         panes.read_with(cx, |panes, cx| {
             panes.chat.read(cx).timeline.read(cx).highlighted_turn
         })
     }
 
-    fn first_row_of(
-        panes: &Entity<Panes>,
-        turn: usize,
-        cx: &mut VisualTestContext,
-    ) -> gpui::Bounds<Pixels> {
+    fn first_row_of(panes: &Model<Panes>, turn: usize, cx: &mut Driver) -> fuju::Rect {
         let index = panes.read_with(cx, |panes, cx| {
             rows_of_turn(&panes.chat.read(cx).timeline.read(cx).rows, turn).start
         });
-        cx.debug_bounds(format!("timeline-row-{index}").leak())
+        cx.bounds(&format!("timeline-row-{index}"))
             .expect("the turn's first row is on screen")
     }
 
-    fn click(position: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
-        cx.simulate_click(position, Modifiers::default());
+    fn click(position: fuju::Point, cx: &mut Driver) {
+        cx.click_at(position, Modifiers::default());
         draw_settled(cx);
     }
 
-    #[gpui::test]
-    fn a_press_inside_the_jumped_to_turn_lets_its_mark_go(cx: &mut TestAppContext) {
+    #[test]
+    fn a_press_inside_the_jumped_to_turn_lets_its_mark_go() {
+        let cx = &mut crate::test_frames::Driver::new();
         let (threads, panes, cx) = open(cx);
 
         jump(&threads, 1, cx);
         assert_eq!(marked(&panes, cx), Some(1));
         jump(&threads, 3, cx);
         assert_eq!(marked(&panes, cx), Some(3), "the mark did not move");
-        cx.executor().advance_clock(Duration::from_secs(60));
+        cx.advance(Duration::from_secs(60));
         draw_settled(cx);
         click(first_row_of(&panes, 1, cx).center(), cx);
         assert_eq!(
@@ -615,28 +626,26 @@ mod tests {
             "time or a click on another turn let the mark go"
         );
 
-        let link = cx
-            .debug_bounds("markdown-block-0")
-            .expect("the answer's link");
-        click(point(link.left() + px(8.), link.center().y), cx);
+        let link = cx.bounds("markdown-block-0").expect("the answer's link");
+        click(fuju::Point::new(link.x + 8., link.center().y), cx);
         assert_eq!(cx.opened_url().as_deref(), Some("https://example.com"));
         assert_eq!(
             marked(&panes, cx),
             None,
             "a click on the link kept the mark"
         );
-        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.advance(Duration::from_secs(1));
         draw_settled(cx);
         assert_eq!(marked(&panes, cx), None, "the mark came back");
 
         jump(&threads, 3, cx);
         assert_eq!(marked(&panes, cx), Some(3));
         let header = cx
-            .debug_bounds("worklog-header-3-command-0")
+            .bounds("worklog-header-3-command-0")
             .expect("the turn's work log");
         click(header.center(), cx);
         assert!(
-            cx.debug_bounds("activity-row-command-0").is_some(),
+            cx.bounds("activity-row-command-0").is_some(),
             "the work log did not open"
         );
         assert_eq!(
@@ -647,14 +656,14 @@ mod tests {
 
         jump(&threads, 3, cx);
         let (start, end) = (
-            point(link.left() + px(80.), link.center().y),
-            point(link.left() + px(160.), link.center().y),
+            fuju::Point::new(link.x + 80., link.center().y),
+            fuju::Point::new(link.x + 160., link.center().y),
         );
-        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        cx.press(start, PointerButton::Primary, Modifiers::default());
         draw_settled(cx);
-        cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+        cx.move_to(end, Modifiers::default());
         draw_settled(cx);
-        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        cx.release(end, PointerButton::Primary, Modifiers::default());
         draw_settled(cx);
         let selected = panes.read_with(cx, |panes, cx| {
             panes
@@ -671,8 +680,9 @@ mod tests {
         threads.shutdown(cx);
     }
 
-    #[gpui::test]
-    fn a_quote_in_a_sent_message_marks_the_passage_it_quotes(cx: &mut TestAppContext) {
+    #[test]
+    fn a_quote_in_a_sent_message_marks_the_passage_it_quotes() {
+        let cx = &mut crate::test_frames::Driver::new();
         let reply = "Tea is made by steeping the leaves in hot water.";
         let passage = "steeping the leaves";
         let start = reply.find(passage).expect("the passage is in the reply");
@@ -694,7 +704,7 @@ mod tests {
             at_turn(entry("assistant-1", assistant("A few minutes.")), 1),
         ]);
         let (threads, panes, cx) = open_on(timeline, cx);
-        let marked_passage = |cx: &mut VisualTestContext| {
+        let marked_passage = |cx: &mut Driver| {
             panes.read_with(cx, |panes, cx| {
                 let timeline = panes.chat.read(cx).timeline.read(cx);
                 let reply = &timeline.md_states["assistant-0"].state;
@@ -703,40 +713,39 @@ mod tests {
         };
         assert!(!marked_passage(cx));
 
-        let chip = cx.debug_bounds("quote-chip").expect("the quote");
+        let chip = cx.bounds("quote-chip").expect("the quote");
         click(chip.center(), cx);
 
         assert!(marked_passage(cx), "the quoted passage was not marked");
         threads.shutdown(cx);
     }
 
-    #[gpui::test]
-    fn a_passage_selected_in_a_reply_is_offered_to_the_field_and_kept_from_the_bar_over_it(
-        cx: &mut TestAppContext,
-    ) {
+    #[test]
+    fn a_passage_selected_in_a_reply_is_offered_to_the_field_and_kept_from_the_bar_over_it() {
+        let cx = &mut crate::test_frames::Driver::new();
         let (threads, panes, cx) = open(cx);
-        let reply = cx.debug_bounds("markdown-block-0").expect("a reply");
+        let reply = cx.bounds("markdown-block-0").expect("a reply");
         let (start, end) = (
-            point(reply.left() + px(80.), reply.center().y),
-            point(reply.left() + px(160.), reply.center().y),
+            fuju::Point::new(reply.x + 80., reply.center().y),
+            fuju::Point::new(reply.x + 160., reply.center().y),
         );
-        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        cx.press(start, PointerButton::Primary, Modifiers::default());
         draw_settled(cx);
-        cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+        cx.move_to(end, Modifiers::default());
         draw_settled(cx);
         assert!(
-            cx.debug_bounds("offered-quote").is_some(),
+            cx.bounds("offered-quote").is_some(),
             "the passage being selected was not offered in the field"
         );
         assert!(
-            cx.debug_bounds("edit-menu-quote").is_none(),
+            cx.bounds("edit-menu-quote").is_none(),
             "the bar came up before the selection was let go"
         );
-        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        cx.release(end, PointerButton::Primary, Modifiers::default());
         draw_settled(cx);
 
         let quote = cx
-            .debug_bounds("edit-menu-quote")
+            .bounds("edit-menu-quote")
             .expect("the bar over the selection");
         click(quote.center(), cx);
         let selected = panes.read_with(cx, |panes, cx| {
@@ -745,49 +754,51 @@ mod tests {
         });
         assert!(!selected, "quoting left the passage selected");
         assert!(
-            cx.debug_bounds("composer-quote").is_some(),
+            cx.bounds("composer-quote").is_some(),
             "the quote left the field with the selection"
         );
         threads.shutdown(cx);
     }
 
-    #[gpui::test]
-    fn a_passage_selected_in_one_thread_is_not_offered_in_the_next(cx: &mut TestAppContext) {
+    #[test]
+    fn a_passage_selected_in_one_thread_is_not_offered_in_the_next() {
+        let cx = &mut crate::test_frames::Driver::new();
         let (mut threads, panes, cx) = open(cx);
         let chat = panes.read_with(cx, |panes, _| panes.chat.clone());
-        let reply = cx.debug_bounds("markdown-block-0").expect("a reply");
+        let reply = cx.bounds("markdown-block-0").expect("a reply");
         let (start, end) = (
-            point(reply.left() + px(80.), reply.center().y),
-            point(reply.left() + px(160.), reply.center().y),
+            fuju::Point::new(reply.x + 80., reply.center().y),
+            fuju::Point::new(reply.x + 160., reply.center().y),
         );
-        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        cx.press(start, PointerButton::Primary, Modifiers::default());
         draw_settled(cx);
-        cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+        cx.move_to(end, Modifiers::default());
         draw_settled(cx);
-        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        cx.release(end, PointerButton::Primary, Modifiers::default());
         draw_settled(cx);
-        assert!(cx.debug_bounds("offered-quote").is_some());
+        assert!(cx.bounds("offered-quote").is_some());
 
         let second = threads.second.clone();
         threads.bind(&chat, &second, cx);
         draw_settled(cx);
 
-        assert!(cx.debug_bounds("chat-composer").is_some());
+        assert!(cx.bounds("chat-composer").is_some());
         assert!(
-            cx.debug_bounds("offered-quote").is_none(),
+            cx.bounds("offered-quote").is_none(),
             "the other thread's passage stayed in the field"
         );
         threads.shutdown(cx);
     }
 
-    #[gpui::test]
-    fn the_jumped_to_turn_mark_goes_when_the_keyboard_is_used(cx: &mut TestAppContext) {
+    #[test]
+    fn the_jumped_to_turn_mark_goes_when_the_keyboard_is_used() {
+        let cx = &mut crate::test_frames::Driver::new();
         let (mut threads, panes, cx) = open(cx);
         let chat = panes.read_with(cx, |panes, _| panes.chat.clone());
 
         jump(&threads, 3, cx);
         assert_eq!(marked(&panes, cx), Some(3));
-        cx.simulate_keystrokes("a");
+        cx.keys("a");
         draw_settled(cx);
         assert_eq!(
             marked(&panes, cx),
@@ -795,7 +806,7 @@ mod tests {
             "typing in the composer kept the mark"
         );
         jump(&threads, 3, cx);
-        cx.simulate_keystrokes("backspace");
+        cx.keys("backspace");
         draw_settled(cx);
         assert_eq!(
             marked(&panes, cx),
@@ -804,11 +815,8 @@ mod tests {
         );
 
         jump(&threads, 3, cx);
-        let composer = cx.debug_bounds("chat-composer").expect("the composer");
-        click(
-            point(composer.left() + px(80.), composer.top() + px(24.)),
-            cx,
-        );
+        let composer = cx.bounds("chat-composer").expect("the composer");
+        click(fuju::Point::new(composer.x + 80., composer.y + 24.), cx);
         assert_eq!(
             marked(&panes, cx),
             None,
@@ -828,7 +836,7 @@ mod tests {
         chat.update_in(cx, |chat, window, cx| chat.focus_composer(window, cx));
         jump(&threads, 3, cx);
         assert_eq!(marked(&panes, cx), Some(3));
-        cx.deactivate_window();
+        cx.set_active(false);
         draw_settled(cx);
         assert_eq!(
             marked(&panes, cx),
@@ -836,20 +844,21 @@ mod tests {
             "moving to another window kept the mark"
         );
 
-        cx.update(|window, _| window.activate_window());
+        cx.set_active(true);
         chat.update_in(cx, |chat, window, cx| chat.focus_composer(window, cx));
         jump(&threads, 3, cx);
         assert_eq!(marked(&panes, cx), Some(3));
         let first = threads.first.clone();
         threads.store.update(cx, |store, cx| {
             store.toggle_terminal_panel_for(first, cx);
-            cx.notify();
+            cx.changed();
         });
         draw_settled(cx);
         let drawer = chat.read_with(cx, |chat, _| chat.terminal_drawer());
         assert!(
             cx.update(|window, cx| {
-                gpui::Focusable::focus_handle(drawer.read(cx), cx).contains_focused(window, cx)
+                crate::scene::Focusable::focus_handle(drawer.read(cx), cx)
+                    .contains_focused(window, cx)
             }),
             "the terminal did not take the keyboard"
         );
@@ -869,13 +878,14 @@ mod tests {
         threads.shutdown(cx);
     }
 
-    #[gpui::test]
-    fn the_mark_stays_on_its_turn_as_history_is_read_in_above(cx: &mut TestAppContext) {
+    #[test]
+    fn the_mark_stays_on_its_turn_as_history_is_read_in_above() {
+        let cx = &mut crate::test_frames::Driver::new();
         let mut thread = ScriptedThread::new(cx, qa_turns(20, 8), 4 * 16, false);
         let store = thread.store.clone();
         let (view, cx) = thread.open(cx);
         thread.settle_pages(cx);
-        let first_held = |cx: &mut VisualTestContext| {
+        let first_held = |cx: &mut Driver| {
             store.read_with(cx, |store, _| store.absolute_turn_for(Some(THREAD), 0))
         };
         let turn = first_held(cx) + 1;
@@ -883,7 +893,7 @@ mod tests {
         store.update(cx, |store, cx| {
             store.show_thread_at_turn(THREAD.into(), turn, cx);
         });
-        let marked = |cx: &mut VisualTestContext| {
+        let marked = |cx: &mut Driver| {
             view.read_with(cx, |chat, _| chat.timeline())
                 .read_with(cx, |chat, _| chat.highlighted_turn)
         };
@@ -896,9 +906,9 @@ mod tests {
 
         draw_settled(cx);
         let bubble = cx
-            .debug_bounds(format!("user-bubble-user-{turn}").leak())
+            .bounds(&format!("user-bubble-user-{turn}"))
             .expect("the turn jumped to stays on screen");
-        cx.simulate_click(bubble.center(), Modifiers::default());
+        cx.click_at(bubble.center(), Modifiers::default());
         draw_settled(cx);
         assert_eq!(
             marked(cx),

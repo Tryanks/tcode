@@ -12,9 +12,6 @@ import android.view.inputmethod.InputMethodManager;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 
-/** A native child window is required: NativeActivity owns its main surface and
- * ViewRootImpl deliberately skips drawing ordinary addContentView children.
- * The child has its own input queue, so GPUI cannot consume page input first. */
 final class TcodeWebView extends WebView {
     private final FrameLayout container;
     private final WindowManager manager;
@@ -55,6 +52,18 @@ final class TcodeWebView extends WebView {
         placement.width = width;
         placement.height = height;
         setLayoutParams(new FrameLayout.LayoutParams(width, height));
+        if (attached && width > 0 && height > 0) manager.updateViewLayout(container, placement);
+        else updateAttachment();
+    }
+
+    void present(float opacity, boolean interactive) {
+        placement.alpha = opacity;
+        if (interactive) {
+            placement.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        } else {
+            placement.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            releasePreviewFocus();
+        }
         if (attached) manager.updateViewLayout(container, placement);
     }
 
@@ -76,7 +85,7 @@ final class TcodeWebView extends WebView {
         }
     }
 
-    void releasePreviewFocus() {
+    private void releasePreviewFocus() {
         if (hasFocus()) {
             ((InputMethodManager)getContext().getSystemService(Context.INPUT_METHOD_SERVICE))
                     .hideSoftInputFromWindow(getWindowToken(), 0);
@@ -99,8 +108,6 @@ final class TcodeWebView extends WebView {
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        // The first page tap changes window focus asynchronously. Retry the
-        // WebView's own editor request once the new window actually owns IME.
         if (focused) post(() -> {
             if (hasWindowFocus() && onCheckIsTextEditor())
                 ((InputMethodManager)getContext().getSystemService(Context.INPUT_METHOD_SERVICE))

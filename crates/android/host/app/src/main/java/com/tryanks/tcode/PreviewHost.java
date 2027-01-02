@@ -133,7 +133,6 @@ public final class PreviewHost implements Application.ActivityLifecycleCallbacks
             if (view == null) throw new IllegalStateException("preview browser is not open");
             switch (operation) {
                 case "destroy":
-                    blur(view);
                     views.remove(id);
                     view.destroyPreview();
                     if (views.isEmpty() && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE))
@@ -142,9 +141,9 @@ public final class PreviewHost implements Application.ActivityLifecycleCallbacks
                 case "bounds":
                     view.setPreviewBounds(x, y, width, height);
                     break;
+                case "present": view.present(x / 255f, y != 0); break;
                 case "show": view.setPreviewVisible(true); break;
                 case "hide": view.setPreviewVisible(false); break;
-                case "blur": blur(view); break;
                 case "navigate": view.loadUrl(value); break;
                 case "back": if (view.canGoBack()) view.goBack(); break;
                 case "forward": if (view.canGoForward()) view.goForward(); break;
@@ -192,8 +191,6 @@ public final class PreviewHost implements Application.ActivityLifecycleCallbacks
             else nativeEvent(id, 6, "", "", 0, message);
         }
     }
-
-    private void blur(TcodeWebView view) { view.releasePreviewFocus(); }
 
     @Override public void onActivityPaused(Activity a) {
         if (a != activity) return;

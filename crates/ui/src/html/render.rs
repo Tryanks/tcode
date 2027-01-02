@@ -2,11 +2,16 @@ use crate::ui_prelude::*;
 use std::collections::HashSet;
 use std::ops::Range;
 
-use gpui::{
-    AbsoluteLength, AlignItems, AvailableSpace, DefiniteLength, GridPlacement, HighlightStyle,
-    Hsla, Length, ObjectFit, Overflow, Position, StrikethroughStyle, StyledImage as _, TextAlign,
-    UnderlineStyle, img, linear_color_stop, linear_gradient, relative, size,
+use crate::scene::Length;
+use crate::scene::RunStyle;
+use crate::scene::{ImageFit, fraction};
+use fuju::taffy::{
+    self, GridPlacement,
+    prelude::{auto, length, percent},
 };
+use fuju::taffy::{AlignItems, Overflow, Position};
+use fuju::{Color, TextAlign};
+use fuju::{LinearGradient, Rect};
 
 use super::dom::{Document, ElementData, MAX_DEPTH, MAX_NODES, NodeId, NodeKind};
 use super::style::{
@@ -62,8 +67,8 @@ pub(crate) fn render_document(
     state: &HtmlState,
     computed: &Computed,
     viewport_width: f32,
-    cx: &App,
-) -> (AnyElement, Frame) {
+    cx: &ClientUi,
+) -> (Widget, Frame) {
     let doc = &state.doc;
     let root_style = &computed.root;
     let mut ctx = RenderCtx {
@@ -81,20 +86,20 @@ pub(crate) fn render_document(
 
     let children = render_children(&doc.roots, root_style, None, &mut ctx, cx);
     let root = kids!(
-        v_flex()
+        vstack()
             .full_min()
-            .text_color(root_style.color)
+            .ink(root_style.color)
             .font_family(root_style.font_family.clone())
-            .text_size(px(root_style.font_size)),
+            .text_size(root_style.font_size),
         ..children,
         ..left_out_notes(state, computed, cx)
     );
 
     ctx.frame.text = ctx.text.text;
-    (root.into_any_element(), ctx.frame)
+    (root.widget(), ctx.frame)
 }
 
-fn left_out_notes(state: &HtmlState, computed: &Computed, cx: &App) -> Vec<AnyElement> {
+fn left_out_notes(state: &HtmlState, computed: &Computed, cx: &ClientUi) -> Vec<Widget> {
     let notes = [
         (
             state.doc.left_out,
@@ -116,12 +121,12 @@ fn left_out_notes(state: &HtmlState, computed: &Computed, cx: &App) -> Vec<AnyEl
         .into_iter()
         .filter(|(said, _, _)| *said)
         .map(|(_, selector, note)| {
-            div()
-                .mt_2()
+            block()
+                .margin_top(8.0)
                 .text_secondary(false, cx)
                 .child(note.into_owned())
-                .debug_selector(|| selector.to_owned())
-                .into_any_element()
+                .test_id(|| selector.to_owned())
+                .widget()
         })
         .collect()
 }
@@ -138,8 +143,8 @@ fn render_children(
     parent_style: &ComputedStyle,
     list_ctx: Option<ListContext>,
     ctx: &mut RenderCtx<'_>,
-    cx: &App,
-) -> Vec<AnyElement> {
+    cx: &ClientUi,
+) -> Vec<Widget> {
     let computed = ctx.computed;
     let mut out = Vec::new();
     let mut inline_run: Vec<NodeId> = Vec::new();
@@ -157,27 +162,27 @@ fn render_children(
     let in_column = is_flex
         && matches!(
             parent_style.flex_direction,
-            Some(gpui::FlexDirection::Column | gpui::FlexDirection::ColumnReverse)
+            Some(fuju::taffy::FlexDirection::Column | fuju::taffy::FlexDirection::ColumnReverse)
         );
     let on_baseline =
-        is_flex && !in_column && parent_style.align_items == Some(AlignItems::Baseline);
-    let across = |item: AnyElement, own: Option<AlignItems>| match own
+        is_flex && !in_column && parent_style.align_items == Some(AlignItems::BASELINE);
+    let across = |item: Widget, own: Option<AlignItems>| match own
         .or(parent_style.justify_items)
         .filter(|_| is_grid)
     {
-        Some(AlignItems::Center) => div()
-            .flex()
-            .min_w_0()
+        Some(AlignItems::CENTER) => block()
+            .horizontal()
+            .min_width(0.0)
             .justify_center()
             .child(item)
-            .into_any_element(),
-        Some(AlignItems::FlexEnd) => div()
-            .flex()
-            .min_w_0()
+            .widget(),
+        Some(AlignItems::FLEX_END) => block()
+            .horizontal()
+            .min_width(0.0)
             .justify_end()
             .child(item)
-            .into_any_element(),
-        Some(AlignItems::FlexStart) => div().flex().min_w_0().child(item).into_any_element(),
+            .widget(),
+        Some(AlignItems::FLEX_START) => block().horizontal().min_width(0.0).child(item).widget(),
         _ => item,
     };
 
@@ -191,10 +196,10 @@ fn render_children(
                         let transformed = apply_text_transform(text, parent_style.text_transform);
                         let mut item = text_box(&transformed, parent_style.font_size);
                         if parent_style.white_space == WhiteSpaceMode::NoWrap {
-                            item = item.whitespace_nowrap();
+                            item = item.single_line();
                         }
                         let item = item.child(ctx.text.run(transformed, Vec::new()));
-                        out.push(across(item.into_any_element(), None));
+                        out.push(across(item.widget(), None));
                     }
                 } else {
                     inline_run.push(cid);
@@ -226,18 +231,17 @@ fn render_children(
                 });
                 let held_across = style.align_self.or(parent_style.align_items);
                 ctx.capped =
-                    in_column && held_across.is_some_and(|across| across != AlignItems::Stretch);
+                    in_column && held_across.is_some_and(|across| across != AlignItems::STRETCH);
                 if let Some(rendered) = render_element(cid, el, style, item_list, ctx, cx) {
                     let lifted = on_baseline
                         && style.position != Position::Absolute
                         && !has_text(ctx.doc, cid);
                     out.push(if lifted {
-                        div()
-                            .flex_none()
-                            .relative()
-                            .top(px(-baseline_from_bottom(parent_style)))
+                        block()
+                            .fixed()
+                            .top(-baseline_from_bottom(parent_style))
                             .child(rendered)
-                            .into_any_element()
+                            .widget()
                     } else if style.position == Position::Absolute {
                         rendered
                     } else {
@@ -286,82 +290,75 @@ fn has_text(doc: &Document, id: NodeId) -> bool {
 fn baseline_from_bottom(style: &ComputedStyle) -> f32 {
     let size = style.font_size;
     let line = match style.line_height {
-        Some(DefiniteLength::Fraction(share)) => share * size,
-        Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(pixels))) => f32::from(pixels),
+        Some(Length::Fraction(share)) => share * size,
+        Some(Length::Points(pixels)) => pixels,
         _ => 1.5 * size,
     };
     (line - 1.19 * size) / 2.0 + 0.24 * size
 }
 
-fn decorations(style: &ComputedStyle) -> Vec<AnyElement> {
+fn decorations(style: &ComputedStyle) -> Vec<Widget> {
     let mut out = Vec::new();
     if let Some(gradient) = &style.gradient {
         let gradient = gradient.clone();
-        let mut under = div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .overflow_hidden();
-        style.apply_radii(&mut under.style().corner_radii, None);
+        let mut under = block().absolute().top(0.0).left(0.0).fill().clip();
+        style.apply_radii(&mut under.style().props.corners, None);
         let under = under.child(
-            gpui::canvas(
-                |_, _, _| (),
-                move |bounds, _, window, _| {
-                    let horizontal = gradient.horizontal;
-                    let extent = f32::from(if horizontal {
-                        bounds.size.width
-                    } else {
-                        bounds.size.height
-                    });
-                    let tile = extent * gradient.tile;
-                    let angle = if horizontal { 90.0 } else { 180.0 };
-                    for index in 0..(1.0 / gradient.tile).ceil() as usize {
-                        let origin = tile * index as f32;
-                        let mut paint = |start: f32, end: f32, from: Hsla, to: Hsla| {
-                            if end <= start || (from.a == 0.0 && to.a == 0.0) {
-                                return;
-                            }
-                            let mut part = bounds;
-                            if horizontal {
-                                part.origin.x += px(origin + start);
-                                part.size.width = px(end - start);
-                            } else {
-                                part.origin.y += px(origin + start);
-                                part.size.height = px(end - start);
-                            }
-                            let bg = linear_gradient(
-                                angle,
-                                linear_color_stop(from, 0.0),
-                                linear_color_stop(to, 1.0),
-                            );
-                            window.paint_quad(gpui::fill(part, bg));
-                        };
-                        let mut previous = gradient.stops[0].0;
-                        let mut start = 0.0;
-                        for &(color, at) in &gradient.stops {
-                            let end = (at.fraction * tile + at.pixels).clamp(start, tile);
-                            paint(start, end, previous, color);
-                            previous = color;
-                            start = end;
+            crate::scene::canvas(move |canvas| {
+                let bounds = Rect::from(canvas.size);
+                let horizontal = gradient.horizontal;
+                let extent = if horizontal {
+                    bounds.width
+                } else {
+                    bounds.height
+                };
+                let tile = extent * gradient.tile;
+                let angle = if horizontal { 90.0 } else { 180.0 };
+                for index in 0..(1.0 / gradient.tile).ceil() as usize {
+                    let origin = tile * index as f32;
+                    let mut paint = |start: f32, end: f32, from: Color, to: Color| {
+                        if end <= start || (from.a == 0 && to.a == 0) {
+                            return;
                         }
-                        paint(start, tile, previous, previous);
+                        let mut part = bounds;
+                        if horizontal {
+                            part.x += origin + start;
+                            part.width = end - start;
+                        } else {
+                            part.y += origin + start;
+                            part.height = end - start;
+                        }
+                        let brush = if from == to {
+                            fuju::Brush::Solid(from)
+                        } else {
+                            LinearGradient::new(angle, from, to).brush(part)
+                        };
+                        canvas.fill_brush(part, fuju::Corners::ZERO, brush);
+                    };
+                    let mut previous = gradient.stops[0].0;
+                    let mut start = 0.0;
+                    for &(color, at) in &gradient.stops {
+                        let end = (at.fraction * tile + at.pixels).clamp(start, tile);
+                        paint(start, end, previous, color);
+                        previous = color;
+                        start = end;
                     }
-                },
-            )
-            .size_full(),
+                    paint(start, tile, previous, previous);
+                }
+            })
+            .fill(),
         );
-        out.push(under.into_any_element());
+        out.push(under.widget());
     }
     for (side, width, color) in style.border_plan().strips {
-        let strip = div().absolute().bg(color);
+        let strip = block().absolute().background(color);
         let strip = match side {
-            0 => strip.top_0().left_0().w_full().h(px(width)),
-            1 => strip.top_0().right_0().h_full().w(px(width)),
-            2 => strip.bottom_0().left_0().w_full().h(px(width)),
-            _ => strip.top_0().left_0().h_full().w(px(width)),
+            0 => strip.top(0.0).left(0.0).fill_width().height(width),
+            1 => strip.top(0.0).right(0.0).fill_height().width(width),
+            2 => strip.bottom(0.0).left(0.0).fill_width().height(width),
+            _ => strip.top(0.0).left(0.0).fill_height().width(width),
         };
-        out.push(strip.into_any_element());
+        out.push(strip.widget());
     }
     out
 }
@@ -372,8 +369,8 @@ fn render_element(
     style: &ComputedStyle,
     list_ctx: Option<ListContext>,
     ctx: &mut RenderCtx<'_>,
-    cx: &App,
-) -> Option<AnyElement> {
+    cx: &ClientUi,
+) -> Option<Widget> {
     let child = render_box(node_id, el, style, list_ctx, ctx, cx)?;
     Some(style.translate.apply(child))
 }
@@ -384,15 +381,15 @@ fn render_box(
     style: &ComputedStyle,
     list_ctx: Option<ListContext>,
     ctx: &mut RenderCtx<'_>,
-    cx: &App,
-) -> Option<AnyElement> {
+    cx: &ClientUi,
+) -> Option<Widget> {
     let stretch = std::mem::take(&mut ctx.stretch);
     let capped = std::mem::take(&mut ctx.capped);
     match el.tag.as_str() {
         "svg" => return render_svg_element(node_id, el, style, ctx, cx),
         "img" => return render_img_element(node_id, el, style, ctx, cx),
         "hr" => return Some(render_hr(style, ctx)),
-        "br" => return Some(div().h(px(style.font_size * 0.7)).into_any_element()),
+        "br" => return Some(block().height(style.font_size * 0.7).widget()),
         "progress" => return Some(render_progress(node_id, el, style, ctx)),
         "meter" => return Some(render_meter(node_id, el, style, ctx)),
         "input" => return Some(render_static_input(node_id, el, style, ctx)),
@@ -409,20 +406,18 @@ fn render_box(
         return Some(render_track_grid(node_id, style, tracks, ctx, cx));
     }
 
-    let mut container = div();
+    let mut container = block();
     if narrows(ctx.doc, ctx.computed, node_id, style) {
-        container = container.min_w_0();
+        container = container.min_width(0.0);
     }
     style.apply_to(container.style(), ctx.viewport_width);
     if stretch {
-        container.style().flex_grow = Some(1.0);
+        container.style().props.layout.flex_grow = 1.0;
     }
     if capped && style.max_width.is_none() {
-        container.style().max_size.width = Some(relative(1.0).into());
+        container.style().props.layout.max_size.width = taffy::prelude::percent(1.0);
     }
-    if matches!(style.grid_columns, Some(GridColumns::AutoFit { .. }))
-        && let Some(columns) = &mut container.style().grid_cols
-    {
+    if matches!(style.grid_columns, Some(GridColumns::AutoFit { .. })) {
         let items = ctx.doc.nodes[node_id]
             .children
             .iter()
@@ -431,7 +426,11 @@ fn render_box(
                 NodeKind::Element(_) => ctx.computed.shown(child).is_some(),
             })
             .count();
-        columns.repeat = columns.repeat.min(items.max(1) as u16);
+        let count = style
+            .column_count(ctx.viewport_width)
+            .min(items.max(1) as u16);
+        container.style().props.layout.grid_template_columns =
+            taffy::style_helpers::evenly_sized_tracks(count);
     }
 
     let next_list_ctx = match el.tag.as_str() {
@@ -461,7 +460,7 @@ fn render_box(
             .as_deref()
             .is_none_or(|s| !s.contains("padding"))
     {
-        container.style().padding.left = Some(DefiniteLength::Absolute(px(0.0).into()));
+        container.style().props.layout.padding.left = length(0.);
     }
 
     let mut children = decorations(style);
@@ -490,54 +489,54 @@ fn render_box(
             .flatten()
             .any(|pseudo| pseudo.display.is_inline_like() && pseudo.position != Position::Absolute)
     {
-        let line = h_flex().items_baseline().children(children.drain(start..));
-        children.push(line.into_any_element());
+        let line = hstack().items_baseline().children(children.drain(start..));
+        children.push(line.widget());
     }
 
     let scrolls_x = style.overflow_x == Some(Overflow::Scroll);
     let scrolls_y = style.overflow_y == Some(Overflow::Scroll)
         && (style.height.is_some() || style.max_height.is_some());
     let container = match (scrolls_x, scrolls_y) {
-        (false, false) => container.children(children).into_any_element(),
+        (false, false) => container.children(children).widget(),
         (true, false) => container
             .id(("html-scroll-x", node_id))
             .overflow_x_scroll_area()
             .children(children)
-            .into_any_element(),
+            .widget(),
         (false, true) => container
             .id(("html-scroll-y", node_id))
             .overflow_y_scroll_area()
             .children(children)
-            .into_any_element(),
+            .widget(),
         (true, true) => {
-            let mut strip = div().id(("html-scroll-x", node_id)).full_min();
+            let mut strip = block().id(("html-scroll-x", node_id)).full_min();
             style.apply_flow_to(strip.style(), ctx.viewport_width);
             container
                 .id(("html-scroll-y", node_id))
                 .overflow_y_scroll_area()
                 .child(strip.overflow_x_scroll_area().children(children))
-                .into_any_element()
+                .widget()
         }
     };
     Some(container)
 }
 
-fn render_pseudo(style: &ComputedStyle, ctx: &mut RenderCtx<'_>) -> AnyElement {
+fn render_pseudo(style: &ComputedStyle, ctx: &mut RenderCtx<'_>) -> Widget {
     let text = style.content.clone().unwrap_or_default();
     let transformed = apply_text_transform(&text, style.text_transform);
-    let mut el = div().flex_shrink_0();
+    let mut el = block().flex_shrink(0.);
     style.apply_to(el.style(), ctx.viewport_width);
     el = el.children(decorations(style));
     if !transformed.is_empty() {
         el = el.child(transformed);
     }
-    style.translate.apply(el.into_any_element())
+    style.translate.apply(el.widget())
 }
 
-fn render_hr(style: &ComputedStyle, ctx: &RenderCtx<'_>) -> AnyElement {
-    let mut el = div();
+fn render_hr(style: &ComputedStyle, ctx: &RenderCtx<'_>) -> Widget {
+    let mut el = block();
     style.apply_to(el.style(), ctx.viewport_width);
-    el.into_any_element()
+    el.widget()
 }
 
 fn render_list_item(
@@ -546,8 +545,8 @@ fn render_list_item(
     style: &ComputedStyle,
     list_ctx: Option<ListContext>,
     ctx: &mut RenderCtx<'_>,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     let list_style = match style.list_style {
         ListStyleType::Default => list_ctx.map_or(ListStyleType::Disc, |l| {
             if l.style != ListStyleType::Default {
@@ -563,9 +562,9 @@ fn render_list_item(
 
     let children = render_children(&ctx.doc.nodes[node_id].children, style, None, ctx, cx);
     if list_style == ListStyleType::None {
-        let mut item = div().min_w_0();
+        let mut item = block().min_width(0.0);
         style.apply_to(item.style(), ctx.viewport_width);
-        return item.children(children).into_any_element();
+        return item.children(children).widget();
     }
 
     let marker = match list_style {
@@ -576,19 +575,19 @@ fn render_list_item(
         ListStyleType::None => String::new(),
     };
 
-    let mut row = v_flex().min_w_0().relative();
+    let mut row = vstack().min_width(0.0);
     style.apply_to(row.style(), ctx.viewport_width);
     kids!(
         row,
-        div()
+        block()
             .absolute()
-            .right(relative(1.0))
-            .mr(px(6.0))
-            .whitespace_nowrap()
+            .right(fraction(1.0))
+            .margin_right(6.0)
+            .single_line()
             .child(marker),
         ..children
     )
-    .into_any_element()
+    .widget()
 }
 
 fn render_link_element(
@@ -596,21 +595,21 @@ fn render_link_element(
     el: &ElementData,
     style: &ComputedStyle,
     ctx: &mut RenderCtx<'_>,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     let href = el.attr("href").and_then(safe_href);
     let outer = ctx.text.enter_link();
     let children = render_children(&ctx.doc.nodes[node_id].children, style, None, ctx, cx);
     ctx.text.leave(outer);
-    let mut node = h_flex().items_center().flex_wrap();
+    let mut node = hstack().items_center().flex_wrap();
     style.apply_to(node.style(), ctx.viewport_width);
     if matches!(style.display, DisplayKind::Inline) {
-        node.style().flex_direction = Some(gpui::FlexDirection::Row);
+        node.style().props.layout.flex_direction = fuju::taffy::FlexDirection::Row;
     }
     node = node.children(children);
 
     let Some(url) = href else {
-        return node.into_any_element();
+        return node.widget();
     };
     let shown = url.clone();
     let document = ctx
@@ -619,9 +618,8 @@ fn render_link_element(
         .as_ref()
         .map(|selecting| selecting.membership.document.clone());
     node.id(("html-link", node_id))
-        .relative()
-        .cursor_pointer()
-        .on_click(move |_, _, cx| {
+        .pointer()
+        .on_activate(move |_, _, cx| {
             if document
                 .as_ref()
                 .is_some_and(|document| document.read(cx).has_selection())
@@ -632,7 +630,7 @@ fn render_link_element(
             cx.open_url(&url);
         })
         .with_text_tooltip(shown)
-        .into_any_element()
+        .widget()
 }
 
 fn safe_href(raw: &str) -> Option<String> {
@@ -651,7 +649,7 @@ fn render_progress(
     el: &ElementData,
     style: &ComputedStyle,
     ctx: &RenderCtx<'_>,
-) -> AnyElement {
+) -> Widget {
     let number = |name: &str| el.attr(name).and_then(super::css::number);
     let max = number("max").filter(|n| *n > 0.0).unwrap_or(1.0);
     let ratio = number("value").unwrap_or(0.0) / max;
@@ -663,7 +661,7 @@ fn render_meter(
     el: &ElementData,
     style: &ComputedStyle,
     ctx: &RenderCtx<'_>,
-) -> AnyElement {
+) -> Widget {
     let number = |name: &str| el.attr(name).and_then(super::css::number);
     let min = number("min").unwrap_or(0.0);
     let max = number("max").filter(|n| *n > min).unwrap_or(min + 1.0);
@@ -689,15 +687,15 @@ fn render_bar(
     node_id: NodeId,
     ratio: f32,
     style: &ComputedStyle,
-    (default_fill, default_track): (Hsla, Option<Hsla>),
+    (default_fill, default_track): (Color, Option<Color>),
     ctx: &RenderCtx<'_>,
-) -> AnyElement {
+) -> Widget {
     let (fill, track) = if style.color == ctx.theme.foreground {
         (default_fill, default_track)
     } else {
         (style.color, None)
     };
-    let mut frame = div().w(px(120.0));
+    let mut frame = block().width(120.0);
     style.apply_to(frame.style(), ctx.viewport_width);
     frame
         .child(
@@ -706,7 +704,7 @@ fn render_bar(
                 .color(fill)
                 .when_some(track, Progress::track),
         )
-        .into_any_element()
+        .widget()
 }
 
 fn render_static_input(
@@ -714,57 +712,45 @@ fn render_static_input(
     el: &ElementData,
     style: &ComputedStyle,
     ctx: &RenderCtx<'_>,
-) -> AnyElement {
+) -> Widget {
     let kind = el.attr("type").unwrap_or("text").to_ascii_lowercase();
     let checked = el.attr("checked").is_some();
+    let label = el.attr("aria-label").or_else(|| el.attr("title"));
     let number = |name: &str| el.attr(name).and_then(super::css::number);
     match kind.as_str() {
         "checkbox" => Checkbox::new(("html-checkbox", node_id))
             .checked(checked)
+            .when_some(label, |field, name| field.aria_label(name.to_owned()))
             .disabled(true)
-            .into_any_element(),
-        // Gap: `widgets::radio` draws a list of titled option rows and
-        // gpui-base's `Radio` draws no indicator of its own, so a lone
-        // `<input type="radio">` has no widget; this is the indicator alone.
-        "radio" => div()
-            .size(px(16.0))
-            .flex_none()
-            .rounded_full()
-            .border_1()
-            .border_color(if checked {
+            .widget(),
+        "radio" => crate::widgets::radio::indicator(
+            ctx.theme,
+            if checked {
                 ctx.theme.primary
             } else {
                 ctx.theme.input
-            })
-            .bg(ctx.theme.background)
-            .opacity(0.5)
-            .center()
-            .children(checked.then(|| div().size(px(8.0)).rounded_full().bg(ctx.theme.primary)))
-            .into_any_element(),
-        // Gap: `widgets::slider` is a stepped control over a `SliderState`
-        // entity, with a dot for every step and a thumb that snaps to one; a
-        // continuous range of a hundred steps has no form there. This is its
-        // track, filled to the value.
+            },
+            if checked { 1. } else { 0. },
+        )
+        .role(fuju::Role::RadioButton)
+        .checked(checked)
+        .when_some(label, |field, name| field.aria_label(name))
+        .disabled(true)
+        .opacity(0.5)
+        .widget(),
         "range" => {
-            let min = number("min").unwrap_or(0.0);
-            let max = number("max").filter(|n| *n > min).unwrap_or(min + 100.0);
-            let value = number("value").unwrap_or((min + max) * 0.5);
-            let mut track = div()
-                .w(px(120.0))
-                .h(px(8.0))
-                .rounded_full()
-                .bg(ctx.theme.muted)
-                .overflow_hidden();
+            let min = number("min").unwrap_or(0.) as f64;
+            let max = (number("max").unwrap_or(100.) as f64).max(min);
+            let value = number("value")
+                .map_or((min + max) * 0.5, f64::from)
+                .clamp(min, max);
+            let step = number("step").filter(|step| *step > 0.).unwrap_or(1.);
+            let range = fuju::ValueRange::new(min, max, value, step.into());
+            let mut track = crate::widgets::Slider::read_only(range, ctx.theme)
+                .width(120.)
+                .when_some(label, |field, name| field.aria_label(name));
             style.apply_to(track.style(), ctx.viewport_width);
-            track
-                .child(
-                    div()
-                        .h_full()
-                        .w(relative(((value - min) / (max - min)).clamp(0.0, 1.0)))
-                        .rounded_full()
-                        .bg(ctx.theme.primary),
-                )
-                .into_any_element()
+            track.widget()
         }
         _ => {
             let value = el
@@ -772,36 +758,36 @@ fn render_static_input(
                 .or_else(|| el.attr("placeholder"))
                 .unwrap_or("")
                 .to_string();
-            let mut field = div()
-                .px(px(8.0))
-                .py(px(4.0))
-                .rounded(px(4.0))
-                .border_1()
+            let mut field = block()
+                .pad_x(8.0)
+                .pad_y(4.0)
+                .round(4.0)
+                .border(1.)
                 .border_color(ctx.theme.border)
-                .bg(ctx.theme.input)
-                .text_color(if el.attr("value").is_some() {
+                .background(ctx.theme.input)
+                .ink(if el.attr("value").is_some() {
                     ctx.theme.foreground
                 } else {
                     ctx.theme.muted_foreground
                 });
             style.apply_to(field.style(), ctx.viewport_width);
-            field.child(value).into_any_element()
+            field.child(value).widget()
         }
     }
 }
 
 fn column_placement(range: &Range<GridPlacement>, count: usize) -> (Option<usize>, usize) {
-    let line = |value| match value {
-        GridPlacement::Line(n) if n > 0 => Some((n as usize - 1).min(count)),
-        GridPlacement::Line(n) if n < 0 => {
-            Some((count + 1).saturating_sub(n.unsigned_abs() as usize))
+    let line = |value: &GridPlacement| match value {
+        GridPlacement::Line(n) if n.as_i16() > 0 => Some((n.as_i16() as usize - 1).min(count)),
+        GridPlacement::Line(n) if n.as_i16() < 0 => {
+            Some((count + 1).saturating_sub(n.as_i16().unsigned_abs() as usize))
         }
         _ => None,
     };
-    let start = line(range.start);
-    let end = line(range.end);
-    let span = match (range.start, range.end) {
-        (GridPlacement::Span(n), _) | (_, GridPlacement::Span(n)) => n as usize,
+    let start = line(&range.start);
+    let end = line(&range.end);
+    let span = match (&range.start, &range.end) {
+        (GridPlacement::Span(n), _) | (_, GridPlacement::Span(n)) => *n as usize,
         _ => match (start, end) {
             (Some(a), Some(b)) => a.abs_diff(b),
             _ => 1,
@@ -852,12 +838,12 @@ fn render_track_grid(
     style: &ComputedStyle,
     tracks: &[GridTrack],
     ctx: &mut RenderCtx<'_>,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     let col_count = tracks.len().max(1);
     let measured = ctx.computed.measured(node_id);
     let gap = match style.col_gap {
-        Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(pixels))) => f32::from(pixels),
+        Some(Length::Points(pixels)) => pixels,
         _ => 0.0,
     };
     let room = TrackRoom {
@@ -869,14 +855,14 @@ fn render_track_grid(
         gap,
     };
 
-    let mut outer = v_flex().full_min();
+    let mut outer = vstack().full_min();
     style.apply_to(outer.style(), ctx.viewport_width);
-    outer.style().display = Some(gpui::Display::Flex);
-    outer.style().flex_direction = Some(gpui::FlexDirection::Column);
-    outer.style().align_items = Some(AlignItems::Stretch);
-    outer.style().justify_content = None;
+    outer.style().props.layout.display = fuju::taffy::Display::Flex;
+    outer.style().props.layout.flex_direction = fuju::taffy::FlexDirection::Column;
+    outer.style().props.layout.align_items = AlignItems::STRETCH;
+    outer.style().props.layout.justify_content = Default::default();
     if std::mem::take(&mut ctx.stretch) {
-        outer.style().flex_grow = Some(1.0);
+        outer.style().props.layout.flex_grow = 1.0;
     }
     outer = outer.children(decorations(style));
 
@@ -886,7 +872,7 @@ fn render_track_grid(
         let baseline = |id| {
             let child = computed.shown(id).unwrap_or(style);
             let align = child.align_self.or(style.align_items);
-            (align == Some(AlignItems::Baseline)).then(|| {
+            (align == Some(AlignItems::BASELINE)).then(|| {
                 child.chrome().1 - child.chrome_below() + line_height(child)
                     - baseline_from_bottom(child)
             })
@@ -899,7 +885,7 @@ fn render_track_grid(
         let mut filled = 0usize;
         for &(cid, start, span) in cells {
             row = room.pad(row, filled..start);
-            let mut cell = div().flex().flex_col();
+            let mut cell = block().vertical();
             let narrows = match &ctx.doc.nodes[cid].kind {
                 NodeKind::Text(text) => can_wrap(text),
                 NodeKind::Element(_) => ctx
@@ -908,10 +894,10 @@ fn render_track_grid(
                     .is_some_and(|child| narrows(ctx.doc, ctx.computed, cid, child)),
             };
             if narrows {
-                cell = cell.min_w_0();
+                cell = cell.min_width(0.0);
             }
             room.apply(cell.style(), start, span);
-            let mut down = style.align_items.unwrap_or(AlignItems::Stretch);
+            let mut down = style.align_items.unwrap_or(AlignItems::STRETCH);
             let rendered = match &ctx.doc.nodes[cid].kind {
                 NodeKind::Text(text) => {
                     let normalized = normalize_text(text, style.white_space);
@@ -919,22 +905,22 @@ fn render_track_grid(
                     Some(
                         text_box(&transformed, style.font_size)
                             .child(ctx.text.run(transformed, Vec::new()))
-                            .into_any_element(),
+                            .widget(),
                     )
                 }
                 NodeKind::Element(el) => ctx.computed.shown(cid).and_then(|child| {
                     down = child.align_self.unwrap_or(down);
-                    ctx.stretch = down == AlignItems::Stretch;
+                    ctx.stretch = down == AlignItems::STRETCH;
                     let rendered = render_element(cid, el, child, None, ctx, cx);
                     ctx.stretch = false;
                     rendered
                 }),
             };
             cell = match down {
-                AlignItems::Center => cell.justify_center(),
-                AlignItems::FlexEnd => cell.justify_end(),
-                AlignItems::Baseline => {
-                    cell.pt(px(first_line - baseline(cid).unwrap_or(first_line)))
+                AlignItems::CENTER => cell.justify_center(),
+                AlignItems::FLEX_END => cell.justify_end(),
+                AlignItems::BASELINE => {
+                    cell.pad_top(first_line - baseline(cid).unwrap_or(first_line))
                 }
                 _ => cell,
             };
@@ -944,9 +930,9 @@ fn render_track_grid(
                 .and_then(|child| child.justify_self)
                 .or(style.justify_items);
             cell = match across {
-                Some(AlignItems::Center) => cell.items_center(),
-                Some(AlignItems::FlexEnd) => cell.items_end(),
-                Some(AlignItems::FlexStart | AlignItems::Baseline) => cell.items_start(),
+                Some(AlignItems::CENTER) => cell.items_center(),
+                Some(AlignItems::FLEX_END) => cell.items_end(),
+                Some(AlignItems::FLEX_START | AlignItems::BASELINE) => cell.items_start(),
                 _ => cell,
             };
             row = row.child(cell.children(rendered));
@@ -962,13 +948,13 @@ fn render_track_grid(
             outer = outer.children(render_element(cid, el, child, None, ctx, cx));
         }
     }
-    outer.into_any_element()
+    outer.widget()
 }
 
-fn make_track_row(style: &ComputedStyle) -> gpui::Div {
-    let mut row = h_flex().full_min().items_stretch().flex_grow(1.0);
+fn make_track_row(style: &ComputedStyle) -> crate::scene::Block {
+    let mut row = hstack().full_min().items_stretch().flex_grow(1.0);
     if let Some(gap) = style.col_gap {
-        row.style().gap.width = Some(gap);
+        row.style().props.layout.gap.width = gap.space();
     }
     row
 }
@@ -981,7 +967,7 @@ struct TrackRoom<'a> {
 }
 
 impl TrackRoom<'_> {
-    fn apply(&self, cell: &mut gpui::StyleRefinement, start: usize, span: usize) {
+    fn apply(&self, cell: &mut crate::scene::Skin, start: usize, span: usize) {
         let end = (start + span).min(self.tracks.len());
         let slice = &self.tracks[start.min(end)..end];
         let mut share = 0.0f32;
@@ -1007,30 +993,30 @@ impl TrackRoom<'_> {
             }
         }
         if percent > 0.0 && share == 0.0 {
-            cell.size.width = Some(relative(percent.clamp(0.0, 1.0)).into());
-            cell.flex_shrink = Some(0.0);
+            cell.props.layout.size.width = taffy::prelude::percent(percent.clamp(0.0, 1.0));
+            cell.props.layout.flex_shrink = 0.0;
         } else if fits_content {
-            cell.flex_grow = Some(share);
-            cell.flex_shrink = Some(1.0);
+            cell.props.layout.flex_grow = share;
+            cell.props.layout.flex_shrink = 1.0;
         } else {
-            cell.flex_basis = Some(px(pixels).into());
-            cell.flex_grow = Some(share);
-            cell.flex_shrink = Some(if share > 0.0 || gives { 1.0 } else { 0.0 });
+            cell.props.layout.flex_basis = length(pixels);
+            cell.props.layout.flex_grow = share;
+            cell.props.layout.flex_shrink = if share > 0.0 || gives { 1.0 } else { 0.0 };
         }
     }
 
-    fn pad(&self, mut row: gpui::Div, columns: Range<usize>) -> gpui::Div {
+    fn pad(&self, mut row: crate::scene::Block, columns: Range<usize>) -> crate::scene::Block {
         if !columns.is_empty()
             && !self.tracks[columns.clone()]
                 .iter()
                 .any(|track| matches!(track, GridTrack::Percent(_)))
         {
-            let mut cell = div().min_w_0();
+            let mut cell = block().min_width(0.0);
             self.apply(cell.style(), columns.start, columns.len());
             return row.child(cell);
         }
         for start in columns {
-            let mut cell = div().min_w_0();
+            let mut cell = block().min_width(0.0);
             self.apply(cell.style(), start, 1);
             row = row.child(cell);
         }
@@ -1112,11 +1098,11 @@ fn table_cell(
     cell_id: NodeId,
     cell_style: &ComputedStyle,
     ctx: &mut RenderCtx<'_>,
-    cx: &App,
-) -> gpui::Div {
-    let mut cell_div = v_flex().min_w_0();
+    cx: &ClientUi,
+) -> crate::scene::Block {
+    let mut cell_div = vstack().min_width(0.0);
     cell_style.apply_to(cell_div.style(), ctx.viewport_width);
-    cell_div.style().size.width = None;
+    cell_div.style().props.layout.size.width = auto();
     cell_div = match cell_style.vertical_align {
         VerticalAlign::Top => cell_div.justify_start(),
         VerticalAlign::Bottom => cell_div.justify_end(),
@@ -1132,8 +1118,8 @@ fn render_table(
     node_id: NodeId,
     table_style: &ComputedStyle,
     ctx: &mut RenderCtx<'_>,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     let computed = ctx.computed;
     let parts = table_rows(ctx.doc, computed, node_id);
     let caption_el = parts.caption.and_then(|cid| {
@@ -1156,17 +1142,15 @@ fn render_table(
                 continue;
             }
             columns[column] = match cell_style.width {
-                Some(Length::Definite(DefiniteLength::Absolute(AbsoluteLength::Pixels(w)))) => {
+                Some(Length::Points(w)) => {
                     let chrome = if cell_style.border_box {
                         0.0
                     } else {
                         cell_style.chrome().0
                     };
-                    Some(ColumnRoom::Pixels(f32::from(w) + chrome))
+                    Some(ColumnRoom::Pixels(w + chrome))
                 }
-                Some(Length::Definite(DefiniteLength::Fraction(share))) => {
-                    Some(ColumnRoom::Share(share))
-                }
+                Some(Length::Fraction(share)) => Some(ColumnRoom::Share(share)),
                 _ => None,
             };
         }
@@ -1184,15 +1168,15 @@ fn render_table(
         })
         .collect();
     let table_width = ctx.viewport_width;
-    let room = |cell: &mut gpui::StyleRefinement, column: usize, span: usize| {
+    let room = |cell: &mut crate::scene::Skin, column: usize, span: usize| {
         let slice = &columns[column..(column + span).min(columns.len())];
         if let [ColumnRoom::Share(share)] = slice {
-            cell.size.width = Some(relative(share.clamp(0.0, 1.0)).into());
-            cell.flex_shrink = Some(0.0);
+            cell.props.layout.size.width = taffy::prelude::percent(share.clamp(0.0, 1.0));
+            cell.props.layout.flex_shrink = 0.0;
             return;
         }
         if slice.len() == columns.len() && slice.len() > 1 {
-            cell.size.width = Some(relative(1.0).into());
+            cell.props.layout.size.width = taffy::prelude::percent(1.0);
             return;
         }
         let mut pixels = 0.0f32;
@@ -1202,7 +1186,7 @@ fn render_table(
             .filter_map(|index| measured.as_deref()?.get(columns.len() + index))
             .sum();
         if rigid > 0.0 {
-            cell.min_size.width = Some(px(rigid).into());
+            cell.props.layout.min_size.width = length(rigid);
         }
         for column in slice {
             match *column {
@@ -1221,31 +1205,31 @@ fn render_table(
                 }
             }
         }
-        cell.flex_basis = Some(px(pixels).into());
-        cell.flex_grow = Some(grows);
-        cell.flex_shrink = Some(if gives { 1.0 } else { 0.0 });
+        cell.props.layout.flex_basis = length(pixels);
+        cell.props.layout.flex_grow = grows;
+        cell.props.layout.flex_shrink = if gives { 1.0 } else { 0.0 };
     };
 
-    let mut table = v_flex().min_w_0();
+    let mut table = vstack().min_width(0.0);
     table_style.apply_to(table.style(), ctx.viewport_width);
-    table.style().display = Some(gpui::Display::Flex);
-    table.style().flex_direction = Some(gpui::FlexDirection::Column);
+    table.style().props.layout.display = fuju::taffy::Display::Flex;
+    table.style().props.layout.flex_direction = fuju::taffy::FlexDirection::Column;
 
     let row_count = parts.rows.len();
     for (row_idx, row) in parts.rows.into_iter().enumerate() {
         let outer_row = ctx.text.enter_row();
-        let mut row_div = h_flex().full_min().items_stretch();
+        let mut row_div = hstack().full_min().items_stretch();
         row.style.apply_to(row_div.style(), ctx.viewport_width);
-        row_div.style().display = Some(gpui::Display::Flex);
-        row_div.style().flex_direction = Some(gpui::FlexDirection::Row);
+        row_div.style().props.layout.display = fuju::taffy::Display::Flex;
+        row_div.style().props.layout.flex_direction = fuju::taffy::FlexDirection::Row;
 
         if row.style.border_w[2].is_none() && (row.head || row_idx + 1 < row_count) {
             row_div = row_div
-                .border_b_1()
+                .border_bottom(1.)
                 .border_color(ctx.theme.border.opacity(if row.head { 0.9 } else { 0.5 }));
         }
-        if row.head && row.style.background.is_none() {
-            row_div = row_div.bg(ctx.theme.muted.opacity(0.6));
+        if row.head && row.style.background.is_none() && row.style.linear.is_none() {
+            row_div = row_div.background(ctx.theme.muted.opacity(0.6));
         }
 
         for (cell_id, cell_style, column, span) in row.cells {
@@ -1258,20 +1242,20 @@ fn render_table(
     }
 
     kids!(
-        v_flex().full_min().items_start(),
+        vstack().full_min().items_start(),
         ..caption_el,
-        div()
+        block()
             .id(("html-table", node_id))
-            .max_w_full()
-            .min_w_0()
-            .when(fills, |this| this.w_full())
+            .max_width(crate::scene::fraction(1.))
+            .min_width(0.0)
+            .when(fills, |this| this.fill_width())
             .overflow_x_scroll_area()
             .child(table)
     )
-    .into_any_element()
+    .widget()
 }
 
-fn min_cell_width(doc: &Document, computed: &Computed, node: NodeId, window: &Window) -> f32 {
+fn min_cell_width(doc: &Document, computed: &Computed, node: NodeId, window: &Surface) -> f32 {
     let Some(style) = computed.shown(node) else {
         return 0.0;
     };
@@ -1289,17 +1273,19 @@ fn min_cell_width(doc: &Document, computed: &Computed, node: NodeId, window: &Wi
                 else {
                     return 0.0;
                 };
-                let mut run = window.text_style().to_run(word.len());
-                run.font.family = style.font_family.clone();
-                run.font.weight = style.font_weight;
-                run.font.style = style.font_style;
-                let shaped = window.text_system().shape_line(
-                    word.to_owned().into(),
-                    px(style.font_size),
-                    &[run],
-                    None,
-                );
-                f32::from(shaped.width)
+                window
+                    .fonts
+                    .measure(
+                        word,
+                        &fuju::Font {
+                            family: style.font_family.as_str().into(),
+                            size: style.font_size,
+                            weight: style.font_weight,
+                            italic: style.italic,
+                            ..Default::default()
+                        },
+                    )
+                    .width
             }
         })
         .fold(0.0, f32::max);
@@ -1310,8 +1296,8 @@ pub(crate) fn measure(
     doc: &Document,
     computed: &Computed,
     viewport_width: f32,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     let media = MediaSlots::default();
     let mut left = MAX_MEASURED;
@@ -1367,7 +1353,7 @@ pub(crate) fn measure(
                     continue;
                 };
                 if is_cell {
-                    Some(table_cell(item, style, &mut ctx, cx).into_any_element())
+                    Some(table_cell(item, style, &mut ctx, cx).widget())
                 } else {
                     render_element(item, el, style, None, &mut ctx, cx)
                 }
@@ -1376,20 +1362,16 @@ pub(crate) fn measure(
                 continue;
             };
             let root = &computed.root;
-            let mut alone = div()
-                .flex()
-                .flex_col()
+            let mut alone = block()
+                .vertical()
                 .items_start()
                 .font_family(root.font_family.clone())
-                .text_size(px(root.font_size))
+                .text_size(root.font_size)
                 .child(built)
-                .into_any_element();
-            let natural = alone.layout_as_root(
-                size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
-                window,
-                cx,
-            );
-            let natural = f32::from(natural.width).ceil() + if is_cell { 1.0 } else { 0.0 };
+                .widget();
+            alone.resolve(window, cx);
+            let natural =
+                alone.intrinsic_width(window.fonts.as_ref()).ceil() + if is_cell { 1. } else { 0. };
             widths[column] = widths[column].max(natural);
             let minimum = if computed
                 .shown(item)
@@ -1413,11 +1395,11 @@ fn render_inline_run(
     nodes: &[NodeId],
     parent_style: &ComputedStyle,
     ctx: &mut RenderCtx<'_>,
-    cx: &App,
-) -> Option<AnyElement> {
+    cx: &ClientUi,
+) -> Option<Widget> {
     if can_flatten_inline(nodes, parent_style, ctx) {
         let mut text = String::new();
-        let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
+        let mut highlights: Vec<(Range<usize>, RunStyle)> = Vec::new();
         let run = InlineRun {
             base: parent_style,
             ctx,
@@ -1446,15 +1428,11 @@ fn render_inline_run(
         } else if text.is_empty() {
             return None;
         }
-        let styled = text_box(&text, parent_style.font_size).w_full();
-        return Some(
-            styled
-                .child(ctx.text.run(text, highlights))
-                .into_any_element(),
-        );
+        let styled = text_box(&text, parent_style.font_size).fill_width();
+        return Some(styled.child(ctx.text.run(text, highlights)).widget());
     }
 
-    let mut row = h_flex().full_min().items_baseline();
+    let mut row = hstack().full_min().items_baseline();
     if parent_style.white_space != WhiteSpaceMode::NoWrap {
         row = row.flex_wrap();
     }
@@ -1477,21 +1455,17 @@ fn render_inline_run(
         if !flow.items.is_empty() {
             flow.end_line();
         }
-        return (!flow.lines.is_empty()).then(|| {
-            v_flex()
-                .items_start()
-                .children(flow.lines)
-                .into_any_element()
-        });
+        return (!flow.lines.is_empty())
+            .then(|| vstack().items_start().children(flow.lines).widget());
     }
-    (!flow.items.is_empty()).then(|| row.children(flow.items).into_any_element())
+    (!flow.items.is_empty()).then(|| row.children(flow.items).widget())
 }
 
 struct InlineFlow<'a> {
     block: &'a ComputedStyle,
-    lines: Vec<AnyElement>,
-    items: Vec<AnyElement>,
-    space: Option<(&'a ComputedStyle, Option<Hsla>)>,
+    lines: Vec<Widget>,
+    items: Vec<Widget>,
+    space: Option<(&'a ComputedStyle, Option<Color>)>,
     fresh: bool,
 }
 
@@ -1500,9 +1474,9 @@ impl<'a> InlineFlow<'a> {
         &mut self,
         nodes: &[NodeId],
         style: &'a ComputedStyle,
-        background: Option<Hsla>,
+        background: Option<Color>,
         ctx: &mut RenderCtx<'c>,
-        cx: &App,
+        cx: &ClientUi,
     ) {
         for &nid in nodes {
             match &ctx.doc.nodes[nid].kind {
@@ -1516,7 +1490,7 @@ impl<'a> InlineFlow<'a> {
                         continue;
                     };
                     if flows_as_text(nid, el, child, ctx) {
-                        let background = child.background_hsla.or(background);
+                        let background = child.background.or(background);
                         self.nodes(&ctx.doc.nodes[nid].children, child, background, ctx, cx);
                         continue;
                     }
@@ -1534,7 +1508,7 @@ impl<'a> InlineFlow<'a> {
         &mut self,
         text: &str,
         style: &'a ComputedStyle,
-        background: Option<Hsla>,
+        background: Option<Color>,
         ctx: &mut RenderCtx<'_>,
     ) {
         let normalized = normalize_text(text, style.white_space);
@@ -1572,11 +1546,8 @@ impl<'a> InlineFlow<'a> {
                         let text = apply_text_transform(line.trim(), style.text_transform);
                         let mut piece = text_box(&text, style.font_size);
                         style.apply_text_to(piece.style());
-                        self.items.push(
-                            piece
-                                .child(ctx.text.run(text, Vec::new()))
-                                .into_any_element(),
-                        );
+                        self.items
+                            .push(piece.child(ctx.text.run(text, Vec::new())).widget());
                         self.fresh = false;
                     }
                 }
@@ -1601,7 +1572,7 @@ impl<'a> InlineFlow<'a> {
         &mut self,
         line: &'t str,
         style: &'a ComputedStyle,
-        background: Option<Hsla>,
+        background: Option<Color>,
     ) -> &'t str {
         if line.starts_with(char::is_whitespace) && !self.fresh {
             self.space = Some((style, background));
@@ -1621,37 +1592,35 @@ impl<'a> InlineFlow<'a> {
         &mut self,
         text: &str,
         style: &ComputedStyle,
-        background: Option<Hsla>,
+        background: Option<Color>,
         ctx: &mut RenderCtx<'_>,
     ) {
         let text = apply_text_transform(text, style.text_transform);
-        let mut piece = div().flex_none().whitespace_nowrap();
+        let mut piece = block().fixed().single_line();
         style.apply_text_to(piece.style());
         if line_height(style) < line_height(self.block) {
-            piece = piece.line_height(px(line_height(self.block)));
+            piece = piece.line_height(line_height(self.block));
         }
         if let Some(background) = background {
-            piece = piece.bg(background);
+            piece = piece.background(background);
         }
         if cfg!(target_vendor = "apple") {
-            let half = px(style.font_size / 2.0);
+            let half = style.font_size / 2.0;
             if text.ends_with([
                 '，', '。', '、', '；', '：', '！', '？', '）', '」', '』', '】', '》',
             ]) {
-                piece = piece.pr(half);
+                piece = piece.pad_right(half);
             }
             if text.starts_with(['（', '「', '『', '【', '《']) {
-                piece = piece.pl(half);
+                piece = piece.pad_left(half);
             }
         }
         let glued = !self.fresh && self.space.is_none() && text.starts_with(closes_phrase);
-        let piece = piece
-            .child(ctx.text.run(text, Vec::new()))
-            .into_any_element();
+        let piece = piece.child(ctx.text.run(text, Vec::new())).widget();
         match self.items.pop() {
-            Some(before) if glued => self.items.push(
-                kids!(h_flex().flex_none().items_baseline(), before, piece).into_any_element(),
-            ),
+            Some(before) if glued => self
+                .items
+                .push(kids!(hstack().fixed().items_baseline(), before, piece).widget()),
             before => {
                 self.items.extend(before);
                 self.items.push(piece);
@@ -1661,12 +1630,12 @@ impl<'a> InlineFlow<'a> {
     }
 
     fn end_line(&mut self) {
-        let line = h_flex()
-            .flex_none()
+        let line = hstack()
+            .fixed()
             .items_baseline()
-            .min_h(px(line_height(self.block)))
+            .min_height(line_height(self.block))
             .children(std::mem::take(&mut self.items));
-        self.lines.push(line.into_any_element());
+        self.lines.push(line.widget());
     }
 
     fn line_break(&mut self, ctx: &mut RenderCtx<'_>) {
@@ -1679,7 +1648,7 @@ impl<'a> InlineFlow<'a> {
             self.end_line();
         } else {
             self.items
-                .push(div().w(relative(1.0)).h(px(height)).into_any_element());
+                .push(block().width(fraction(1.0)).height(height).widget());
         }
         ctx.text.line_break();
         self.space = None;
@@ -1688,15 +1657,12 @@ impl<'a> InlineFlow<'a> {
 
     fn on_line(
         &self,
-        rendered: AnyElement,
+        rendered: Widget,
         node: NodeId,
         style: &ComputedStyle,
         ctx: &RenderCtx<'_>,
-    ) -> AnyElement {
-        if matches!(
-            style.width,
-            Some(Length::Definite(DefiniteLength::Fraction(_)))
-        ) {
+    ) -> Widget {
+        if matches!(style.width, Some(Length::Fraction(_))) {
             return rendered;
         }
         let line = baseline_from_bottom(self.block);
@@ -1707,18 +1673,10 @@ impl<'a> InlineFlow<'a> {
         };
         let lift = match style.vertical_align {
             VerticalAlign::Middle => {
-                return div()
-                    .flex_none()
-                    .self_center()
-                    .child(rendered)
-                    .into_any_element();
+                return block().fixed().self_center().child(rendered).widget();
             }
             VerticalAlign::Top => {
-                return div()
-                    .flex_none()
-                    .self_start()
-                    .child(rendered)
-                    .into_any_element();
+                return block().fixed().self_start().child(rendered).widget();
             }
             VerticalAlign::Bottom => return rendered,
             VerticalAlign::Baseline => stands,
@@ -1727,19 +1685,14 @@ impl<'a> InlineFlow<'a> {
         if lift.abs() < 0.5 {
             return rendered;
         }
-        div()
-            .flex_none()
-            .relative()
-            .top(px(-lift))
-            .child(rendered)
-            .into_any_element()
+        block().fixed().top(-lift).child(rendered).widget()
     }
 }
 
 fn line_height(style: &ComputedStyle) -> f32 {
     match style.line_height {
-        Some(DefiniteLength::Fraction(share)) => share * style.font_size,
-        Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(pixels))) => f32::from(pixels),
+        Some(Length::Fraction(share)) => share * style.font_size,
+        Some(Length::Points(pixels)) => pixels,
         _ => 1.5 * style.font_size,
     }
 }
@@ -1859,7 +1812,9 @@ fn can_flatten_inline(nodes: &[NodeId], parent_style: &ComputedStyle, ctx: &Rend
                 if !style.display.is_pure_inline() || style.has_inline_box() {
                     return false;
                 }
-                if style.background.is_some() && style.radius[0].is_some() {
+                if (style.background.is_some() || style.linear.is_some())
+                    && style.radius[0].is_some()
+                {
                     return false;
                 }
                 if (style.font_size - parent_style.font_size).abs() > 0.5
@@ -1889,9 +1844,9 @@ impl InlineRun<'_, '_> {
         &self,
         nodes: &[NodeId],
         style: &ComputedStyle,
-        background: Option<Hsla>,
+        background: Option<Color>,
         out: &mut String,
-        highlights: &mut Vec<(Range<usize>, HighlightStyle)>,
+        highlights: &mut Vec<(Range<usize>, RunStyle)>,
     ) {
         for &nid in nodes {
             match &self.ctx.doc.nodes[nid].kind {
@@ -1926,7 +1881,7 @@ impl InlineRun<'_, '_> {
                     self.collect(
                         &self.ctx.doc.nodes[nid].children,
                         child,
-                        child.background_hsla.or(background),
+                        child.background.or(background),
                         out,
                         highlights,
                     );
@@ -1935,28 +1890,21 @@ impl InlineRun<'_, '_> {
         }
     }
 
-    fn highlight(&self, style: &ComputedStyle, background: Option<Hsla>) -> Option<HighlightStyle> {
+    fn highlight(&self, style: &ComputedStyle, background: Option<Color>) -> Option<RunStyle> {
         if std::ptr::eq(style, self.base) {
             return None;
         }
         let base = self.base;
-        let highlight = HighlightStyle {
+        let highlight = RunStyle {
             color: (style.color != base.color).then_some(style.color),
-            font_weight: (style.font_weight != base.font_weight).then_some(style.font_weight),
-            font_style: (style.font_style != base.font_style).then_some(style.font_style),
-            background_color: background,
-            underline: style.underline.then_some(UnderlineStyle {
-                thickness: px(1.0),
-                color: Some(style.color),
-                wavy: false,
-            }),
-            strikethrough: style.line_through.then_some(StrikethroughStyle {
-                thickness: px(1.0),
-                color: Some(style.color),
-            }),
+            weight: (style.font_weight != base.font_weight).then_some(style.font_weight),
+            italic: (style.italic != base.italic).then_some(style.italic),
+            background,
+            underline: style.underline,
+            strike: style.line_through,
             ..Default::default()
         };
-        (highlight != HighlightStyle::default()).then_some(highlight)
+        (highlight != RunStyle::default()).then_some(highlight)
     }
 }
 
@@ -1965,8 +1913,8 @@ fn render_svg_element(
     el: &ElementData,
     style: &ComputedStyle,
     ctx: &mut RenderCtx<'_>,
-    cx: &App,
-) -> Option<AnyElement> {
+    cx: &ClientUi,
+) -> Option<Widget> {
     let (content, natural) = match ctx.computed.picture(node_id)? {
         PictureOf::Svg {
             content, natural, ..
@@ -1999,23 +1947,23 @@ fn render_svg_element(
         }
         Some((_, RasterState::Failed(error))) => picture_failed(&error, cx),
         None => {
-            let mut placeholder = div().rounded(px(6.0));
+            let mut placeholder = block().round(6.0);
             style.apply_to(placeholder.style(), ctx.viewport_width);
             fit_media_box(placeholder.style(), style, w, h);
-            maybe_center_media(placeholder.into_any_element(), style)
+            maybe_center_media(placeholder.widget(), style)
         }
     })
 }
 
-fn picture_failed(reason: &str, cx: &App) -> AnyElement {
-    div()
-        .p_2()
-        .rounded(crate::material::radius_card(cx))
-        .border_1()
+fn picture_failed(reason: &str, cx: &ClientUi) -> Widget {
+    block()
+        .pad(8.0)
+        .round(crate::material::radius_card(cx))
+        .border(1.)
         .border_color(cx.theme().border)
         .text_secondary(false, cx)
         .child(reason.to_owned())
-        .into_any_element()
+        .widget()
 }
 
 fn render_img_element(
@@ -2023,20 +1971,20 @@ fn render_img_element(
     el: &ElementData,
     style: &ComputedStyle,
     ctx: &mut RenderCtx<'_>,
-    cx: &App,
-) -> Option<AnyElement> {
+    cx: &ClientUi,
+) -> Option<Widget> {
     let alt = el.attr("alt").filter(|alt| !alt.is_empty());
     let Some(PictureOf::DataImage { content }) = ctx.computed.picture(node_id) else {
         return alt.map(|alt| {
-            div()
-                .px_2()
-                .py_1()
-                .rounded(px(4.0))
-                .border_1()
+            block()
+                .pad_x(8.0)
+                .pad_y(4.0)
+                .round(4.0)
+                .border(1.)
                 .border_color(ctx.theme.border)
                 .text_secondary(false, cx)
                 .child(alt.to_string())
-                .into_any_element()
+                .widget()
         });
     };
     let key = RasterKey::image(*content);
@@ -2056,7 +2004,7 @@ fn render_img_element(
             render_raster_box(node_id, &pic, style, label, ctx)
         }
         Some((_, RasterState::Failed(error))) => picture_failed(&error, cx),
-        None => div().w(px(120.0)).h(px(80.0)).into_any_element(),
+        None => block().width(120.0).height(80.0).widget(),
     })
 }
 
@@ -2066,89 +2014,84 @@ fn render_raster_box(
     style: &ComputedStyle,
     label: String,
     ctx: &mut RenderCtx<'_>,
-) -> AnyElement {
-    let natural = gpui::size(f32::from(pic.size().width), f32::from(pic.size().height));
+) -> Widget {
+    let natural = fuju::Size::new(pic.size().width, pic.size().height);
     let (w, h) = fitted_media_size(natural, style, ctx.viewport_width);
     let source = pic.source();
     let viewer_source = source.clone();
     let clickable = w >= 64.0 || h >= 64.0;
 
-    let fit = if matches!(
-        style.height,
-        Some(Length::Definite(DefiniteLength::Fraction(_)))
-    ) && ctx
-        .doc
-        .element(node_id)
-        .is_some_and(|el| el.tag == "svg" && el.attr("viewbox").is_none())
+    let fit = if matches!(style.height, Some(Length::Fraction(_)))
+        && ctx
+            .doc
+            .element(node_id)
+            .is_some_and(|el| el.tag == "svg" && el.attr("viewbox").is_none())
     {
-        ObjectFit::Fill
+        ImageFit::Fill
     } else {
-        ObjectFit::Contain
+        ImageFit::Contain
     };
-    let mut image = img(source).size_full().object_fit(fit);
+    let mut image = crate::scene::picture(source).fill().object_fit(fit);
     if let Some(radius) = style.radius[0] {
-        style.apply_radii(&mut image.style().corner_radii, Some(radius));
+        style.apply_radii(&mut image.style().props.corners, Some(radius));
     }
 
-    let mut wrapper = div();
+    let mut wrapper = block();
     style.apply_to(wrapper.style(), ctx.viewport_width);
     fit_media_box(wrapper.style(), style, w, h);
 
     let element = if clickable {
         wrapper
             .id(("html-picture", node_id))
-            .cursor_pointer()
-            .on_click(move |_, window, cx| {
+            .pointer()
+            .on_activate(move |_, window, cx| {
                 cx.stop_propagation();
                 crate::image_viewer::open(viewer_source.clone(), label.clone(), window, cx);
             })
             .child(image)
-            .into_any_element()
+            .widget()
     } else {
-        wrapper.child(image).into_any_element()
+        wrapper.child(image).widget()
     };
     maybe_center_media(element, style)
 }
 
-fn fit_media_box(target: &mut gpui::StyleRefinement, style: &ComputedStyle, w: f32, h: f32) {
-    target.size.width = Some(match style.width {
-        Some(Length::Definite(DefiniteLength::Fraction(share))) => relative(share).into(),
-        _ => px(w).into(),
-    });
-    if !matches!(
-        style.height,
-        Some(Length::Definite(DefiniteLength::Fraction(_)))
-    ) {
-        target.size.height = Some(Length::Auto);
+fn fit_media_box(target: &mut crate::scene::Skin, style: &ComputedStyle, w: f32, h: f32) {
+    let layout = &mut target.props.layout;
+    layout.size.width = match style.width {
+        Some(Length::Fraction(share)) => percent(share),
+        _ => length(w),
+    };
+    if !matches!(style.height, Some(Length::Fraction(_))) {
+        layout.size.height = auto();
     }
-    if let Some(Length::Definite(DefiniteLength::Absolute(max))) = style.max_width
+    if let Some(Length::Points(max)) = style.max_width
         && style.max_height.is_none()
         && matches!(style.height, None | Some(Length::Auto))
     {
-        target.max_size.height =
-            Some((max.to_pixels(px(super::style::BASE_FONT_PX)) * (h / w)).into());
+        layout.max_size.height = length(max * (h / w));
     }
-    if target.max_size.width.is_none() {
-        target.max_size.width = Some(relative(1.0).into());
+    if layout.max_size.width.is_auto() {
+        layout.max_size.width = percent(1.);
     }
-    target.aspect_ratio = Some(w / h);
-    target.flex_shrink = Some(1.0);
+    layout.aspect_ratio = Some(w / h);
+    layout.flex_shrink = 1.;
 }
 
-fn maybe_center_media(element: AnyElement, style: &ComputedStyle) -> AnyElement {
+fn maybe_center_media(element: Widget, style: &ComputedStyle) -> Widget {
     if style.margin_auto_x || matches!(style.text_align, Some(TextAlign::Center)) {
-        h_flex()
-            .w_full()
+        hstack()
+            .fill_width()
             .justify_center()
             .child(element)
-            .into_any_element()
+            .widget()
     } else {
         element
     }
 }
 
 fn fitted_media_size(
-    natural: gpui::Size<f32>,
+    natural: fuju::Size,
     style: &ComputedStyle,
     viewport_width: f32,
 ) -> (f32, f32) {
@@ -2175,9 +2118,9 @@ fn fitted_media_size(
     (w.max(1.0), h.max(1.0))
 }
 
-fn text_box(text: &str, font_size: f32) -> gpui::Div {
+fn text_box(text: &str, font_size: f32) -> crate::scene::Block {
     if !can_wrap(text) {
-        return div().whitespace_nowrap();
+        return block().single_line();
     }
     let mut longest = 0.0f32;
     let mut word = 0.0f32;
@@ -2192,7 +2135,7 @@ fn text_box(text: &str, font_size: f32) -> gpui::Div {
             longest = longest.max(word);
         }
     }
-    div().min_w(px(longest * font_size))
+    block().min_width(longest * font_size)
 }
 
 fn can_wrap(text: &str) -> bool {

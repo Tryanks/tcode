@@ -1,6 +1,6 @@
 use crate::motion::Instant;
+use crate::session::{Emits, Subscription as Observation, Task};
 use crate::ui_prelude::*;
-use gpui::{EventEmitter, Subscription as GpuiSubscription, Task};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -64,7 +64,7 @@ macro_rules! query_intents {
             => $query:expr => $pat:pat => $out:expr, $kind:literal;
     )*) => {
         $(
-            $vis fn $name(&self $(, $arg: $ty)*, cx: &mut App) -> $ret {
+            $vis fn $name(&self $(, $arg: $ty)*, cx: &mut ClientUi) -> $ret {
                 $(if !$guard(self) { return self.unavailable(cx); })?
                 extract_query!($($mode :)? self, $query, $pat => $out, $kind, cx)
             }
@@ -208,13 +208,13 @@ pub struct ShowThread {
 }
 
 pub(crate) fn observe_store_topics<V: 'static>(
-    store: &Entity<WorkspaceStore>,
+    store: &Model<WorkspaceStore>,
     topics: &'static [TopicKind],
-    cx: &mut Context<V>,
-) -> GpuiSubscription {
+    cx: &mut ModelCx<V>,
+) -> Observation {
     cx.subscribe(store, move |_, _, change: &StoreChange, cx| {
         if topics.contains(&change.topic) {
-            cx.notify();
+            cx.changed();
         }
     })
 }
@@ -300,7 +300,7 @@ pub struct WorkspaceStore {
     current_host: Option<LiveHost>,
     image_host: images::ImageHost,
     attachment_tasks: Vec<Task<()>>,
-    _device_name: GpuiSubscription,
+    _device_name: Observation,
     terminals: HashMap<u64, std::rc::Rc<ClientTerminal>>,
     remote_preview: (
         async_channel::Sender<EventEnvelope>,
@@ -330,7 +330,7 @@ pub struct WorkspaceStore {
     settled_shelves: HashMap<tcode_protocol::SettledScope, settled::SettledShelf>,
     family_tasks: HashMap<String, Task<()>>,
     family_unread: HashSet<String>,
-    this: gpui::WeakEntity<Self>,
+    this: crate::session::WeakModel<Self>,
     removed_session: Option<SessionMeta>,
     settings_replica: Settings,
     member_settings_unreadable: bool,
@@ -350,7 +350,7 @@ pub struct WorkspaceStore {
     native_rewind_prefills: HashMap<String, RewindPrefill>,
     left_parents: HashMap<String, String>,
     composer_appends: HashMap<String, String>,
-    attached: HashMap<String, Entity<Attached>>,
+    attached: HashMap<String, Model<Attached>>,
     side_questions: HashMap<String, Vec<SideQuestion>>,
     next_side_question: u64,
     conversation_ui: HashMap<ConversationDestination, ConversationUiState>,
@@ -359,7 +359,6 @@ pub struct WorkspaceStore {
     creation_request_generation: u64,
     refused: async_channel::Sender<ProtocolError>,
     member_settings: async_channel::Sender<(String, serde_json::Value)>,
-    background: gpui::BackgroundExecutor,
 }
 
 enum Reach {
@@ -465,7 +464,7 @@ impl WorkspaceStore {
         attachment: WorkspaceAttachment,
         client_host: Option<Rc<dyn ClientHost>>,
         current_host: Option<LiveHost>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         let image_host = images::HostImages::open(host.clone(), cx);
         let device = crate::device::DevicePreferences::entity(cx);
@@ -513,7 +512,7 @@ impl WorkspaceStore {
             settled_shelves: HashMap::new(),
             family_tasks: HashMap::new(),
             family_unread: HashSet::new(),
-            this: cx.weak_entity(),
+            this: cx.weak(),
             storage_migration: None,
             storage_migration_holds: TopicHold::default(),
             disk_usage: DiskUsageState::default(),
@@ -549,7 +548,6 @@ impl WorkspaceStore {
             creation_request_generation: 0,
             refused,
             member_settings,
-            background: cx.background_executor().clone(),
         };
         use crate::ContextSpawnExt as _;
         store.attachment_tasks.push(cx.spawn_recv(
@@ -577,7 +575,7 @@ impl WorkspaceStore {
                 cx.emit(StoreChange {
                     topic: TopicKind::SessionEvents,
                 });
-                cx.notify();
+                cx.changed();
             }));
         if remote {
             store.attachment_tasks.push(cx.spawn_recv(
@@ -591,7 +589,7 @@ impl WorkspaceStore {
                     cx.emit(StoreChange {
                         topic: TopicKind::SessionStatus,
                     });
-                    cx.notify();
+                    cx.changed();
                 },
             ));
             store.attachment_tasks.push(cx.spawn_recv(
@@ -648,11 +646,11 @@ impl WorkspaceStore {
         self.host_home.as_deref()
     }
 
-    pub(crate) fn host_now_millis(&self, cx: &App) -> u64 {
+    pub(crate) fn host_now_millis(&self, cx: &ClientUi) -> u64 {
         crate::time::now_millis(cx).saturating_add_signed(self.host_clock_offset_ms)
     }
 
-    pub(crate) fn host_now_secs(&self, cx: &App) -> u64 {
+    pub(crate) fn host_now_secs(&self, cx: &ClientUi) -> u64 {
         self.host_now_millis(cx) / 1000
     }
 
@@ -709,7 +707,7 @@ impl WorkspaceStore {
         }
     }
 
-    pub(crate) fn host_title(&self) -> gpui::SharedString {
+    pub(crate) fn host_title(&self) -> smol_str::SmolStr {
         match self.host_key() {
             HostKey::Local => tr!("hosts.this_computer").into(),
             HostKey::Remote(_) => self.machine_label().into(),
@@ -754,7 +752,7 @@ impl WorkspaceStore {
         ));
     }
 
-    fn apply_scope(&mut self, scope: &Scope, view_only: bool, cx: &mut Context<Self>) {
+    fn apply_scope(&mut self, scope: &Scope, view_only: bool, cx: &mut ModelCx<Self>) {
         let access_changed = self.view_only != view_only;
         self.view_only = view_only;
         if view_only && access_changed {
@@ -762,6 +760,7 @@ impl WorkspaceStore {
                 if matches!(
                     subscription.topic,
                     Topic::Preview { .. }
+                        | Topic::PreviewSession { .. }
                         | Topic::Hosting
                         | Topic::Terminal { .. }
                         | Topic::DiskUsage
@@ -771,7 +770,6 @@ impl WorkspaceStore {
                     let _ = self.host.unsubscribe(subscription);
                 }
             }
-            self.preview.offered = false;
         }
         let next = match scope {
             Scope::Full => WorkspaceScope::Full,
@@ -785,6 +783,9 @@ impl WorkspaceStore {
             },
         };
         let changed = self.scope != next;
+        if changed || (view_only && access_changed) {
+            self.preview.withdraw(cx);
+        }
         let needs_baseline = changed || access_changed || self.applied_scope_request.is_none();
         if changed {
             for subscription in self.host.subscriptions() {
@@ -940,7 +941,7 @@ impl WorkspaceStore {
         (thread.host == self.host_key()).then_some(thread.session_id)
     }
 
-    pub(crate) fn retitle_host(&mut self, title: &str, cx: &mut Context<Self>) {
+    pub(crate) fn retitle_host(&mut self, title: &str, cx: &mut ModelCx<Self>) {
         if let WorkspaceAttachment::Remote { host_name, .. } = &mut self.attachment
             && host_name != title
         {
@@ -949,7 +950,7 @@ impl WorkspaceStore {
             cx.emit(StoreChange {
                 topic: TopicKind::Index,
             });
-            cx.notify();
+            cx.changed();
         }
     }
 
@@ -1052,7 +1053,7 @@ impl WorkspaceStore {
     pub(crate) fn delivery_messages_for(
         &self,
         session_id: Option<&str>,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Vec<(String, String, Option<String>, bool)> {
         let active = session_id.unwrap_or_default();
         let message = |command: &Command| match command {
@@ -1174,7 +1175,7 @@ impl WorkspaceStore {
         })
     }
 
-    pub(crate) fn retry_delivery(&self, key: &str, cx: &mut Context<Self>) {
+    pub(crate) fn retry_delivery(&self, key: &str, cx: &mut ModelCx<Self>) {
         if let Err(error) = self.host.retry_failed(key) {
             cx.emit(RuntimeEvent::Error(tcode_protocol::RuntimeError::External(
                 error.message,
@@ -1217,7 +1218,7 @@ impl WorkspaceStore {
                 && self.index_replica.1.is_empty())
     }
 
-    pub fn chat_loading_for(&self, session_id: Option<&str>, cx: &App) -> bool {
+    pub fn chat_loading_for(&self, session_id: Option<&str>, cx: &ClientUi) -> bool {
         if !self.delivery_messages_for(session_id, cx).is_empty() {
             return false;
         }
@@ -1230,7 +1231,7 @@ impl WorkspaceStore {
         }
     }
 
-    pub fn detach(&mut self, cx: &mut App) {
+    pub fn detach(&mut self, cx: &mut ClientUi) {
         for thread in self.threads.values_mut() {
             thread.history_task = None;
             thread.history_trim = None;
@@ -1248,15 +1249,15 @@ impl WorkspaceStore {
     pub(crate) fn attached_for(
         &mut self,
         session_id: Option<&str>,
-        cx: &mut Context<Self>,
-    ) -> Entity<Attached> {
+        cx: &mut ModelCx<Self>,
+    ) -> Model<Attached> {
         let store = self.this.clone();
         let Some(session_id) = session_id else {
-            return cx.new(|_| Attached::new(store, None));
+            return cx.model(|_| Attached::new(store, None));
         };
         self.attached
             .entry(session_id.to_owned())
-            .or_insert_with(|| cx.new(|_| Attached::new(store, Some(session_id.to_owned()))))
+            .or_insert_with(|| cx.model(|_| Attached::new(store, Some(session_id.to_owned()))))
             .clone()
     }
 
@@ -1298,23 +1299,28 @@ impl WorkspaceStore {
         self.threads.get(session_id?)
     }
 
-    fn watched(&self, session_id: Option<&str>, part: Part, cx: &App) -> Option<&ThreadReplica> {
+    fn watched(
+        &self,
+        session_id: Option<&str>,
+        part: Part,
+        cx: &ClientUi,
+    ) -> Option<&ThreadReplica> {
         let thread = self.thread(session_id)?;
         thread.watch(part, cx);
         Some(thread)
     }
 
-    fn thread_status(&self, session_id: Option<&str>, cx: &App) -> Option<&SessionStatus> {
+    fn thread_status(&self, session_id: Option<&str>, cx: &ClientUi) -> Option<&SessionStatus> {
         self.watched(session_id, Part::Status, cx)?.status.as_ref()
     }
 
-    fn thread_timeline(&self, session_id: Option<&str>, cx: &App) -> Option<&Timeline> {
+    fn thread_timeline(&self, session_id: Option<&str>, cx: &ClientUi) -> Option<&Timeline> {
         self.watched(session_id, Part::Timeline, cx)?
             .timeline
             .as_ref()
     }
 
-    fn thread_git(&self, session_id: Option<&str>, cx: &App) -> Option<&GitStatusStatus> {
+    fn thread_git(&self, session_id: Option<&str>, cx: &ClientUi) -> Option<&GitStatusStatus> {
         self.watched(session_id, Part::Status, cx)?.git.as_ref()
     }
 
@@ -1337,7 +1343,7 @@ impl WorkspaceStore {
             .filter(|thread| thread.open)
     }
 
-    pub(crate) fn set_conversation_on_screen(&mut self, on_screen: bool, cx: &mut Context<Self>) {
+    pub(crate) fn set_conversation_on_screen(&mut self, on_screen: bool, cx: &mut ModelCx<Self>) {
         if !self.scope.is_full() && on_screen && !self.conversation_on_screen {
             for thread in self.threads.values_mut() {
                 thread.read_acknowledged = None;
@@ -1347,7 +1353,7 @@ impl WorkspaceStore {
         self.acknowledge_read(cx);
     }
 
-    fn acknowledge_read(&mut self, cx: &mut Context<Self>) {
+    fn acknowledge_read(&mut self, cx: &mut ModelCx<Self>) {
         if !self.conversation_on_screen {
             return;
         }
@@ -1409,7 +1415,7 @@ impl WorkspaceStore {
         !self.session_visible(&status.session_id) && !unread
     }
 
-    pub(super) fn reconcile_destination(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn reconcile_destination(&mut self, cx: &mut ModelCx<Self>) {
         let left: Vec<String> = self
             .threads
             .iter()
@@ -1439,7 +1445,7 @@ impl WorkspaceStore {
         }
     }
 
-    pub(crate) fn show_after_left(&mut self, session_id: &str, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn show_after_left(&mut self, session_id: &str, cx: &mut ModelCx<Self>) -> bool {
         let Some(parent) = self
             .left_parents
             .get(session_id)
@@ -1452,7 +1458,7 @@ impl WorkspaceStore {
         true
     }
 
-    fn restore_index_selection(&mut self, cx: &mut Context<Self>) {
+    fn restore_index_selection(&mut self, cx: &mut ModelCx<Self>) {
         for session_id in self.open_threads() {
             let visible = self
                 .index_replica
@@ -1483,7 +1489,7 @@ impl WorkspaceStore {
         }
     }
 
-    fn reopen_thread(&mut self, session_id: &str, cx: &mut App) {
+    fn reopen_thread(&mut self, session_id: &str, cx: &mut ClientUi) {
         self.selection_moved_on();
         self.creation_request_generation = self.creation_request_generation.wrapping_add(1);
         self.draft_fallback_pending = false;
@@ -1513,7 +1519,7 @@ impl WorkspaceStore {
             .cloned()
     }
 
-    pub(crate) fn open_fallback_draft(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn open_fallback_draft(&mut self, cx: &mut ModelCx<Self>) {
         if self.draft_fallback_pending || self.view_only {
             return;
         }
@@ -1545,7 +1551,7 @@ impl WorkspaceStore {
             .count()
     }
 
-    pub fn github_repository(&self, session_id: &str, cx: &App) -> Option<String> {
+    pub fn github_repository(&self, session_id: &str, cx: &ClientUi) -> Option<String> {
         self.watched(Some(session_id), Part::Status, cx)
             .filter(|thread| thread.open)?
             .git
@@ -1645,7 +1651,7 @@ impl WorkspaceStore {
         &mut self,
         session_id: &str,
         key: Option<tcode_core::pull_request::PullRequestKey>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let changed = match key {
             Some(key) => {
@@ -1656,7 +1662,7 @@ impl WorkspaceStore {
             None => self.open_pull_requests.remove(session_id).is_some(),
         };
         if changed {
-            cx.notify();
+            cx.changed();
         }
     }
 
@@ -1733,7 +1739,7 @@ impl WorkspaceStore {
         tcode_protocol::index_fingerprint(&summary, &sessions, &self.index_replica.1).ok()
     }
 
-    fn apply_index_summary(&mut self, summary: &IndexSummary, cx: &mut Context<Self>) {
+    fn apply_index_summary(&mut self, summary: &IndexSummary, cx: &mut ModelCx<Self>) {
         let old = std::mem::replace(&mut self.index_summary, summary.clone());
         for (id, activity) in old.activity {
             if self.outside_index(&id) {
@@ -1759,7 +1765,7 @@ impl WorkspaceStore {
         }
     }
 
-    fn load_archived_sessions(&mut self, cx: &mut Context<Self>) {
+    fn load_archived_sessions(&mut self, cx: &mut ModelCx<Self>) {
         if self.archived_task.is_some() {
             return;
         }
@@ -1782,12 +1788,12 @@ impl WorkspaceStore {
                 };
                 store.archived_failure =
                     failure.map(|message| (store.index_summary.archived_revision, message));
-                cx.notify();
+                cx.changed();
             });
         }));
     }
 
-    pub fn hold_archived_sessions(&mut self, cx: &mut Context<Self>) {
+    pub fn hold_archived_sessions(&mut self, cx: &mut ModelCx<Self>) {
         if self.archived_holds.hold() {
             self.load_archived_sessions(cx);
         }
@@ -2006,7 +2012,7 @@ impl WorkspaceStore {
         &self.index_replica.0
     }
 
-    pub fn shell_window_title_for(&self, session_id: Option<&str>, cx: &App) -> String {
+    pub fn shell_window_title_for(&self, session_id: Option<&str>, cx: &ClientUi) -> String {
         if !self.scope.is_full() {
             return self.machine_label();
         }
@@ -2017,7 +2023,7 @@ impl WorkspaceStore {
         }
     }
 
-    pub(crate) fn preview_key_for(&self, session_id: &str, cx: &App) -> Option<String> {
+    pub(crate) fn preview_key_for(&self, session_id: &str, cx: &ClientUi) -> Option<String> {
         self.thread_status(Some(session_id), cx)
             .map(|status| Self::destination(status).preference_key())
     }
@@ -2074,7 +2080,7 @@ impl WorkspaceStore {
             .map(|project| project.root.clone())
     }
 
-    pub(super) fn unavailable<T: 'static>(&self, cx: &mut App) -> Task<Result<T, String>> {
+    pub(super) fn unavailable<T: 'static>(&self, cx: &mut ClientUi) -> Task<Result<T, String>> {
         cx.spawn(async |_| Err(tr_s!("member.unavailable")))
     }
 
@@ -2135,7 +2141,7 @@ impl WorkspaceStore {
         &self,
         project_id: &str,
         threads: Vec<ExternalThread>,
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) -> Task<Result<CommandResponse, ProtocolError>> {
         self.command(
             tcode_protocol::Command::StartExternalImport {
@@ -2150,7 +2156,7 @@ impl WorkspaceStore {
         &self,
         query: String,
         limit: u32,
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) -> Task<SessionContentHits> {
         let host = self.host.clone();
         cx.spawn(async move |_| {
@@ -2258,7 +2264,7 @@ impl WorkspaceStore {
         key: tcode_core::pull_request::PullRequestKey,
         read: tcode_protocol::PullRequestRead,
         answer: impl FnOnce(tcode_protocol::PullRequestReadResponse) -> Option<T> + 'static,
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) -> Task<Result<(T, u64), ProtocolError>> {
         let host = self.host.clone();
         cx.spawn(async move |_| {
@@ -2284,7 +2290,7 @@ impl WorkspaceStore {
     pub(crate) fn browse_icon_images(
         &self,
         directory: PathBuf,
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) -> Task<Result<QueryResponse, ProtocolError>> {
         let host = self.host.clone();
         cx.spawn(async move |_| host.query(Query::BrowseIconImages { directory }).await)
@@ -2294,7 +2300,7 @@ impl WorkspaceStore {
         &self,
         project_id: String,
         path: Option<PathBuf>,
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) -> Task<Result<tcode_protocol::CommandResponse, ProtocolError>> {
         if !self.may_operate() || !self.baseline_topics.contains(&Topic::Scope) {
             return cx.spawn(async |_| {
@@ -2348,7 +2354,7 @@ impl Drop for WorkspaceStore {
     }
 }
 
-impl EventEmitter<RuntimeEvent> for WorkspaceStore {}
+impl Emits<RuntimeEvent> for WorkspaceStore {}
 pub(crate) fn unexpected_pull_request_response() -> ProtocolError {
     ProtocolError::new(
         "invalid_pull_request_response",
@@ -2356,13 +2362,13 @@ pub(crate) fn unexpected_pull_request_response() -> ProtocolError {
     )
 }
 
-impl EventEmitter<StoreChange> for WorkspaceStore {}
-impl EventEmitter<TerminalChange> for WorkspaceStore {}
-impl EventEmitter<ShowThread> for WorkspaceStore {}
-impl EventEmitter<tcode_protocol::EndedProjectMove> for WorkspaceStore {}
-impl EventEmitter<PreviewReleased> for WorkspaceStore {}
-impl EventEmitter<ConnectionState> for WorkspaceStore {}
-impl EventEmitter<tcode_protocol::HostingState> for WorkspaceStore {}
+impl Emits<StoreChange> for WorkspaceStore {}
+impl Emits<TerminalChange> for WorkspaceStore {}
+impl Emits<ShowThread> for WorkspaceStore {}
+impl Emits<tcode_protocol::EndedProjectMove> for WorkspaceStore {}
+impl Emits<PreviewReleased> for WorkspaceStore {}
+impl Emits<ConnectionState> for WorkspaceStore {}
+impl Emits<tcode_protocol::HostingState> for WorkspaceStore {}
 
 #[cfg(test)]
 pub(crate) mod tests;

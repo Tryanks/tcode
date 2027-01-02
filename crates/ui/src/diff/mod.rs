@@ -1,5 +1,5 @@
+use crate::scene::RunStyle;
 use crate::ui_prelude::*;
-use gpui::HighlightStyle;
 use std::sync::Arc;
 
 pub mod algorithm;
@@ -14,11 +14,11 @@ pub use view::DiffPanel;
 pub(crate) struct RenderAppearance {
     pub(crate) theme: Arc<crate::highlight::HighlightTheme>,
     pub(crate) colors: model::DiffColors,
-    pub(crate) whitespace_style: HighlightStyle,
+    pub(crate) whitespace_style: RunStyle,
 }
 
 impl RenderAppearance {
-    pub(crate) fn of(cx: &App) -> Self {
+    pub(crate) fn of(cx: &ClientUi) -> Self {
         let theme = crate::theme::palette(cx.theme().mode, cx);
         Self {
             theme: theme.highlight_theme.clone(),
@@ -26,7 +26,7 @@ impl RenderAppearance {
                 added_word_bg: theme.success_border,
                 removed_word_bg: theme.danger_border,
             },
-            whitespace_style: HighlightStyle {
+            whitespace_style: RunStyle {
                 color: Some(theme.muted_foreground),
                 ..Default::default()
             },
@@ -79,25 +79,23 @@ pub(crate) fn line_stats(
     removed: u64,
     compact: bool,
     pr_style: bool,
-    cx: &App,
-) -> gpui::Div {
+    cx: &ClientUi,
+) -> crate::scene::Block {
     let row = if pr_style {
-        h_flex().gap_1()
+        hstack().gap(4.0)
     } else {
-        h_flex().gap_2()
+        hstack().gap(8.0)
     };
     let removed_el = if pr_style {
-        fade_text(format!("−{removed}")).into_any_element()
+        fade_text(format!("−{removed}")).widget()
     } else {
-        gpui::IntoElement::into_any_element(format!("-{removed}"))
+        crate::scene::IntoWidget::widget(format!("-{removed}"))
     };
     kids!(
-        row.flex_none().text_meta_mono(compact, cx),
-        div()
-            .text_color(cx.theme().success_foreground)
+        row.fixed().text_meta_mono(compact, cx),
+        block()
+            .ink(cx.theme().success_foreground)
             .child(format!("+{added}")),
-        div()
-            .text_color(cx.theme().danger_foreground)
-            .child(removed_el)
+        block().ink(cx.theme().danger_foreground).child(removed_el)
     )
 }

@@ -6,7 +6,7 @@ use tcode_protocol::PathEntry;
 pub fn relativize_to_workspace(path: &str, cwd: &Path) -> String {
     Path::new(path)
         .strip_prefix(cwd)
-        .map(|relative| relative.to_string_lossy().into_owned())
+        .map(|fraction| fraction.to_string_lossy().into_owned())
         .unwrap_or_else(|_| path.to_owned())
 }
 

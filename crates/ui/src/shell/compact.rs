@@ -1,38 +1,35 @@
 use super::*;
-use crate::motion::STEP;
 
 const NAV_CONTROL_WIDTH: f32 = 104.;
 
-fn page_surface(window: &mut Window, cx: &mut App) -> Div {
+fn page_surface(window: &mut Surface, cx: &mut ClientUi) -> Block {
     crate::window_seam::inset_from_seam(
-        v_flex()
-            .size_full()
-            .bg(crate::material::content_surface(cx)),
-        "page-seam",
-        gpui::Edges::all(true),
+        vstack()
+            .fill()
+            .background(crate::material::content_surface(cx)),
+        crate::window_seam::Sides::ALL,
         window,
-        cx,
     )
 }
 
 fn nav_heading(
-    title: SharedString,
-    subtitle: Option<AnyElement>,
-    directory: Option<Entity<crate::chat::TimelineView>>,
-    cx: &App,
-) -> AnyElement {
-    let heading = v_flex()
-        .min_w_0()
-        .px(cx.theme().tokens.spacing.sm)
+    title: SmolStr,
+    subtitle: Option<Widget>,
+    directory: Option<Model<crate::chat::TimelineView>>,
+    cx: &ClientUi,
+) -> Widget {
+    let heading = vstack()
+        .min_width(0.0)
+        .pad_x(cx.theme().tokens.spacing.sm)
         .items_center()
         .justify_center()
         .child(
-            h_flex()
-                .max_w_full()
+            hstack()
+                .max_width(crate::scene::fraction(1.))
                 .items_center()
-                .gap_1()
+                .gap(4.0)
                 .child(
-                    div()
+                    block()
                         .clip_min()
                         .text_title(cx)
                         .child(fade_text(title.clone())),
@@ -40,71 +37,71 @@ fn nav_heading(
                 .when(directory.is_some(), |row| {
                     row.child(
                         Icon::new(IconName::ListOrdered)
-                            .size(px(14.))
-                            .text_color(cx.theme().muted_foreground),
+                            .size(14.)
+                            .ink(cx.theme().muted_foreground),
                     )
                 }),
         )
         .children(subtitle);
     match directory {
-        None => heading.into_any_element(),
+        None => heading.widget(),
         Some(timeline) => crate::material::accessible_clickable(
             heading,
             "thread-message-directory",
-            gpui::Role::Button,
+            fuju::Role::Button,
             format!("{title}, {}", tr!("chat.message_directory")),
             cx,
         )
         .dbg("thread-message-directory")
-        .h_full()
-        .cursor_pointer()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(move |_, window, cx| {
+        .fill_height()
+        .pointer()
+        .stop_press()
+        .on_activate(move |_, window, cx| {
             timeline.update(cx, |view, cx| view.open_directory(window, cx))
         })
-        .into_any_element(),
+        .widget(),
     }
 }
 
 fn nav_bar(
-    back: Option<AnyElement>,
-    heading: AnyElement,
-    actions: Vec<AnyElement>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Div {
+    back: Option<Widget>,
+    heading: Widget,
+    actions: Vec<Widget>,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Block {
     debug_assert!(
         actions.len() <= 3,
         "navigation bar allows at most three trailing actions"
     );
     let traffic_lights = window_caption::traffic_light_inset(window, cx);
-    let hosts_caption = window_caption::compact_hosts_caption();
+    let hosts_caption = window_caption::client_decorated(cx);
     let (dense, tight) = (cx.theme().tokens.spacing.sm, cx.theme().tokens.spacing.xs);
     let strip = crate::material::bar("compact-nav", crate::material::Bar::Strip, false, cx)
-        .px_0()
-        .gap(Pixels::ZERO)
-        .pl(traffic_lights);
+        .pad_x(0.0)
+        .gap(0.0)
+        .pad_left(traffic_lights);
     kids!(
-        v_flex()
-            .flex_none()
-            .w_full()
-            .bg(crate::material::content_surface(cx)),
+        vstack()
+            .fixed()
+            .fill_width()
+            .background(crate::material::content_surface(cx)),
         kids!(
             window_drag_area("compact-nav-drag", strip, window, cx),
             nav_side(kids!(
-                h_flex()
-                    .when(traffic_lights == Pixels::ZERO, |side| side.pl(dense))
-                    .pr(tight),
+                hstack()
+                    .when(traffic_lights == 0.0, |side| side.pad_left(dense))
+                    .pad_right(tight),
                 ..back,
-                window_caption::drag_region(div().flex_1().h_full())
+                block().grow().fill_height()
             )),
             heading,
             nav_side(kids!(
-                h_flex()
+                hstack()
                     .justify_end()
                     .gap(tight)
-                    .when(!hosts_caption, |side| side.pr(dense)),
-                window_caption::drag_region(div().flex_1().h_full()),
+                    .when(!hosts_caption, |side| side.pad_right(dense)),
+                block().grow().fill_height(),
                 ..actions,
                 ..hosts_caption.then(|| window_caption::caption_controls(window, cx))
             ))
@@ -113,60 +110,52 @@ fn nav_bar(
     )
 }
 
-fn nav_side(content: Div) -> Div {
-    h_flex().flex_1().flex_basis(px(0.)).h_full().child(
+fn nav_side(content: Block) -> Block {
+    hstack().grow().basis(0.).fill_height().child(
         content
-            .flex_1()
-            .min_w(px(NAV_CONTROL_WIDTH))
-            .h_full()
+            .grow()
+            .min_width(NAV_CONTROL_WIDTH)
+            .fill_height()
             .items_center(),
     )
 }
 
-pub(super) fn back_button(
-    id: &'static str,
-    parent: SharedString,
-) -> crate::widgets::button::Button {
+pub(super) fn back_button(id: &'static str, parent: SmolStr) -> crate::widgets::button::Button {
     use crate::widgets::button::{Button, ButtonVariants as _};
     Button::new(id)
         .ghost()
         .touch(true)
         .icon(Icon::empty().path("icons/chevron-left.svg"))
         .label(parent)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .stop_press()
 }
 
 fn nav_icon_button(
-    id: impl Into<ElementId>,
-    aria_label: impl Into<SharedString>,
+    id: impl Into<ViewKey>,
+    aria_label: impl Into<SmolStr>,
     icon: IconName,
 ) -> crate::widgets::button::Button {
-    crate::material::toolbar_icon_button(id, icon, aria_label, true)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    crate::material::toolbar_icon_button(id, icon, aria_label, true).stop_press()
 }
 
-fn nav_action(control: impl IntoElement) -> AnyElement {
-    div()
-        .flex_none()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(control)
-        .into_any_element()
+fn nav_action(control: impl IntoWidget) -> Widget {
+    block().fixed().stop_press().child(control).widget()
 }
 
-fn nav_subtitle(text: impl Into<SharedString>, cx: &App) -> AnyElement {
-    div()
-        .max_w_full()
+fn nav_subtitle(text: impl Into<SmolStr>, cx: &ClientUi) -> Widget {
+    block()
+        .max_width(crate::scene::fraction(1.))
         .clip_min()
         .text_secondary(true, cx)
         .child(fade_text(text.into()))
-        .into_any_element()
+        .widget()
 }
 
 fn compact_label(key: &str) -> String {
     tr_s!(format!("mobile.{key}"))
 }
 
-fn ensure_leased_open(store: &Entity<WorkspaceStore>, lease: &str, open: &str, cx: &mut App) {
+fn ensure_leased_open(store: &Model<WorkspaceStore>, lease: &str, open: &str, cx: &mut ClientUi) {
     store.update(cx, |store, cx| {
         store.lease_timeline(lease);
         if !store.is_thread_open(open) {
@@ -175,7 +164,7 @@ fn ensure_leased_open(store: &Entity<WorkspaceStore>, lease: &str, open: &str, c
     });
 }
 
-fn down_label(store: &WorkspaceStore, cx: &App) -> Option<String> {
+fn down_label(store: &WorkspaceStore, cx: &ClientUi) -> Option<String> {
     let up = matches!(
         store.connection_state(),
         tcode_client::ConnectionState::Connected { .. }
@@ -184,29 +173,28 @@ fn down_label(store: &WorkspaceStore, cx: &App) -> Option<String> {
     (store.is_remote() && !up).then(|| crate::remote::connection_label(store, cx))
 }
 
-fn subtitle(parts: impl Iterator<Item = String>) -> Option<SharedString> {
+fn subtitle(parts: impl Iterator<Item = String>) -> Option<SmolStr> {
     let parts: Vec<String> = parts.collect();
     (!parts.is_empty()).then(|| parts.join(" · ").into())
 }
 
 impl AppShell {
-    pub(super) fn top_thread_page(&self, cx: &App) -> Option<EntityId> {
+    pub(super) fn top_thread_page(&self, cx: &ClientUi) -> Option<ModelId> {
         if !self.compact(cx) || self.pending_navigation_restore.is_some() {
             return None;
         }
-        let at = self
-            .mounted
+        self.pages
             .iter()
-            .rposition(|destination| *destination == Destination::Thread)?;
-        let page = self.nav.read(cx).views().nth(at)?.entity_id();
-        Some(page)
+            .rev()
+            .find(|(d, _)| *d == Destination::Thread)
+            .map(|(_, page)| page.id())
     }
 
     pub(super) fn open_over_lead(
         &mut self,
         thread: ThreadKey,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> bool {
         let Some(page) = self.top_thread_page(cx) else {
             return false;
@@ -238,8 +226,8 @@ impl AppShell {
         let session_id = thread.session_id;
         ensure_leased_open(&store, &lead.session_id, &session_id, cx);
         let state = window_state.clone();
-        let chat =
-            cx.new(|cx| ChatView::new(store.clone(), state, Some(session_id.clone()), window, cx));
+        let chat = cx
+            .model(|cx| ChatView::new(store.clone(), state, Some(session_id.clone()), window, cx));
         let lead_chat = pane.update(cx, |pane, cx| pane.replace_chat(chat, None, cx));
         column.leads.push(ThreadPage {
             page,
@@ -252,12 +240,12 @@ impl AppShell {
         true
     }
 
-    pub(super) fn keep_lead_beneath(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn keep_lead_beneath(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let Some(page) = self.top_thread_page(cx) else {
             return;
         };
         if self.destination(cx) != Destination::Thread
-            || self.mounted.last() != Some(&Destination::Thread)
+            || self.pages.last().map(|(d, _)| *d) != Some(Destination::Thread)
             || self
                 .column
                 .as_ref()
@@ -272,7 +260,7 @@ impl AppShell {
         let thread = store.read(cx).thread_key(&lead);
         let window_state = self.window_state.clone();
         let state = window_state.clone();
-        let chat = cx.new(|cx| ChatView::new(store, state, Some(lead), window, cx));
+        let chat = cx.model(|cx| ChatView::new(store, state, Some(lead), window, cx));
         if let Some(column) = &mut self.column {
             column.leads.push(ThreadPage {
                 page,
@@ -285,8 +273,8 @@ impl AppShell {
         self.sync_nav(NavMotion::Immediate, cx);
     }
 
-    pub(super) fn pop_lead(&mut self, cx: &mut Context<Self>) {
-        let top = self.nav.read(cx).current().map(AnyView::entity_id);
+    pub(super) fn pop_lead(&mut self, cx: &mut ModelCx<Self>) {
+        let top = self.pages.last().map(|(_, page)| page.id());
         let window_state = self.window_state.clone();
         let Some(column) = &mut self.column else {
             return;
@@ -321,7 +309,7 @@ impl AppShell {
         window_state.update(cx, |state, cx| state.unstack_threads(1, cx));
     }
 
-    pub(super) fn drop_leads(&mut self, at: usize, cx: &mut Context<Self>) {
+    pub(super) fn drop_leads(&mut self, at: usize, cx: &mut ModelCx<Self>) {
         let Some(column) = &mut self.column else {
             return;
         };
@@ -350,8 +338,8 @@ impl AppShell {
 
     pub(super) fn reconcile_leads(
         &mut self,
-        store: &Entity<WorkspaceStore>,
-        cx: &mut Context<Self>,
+        store: &Model<WorkspaceStore>,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(column) = &self.column else {
             return;
@@ -364,7 +352,7 @@ impl AppShell {
         }
     }
 
-    pub(super) fn unwind_leads(&mut self, thread: &ThreadKey, cx: &mut Context<Self>) {
+    pub(super) fn unwind_leads(&mut self, thread: &ThreadKey, cx: &mut ModelCx<Self>) {
         let Some(column) = &self.column else {
             return;
         };
@@ -380,7 +368,7 @@ impl AppShell {
         }
     }
 
-    pub(super) fn release_leaving(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn release_leaving(&mut self, cx: &mut ModelCx<Self>) {
         let Some(column) = &mut self.column else {
             return;
         };
@@ -397,15 +385,15 @@ impl AppShell {
 
     pub(super) fn compact_thread_body(
         &mut self,
-        kept: Option<Entity<crate::chat::ChatFrame>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        kept: Option<Model<crate::chat::ChatFrame>>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         if let Some(frame) = kept {
             return crate::motion::Scene::default()
                 .sample("compact-thread-body", ThreadBody::Chat, window, cx)
-                .render([frame.into_any_element()])
-                .into_any_element();
+                .render([frame.widget()])
+                .widget();
         }
         let pending = self.pending_navigation_restore.is_some();
         let Some(column) = &mut self.column else {
@@ -431,26 +419,26 @@ impl AppShell {
         let frame = column
             .thread_body
             .sample("compact-thread-body", current, window, cx);
-        let layers: Vec<AnyElement> = frame
+        let layers: Vec<Widget> = frame
             .scenes()
             .map(|key| match key {
                 ThreadBody::Skeleton => crate::material::loading_skeleton(cx),
-                ThreadBody::Chat => chat_frame.clone().into_any_element(),
+                ThreadBody::Chat => chat_frame.clone().widget(),
             })
             .collect();
         frame
             .render(layers)
             .when(holding.is_some(), |body| {
                 body.child(kids!(
-                    div().fill_abs().opacity(0.),
+                    block().fill_abs().opacity(0.),
                     chat_frame.clone(),
                     crate::motion::shield()
                 ))
             })
-            .into_any_element()
+            .widget()
     }
 
-    pub(super) fn agent_lead(&self, cx: &App) -> Option<(Entity<WorkspaceStore>, String)> {
+    pub(super) fn agent_lead(&self, cx: &ClientUi) -> Option<(Model<WorkspaceStore>, String)> {
         let page = self.column.as_ref()?.page().read(cx);
         let store = page.store().clone();
         let active = page.session_id()?.to_owned();
@@ -470,49 +458,45 @@ impl AppShell {
         Some((store, parent))
     }
 
-    pub(super) fn back_control(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn back_control(&mut self, cx: &mut ModelCx<Self>) -> Option<Widget> {
         let label = self.window_state.read(cx).parent()?.back_label();
         Some(self.back_action(label, cx))
     }
 
-    pub(super) fn back_action(
-        &mut self,
-        label: SharedString,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn back_action(&mut self, label: SmolStr, cx: &mut ModelCx<Self>) -> Widget {
         back_button("compact-back", label)
             .dbg("compact-back")
-            .on_click(cx.listener(|this, _, window, cx| {
+            .on_activate(cx.handler(|this, _, window, cx| {
                 this.back(window, cx);
             }))
-            .into_any_element()
+            .widget()
     }
 
-    pub(super) fn machines_action(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn machines_action(&self, cx: &mut ModelCx<Self>) -> Widget {
         nav_icon_button("compact-machines", tr_s!("hosts.title"), IconName::Monitor)
             .dbg("compact-machines")
-            .on_click(cx.listener(|this, _, _, cx| this.go(Destination::Hosts, cx)))
-            .into_any_element()
+            .on_activate(cx.handler(|this, _, _, cx| this.go(Destination::Hosts, cx)))
+            .widget()
     }
 
-    pub(super) fn palette_action(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn palette_action(&self, cx: &mut ModelCx<Self>) -> Widget {
         nav_icon_button(
             "compact-open-palette",
             tr_s!("sidebar.search"),
             IconName::Search,
         )
         .dbg("compact-open-palette")
-        .on_click(cx.listener(|this, _, window, cx| {
-            this.on_toggle_palette(&TogglePalette, window, cx);
+        .on_activate(cx.handler(|this, _, _, cx| {
+            this.toggle_palette(cx);
         }))
-        .into_any_element()
+        .widget()
     }
 
     pub(super) fn render_hosts_page(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let back = self.back_control(cx);
         let body = self.hosts_surface(false, window, cx);
         let actions = self.hosts.update(cx, |panel, cx| panel.header_actions(cx));
@@ -532,14 +516,14 @@ impl AppShell {
             ),
             body
         )
-        .into_any_element()
+        .widget()
     }
 
     pub(super) fn render_pair_page(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let back = self.back_control(cx);
         let body = self.hosts_surface(true, window, cx);
         kids!(
@@ -553,10 +537,10 @@ impl AppShell {
             ),
             body
         )
-        .into_any_element()
+        .widget()
     }
 
-    pub(super) fn open_requested_settings_section(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_requested_settings_section(&mut self, cx: &mut ModelCx<Self>) {
         let Some(section) = self.window_state.read(cx).pending_settings_section.clone() else {
             return;
         };
@@ -583,9 +567,9 @@ impl AppShell {
 
     pub(super) fn render_usage_page(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let page = self.usage_page(window, cx);
         let actions = page
             .as_ref()
@@ -605,15 +589,15 @@ impl AppShell {
             ),
             ..page
         )
-        .into_any_element()
+        .widget()
     }
 
     pub(super) fn render_settings_page(
         &mut self,
         destination: Destination,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let back = self.back_control(cx);
         let Some(settings) = self
             .settings_link(cx)
@@ -652,9 +636,9 @@ impl AppShell {
             .then(|| crate::settings_page::machine_tabs(&settings, true, cx))
             .flatten()
             .map(|tabs| {
-                div()
-                    .flex_none()
-                    .pb(cx.theme().tokens.spacing.sm)
+                block()
+                    .fixed()
+                    .pad_bottom(cx.theme().tokens.spacing.sm)
                     .child(tabs)
             });
         let body = settings.update(cx, |page, cx| {
@@ -667,7 +651,7 @@ impl AppShell {
         let body = if detail {
             body
         } else {
-            crate::settings_page::machine_body(&settings, body, window, cx).into_any_element()
+            crate::settings_page::machine_body(&settings, body, window, cx).widget()
         };
         kids!(
             page_surface(window, cx),
@@ -686,30 +670,30 @@ impl AppShell {
             ..machines,
             body
         )
-        .into_any_element()
+        .widget()
     }
 
     pub(super) fn render_arrange_page(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         if self.current_link(cx).is_none() {
             return crate::empty();
         }
         let sidebar = self.sidebar.clone();
         use crate::widgets::button::{Button, ButtonVariants as _};
-        let done = div()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        let done = block()
+            .stop_press()
             .child(
                 Button::new("arrange-done")
                     .ghost()
                     .label(tr!("sidebar.arrange_done"))
-                    .on_click(cx.listener(|this, _, window, cx| {
+                    .on_activate(cx.handler(|this, _, window, cx| {
                         this.back(window, cx);
                     })),
             )
-            .into_any_element();
+            .widget();
         let body = sidebar.update(cx, |sidebar, cx| sidebar.render_arrange(window, cx));
         kids!(
             page_surface(window, cx).dbg("compact-arrange-page"),
@@ -722,14 +706,14 @@ impl AppShell {
             ),
             body
         )
-        .into_any_element()
+        .widget()
     }
 
     pub(super) fn render_threads_page(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let back = self.back_control(cx);
         let Some(link) = self.current_link(cx) else {
             let body = self.no_hosts(cx);
@@ -744,13 +728,13 @@ impl AppShell {
                 ),
                 body
             )
-            .into_any_element();
+            .widget();
         };
         let scopes = self
             .sidebar
             .update(cx, |sidebar, cx| sidebar.scope_dropdown(cx));
         let store = link.store.read(cx);
-        let (title, subtitle): (SharedString, Option<SharedString>) =
+        let (title, subtitle): (SmolStr, Option<SmolStr>) =
             match store.remote_host_name().filter(|_| self.links.len() == 1) {
                 Some(_) => (
                     store.machine_label().into(),
@@ -770,8 +754,8 @@ impl AppShell {
             IconName::Plus,
         )
         .dbg("compact-new-thread")
-        .on_click(cx.listener(|this, _, _, cx| this.start_thread(cx)))
-        .into_any_element();
+        .on_activate(cx.handler(|this, _, _, cx| this.start_thread(cx)))
+        .widget();
         let visible = self.visible_links(cx);
         let starts = visible
             .iter()
@@ -784,22 +768,22 @@ impl AppShell {
             .into_iter()
             .chain([nav_action(self.usage_glance.clone())])
             .chain([kids!(
-                div().relative(),
+                block(),
                 nav_icon_button(
                     "compact-settings",
                     compact_label("settings"),
                     IconName::Settings,
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_activate(cx.handler(|this, _, _, cx| {
                     this.window_state
                         .update(cx, |state, cx| state.open_settings(cx));
                 })),
                 if self.offers_update(cx) => crate::settings_page::about::update_dot(cx)
                     .absolute()
-                    .top_2()
-                    .right_2()
+                    .top(8.0)
+                    .right(8.0)
             )
-            .into_any_element()])
+            .widget()])
             .collect();
         kids!(
             page_surface(window, cx).dbg("compact-threads-page"),
@@ -817,41 +801,41 @@ impl AppShell {
                 window,
                 cx,
             ),
-            div()
+            block()
                 .grow_min_h()
                 .child(self.layout_part("sidebar", sidebar))
         )
-        .into_any_element()
+        .widget()
     }
 
-    pub(super) fn no_hosts(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn no_hosts(&self, cx: &mut ModelCx<Self>) -> impl IntoWidget + use<> {
         use crate::widgets::button::{Button, ButtonVariants as _};
         kids!(
-            v_flex()
+            vstack()
                 .dbg("no-hosts")
                 .grow_min_h()
                 .items_center()
                 .justify_center()
                 .gap_md(cx)
-                .px(px(crate::material::COMPACT_PAGE_INSET)),
+                .pad_x(crate::material::COMPACT_PAGE_INSET),
             crate::typography::title(tr!("mobile.no_hosts"), cx),
-            div()
+            block()
                 .text_secondary(self.compact(cx), cx)
                 .text_center()
                 .child(tr!("mobile.no_hosts_help")),
             kids!(
-                h_flex().gap_sm(cx),
+                hstack().gap_sm(cx),
                 Button::new_dbg("no-hosts-pair")
                     .primary()
                     .label(tr!("hosts.pair.page_title"))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_activate(cx.handler(|this, _, _, cx| {
                         this.go(Destination::Pair, cx);
                     })),
                 Button::new_dbg("no-hosts-machines")
                     .ghost()
                     .outline()
                     .label(tr!("hosts.title"))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_activate(cx.handler(|this, _, _, cx| {
                         this.go(Destination::Hosts, cx);
                     }))
             )
@@ -861,8 +845,8 @@ impl AppShell {
     pub(super) fn on_start_draft_for_project(
         &mut self,
         action: &StartDraftForProject,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(store) = self.link_of(&action.0.host).map(|link| link.store.clone()) else {
             if let HostKey::Remote(machine) = &action.0.host {
@@ -882,8 +866,8 @@ impl AppShell {
     pub(super) fn on_quick_chat(
         &mut self,
         action: &QuickChat,
-        _: &mut Window,
-        cx: &mut Context<Self>,
+        _: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if let Some(link) = self.link_of(&action.0) {
             link.store
@@ -891,7 +875,7 @@ impl AppShell {
         }
     }
 
-    fn start_thread(&mut self, cx: &mut Context<Self>) {
+    fn start_thread(&mut self, cx: &mut ModelCx<Self>) {
         if let [link] = self.visible_links(cx).as_slice()
             && let Some(project) = link.store.read(cx).sole_project().cloned()
         {
@@ -906,22 +890,21 @@ impl AppShell {
 
     pub(super) fn render_thread_page(
         &mut self,
-        page: EntityId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        page: ModelId,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let kept = self
             .column
             .as_ref()
             .and_then(|column| column.thread_page(page))
             .cloned();
         let beneath = self
-            .nav
-            .read(cx)
-            .views()
-            .position(|view| view.entity_id() == page)
-            .and_then(|at| self.mounted.get(at.checked_sub(1)?))
-            .copied();
+            .pages
+            .iter()
+            .position(|(_, view)| view.id() == page)
+            .and_then(|at| self.pages.get(at.checked_sub(1)?))
+            .map(|(d, _)| *d);
         let back = self.back_action(beneath.unwrap_or(Destination::Thread).back_label(), cx);
         let body =
             self.compact_thread_body(kept.as_ref().map(|kept| kept.frame.clone()), window, cx);
@@ -996,24 +979,24 @@ impl AppShell {
                 vec![
                     self.palette_action(cx),
                     nav_icon_button("compact-panels", tr_s!("chat.panels"), IconName::PanelRight)
-                        .on_click(cx.listener(|this, _, _, cx| {
+                        .on_activate(cx.handler(|this, _, _, cx| {
                             this.open_panels(cx);
                         }))
-                        .into_any_element(),
+                        .widget(),
                 ],
                 window,
                 cx,
             ),
-            div().grow_min_h().child(self.layout_part("chat", body))
+            block().grow_min_h().child(self.layout_part("chat", body))
         )
-        .into_any_element()
+        .widget()
     }
 
     pub(super) fn render_panel_page(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let back = self.back_control(cx);
         let Some(column) = &self.column else {
             return crate::empty();
@@ -1050,7 +1033,7 @@ impl AppShell {
                 cx,
             );
         });
-        let shell = cx.entity();
+        let shell = cx.owner();
         let segments = [
             ("terminal", tr_s!("terminal.title"), terminal),
             (
@@ -1096,7 +1079,7 @@ impl AppShell {
             let shell = shell.clone();
             TabItem::new(ss!("compact-panel-{id}"), label)
                 .selected(selected)
-                .on_click(move |_, _, cx| {
+                .on_activate(move |_, _, cx| {
                     shell.update(cx, |shell, cx| shell.show_panel(id, cx));
                 })
         })
@@ -1116,27 +1099,23 @@ impl AppShell {
             3
         };
         let fade = crate::motion::CrossFade::new("compact-panel-body", current, 4, window, cx);
-        let layers: Vec<(usize, AnyElement)> = (0..4)
+        let layers: Vec<(usize, Widget)> = (0..4)
             .filter(|layer| fade.shows(*layer))
             .map(|layer| {
                 let body = match layer {
                     0 => crate::material::loading_skeleton(cx),
-                    1 => column
-                        .chat(cx)
-                        .read(cx)
-                        .terminal_drawer()
-                        .into_any_element(),
+                    1 => column.chat(cx).read(cx).terminal_drawer().widget(),
                     2 => page_pane
                         .update(cx, |pane, cx| pane.drawer_preview(window, cx))
-                        .into_any_element(),
+                        .widget(),
                     _ => page_pane
                         .update(cx, |pane, cx| pane.drawer_tabs(cx))
-                        .into_any_element(),
+                        .widget(),
                 };
                 (layer, body)
             })
             .collect();
-        let body = fade.fill().render(layers).size_full();
+        let body = fade.fill().render(layers).fill();
         let checkout =
             crate::motion::shown("compact-panel-checkout", checkout, window, cx).map(|shown| {
                 let row = crate::composer::checkout_row(
@@ -1148,11 +1127,11 @@ impl AppShell {
                     cx,
                 );
                 shown.fold(
-                    div()
+                    block()
                         .dbg("compact-panel-checkout")
-                        .w_full()
-                        .px(px(crate::material::COMPACT_PAGE_INSET))
-                        .pb(cx.theme().tokens.spacing.sm)
+                        .fill_width()
+                        .pad_x(crate::material::COMPACT_PAGE_INSET)
+                        .pad_bottom(cx.theme().tokens.spacing.sm)
                         .child(row),
                 )
             });
@@ -1166,22 +1145,22 @@ impl AppShell {
                 window,
                 cx,
             ),
-            div()
-                .flex_none()
-                .px(px(crate::material::COMPACT_PAGE_INSET))
-                .py(cx.theme().tokens.spacing.sm)
+            block()
+                .fixed()
+                .pad_x(crate::material::COMPACT_PAGE_INSET)
+                .pad_y(cx.theme().tokens.spacing.sm)
                 .child(segments),
             ..checkout,
-            div().grow_min_h().child(body)
+            block().grow_min_h().child(body)
         )
-        .into_any_element()
+        .widget()
     }
 
     pub(super) fn render_pull_request_page(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let back = self.back_control(cx);
         let Some(column) = &self.column else {
             return crate::empty();
@@ -1213,16 +1192,16 @@ impl AppShell {
                 window,
                 cx
             ),
-            div().grow_min_h().child(view)
+            block().grow_min_h().child(view)
         )
-        .into_any_element()
+        .widget()
     }
 
     pub(super) fn render_terminal_page(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let back = self.back_control(cx);
         let Some(column) = &self.column else {
             return crate::empty();
@@ -1240,12 +1219,12 @@ impl AppShell {
         kids!(
             page_surface(window, cx),
             nav_bar(back, nav_heading(title, None, None, cx), vec![], window, cx),
-            div().grow_min_h().child(body)
+            block().grow_min_h().child(body)
         )
-        .into_any_element()
+        .widget()
     }
 
-    pub(super) fn open_panels(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_panels(&mut self, cx: &mut ModelCx<Self>) {
         let showing = self.current_link(cx).is_some_and(|link| {
             let session = self.page_thread(cx).map(|thread| thread.session_id);
             let panel = link.store.read(cx).panel_state_for(session.as_deref());
@@ -1268,7 +1247,7 @@ impl AppShell {
         self.go(Destination::Panel, cx);
     }
 
-    pub(super) fn show_panel(&mut self, id: &'static str, cx: &mut Context<Self>) {
+    pub(super) fn show_panel(&mut self, id: &'static str, cx: &mut ModelCx<Self>) {
         if let Some(pending) = &mut self.pending_navigation_restore {
             pending.panel = match id {
                 "terminal" => NavigationPanel::Terminal,
@@ -1310,15 +1289,15 @@ impl AppShell {
             }
         });
         self.schedule_navigation_save(cx);
-        cx.notify();
+        cx.changed();
     }
 
     pub(super) fn begin_edge_back(
         &mut self,
-        origin: gpui::Point<Pixels>,
-        width: Pixels,
-        window: &Window,
-        cx: &mut Context<Self>,
+        origin: fuju::Point,
+        width: f32,
+        window: &Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if self
             .page_back
@@ -1332,7 +1311,11 @@ impl AppShell {
             && self.compact(cx)
             && !crate::window_seam::keyboard_covers_window(window)
         {
-            let mut views = self.nav.read(cx).views().cloned().collect::<Vec<_>>();
+            let mut views = self
+                .pages
+                .iter()
+                .map(|(_, view)| view.clone())
+                .collect::<Vec<_>>();
             views.pop().and_then(|current| {
                 views.pop().map(|previous| PageBack {
                     previous,
@@ -1351,16 +1334,16 @@ impl AppShell {
                 ..Default::default()
             },
             sheet,
-            last_moved_at: cx.background_executor().now(),
+            last_moved_at: cx.clock().now(),
             finished: false,
         });
     }
 
     pub(super) fn move_edge_back(
         &mut self,
-        phase: TouchPhase,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        phase: Touch,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(swipe) = &mut self.back_swipe else {
             return;
@@ -1368,8 +1351,8 @@ impl AppShell {
         if swipe.finished {
             return;
         }
-        let ended = matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled);
-        let commit = phase == TouchPhase::Ended && swipe.progress.commits();
+        let ended = matches!(phase, Touch::End | Touch::Cancel);
+        let commit = phase == Touch::End && swipe.progress.commits();
         let progress = swipe.progress.progress();
         if let Some(sheet) = &swipe.sheet {
             let close = sheet.update(cx, |sheet, cx| {
@@ -1379,7 +1362,7 @@ impl AppShell {
                 } else {
                     progress
                 };
-                App::notify(cx, sheet.parent);
+                cx.invalidate(sheet.parent);
                 sheet.close.clone()
             });
             if commit {
@@ -1396,115 +1379,94 @@ impl AppShell {
         if ended && let Some(swipe) = &mut self.back_swipe {
             swipe.finished = true;
         }
-        cx.notify();
+        cx.changed();
     }
 
-    pub(super) fn swipe_back_stack(
-        &self,
-        stack: impl IntoElement,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let shell = cx.entity().downgrade();
-        div().relative().size_full().children([
-            canvas(
-                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                move |bounds, hitbox, window, _| {
-                    window.on_mouse_event(move |event: &gpui::ScrollEvent, phase, window, cx| {
-                        if !phase.capture() {
-                            return;
-                        }
-                        let gpui::ScrollDelta::Pixels(delta) = event.delta else {
-                            return;
-                        };
-                        let Some(shell) = shell.upgrade() else { return };
-                        shell.update(cx, |shell, cx| {
-                            if delta.y != px(0.) {
-                                shell.move_edge_back(TouchPhase::Cancelled, window, cx);
-                                return;
-                            }
-                            if event.touch_phase == TouchPhase::Started {
-                                shell.back_swipe = None;
-                                if (crate::overlay::active_sheet(window, cx).is_none()
-                                    && (!hitbox.should_handle_scroll(window)
-                                        || gpui_base::GlobalState::is_in_deferred_context(cx)
-                                        || shell.window_state.read(cx).palette_mounted()
-                                        || !shell.compact(cx)
-                                        || shell.nav.read(cx).depth() <= 1))
-                                    || !bounds.contains(&event.position)
-                                    || event.position.x - bounds.left()
-                                        > crate::edge_back::EDGE_WIDTH
-                                {
-                                    return;
-                                }
-                                shell.begin_edge_back(
-                                    event.position,
-                                    bounds.size.width,
-                                    window,
-                                    cx,
-                                );
-                            }
-                            let Some(swipe) = shell.back_swipe.as_mut() else {
-                                return;
-                            };
-                            if event.position != swipe.origin {
-                                return;
-                            }
-                            cx.stop_propagation();
-                            if swipe.finished {
-                                return;
-                            }
-                            let now = cx.background_executor().now();
-                            swipe.progress.travel += delta.x;
-                            if event.touch_phase == TouchPhase::Moved && delta.x != px(0.) {
-                                let elapsed = now.duration_since(swipe.last_moved_at).as_secs_f32();
-                                swipe.progress.velocity = f32::from(delta.x) / elapsed.max(0.001);
-                                swipe.last_moved_at = now;
-                            }
-                            if !matches!(
-                                event.touch_phase,
-                                TouchPhase::Ended | TouchPhase::Cancelled
-                            ) {
-                                shell.move_edge_back(event.touch_phase, window, cx);
-                            }
-                            let Some(swipe) = shell.back_swipe.as_mut() else {
-                                return;
-                            };
-                            if matches!(
-                                event.touch_phase,
-                                TouchPhase::Ended | TouchPhase::Cancelled
-                            ) {
-                                if now.duration_since(swipe.last_moved_at)
-                                    > Duration::from_millis(100)
-                                {
-                                    swipe.progress.velocity = 0.;
-                                }
-                                let origin = swipe.origin;
-                                shell.move_edge_back(event.touch_phase, window, cx);
-                                if event.touch_phase == TouchPhase::Ended {
-                                    crate::edge_back::catch_fling(origin, window, cx);
-                                }
-                            }
-                        });
-                    });
-                },
-            )
-            .fill_abs()
-            .into_any_element(),
-            stack.into_any_element(),
-        ])
+    pub(crate) fn swipe_back_stack(stack: Block) -> Block {
+        stack.on_input(true, move |event, info, window, cx| {
+            let fuju::Event::Pan {
+                phase,
+                origin,
+                travel,
+            } = *event
+            else {
+                return;
+            };
+            if cfg!(target_os = "ios") || !crate::window_seam::is_mobile(cx) {
+                return;
+            }
+            let Some(shell) = current_shell(cx) else {
+                return;
+            };
+            shell.update(cx, |shell, cx| {
+                if phase == Touch::Start {
+                    if shell.back_swipe.as_ref().is_some_and(|s| !s.finished) {
+                        shell.move_edge_back(Touch::Cancel, window, cx);
+                    }
+                    shell.back_swipe = None;
+                    let from_edge = origin.x - info.bounds.x <= crate::edge_back::EDGE_WIDTH;
+                    let can_back = crate::overlay::active_sheet(window, cx).is_some()
+                        || (!cx.has_open_popup()
+                            && !shell.window_state.read(cx).palette_mounted()
+                            && shell.compact(cx)
+                            && shell.pages.len() > 1);
+                    if !from_edge || !can_back {
+                        return;
+                    }
+                    shell.begin_edge_back(origin, info.bounds.width, window, cx);
+                }
+                let Some(swipe) = shell
+                    .back_swipe
+                    .as_mut()
+                    .filter(|s| s.origin == origin && !s.finished)
+                else {
+                    return;
+                };
+                let ended = matches!(phase, Touch::End | Touch::Cancel);
+                if swipe.progress.travel == 0. {
+                    if !ended
+                        && travel.x.hypot(travel.y) <= fuju::GestureSettings::default().touch_slop
+                    {
+                        return;
+                    }
+                    if ended || travel.x <= travel.y.abs() {
+                        shell.move_edge_back(Touch::Cancel, window, cx);
+                        return;
+                    }
+                }
+                let now = cx.clock().now();
+                let elapsed = now.saturating_duration_since(swipe.last_moved_at);
+                if ended {
+                    if elapsed > Duration::from_millis(100) {
+                        swipe.progress.velocity = 0.;
+                    }
+                } else {
+                    swipe.progress.velocity =
+                        (travel.x - swipe.progress.travel) / elapsed.as_secs_f32().max(0.001);
+                    swipe.last_moved_at = now;
+                }
+                swipe.progress.travel = travel.x;
+                shell.move_edge_back(phase, window, cx);
+                cx.stop_propagation();
+            });
+        })
     }
 
     pub(super) fn render_compact(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        if self.nav.read(cx).is_empty() {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
+        if self.pages.is_empty() {
             self.sync_nav(NavMotion::Immediate, cx);
         }
-        if self.pages_changing.take() {
+        let fraction = self.changing.as_ref().map_or(1., |change| {
+            Curve::STEP.progress(cx.clock().now().saturating_duration_since(change.since))
+        });
+        if fraction < 1. && !cx.reduce_motion() {
             window.request_animation_frame();
         } else {
+            self.changing = None;
             self.keep_lead_beneath(window, cx);
             self.release_leaving(cx);
         }
@@ -1543,69 +1505,73 @@ impl AppShell {
             let offset = crate::edge_back::BackProgress::offset(progress, width);
             let underneath = (offset - width) * 0.25;
             kids!(
-                div().relative().size_full().overflow_hidden(),
+                block().fill().clip(),
                 kids!(
-                    div()
+                    block()
                         .absolute()
-                        .top_0()
-                        .bottom_0()
+                        .top(0.0)
+                        .bottom(0.0)
                         .left(underneath)
                         .right(-underneath),
                     previous,
-                    div()
+                    block()
                         .fill_abs()
-                        .bg(gpui::black().opacity(0.15 * (1. - progress)))
+                        .background(fuju::Color::BLACK.opacity(0.15 * (1. - progress)))
                 ),
-                div()
+                block()
                     .absolute()
-                    .top_0()
-                    .bottom_0()
+                    .top(0.0)
+                    .bottom(0.0)
                     .left(offset)
                     .right(-offset)
                     .child(current),
-                div().fill_abs().occlude()
+                block().fill_abs().intercept_pointer()
             )
-            .into_any_element()
+            .widget()
         } else {
-            let pages_changing = self.pages_changing.clone();
-            NavStack::new(&self.nav)
-                .size_full()
-                .overflow_hidden()
-                .transition(Transition::new(STEP))
-                .item(move |page, _, _| {
-                    if page.phase() == PresencePhase::Exiting {
-                        pages_changing.set(true);
-                    }
-                    let rest = 1. - page.progress();
-                    let (offset, opacity) = match (page.phase(), page.operation()) {
-                        (PresencePhase::Entering, Some(NavOperation::Pop)) => {
-                            (width * -0.25 * rest, 1.)
-                        }
-                        (PresencePhase::Entering, Some(_)) => (width * rest, page.progress()),
-                        (PresencePhase::Exiting, Some(NavOperation::Pop)) => {
-                            (width * page.progress(), 1.)
-                        }
-                        (PresencePhase::Exiting, Some(_)) => (width * -0.25 * page.progress(), 1.),
-                        _ => (px(0.), 1.),
+            let page = |view: &Model<DestinationView>, offset: f32, opacity: f32| {
+                block()
+                    .id(view.id())
+                    .absolute()
+                    .top(0.)
+                    .bottom(0.)
+                    .left(offset)
+                    .right(-offset)
+                    .opacity(opacity)
+                    .child(view.clone())
+            };
+            let mut stack = block().fill().clip();
+            if let Some((_, current)) = self.pages.last() {
+                if let Some(change) = &self.changing {
+                    let (coming, leaving, opacity) = if change.pop {
+                        (-width * 0.25 * (1. - fraction), width * fraction, 1.)
+                    } else {
+                        (width * (1. - fraction), -width * 0.25 * fraction, fraction)
                     };
-                    crate::motion::faded::faded(
-                        opacity,
-                        page.left(offset).right(px(0.) - offset).opacity(opacity),
-                    )
-                    .into_any_element()
-                })
-                .into_any_element()
+                    let new = page(current, coming, opacity);
+                    let old = page(&change.previous, leaving, 1.)
+                        .pointer_events(fuju::PointerEvents::None);
+                    stack = if change.pop {
+                        stack.child(new).child(old)
+                    } else {
+                        stack.child(old).child(new)
+                    };
+                } else {
+                    stack = stack.child(page(current, 0., 1.));
+                }
+            }
+            stack.widget()
         };
         kids!(Self::bind_shell_actions(
-            v_flex()
+            vstack()
                 .id("app-shell")
-                .relative()
-                .size_full()
-                .bg(crate::material::content_surface(cx))
+
+                .fill()
+                .background(crate::material::content_surface(cx))
                 .fg(cx)
                 .text_token(&cx.theme().tokens.typography.md),
             cx,
         ), stack, if self.current_link(cx).is_some() => self.palette.clone())
-        .into_any_element()
+        .widget()
     }
 }

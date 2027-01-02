@@ -1,20 +1,18 @@
 use crate::ui_prelude::*;
 use std::path::PathBuf;
 
-use gpui::ClipboardItem;
 use tcode_protocol::ThreadExportFormat;
 
 use crate::overlay::{DialogActions, Notification};
-use crate::save_file::NATIVE_SAVE_PANEL;
 use crate::store::{Artifact, WorkspaceStore};
 
 pub(crate) fn prompt_thread_export<V: 'static>(
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     session_id: String,
     directory: PathBuf,
     format: ThreadExportFormat,
-    window: &mut Window,
-    cx: &mut Context<V>,
+    window: &mut Surface,
+    cx: &mut ModelCx<V>,
 ) {
     let start_directory = if store.read(cx).is_remote() {
         std::env::current_dir().unwrap_or_default()
@@ -34,13 +32,19 @@ pub(crate) fn prompt_thread_export<V: 'static>(
     );
 }
 
-fn open_delivery_dialog(artifact: Artifact, directory: PathBuf, window: &mut Window, cx: &mut App) {
+fn open_delivery_dialog(
+    artifact: Artifact,
+    directory: PathBuf,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) {
     let name = artifact.suggested_name.clone();
     let summary = tr_s!(
         "export.ready",
         name = name.clone(),
         size = format_size(artifact.bytes.len() as u64)
     );
+    let native = crate::save_file::native_panel(cx);
     let can_download = crate::save_file::delivers(cx);
     window.open_dialog(cx, move |builder, _, _| {
         let summary = summary.clone();
@@ -53,8 +57,8 @@ fn open_delivery_dialog(artifact: Artifact, directory: PathBuf, window: &mut Win
             .title(tr_s!("export.title"))
             .content(move |content, _, cx| {
                 content.child(
-                    v_flex().gap_1().child(
-                        div()
+                    vstack().gap(4.0).child(
+                        block()
                             .text_body(false, cx)
                             .muted_fg(cx)
                             .child(summary.clone()),
@@ -67,10 +71,10 @@ fn open_delivery_dialog(artifact: Artifact, directory: PathBuf, window: &mut Win
                     .child(
                         Button::new("export-copy")
                             .label(tr!("export.copy"))
-                            .on_click(move |_, window, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(
+                            .on_activate(move |_, window, cx| {
+                                cx.copy_text(
                                     String::from_utf8_lossy(&copy_artifact.bytes).into_owned(),
-                                ));
+                                );
                                 window.close_dialog(cx);
                                 window.push_notification(
                                     Notification::success(tr!("export.copied")),
@@ -83,20 +87,20 @@ fn open_delivery_dialog(artifact: Artifact, directory: PathBuf, window: &mut Win
                         actions.child(
                             Button::new("export-download")
                                 .label(tr!("export.download"))
-                                .on_click(move |_, window, cx| {
+                                .on_activate(move |_, window, cx| {
                                     window.close_dialog(cx);
                                     crate::save_file::save(artifact.clone(), window, cx);
                                 }),
                         )
                     })
-                    .when(NATIVE_SAVE_PANEL, |actions| {
+                    .when(native, |actions| {
                         let artifact = save_artifact.clone();
                         let directory = directory.clone();
                         actions.child(
                             Button::new("export-save")
                                 .primary()
                                 .label(tr!("export.save"))
-                                .on_click(move |_, window, cx| {
+                                .on_activate(move |_, window, cx| {
                                     window.close_dialog(cx);
                                     crate::save_file::to_disk(
                                         artifact.clone(),
@@ -108,7 +112,7 @@ fn open_delivery_dialog(artifact: Artifact, directory: PathBuf, window: &mut Win
                                 }),
                         )
                     })
-                    .into_any_element(),
+                    .widget(),
             )
     });
 }

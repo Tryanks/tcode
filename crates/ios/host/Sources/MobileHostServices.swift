@@ -39,8 +39,7 @@ private func copyUTF8(
 }
 
 private func topPresenter() -> UIViewController? {
-    var presenter = GPUIHostBridge.controller
-        ?? GPUIHostBridge.view?.window?.rootViewController
+    var presenter = HostWindow.shared.view?.window?.rootViewController
     while let presented = presenter?.presentedViewController {
         presenter = presented
     }
@@ -578,5 +577,5 @@ private final class QRScannerViewController: UIViewController,
 
 @_cdecl("tcode_ios_host_set_app_background_dark")
 public func tcodeHostSetAppBackgroundDark(_ dark: UInt8) {
-    GPUIHostBridge.controller?.setAppBackgroundDark(dark != 0)
+    HostWindow.shared.dark = dark != 0
 }

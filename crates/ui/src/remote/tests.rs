@@ -1,7 +1,8 @@
 use super::*;
+use crate::scene::Component;
 use crate::test_client::{ScratchDir, ScriptedHost, TestHost, paired_host};
+use crate::test_frames::Driver;
 use crate::test_frames::{click, draw, draw_settled};
-use gpui::{AppContext as _, Render, TestAppContext};
 use tcode_protocol::{
     ClientPayload, GroupAccess, GroupAction, GroupChoice, GroupDeviceAccess, GroupInfo,
     GroupInvitation, GroupMachineInfo, HostingAction, HostingState, Inbound, MachineRoles, Query,
@@ -15,7 +16,7 @@ use crate::store::WorkspaceAttachment;
 pub(super) struct PageHost(pub(super) ScriptedHost);
 
 impl PageHost {
-    pub(super) fn of_another_machine(cx: &mut TestAppContext) -> Self {
+    pub(super) fn of_another_machine(cx: &mut Driver) -> Self {
         let scripted = ScriptedHost::manual(
             WorkspaceAttachment::Remote {
                 host_id: "home".into(),
@@ -23,36 +24,36 @@ impl PageHost {
             },
             cx,
         );
-        cx.update(|cx| cx.set_reduce_motion(true));
+        cx.set_reduce_motion(true);
         Self(scripted)
     }
 
-    pub(super) fn own_page(cx: &mut TestAppContext) -> Self {
+    pub(super) fn own_page(cx: &mut Driver) -> Self {
         let page = ScriptedHost::own_page(cx);
-        cx.update(|cx| {
-            cx.set_reduce_motion(true);
+        cx.set_reduce_motion(true);
+        cx.with_client(|cx| {
             crate::test_client::attach(Rc::new(TestHost::named("Safari", "browser")), true, cx)
         });
         Self(page)
     }
 
-    pub(super) fn mount<'a, V: Render + 'static>(
+    pub(super) fn mount<'a, V: Component + 'static>(
         &self,
-        section: impl FnOnce(Entity<crate::store::WorkspaceStore>, &mut App) -> Entity<V> + 'static,
+        section: impl FnOnce(Model<crate::store::WorkspaceStore>, &mut ClientUi) -> Model<V> + 'static,
         state: HostingState,
-        cx: &'a mut TestAppContext,
-    ) -> &'a mut gpui::VisualTestContext {
+        cx: &'a mut Driver,
+    ) -> &'a mut crate::test_frames::Driver {
         let store = self.0.store.clone();
         let (_, cx) = crate::test_client::add_root_view(cx, move |_, cx| {
             let section = section(store, cx);
-            cx.new(|_| PageProbe(section))
+            cx.model(|_| PageProbe(section))
         });
         crate::test_frames::resize(cx, 900., 1400.);
         self.say(state, cx);
         cx
     }
 
-    pub(super) fn say(&self, state: HostingState, cx: &mut gpui::VisualTestContext) {
+    pub(super) fn say(&self, state: HostingState, cx: &mut crate::test_frames::Driver) {
         self.0.push(
             Topic::Hosting,
             ServerEvent::HostingReplaced(Box::new(state)),
@@ -75,11 +76,11 @@ impl PageHost {
     }
 }
 
-struct PageProbe<V>(Entity<V>);
+struct PageProbe<V: 'static>(Model<V>);
 
-impl<V: Render + 'static> Render for PageProbe<V> {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        v_flex().size_full().child(self.0.clone())
+impl<V: Component + 'static> Component for PageProbe<V> {
+    fn view(&mut self, _: &mut Surface, _: &mut ModelCx<Self>) -> impl IntoWidget {
+        vstack().fill().child(self.0.clone())
     }
 }
 
@@ -124,17 +125,17 @@ pub(super) fn group_of(id: &str, machines: &[&str]) -> GroupInfo {
     }
 }
 
-struct HostsProbe(Entity<RemotePanel>);
-impl Render for HostsProbe {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex().size_full().child(self.0.update(cx, |panel, cx| {
+struct HostsProbe(Model<RemotePanel>);
+impl Component for HostsProbe {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
+        vstack().fill().child(self.0.update(cx, |panel, cx| {
             match panel.window_state.read(cx).destination() {
                 Destination::Pair => panel.render_pair(window, cx),
-                _ => v_flex()
-                    .size_full()
+                _ => vstack()
+                    .fill()
                     .children(panel.header_actions(cx))
                     .child(panel.render_hosts(window, cx))
-                    .into_any_element(),
+                    .widget(),
             }
         }))
     }
@@ -144,23 +145,27 @@ fn mount_hosts(
     host: Rc<dyn ClientHost>,
     local: bool,
     width: f32,
-    cx: &mut TestAppContext,
-) -> (Entity<RemotePanel>, Requests, &mut gpui::VisualTestContext) {
-    cx.update(crate::test_client::init);
+    cx: &mut Driver,
+) -> (
+    Model<RemotePanel>,
+    Requests,
+    &mut crate::test_frames::Driver,
+) {
+    cx.with_client(crate::test_client::init);
     let requests = Requests::default();
     let seen = requests.clone();
-    cx.update(|cx| {
-        cx.set_reduce_motion(true);
+    cx.set_reduce_motion(true);
+    cx.with_client(|cx| {
         cx.set_global(ClientAttachment::new(host, local, move |request, _, _| {
             seen.borrow_mut().push(request)
         }))
     });
     let (probe, cx) = crate::test_client::add_root_view(cx, |window, cx| {
-        let state = cx.new(|_| WindowState::default());
-        let panel = cx.new(|cx| RemotePanel::new(state, window, cx));
-        cx.new(|_| HostsProbe(panel))
+        let state = cx.model(|_| WindowState::default());
+        let panel = cx.model(|cx| RemotePanel::new(state, window, cx));
+        cx.model(|_| HostsProbe(panel))
     });
-    cx.simulate_resize(gpui::size(px(width), px(852.)));
+    cx.resize(fuju::Size::new(width, 852.));
     let panel = probe.read_with(cx, |probe, _| probe.0.clone());
     (panel, requests, cx)
 }
@@ -221,7 +226,7 @@ fn hosting_a_group(host_id: &str, closed: bool, link: Option<&str>) -> HostingSt
     }
 }
 
-fn linked(id: &str, cx: &mut TestAppContext) -> ScriptedHost {
+fn linked(id: &str, cx: &mut Driver) -> ScriptedHost {
     ScriptedHost::manual(
         crate::store::WorkspaceAttachment::Remote {
             host_id: id.into(),
@@ -321,8 +326,9 @@ impl ClientHost for Camera {
     }
 }
 
-#[gpui::test]
-fn a_browser_page_is_the_window_of_the_machine_that_serves_it(cx: &mut TestAppContext) {
+#[test]
+fn a_browser_page_is_the_window_of_the_machine_that_serves_it() {
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_client::pairing::{PairInvite, pair_url};
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let machine = ScriptedHost::own_page(cx);
@@ -365,7 +371,7 @@ fn a_browser_page_is_the_window_of_the_machine_that_serves_it(cx: &mut TestAppCo
     );
 
     click(cx, "hosts-pair");
-    let fill = |invite: &PairInvite, cx: &mut gpui::VisualTestContext| {
+    let fill = |invite: &PairInvite, cx: &mut crate::test_frames::Driver| {
         cx.update(|window, cx| {
             panel.update(cx, |panel, cx| {
                 assert!(panel.form.fill_invite(&pair_url(invite), window, cx));
@@ -401,8 +407,9 @@ fn a_browser_page_is_the_window_of_the_machine_that_serves_it(cx: &mut TestAppCo
     ));
 }
 
-#[gpui::test]
-fn unreadable_saved_machines_say_so_on_the_hosts_page(cx: &mut TestAppContext) {
+#[test]
+fn unreadable_saved_machines_say_so_on_the_hosts_page() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let dir = ScratchDir::new("hosts-page-unreadable");
     std::fs::create_dir_all(dir.as_path()).unwrap();
@@ -413,11 +420,12 @@ fn unreadable_saved_machines_say_so_on_the_hosts_page(cx: &mut TestAppContext) {
     ));
     let (_, _, cx) = mount_hosts(client, false, 1024., cx);
     draw_settled(cx);
-    assert!(cx.debug_bounds("hosts-unreadable").is_some());
+    assert!(cx.bounds("hosts-unreadable").is_some());
 }
 
-#[gpui::test]
-fn a_pasted_link_says_what_it_does_and_waits_for_the_button(cx: &mut TestAppContext) {
+#[test]
+fn a_pasted_link_says_what_it_does_and_waits_for_the_button() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let invite = device_invite();
     let sent = Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -431,15 +439,12 @@ fn a_pasted_link_says_what_it_does_and_waits_for_the_button(cx: &mut TestAppCont
     let (panel, requests, cx) = mount_hosts(Rc::new(phone), false, 393., cx);
     panel.update(cx, |panel, cx| panel.add(cx));
     draw_settled(cx);
-    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-        tcode_client::pairing::pair_url(&invite),
-    ));
+    cx.set_clipboard(tcode_client::pairing::pair_url(&invite));
     cx.dispatch_action(crate::widgets::input::Paste);
     draw_settled(cx);
     assert!(sent.borrow().is_empty(), "a pasted link sends nothing");
     assert!(
-        cx.debug_bounds("hosts-pair-offer-Connect to Studio")
-            .is_some(),
+        cx.bounds("hosts-pair-offer-Connect to Studio").is_some(),
         "the button names the outcome"
     );
     click(cx, "hosts-pair-submit");
@@ -450,8 +455,9 @@ fn a_pasted_link_says_what_it_does_and_waits_for_the_button(cx: &mut TestAppCont
     ));
 }
 
-#[gpui::test]
-fn a_scanned_code_is_sent_without_the_button(cx: &mut TestAppContext) {
+#[test]
+fn a_scanned_code_is_sent_without_the_button() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let invite = device_invite();
     let phone = Camera {
@@ -470,8 +476,9 @@ fn a_scanned_code_is_sent_without_the_button(cx: &mut TestAppContext) {
     ));
 }
 
-#[gpui::test]
-fn a_link_that_found_no_path_asks_for_the_address_and_retries_with_it(cx: &mut TestAppContext) {
+#[test]
+fn a_link_that_found_no_path_asks_for_the_address_and_retries_with_it() {
+    let cx = &mut crate::test_frames::Driver::new();
     use std::net::IpAddr;
     use tcode_client::pairing::PairInvite;
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
@@ -479,42 +486,49 @@ fn a_link_that_found_no_path_asks_for_the_address_and_retries_with_it(cx: &mut T
         Vec::<(PairInvite, Option<IpAddr>)>::new(),
     ));
     let seen = attempts.clone();
-    let mut host = TestHost::named("phone", "phone").with_pair_fn(move |invite, address| {
+    let (network, reply) = async_channel::bounded(1);
+    let mut host = TestHost::named("phone", "phone");
+    host.pair_fn = Some(Box::new(move |invite, address| {
         seen.borrow_mut().push((invite.clone(), address));
-        let reached: Option<IpAddr> = "192.168.1.20".parse().ok();
-        if address == reached {
-            Ok(invite.paired("Studio".into()))
-        } else {
-            Err(tcode_client::pairing::PairError::Unreachable(
-                "No addressing information available".into(),
-            ))
-        }
-    });
+        let reply = reply.clone();
+        Box::pin(async move {
+            if address.is_none() {
+                reply.recv().await.unwrap();
+            }
+            if address == Some("192.168.1.20".parse().unwrap()) {
+                Ok(invite.paired("Studio".into()))
+            } else {
+                Err(tcode_client::pairing::PairError::Unreachable(
+                    "No addressing information available".into(),
+                ))
+            }
+        })
+    }));
     host.supports_qr = true;
     let phone = Rc::new(host);
     let (panel, _, cx) = mount_hosts(phone.clone(), false, 393., cx);
     let invite = device_invite();
     let link = tcode_client::pairing::pair_url(&invite);
     panel.update(cx, |panel, cx| panel.add(cx));
-    draw(cx);
-    cx.update(|window, cx| {
-        panel.update(cx, |panel, cx| {
-            assert!(panel.form.fill_invite(&link, window, cx));
-            panel.submit(window, cx);
-        });
-    });
-    draw(cx);
+    draw_settled(cx);
+    cx.set_clipboard(link);
+    cx.dispatch_action(crate::widgets::input::Paste);
+    draw_settled(cx);
+    let submit = cx.bounds("hosts-pair-submit").unwrap().center();
+    crate::test_frames::tap(cx, 1, submit);
     assert_eq!(*attempts.borrow(), [(invite.clone(), None)]);
+    assert!(cx.bounds("hosts-pair-address").is_none());
+    network.try_send(()).unwrap();
+    cx.frame();
     assert!(
-        cx.debug_bounds("hosts-pair-address").is_some(),
+        cx.bounds("hosts-pair-address").is_some(),
         "no path: the page asks for the address"
     );
     assert!(
-        cx.debug_bounds("hosts-pair-error").is_none()
-            && cx.debug_bounds("hosts-pair-address-error").is_none(),
+        cx.bounds("hosts-pair-error").is_none() && cx.bounds("hosts-pair-address-error").is_none(),
         "the prompt stands in for the transport's cause"
     );
-    let retry = |address: &'static str, cx: &mut gpui::VisualTestContext| {
+    let retry = |address: &'static str, cx: &mut crate::test_frames::Driver| {
         cx.update(|window, cx| {
             panel.update(cx, |panel, cx| {
                 panel
@@ -528,10 +542,10 @@ fn a_link_that_found_no_path_asks_for_the_address_and_retries_with_it(cx: &mut T
     };
     retry("192.168.1.99", cx);
     assert!(
-        cx.debug_bounds("hosts-pair-address-error").is_some(),
+        cx.bounds("hosts-pair-address-error").is_some(),
         "a typed address that found no path says so in the prompt"
     );
-    assert!(cx.debug_bounds("hosts-pair-error").is_none());
+    assert!(cx.bounds("hosts-pair-error").is_none());
     retry("192.168.1.20", cx);
     assert_eq!(
         attempts.borrow()[2],
@@ -542,11 +556,12 @@ fn a_link_that_found_no_path_asks_for_the_address_and_retries_with_it(cx: &mut T
         phone.load_hosts().unwrap(),
         [invite.paired("Studio".into())]
     );
-    assert!(cx.debug_bounds("hosts-pair-address").is_none());
+    assert!(cx.bounds("hosts-pair-address").is_none());
 }
 #[cfg(feature = "remote-hosting")]
-#[gpui::test]
-fn superseded_pairing_does_not_overwrite_the_saved_machine(cx: &mut TestAppContext) {
+#[test]
+fn superseded_pairing_does_not_overwrite_the_saved_machine() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let dir = ScratchDir::new("stale-pairing");
     let client = Rc::new(tcode_traverse::NativeClientHost::new(
@@ -591,8 +606,9 @@ fn superseded_pairing_does_not_overwrite_the_saved_machine(cx: &mut TestAppConte
     assert_eq!(client.load_hosts().unwrap(), vec![host("current pairing")]);
 }
 
-#[gpui::test]
-fn update_all_asks_every_machine_that_can_act_on_it_and_no_other(cx: &mut TestAppContext) {
+#[test]
+fn update_all_asks_every_machine_that_can_act_on_it_and_no_other() {
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_protocol::{BuildVersion, UpdateMode, UpdateReply, UpdateRequest, UpdateWay};
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let machine = |id: &str, version: &str, mode| PairedHost {
@@ -622,8 +638,8 @@ fn update_all_asks_every_machine_that_can_act_on_it_and_no_other(cx: &mut TestAp
     let phone = Rc::new(phone);
     let (_, _, cx) = mount_hosts(phone.clone(), false, 393., cx);
     draw_settled(cx);
-    let button = cx.debug_bounds("hosts-update-all").unwrap().center();
-    cx.simulate_click(button, gpui::Modifiers::default());
+    let button = cx.bounds("hosts-update-all").unwrap().center();
+    cx.click_at(button, fuju::Modifiers::default());
     draw_settled(cx);
     let asked: Vec<_> = phone
         .update_requests
@@ -647,8 +663,9 @@ fn update_all_asks_every_machine_that_can_act_on_it_and_no_other(cx: &mut TestAp
     );
 }
 
-#[gpui::test]
-fn with_nothing_to_update_to_the_page_offers_to_look_for_a_release(cx: &mut TestAppContext) {
+#[test]
+fn with_nothing_to_update_to_the_page_offers_to_look_for_a_release() {
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_protocol::{BuildVersion, Command, UpdateMode, UpdateWay};
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let own = ScriptedHost::local(cx);
@@ -681,12 +698,13 @@ fn with_nothing_to_update_to_the_page_offers_to_look_for_a_release(cx: &mut Test
         })),
     );
     draw_settled(cx);
-    assert!(cx.debug_bounds("hosts-update-all").is_some());
-    assert!(cx.debug_bounds("hosts-check-updates").is_none());
+    assert!(cx.bounds("hosts-update-all").is_some());
+    assert!(cx.bounds("hosts-check-updates").is_none());
 }
 
-#[gpui::test]
-fn a_machine_closed_to_devices_reads_as_closed_while_the_device_retries(cx: &mut TestAppContext) {
+#[test]
+fn a_machine_closed_to_devices_reads_as_closed_while_the_device_retries() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let host = crate::test_client::ScriptedHost::remote("nas", "NAS", cx);
     host.link
@@ -694,13 +712,14 @@ fn a_machine_closed_to_devices_reads_as_closed_while_the_device_retries(cx: &mut
             attempt: 1,
             reason: Some(tcode_client::ConnectionFailure::AccessClosed),
         });
-    cx.run_until_parked();
-    let line = cx.update(|cx| connection_label(host.store.read(cx), cx));
+    cx.flush();
+    let line = cx.with_client(|cx| connection_label(host.store.read(cx), cx));
     assert_eq!(line, "Accepts nothing");
 }
 
-#[gpui::test]
-fn clicking_selects_a_scope_and_a_machine_that_takes_nothing_stays_listed(cx: &mut TestAppContext) {
+#[test]
+fn clicking_selects_a_scope_and_a_machine_that_takes_nothing_stays_listed() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let mut shut = saved_member("shut", Some(tcode_protocol::Hidden::FromGroup));
     shut.groups[0].id = "shut".into();
@@ -745,8 +764,9 @@ fn clicking_selects_a_scope_and_a_machine_that_takes_nothing_stays_listed(cx: &m
     }
 }
 
-#[gpui::test]
-fn a_group_member_not_open_here_can_be_renamed_through_one_that_is(cx: &mut TestAppContext) {
+#[test]
+fn a_group_member_not_open_here_can_be_renamed_through_one_that_is() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let den = linked("den", cx);
     let phone = TestHost::named("Phone", "phone").with_hosts(vec![
@@ -767,11 +787,12 @@ fn a_group_member_not_open_here_can_be_renamed_through_one_that_is(cx: &mut Test
         panel.on_set_label(&label, window, cx)
     });
     draw_settled(cx);
-    assert!(cx.debug_bounds("group-label-ok").is_some());
+    assert!(cx.bounds("group-label-ok").is_some());
 }
 
-#[gpui::test]
-fn a_group_invitation_is_minted_on_a_member_that_accepts_connections(cx: &mut TestAppContext) {
+#[test]
+fn a_group_invitation_is_minted_on_a_member_that_accepts_connections() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (studio, den) = (linked("studio", cx), linked("den", cx));
     let phone = TestHost::named("Phone", "phone").with_hosts(vec![
@@ -800,19 +821,20 @@ fn a_group_invitation_is_minted_on_a_member_that_accepts_connections(cx: &mut Te
         0,
         "studio takes nothing from the group"
     );
-    assert!(cx.debug_bounds("remote-invitation").is_none());
+    assert!(cx.bounds("remote-invitation").is_none());
 
     say(
         &den,
         hosting_a_group("den", false, Some("tcode://pair?v=3")),
     );
     draw_settled(cx);
-    assert!(cx.debug_bounds("remote-invitation").is_some());
+    assert!(cx.bounds("remote-invitation").is_some());
     assert_eq!(invitations_asked(&den), 0);
 }
 
-#[gpui::test]
-fn a_group_whose_members_all_accept_nothing_still_mints_its_invitation(cx: &mut TestAppContext) {
+#[test]
+fn a_group_whose_members_all_accept_nothing_still_mints_its_invitation() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (studio, den) = (linked("studio", cx), linked("den", cx));
     let phone = TestHost::named("Phone", "phone").with_hosts(vec![
@@ -836,22 +858,21 @@ fn a_group_whose_members_all_accept_nothing_still_mints_its_invitation(cx: &mut 
     say(&den, hosting_a_group("den", true, None));
     draw_settled(cx);
     assert_eq!(invitations_asked(&studio) + invitations_asked(&den), 1);
-    assert!(cx.debug_bounds("hosts-invite-no-issuer").is_none());
+    assert!(cx.bounds("hosts-invite-no-issuer").is_none());
 }
 
 #[cfg(feature = "remote-hosting")]
-#[gpui::test]
-fn a_computer_whose_window_alone_is_in_a_group_asks_a_member_once_to_bring_it_in(
-    cx: &mut TestAppContext,
-) {
-    use gpui::BorrowAppContext as _;
+#[test]
+fn a_computer_whose_window_alone_is_in_a_group_asks_a_member_once_to_bring_it_in() {
+    let cx = &mut crate::test_frames::Driver::new();
+
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    cx.executor().allow_parking();
+
     let dir = ScratchDir::new("half-joined");
     let (controller, _mux, _link, _rx, _tx) =
         crate::test_client::remote_controller(dir.as_path(), Some("Desk"));
     let den = linked("den", cx);
-    cx.update(|cx| cx.set_global(controller));
+    cx.with_client(|cx| cx.set_global(controller));
     let desk = TestHost::named("Desk", "desk").with_hosts(vec![saved_member("den", None)]);
     let (panel, _, cx) = mount_hosts(Rc::new(desk), true, 1024., cx);
     panel.update(cx, |panel, cx| {

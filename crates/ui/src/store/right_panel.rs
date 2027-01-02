@@ -6,7 +6,7 @@ impl WorkspaceStore {
         session_id: &str,
         turn: usize,
         path: Option<String>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         if let Some(ui) = self.thread_conversation_ui_mut(Some(session_id)) {
             ui.right_panel_open = true;
@@ -18,7 +18,7 @@ impl WorkspaceStore {
                 path,
             });
             ui.refresh_diff();
-            cx.notify();
+            cx.changed();
         }
     }
 
@@ -26,35 +26,35 @@ impl WorkspaceStore {
         &mut self,
         session_id: Option<&str>,
         turn: usize,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         if let Some(ui) = self.thread_conversation_ui_mut(session_id) {
             ui.pending_diff_focus = None;
             ui.diff_selected_turn = Some(turn);
             ui.refresh_diff();
-            cx.notify();
+            cx.changed();
         }
     }
 
-    pub fn discard_diff_focus_for(&mut self, session_id: Option<&str>, cx: &mut Context<Self>) {
+    pub fn discard_diff_focus_for(&mut self, session_id: Option<&str>, cx: &mut ModelCx<Self>) {
         if let Some(ui) = self.thread_conversation_ui_mut(session_id) {
             ui.discard_diff_focus();
-            cx.notify();
+            cx.changed();
         }
     }
 
-    pub fn close_right_panel_for(&mut self, session_id: Option<&str>, cx: &mut Context<Self>) {
+    pub fn close_right_panel_for(&mut self, session_id: Option<&str>, cx: &mut ModelCx<Self>) {
         if let Some(ui) = self.thread_conversation_ui_mut(session_id) {
             ui.pending_diff_focus = None;
             ui.right_panel_open = false;
         }
-        cx.notify();
+        cx.changed();
     }
 
-    pub fn toggle_diff_expanded_for(&mut self, session_id: Option<&str>, cx: &mut Context<Self>) {
+    pub fn toggle_diff_expanded_for(&mut self, session_id: Option<&str>, cx: &mut ModelCx<Self>) {
         if let Some(ui) = self.thread_conversation_ui_mut(session_id) {
             ui.right_panel_expanded = !ui.right_panel_expanded;
-            cx.notify();
+            cx.changed();
         }
     }
 
@@ -62,7 +62,7 @@ impl WorkspaceStore {
         &mut self,
         session_id: Option<&str>,
         tab: RightTab,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         if tab == RightTab::Preview && !self.offers_preview() {
             return;
@@ -72,7 +72,7 @@ impl WorkspaceStore {
                 ui.refresh_diff();
             }
             ui.right_tab = tab;
-            cx.notify();
+            cx.changed();
         }
     }
 
@@ -80,7 +80,7 @@ impl WorkspaceStore {
         &mut self,
         session_id: &str,
         tab: RightTab,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         if tab == RightTab::Preview && !self.offers_preview() {
             return;
@@ -94,17 +94,17 @@ impl WorkspaceStore {
             self.open_tab_for(session_id, tab, cx);
         }
     }
-    pub fn close_preview_panel_for(&mut self, session_id: Option<&str>, cx: &mut Context<Self>) {
+    pub fn close_preview_panel_for(&mut self, session_id: Option<&str>, cx: &mut ModelCx<Self>) {
         if let Some(ui) = self
             .thread_conversation_ui_mut(session_id)
             .filter(|ui| ui.right_panel_open && ui.right_tab == RightTab::Preview)
         {
             ui.right_panel_open = false;
-            cx.notify();
+            cx.changed();
         }
     }
 
-    pub fn open_preview_panel_for(&mut self, session_id: Option<&str>, cx: &mut Context<Self>) {
+    pub fn open_preview_panel_for(&mut self, session_id: Option<&str>, cx: &mut ModelCx<Self>) {
         if !self.offers_preview() {
             return;
         }
@@ -113,11 +113,11 @@ impl WorkspaceStore {
         {
             ui.right_panel_open = true;
             ui.right_tab = RightTab::Preview;
-            cx.notify();
+            cx.changed();
         }
     }
 
-    pub fn open_tab_for(&mut self, session_id: &str, tab: RightTab, cx: &mut Context<Self>) {
+    pub fn open_tab_for(&mut self, session_id: &str, tab: RightTab, cx: &mut ModelCx<Self>) {
         if tab == RightTab::Preview && !self.offers_preview() {
             return;
         }
@@ -135,13 +135,13 @@ impl WorkspaceStore {
         if tab == RightTab::Diff {
             ui.refresh_diff();
         }
-        cx.notify();
+        cx.changed();
     }
 
     pub(crate) fn commit_dialog_state_for(
         &self,
         session_id: Option<&str>,
-        cx: &App,
+        cx: &ClientUi,
     ) -> CommitDialogState {
         let git = self.thread_git(session_id, cx);
         let status = git.and_then(|git| git.status.as_ref());
@@ -158,7 +158,7 @@ impl WorkspaceStore {
     pub(crate) fn diff_active_state_for(
         &self,
         session_id: Option<&str>,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<DiffActiveState> {
         self.thread_status(session_id, cx)
             .map(|status| DiffActiveState {
@@ -168,7 +168,7 @@ impl WorkspaceStore {
             })
     }
 
-    pub fn diff_turns_for(&self, session_id: Option<&str>, cx: &App) -> Vec<usize> {
+    pub fn diff_turns_for(&self, session_id: Option<&str>, cx: &ClientUi) -> Vec<usize> {
         self.with_timeline_for(
             session_id,
             |timeline| {
@@ -189,7 +189,7 @@ impl WorkspaceStore {
         .unwrap_or_default()
     }
 
-    pub fn diff_selected_turn_for(&self, session_id: Option<&str>, cx: &App) -> Option<usize> {
+    pub fn diff_selected_turn_for(&self, session_id: Option<&str>, cx: &ClientUi) -> Option<usize> {
         let turns = self.diff_turns_for(session_id, cx);
         let explicit = self
             .thread_conversation_ui(session_id)
@@ -205,7 +205,7 @@ impl WorkspaceStore {
         session_id: Option<&str>,
         turn: usize,
         read: impl FnOnce(&[agent::FileChange], agent::ChangeCompleteness) -> R,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<R> {
         self.with_timeline_for(
             session_id,
@@ -254,18 +254,18 @@ impl WorkspaceStore {
         &mut self,
         session_id: Option<&str>,
         split: bool,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         if let Some(ui) = self.thread_conversation_ui_mut(session_id) {
             ui.diff_split = split;
-            cx.notify();
+            cx.changed();
         }
     }
 
-    pub fn toggle_diff_wrap_for(&mut self, session_id: Option<&str>, cx: &mut Context<Self>) {
+    pub fn toggle_diff_wrap_for(&mut self, session_id: Option<&str>, cx: &mut ModelCx<Self>) {
         if let Some(ui) = self.thread_conversation_ui_mut(session_id) {
             ui.diff_wrap = !ui.diff_wrap;
-            cx.notify();
+            cx.changed();
         }
     }
 
@@ -275,7 +275,11 @@ impl WorkspaceStore {
         state
     }
 
-    pub fn review_comments_for(&self, session_id: Option<&str>, cx: &App) -> Vec<ReviewComment> {
+    pub fn review_comments_for(
+        &self,
+        session_id: Option<&str>,
+        cx: &ClientUi,
+    ) -> Vec<ReviewComment> {
         self.thread_status(session_id, cx)
             .map(|status| status.review_comment_drafts.clone())
             .unwrap_or_default()
@@ -287,7 +291,7 @@ impl WorkspaceStore {
         scope: GitDiffScope,
         base: Option<&str>,
         ignore_whitespace: bool,
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) -> Task<GitDiffResult> {
         let host = self.host.clone();
         let query = Query::LoadGitDiff {

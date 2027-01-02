@@ -5,14 +5,14 @@ use std::sync::Arc;
 
 use crate::markdown::{MarkdownState, MarkdownView};
 use crate::material::event_card;
+use crate::scene::Activation;
 use crate::widgets::copy::copy_button;
 use crate::widgets::menu::{ContextMenuExt as _, PopupMenu};
 use agent::{ApprovalOption, ApprovalOptionKind};
-use gpui::ClickEvent;
 
 use super::assistant::message_items;
 
-pub(crate) type ChooseOption = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+pub(crate) type ChooseOption = Rc<dyn Fn(&str, &mut Surface, &mut ClientUi)>;
 
 pub(crate) struct PlanDecision<'a> {
     pub(crate) options: &'a [ApprovalOption],
@@ -26,7 +26,7 @@ pub(crate) struct PlanData<'a> {
     pub(crate) text: &'a str,
     pub(crate) copy_text: Arc<str>,
     pub(crate) cwd: &'a Path,
-    pub(crate) markdown: Option<Entity<MarkdownState>>,
+    pub(crate) markdown: Option<Model<MarkdownState>>,
     pub(crate) compact: bool,
     pub(crate) copied: bool,
     pub(crate) expanded: bool,
@@ -36,10 +36,10 @@ pub(crate) struct PlanData<'a> {
 
 pub(crate) fn plan_block(
     data: PlanData<'_>,
-    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    on_copy: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> AnyElement {
+    on_toggle: impl Fn(&Activation, &mut Surface, &mut ClientUi) + 'static,
+    on_copy: impl Fn(&Activation, &mut Surface, &mut ClientUi) + 'static,
+    cx: &ClientUi,
+) -> Widget {
     let PlanData {
         image_host,
         id,
@@ -57,7 +57,7 @@ pub(crate) fn plan_block(
     let menu_items = message_items(copy_text, "plan.md");
     let body = expanded.then(|| {
         markdown.map_or_else(
-            || div().child(text.to_string()).into_any_element(),
+            || block().child(text.to_string()).widget(),
             |markdown| {
                 MarkdownView::new(&markdown)
                     .compact_headings(true)
@@ -65,11 +65,11 @@ pub(crate) fn plan_block(
                     .image_host(image_host)
                     .base_dir(cwd)
                     .menu_extension(menu_items.clone())
-                    .into_any_element()
+                    .widget()
             },
         )
     });
-    let margin_menu = move |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
+    let margin_menu = move |menu: PopupMenu, window: &mut Surface, cx: &mut ModelCx<PopupMenu>| {
         menu_items(menu, window, cx)
     };
     let subtitle = (!expanded).then(|| plan_preview(text)).flatten();
@@ -81,19 +81,19 @@ pub(crate) fn plan_block(
         IconName::ChevronRight
     })
     .small()
-    .flex_none()
-    .text_color(theme.muted_foreground);
+    .fixed()
+    .ink(theme.muted_foreground);
     let header = kids!(
         event_card::header(subtitle.is_none(), cx),
         kids!(
-            h_flex()
+            hstack()
                 .id(toggle_id)
                 .dbg(toggle_selector)
                 .grow_min()
                 .items_center()
-                .gap(px(10.))
-                .cursor_pointer()
-                .on_click(on_toggle),
+                .gap(10.)
+                .pointer()
+                .on_activate(on_toggle),
             event_card::icon_tile(IconName::Map, cx),
             event_card::header_text(tr_s!("chat.plan_title"), subtitle, cx,),
             chevron
@@ -104,7 +104,7 @@ pub(crate) fn plan_block(
             .touch(crate::window_seam::is_mobile(cx))
     );
     let footer = decision.map(|decision| {
-        let mut choices = h_flex().gap_2().items_center().flex_wrap();
+        let mut choices = hstack().gap(8.0).items_center().flex_wrap();
         for option in decision.options {
             let on_choose = decision.on_choose.clone();
             let option_id = option.id.clone();
@@ -114,7 +114,7 @@ pub(crate) fn plan_block(
                 .touch(compact)
                 .disabled(!decision.enabled)
                 .label(option.label.clone())
-                .map(|button| match option.kind {
+                .map_view(|button| match option.kind {
                     ApprovalOptionKind::AllowOnce | ApprovalOptionKind::AllowAlways => {
                         button.primary()
                     }
@@ -122,13 +122,13 @@ pub(crate) fn plan_block(
                         button.outline()
                     }
                 })
-                .on_click(move |_, window, cx| on_choose(&option_id, window, cx));
+                .on_activate(move |_, window, cx| on_choose(&option_id, window, cx));
             let selector = format!("plan-option-{}", option.id);
-            choices = choices.child(div().dbg(selector).child(button));
+            choices = choices.child(block().dbg(selector).child(button));
         }
         kids!(
             event_card::footer(cx).dbg("plan-decision").flex_wrap(),
-            div()
+            block()
                 .grow_min()
                 .text_secondary(compact, cx)
                 .child(tr!("chat.plan_feedback_hint")),
@@ -138,7 +138,7 @@ pub(crate) fn plan_block(
     event_card::event_card(cx)
         .id(ss!("plan-{id}"))
         .dbg(format!("plan-card-{id}"))
-        .flex_none()
+        .fixed()
         .child(header)
         .when_some(body, |card, body| {
             card.child(
@@ -149,10 +149,10 @@ pub(crate) fn plan_block(
         })
         .children(footer)
         .context_menu(margin_menu)
-        .into_any_element()
+        .widget()
 }
 
-fn plan_preview(markdown: &str) -> Option<SharedString> {
+fn plan_preview(markdown: &str) -> Option<SmolStr> {
     for line in markdown.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty()
@@ -167,7 +167,7 @@ fn plan_preview(markdown: &str) -> Option<SharedString> {
             .trim_start_matches(['>', '-', '*'])
             .trim_start();
         if !cleaned.is_empty() {
-            return Some(SharedString::from(crate::chat::model::one_line(cleaned)));
+            return Some(SmolStr::from(crate::chat::model::one_line(cleaned)));
         }
     }
     None

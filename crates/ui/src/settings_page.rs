@@ -20,12 +20,11 @@ use tcode_protocol::SettingsPatch;
 
 use crate::overlay::ConfirmSpec;
 use crate::overlay::DialogActions;
+use crate::scene::Scroller;
+use crate::session::Subscription;
 use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::tabs::{TabBar, TabItem};
-use gpui::Role;
-use gpui::ScrollHandle;
-use gpui::Subscription;
-use gpui_base::{InteractiveElementExt as _, StyledExt as _};
+use fuju::Role;
 
 use crate::acp_panel::AcpPanel;
 use crate::device::DevicePreferences;
@@ -113,16 +112,16 @@ struct SettingsCapabilities {
 }
 
 impl SettingsCapabilities {
-    #[cfg_attr(not(feature = "remote-hosting"), allow(unused_variables))]
-    fn current(store: &WorkspaceStore, voice: bool, cx: &App) -> Self {
+    fn current(store: &WorkspaceStore, voice: bool, cx: &ClientUi) -> Self {
         #[cfg(feature = "remote-hosting")]
-        let hosting = cx.has_global::<crate::remote::RemoteController>();
+        let hosting = cx.is_browser() || cx.has_global::<crate::remote::RemoteController>();
         #[cfg(not(feature = "remote-hosting"))]
-        let hosting = cfg!(target_family = "wasm");
+        let hosting = cx.is_browser();
         Self {
-            preview_backend: crate::preview_backend(),
+            preview_backend: !cx.is_browser() && crate::preview_backend(),
             hosting,
-            local_permissions: cfg!(all(feature = "local-permissions", target_os = "macos")),
+            local_permissions: !cx.is_browser()
+                && cfg!(all(feature = "local-permissions", target_os = "macos")),
             remote_attachment: !store.is_own(),
             voice,
         }
@@ -211,7 +210,7 @@ impl Section {
         self.meta().0
     }
 
-    fn label(self) -> SharedString {
+    fn label(self) -> SmolStr {
         tr!(self.meta().2).into_owned().into()
     }
 
@@ -224,18 +223,18 @@ pub(crate) fn section_of_this_device(name: &str) -> bool {
     Section::named(name).of_this_device()
 }
 
-fn remote_attachment_limit_value(cx: &App) -> String {
+fn remote_attachment_limit_value(cx: &ClientUi) -> String {
     (DevicePreferences::remote_attachment_limit_bytes(cx) / (1024 * 1024)).to_string()
 }
 
 struct SettingsInput {
-    state: Entity<InputState>,
+    state: Model<InputState>,
     pushed: String,
     dirty: bool,
 }
 
 impl SettingsInput {
-    fn new(state: Entity<InputState>) -> Self {
+    fn new(state: Model<InputState>) -> Self {
         Self {
             state,
             pushed: String::new(),
@@ -251,13 +250,13 @@ impl SettingsInput {
         true
     }
 
-    fn follow(&mut self, value: String, window: &mut Window, cx: &mut App) {
+    fn follow(&mut self, value: String, window: &mut Surface, cx: &mut ClientUi) {
         if crate::settings_rows::follow_input(&self.state, &value, window, cx) {
             self.pushed = value;
         }
     }
 
-    fn push(&mut self, value: String, window: &mut Window, cx: &mut App) {
+    fn push(&mut self, value: String, window: &mut Surface, cx: &mut ClientUi) {
         self.pushed = value.clone();
         self.state
             .update(cx, |input, cx| input.set_value(value, window, cx));
@@ -265,21 +264,21 @@ impl SettingsInput {
 }
 
 pub struct SettingsPage {
-    store: Entity<WorkspaceStore>,
-    hosts: Vec<Entity<WorkspaceStore>>,
-    window_state: Entity<WindowState>,
-    harness_page: Option<Entity<HarnessDialog>>,
-    harness_page_scroll: ScrollHandle,
+    store: Model<WorkspaceStore>,
+    hosts: Vec<Model<WorkspaceStore>>,
+    window_state: Model<WindowState>,
+    harness_page: Option<Model<HarnessDialog>>,
+    harness_page_scroll: Scroller,
     harness_subscriptions: Vec<Subscription>,
-    acp_panel: Entity<AcpPanel>,
-    plugins_panel: Entity<PluginsSettingsPanel>,
-    collaborations_panel: Entity<crate::collaboration_settings::CollaborationsPanel>,
-    collaboration_page_scroll: ScrollHandle,
-    source_control_panel: Entity<crate::source_control_settings::SourceControlPanel>,
-    connection: Entity<crate::remote::ConnectionSection>,
-    group: Entity<crate::remote::GroupSection>,
-    spaces: Entity<crate::remote::SpacesSection>,
-    title_model_picker: Entity<ProviderModelPicker>,
+    acp_panel: Model<AcpPanel>,
+    plugins_panel: Model<PluginsSettingsPanel>,
+    collaborations_panel: Model<crate::collaboration_settings::CollaborationsPanel>,
+    collaboration_page_scroll: Scroller,
+    source_control_panel: Model<crate::source_control_settings::SourceControlPanel>,
+    connection: Model<crate::remote::ConnectionSection>,
+    group: Model<crate::remote::GroupSection>,
+    spaces: Model<crate::remote::SpacesSection>,
+    title_model_picker: Model<ProviderModelPicker>,
     device_name_input: SettingsInput,
     section: Section,
     archived_held: bool,
@@ -294,43 +293,43 @@ pub struct SettingsPage {
     new_project_dir_input: SettingsInput,
     project_start_custom_input: SettingsInput,
     auto_settle_input: SettingsInput,
-    project_rules_editor: Option<Entity<thread_behavior::ProjectRulesEditor>>,
+    project_rules_editor: Option<Model<thread_behavior::ProjectRulesEditor>>,
     project_rules_subscription: Option<Subscription>,
     control: control::ControlSection,
     motion: crate::motion::owned::Owned,
     remote_attachment_limit_input: SettingsInput,
     copied: crate::widgets::copy::CopiedMark,
-    _device_update_changes: Option<gpui::Task<()>>,
-    launch_at_login: Option<Entity<general::LaunchAtLogin>>,
+    _device_update_changes: Option<crate::session::Task<()>>,
+    launch_at_login: Option<Model<general::LaunchAtLogin>>,
     speech: Option<tcode_client::speech::ModelSpeech>,
-    _speech_changes: Option<gpui::Task<()>>,
+    _speech_changes: Option<crate::session::Task<()>>,
     records_voice: bool,
     archived_page: usize,
     hydrated: bool,
     #[cfg(all(feature = "local-permissions", target_os = "macos"))]
-    local_permissions: Option<Entity<crate::local_permissions::LocalPermissions>>,
-    host_permissions: Option<Entity<crate::host_permissions::HostPermissions>>,
-    section_scroll: ScrollHandle,
-    content_scroll: ScrollHandle,
-    project_rules_scroll: ScrollHandle,
-    source_control_host: Option<Entity<crate::source_control_settings::HostEditor>>,
+    local_permissions: Option<Model<crate::local_permissions::LocalPermissions>>,
+    host_permissions: Option<Model<crate::host_permissions::HostPermissions>>,
+    section_scroll: Scroller,
+    content_scroll: Scroller,
+    project_rules_scroll: Scroller,
+    source_control_host: Option<Model<crate::source_control_settings::HostEditor>>,
     source_control_host_subscription: Option<Subscription>,
-    source_control_host_scroll: ScrollHandle,
+    source_control_host_scroll: Scroller,
     _source_control_subscription: Subscription,
     _subscriptions: Vec<Subscription>,
 }
 
 impl SettingsPage {
-    fn flip_row(&self, id: impl Into<SharedString>, cx: &App) -> crate::settings_rows::FlipRow {
+    fn flip_row(&self, id: impl Into<SmolStr>, cx: &ClientUi) -> crate::settings_rows::FlipRow {
         crate::settings_rows::flip_row(&self.motion, id, self.window_state.read(cx).compact)
     }
 
-    pub(crate) fn set_hosts(&mut self, hosts: Vec<Entity<WorkspaceStore>>, cx: &mut Context<Self>) {
+    pub(crate) fn set_hosts(&mut self, hosts: Vec<Model<WorkspaceStore>>, cx: &mut ModelCx<Self>) {
         self.hosts = hosts;
-        cx.notify();
+        cx.changed();
     }
 
-    fn subject(&self, cx: &App) -> Subject {
+    fn subject(&self, cx: &ClientUi) -> Subject {
         if !self.capabilities.remote_attachment {
             Subject::ThisMachine
         } else if self.window_state.read(cx).settings_host == Some(HostKey::Local) {
@@ -340,7 +339,7 @@ impl SettingsPage {
         }
     }
 
-    fn section_applies(&self, section: Section, cx: &App) -> bool {
+    fn section_applies(&self, section: Section, cx: &ClientUi) -> bool {
         use tcode_protocol::BuildVersion;
         section.applies(self.subject(cx), &self.capabilities)
             && match section {
@@ -356,7 +355,7 @@ impl SettingsPage {
             }
     }
 
-    fn sections(&self, cx: &App) -> Vec<Section> {
+    fn sections(&self, cx: &ClientUi) -> Vec<Section> {
         SECTIONS
             .iter()
             .copied()
@@ -364,7 +363,7 @@ impl SettingsPage {
             .collect()
     }
 
-    fn leave_inapplicable_section(&mut self, cx: &mut Context<Self>) {
+    fn leave_inapplicable_section(&mut self, cx: &mut ModelCx<Self>) {
         if self.section_applies(self.section, cx) {
             return;
         }
@@ -374,7 +373,7 @@ impl SettingsPage {
         }
     }
 
-    fn unserved(&self, cx: &App) -> Option<SharedString> {
+    fn unserved(&self, cx: &ClientUi) -> Option<SmolStr> {
         let store = self.store.read(cx);
         if self.section.of_this_device() {
             None
@@ -391,7 +390,7 @@ impl SettingsPage {
         }
     }
 
-    pub(crate) fn shows_about(&self, cx: &App) -> bool {
+    pub(crate) fn shows_about(&self, cx: &ClientUi) -> bool {
         let state = self.window_state.read(cx);
         self.section == Section::About
             && match state.destination() {
@@ -401,11 +400,11 @@ impl SettingsPage {
             }
     }
 
-    pub(crate) fn open_section(&mut self, name: &str, cx: &mut Context<Self>) {
+    pub(crate) fn open_section(&mut self, name: &str, cx: &mut ModelCx<Self>) {
         self.select_section(Section::named(name), cx);
     }
 
-    pub(crate) fn carry_section(from: &Entity<Self>, to: &Entity<Self>, cx: &mut App) {
+    pub(crate) fn carry_section(from: &Model<Self>, to: &Model<Self>, cx: &mut ClientUi) {
         let section = match from.read(cx).section {
             Section::ProjectThreadRules => Section::Threads,
             Section::Harness => Section::Providers,
@@ -418,11 +417,11 @@ impl SettingsPage {
             }
             page.section = section;
             page.sync_holds(cx);
-            cx.notify();
+            cx.changed();
         });
     }
 
-    fn return_to_settings_root(window_state: &Entity<WindowState>, cx: &mut Context<Self>) {
+    fn return_to_settings_root(window_state: &Model<WindowState>, cx: &mut ModelCx<Self>) {
         window_state.update(cx, |state, cx| {
             if state.compact
                 && state.destination() == crate::window_state::Destination::SettingsSection
@@ -433,21 +432,21 @@ impl SettingsPage {
     }
 
     pub fn new(
-        store: Entity<WorkspaceStore>,
-        window_state: Entity<WindowState>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        store: Model<WorkspaceStore>,
+        window_state: Model<WindowState>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         let speech = cx
             .try_global::<crate::attachment::ClientAttachment>()
             .and_then(|attachment| attachment.host().model_speech(&store.read(cx).host_link()));
         let speech_changes = speech.as_ref().map(|speech| {
             use crate::ContextSpawnExt as _;
-            cx.spawn_recv(speech.model.changes(), |_, (), cx| cx.notify())
+            cx.spawn_recv(speech.model.changes(), |_, (), cx| cx.changed())
         });
         let device_update_changes = about::device_update(cx).map(|update| {
             use crate::ContextSpawnExt as _;
-            cx.spawn_recv(update.changes(), |_, (), cx| cx.notify())
+            cx.spawn_recv(update.changes(), |_, (), cx| cx.changed())
         });
         let records_voice = cx
             .try_global::<crate::attachment::ClientAttachment>()
@@ -456,7 +455,7 @@ impl SettingsPage {
             SettingsCapabilities::current(store.read(cx), speech.is_some() || records_voice, cx);
         let launch_at_login = general::LaunchAtLogin::shared(cx);
         let title_generation = store.read(cx).settings().title_generation;
-        let title_model_picker = cx.new(|cx| {
+        let title_model_picker = cx.model(|cx| {
             ProviderModelPicker::selection(
                 store.clone(),
                 "title-model-popover",
@@ -477,11 +476,11 @@ impl SettingsPage {
                     .map(|title| (title.provider, title.model, title.profile_id));
                 this.title_model_picker
                     .update(cx, |picker, cx| picker.set_selected(selection, cx));
-                cx.notify();
+                cx.changed();
             }),
-            cx.observe(&window_state, |_, _, cx| cx.notify()),
+            cx.observe(&window_state, |_, _, cx| cx.changed()),
             cx.observe_window_activation(window, |this, window, cx| {
-                if window.is_window_active()
+                if window.is_active()
                     && let Some(launch) = &this.launch_at_login
                 {
                     launch.update(cx, |launch, cx| launch.mark_outdated(cx));
@@ -514,8 +513,8 @@ impl SettingsPage {
             }),
         ];
 
-        let acp_panel = cx.new(|cx| AcpPanel::new(store.clone(), window, cx));
-        let collaborations_panel = cx.new(|cx| {
+        let acp_panel = cx.model(|cx| AcpPanel::new(store.clone(), window, cx));
+        let collaborations_panel = cx.model(|cx| {
             crate::collaboration_settings::CollaborationsPanel::new(
                 store.clone(),
                 window_state.clone(),
@@ -526,12 +525,12 @@ impl SettingsPage {
         let collaboration_pages = cx.subscribe(
             &collaborations_panel,
             |page: &mut Self, _, _: &crate::collaboration_settings::PanelEvent, cx| {
-                page.collaboration_page_scroll = ScrollHandle::new();
-                cx.notify();
+                page.collaboration_page_scroll = Scroller::new();
+                cx.changed();
             },
         );
-        let content_scroll = ScrollHandle::new();
-        let plugins_panel = cx.new(|cx| {
+        let content_scroll = Scroller::new();
+        let plugins_panel = cx.model(|cx| {
             PluginsSettingsPanel::new(
                 store.clone(),
                 window_state.clone(),
@@ -541,18 +540,19 @@ impl SettingsPage {
             )
         });
         let resolve = crate::remote::spaces::for_store;
-        let connection = cx.new(|_| crate::remote::ConnectionSection::new(store.clone(), resolve));
-        let group = cx.new(|cx| crate::remote::GroupSection::new(store.clone(), resolve, cx));
-        let spaces = cx.new(|_| crate::remote::SpacesSection::new(store.clone(), resolve));
-        let home_url_input = cx.new(|cx| InputState::new(window, cx));
-        let network_proxy_input = cx.new(|cx| InputState::new(window, cx));
-        let new_project_dir_input = cx.new(|cx| InputState::new(window, cx));
-        let project_start_custom_input = cx.new(|cx| InputState::new(window, cx));
+        let connection =
+            cx.model(|_| crate::remote::ConnectionSection::new(store.clone(), resolve));
+        let group = cx.model(|cx| crate::remote::GroupSection::new(store.clone(), resolve, cx));
+        let spaces = cx.model(|_| crate::remote::SpacesSection::new(store.clone(), resolve));
+        let home_url_input = cx.model(|cx| InputState::new(window, cx));
+        let network_proxy_input = cx.model(|cx| InputState::new(window, cx));
+        let new_project_dir_input = cx.model(|cx| InputState::new(window, cx));
+        let project_start_custom_input = cx.model(|cx| InputState::new(window, cx));
         let device_name = DevicePreferences::device_name(cx);
         let device_name_input =
-            cx.new(|cx| InputState::new(window, cx).default_value(device_name.clone()));
+            cx.model(|cx| InputState::new(window, cx).default_value(device_name.clone()));
         let remote_attachment_limit = remote_attachment_limit_value(cx);
-        let remote_attachment_limit_input = cx.new(|cx| {
+        let remote_attachment_limit_input = cx.model(|cx| {
             InputState::new(window, cx)
                 .step(1.)
                 .min(1.)
@@ -562,15 +562,15 @@ impl SettingsPage {
         #[cfg(all(feature = "local-permissions", target_os = "macos"))]
         let local_permissions = capabilities.can_manage_local_permissions().then(|| {
             let store = store.clone();
-            cx.new(|cx| crate::local_permissions::LocalPermissions::new(store, window, cx))
+            cx.model(|cx| crate::local_permissions::LocalPermissions::new(store, window, cx))
         });
-        let auto_settle_input = cx.new(|cx| {
+        let auto_settle_input = cx.model(|cx| {
             InputState::new(window, cx)
                 .step(1.)
                 .min(*tcode_core::settings::AUTO_SETTLE_DAYS.start())
                 .max(*tcode_core::settings::AUTO_SETTLE_DAYS.end())
         });
-        let source_control_panel = cx.new(|cx| {
+        let source_control_panel = cx.model(|cx| {
             crate::source_control_settings::SourceControlPanel::new(
                 store.clone(),
                 window_state.clone(),
@@ -589,12 +589,12 @@ impl SettingsPage {
             hosts: Vec::new(),
             window_state,
             harness_page: None,
-            harness_page_scroll: ScrollHandle::new(),
+            harness_page_scroll: Scroller::new(),
             harness_subscriptions: Vec::new(),
             acp_panel,
             plugins_panel,
             collaborations_panel,
-            collaboration_page_scroll: ScrollHandle::new(),
+            collaboration_page_scroll: Scroller::new(),
             source_control_panel,
             connection,
             group,
@@ -638,18 +638,18 @@ impl SettingsPage {
             #[cfg(all(feature = "local-permissions", target_os = "macos"))]
             local_permissions,
             host_permissions: None,
-            section_scroll: ScrollHandle::new(),
+            section_scroll: Scroller::new(),
             content_scroll,
-            project_rules_scroll: ScrollHandle::new(),
+            project_rules_scroll: Scroller::new(),
             source_control_host: None,
             source_control_host_subscription: None,
-            source_control_host_scroll: ScrollHandle::new(),
+            source_control_host_scroll: Scroller::new(),
             _source_control_subscription: source_control_subscription,
             _subscriptions: subscriptions,
         };
         page._subscriptions.push(collaboration_pages);
         page._subscriptions
-            .extend(launch_at_login.map(|launch| cx.observe(&launch, |_, _, cx| cx.notify())));
+            .extend(launch_at_login.map(|launch| cx.observe(&launch, |_, _, cx| cx.changed())));
         page._subscriptions
             .push(cx.subscribe(&home_url_input, |this, input, event, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -665,7 +665,7 @@ impl SettingsPage {
             |this, _, event, window, cx| match event {
                 InputEvent::Change => {
                     this.proxy_test = network::ConnectionTest::Idle;
-                    cx.notify();
+                    cx.changed();
                 }
                 InputEvent::PressEnter { .. } => this.apply_proxy(window, cx),
                 _ => {}
@@ -754,7 +754,7 @@ impl SettingsPage {
         page
     }
 
-    fn hydrate_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn hydrate_inputs(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let shell = self
             .store
             .read(cx)
@@ -805,7 +805,7 @@ impl SettingsPage {
         }
     }
 
-    fn commit_home_url(&self, cx: &mut Context<Self>) {
+    fn commit_home_url(&self, cx: &mut ModelCx<Self>) {
         let value = self
             .home_url_input
             .state
@@ -820,7 +820,7 @@ impl SettingsPage {
         );
     }
 
-    fn commit_device_name(&self, cx: &mut Context<Self>) {
+    fn commit_device_name(&self, cx: &mut ModelCx<Self>) {
         let value = self
             .device_name_input
             .state
@@ -832,7 +832,7 @@ impl SettingsPage {
         DevicePreferences::set_device_name(name, cx);
     }
 
-    fn commit_remote_attachment_limit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn commit_remote_attachment_limit(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let typed = self
             .remote_attachment_limit_input
             .state
@@ -849,11 +849,11 @@ impl SettingsPage {
         self.remote_attachment_limit_input.push(limit, window, cx);
     }
 
-    fn open_harness(&mut self, harness: HarnessId, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_harness(&mut self, harness: HarnessId, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let compact = self.window_state.read(cx).compact;
         let store = self.store.clone();
         let dialog = if compact {
-            let page = cx.new(|cx| HarnessDialog::new(store, harness, true, window, cx));
+            let page = cx.model(|cx| HarnessDialog::new(store, harness, true, window, cx));
             self.harness_page = Some(page.clone());
             self.section = Section::Harness;
             self.window_state.update(cx, |state, cx| {
@@ -874,22 +874,22 @@ impl SettingsPage {
                 this.plugins_panel
                     .update(cx, |panel, cx| panel.focus_profile(profile_id, cx));
             }),
-            cx.subscribe(&dialog, |this, _, _: &gpui::DismissEvent, cx| {
+            cx.subscribe(&dialog, |this, _, _: &crate::scene::Dismiss, cx| {
                 if this.section == Section::Harness {
                     this.window_state.update(cx, |state, cx| state.back(cx));
                     this.section = Section::Providers;
                     this.harness_page = None;
-                    cx.notify();
+                    cx.changed();
                 }
             }),
         ];
-        cx.notify();
+        cx.changed();
     }
 
     pub(crate) fn open_collaboration(
         &mut self,
         target: crate::collaboration_settings::PlanTarget,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         if self.section == Section::Collaboration {
             self.collaborations_panel
@@ -897,13 +897,13 @@ impl SettingsPage {
         }
     }
 
-    fn collaboration_footer(&self, cx: &App) -> Option<gpui::AnyView> {
+    fn collaboration_footer(&self, cx: &ClientUi) -> Option<Widget> {
         (self.section == Section::Collaboration)
             .then(|| self.collaborations_panel.read(cx).footer())
             .flatten()
     }
 
-    fn open_acp_dialog(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_acp_dialog(&self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         self.acp_panel
             .update(cx, |panel, cx| panel.prepare_to_open(cx));
         let panel = self.acp_panel.clone();
@@ -914,17 +914,17 @@ impl SettingsPage {
                 .title(tr_s!("providers.acp.add_agent"))
                 .content(move |content, _, _| {
                     content
-                        .h(px(crate::overlay::DIALOG_LIST_HEIGHT))
-                        .child(div().size_full().child(panel.clone()))
+                        .height(crate::overlay::DIALOG_LIST_HEIGHT)
+                        .child(block().fill().child(panel.clone()))
                 })
         });
     }
 
-    fn patch(&self, patch: SettingsPatch, cx: &mut Context<Self>) {
+    fn patch(&self, patch: SettingsPatch, cx: &mut ModelCx<Self>) {
         self.dispatch_settings(|store| store.patch_settings(patch), cx);
     }
 
-    fn dispatch_settings(&self, intent: impl FnOnce(&mut WorkspaceStore), cx: &mut Context<Self>) {
+    fn dispatch_settings(&self, intent: impl FnOnce(&mut WorkspaceStore), cx: &mut ModelCx<Self>) {
         self.store.update(cx, |store, cx| {
             intent(store);
             store.local_settings_changed(cx);
@@ -936,23 +936,23 @@ impl SettingsPage {
         id: &'static str,
         overridden: bool,
         patch: SettingsPatch,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         crate::settings_rows::reset_action(
             id,
             overridden,
-            cx.listener(move |this, _, _, cx| this.patch(patch.clone(), cx)),
+            cx.handler(move |this, _, _, cx| this.patch(patch.clone(), cx)),
         )
     }
 
-    fn bool_setting<T: Into<SharedString>, D: Into<SharedString>>(
+    fn bool_setting<T: Into<SmolStr>, D: Into<SmolStr>>(
         &self,
         ids: (&'static str, &'static str),
         labels: (T, D),
         state: (bool, bool),
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
         patch: fn(bool) -> SettingsPatch,
-    ) -> AnyElement {
+    ) -> Widget {
         let (checked, default_checked) = state;
         let reset = self.reset_patch(
             ids.1,
@@ -963,15 +963,15 @@ impl SettingsPage {
         self.toggle_row(ids.0, labels.0, labels.1, checked, reset, cx, patch)
     }
 
-    fn labeled_row<T: Into<SharedString>, D: Into<SharedString>>(
+    fn labeled_row<T: Into<SmolStr>, D: Into<SmolStr>>(
         &self,
         id: &'static str,
         labels: (T, D),
-        reset: impl Into<Option<AnyElement>>,
+        reset: impl Into<Option<Widget>>,
         selector: Option<&'static str>,
-        control: impl FnOnce(&crate::settings_rows::FlipRow, &App) -> AnyElement,
-        cx: &App,
-    ) -> AnyElement {
+        control: impl FnOnce(&crate::settings_rows::FlipRow, &ClientUi) -> Widget,
+        cx: &ClientUi,
+    ) -> Widget {
         let row = self.flip_row(id, cx);
         let body = control(&row, cx);
         let layout = row
@@ -990,7 +990,7 @@ impl SettingsPage {
         row.render(layout)
     }
 
-    fn sync_holds(&mut self, cx: &mut Context<Self>) {
+    fn sync_holds(&mut self, cx: &mut ModelCx<Self>) {
         let archived = self.section == Section::Archived;
         if archived != self.archived_held {
             self.archived_held = archived;
@@ -1026,9 +1026,9 @@ impl SettingsPage {
         self.providers_shown = providers;
     }
 
-    fn confirm_restore(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn confirm_restore(&self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let store = self.store.clone();
-        let page = cx.entity();
+        let page = cx.owner();
         window.confirm_dialog(
             cx,
             ConfirmSpec::new(
@@ -1067,7 +1067,7 @@ impl SettingsPage {
         );
     }
 
-    fn render_content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_content(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> Widget {
         self.leave_inapplicable_section(cx);
         if self.section != Section::ComputerUse {
             self.host_permissions = None;
@@ -1095,7 +1095,7 @@ impl SettingsPage {
                 .update(cx, |panel, _| panel.hide());
         }
         let column = match (unserved, self.section) {
-            (Some(state), _) => v_flex()
+            (Some(state), _) => vstack()
                 .dbg("settings-unserved")
                 .child(crate::typography::secondary(state, true, cx)),
             (None, section) => self.render_section(section, window, cx),
@@ -1105,7 +1105,7 @@ impl SettingsPage {
             column
         } else {
             kids!(
-                v_flex()
+                vstack()
                     .opacity(entering)
                     .gap(cx.theme().tokens.spacing.lg),
                 if !crate::window_seam::compact_for(window.viewport_size().width) =>
@@ -1128,25 +1128,25 @@ impl SettingsPage {
     fn render_section(
         &mut self,
         section: Section,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         match section {
             Section::General => self.render_general(window, cx),
             Section::Threads => self.render_threads(window, cx),
-            Section::ProjectThreadRules => v_flex().children(self.project_rules_editor.clone()),
+            Section::ProjectThreadRules => vstack().children(self.project_rules_editor.clone()),
             Section::SourceControl => self.render_source_control(cx),
-            Section::SourceControlHost => v_flex().children(self.source_control_host.clone()),
+            Section::SourceControlHost => vstack().children(self.source_control_host.clone()),
             Section::Providers => self.render_providers(window, cx),
-            Section::Harness => v_flex().children(self.harness_page.clone()),
+            Section::Harness => vstack().children(self.harness_page.clone()),
             Section::Browser => self.render_browser(cx),
             Section::ComputerUse => self.render_computer_use(cx),
             Section::Control => self.render_control(window, cx),
-            Section::Collaboration => v_flex().child(self.collaborations_panel.clone()),
-            Section::Plugins => v_flex().child(self.plugins_panel.clone()),
-            Section::Remote => v_flex().child(self.connection.clone()),
-            Section::Group => v_flex().child(self.group.clone()),
-            Section::Spaces => v_flex().child(self.spaces.clone()),
+            Section::Collaboration => vstack().child(self.collaborations_panel.clone()),
+            Section::Plugins => vstack().child(self.plugins_panel.clone()),
+            Section::Remote => vstack().child(self.connection.clone()),
+            Section::Group => vstack().child(self.group.clone()),
+            Section::Spaces => vstack().child(self.spaces.clone()),
             Section::Voice => self.render_voice(window, cx),
             Section::Archived => self.render_archived(window, cx),
             Section::Network => self.render_network(cx),
@@ -1157,20 +1157,19 @@ impl SettingsPage {
 
     fn render_content_column(
         &self,
-        column: gpui::Div,
-        scroll: &ScrollHandle,
-        window: &mut Window,
-        cx: &App,
-    ) -> AnyElement {
+        column: crate::scene::Block,
+        scroll: &Scroller,
+        window: &mut Surface,
+        cx: &ClientUi,
+    ) -> Widget {
         let compact = self.window_state.read(cx).compact;
         crate::scroll::page_viewport(
             "settings-scroll-bounce",
             scroll,
-            div()
+            block()
                 .id("settings-scroll")
                 .grow_min_h()
                 .overflow_y_scroll()
-                .lock_scroll_axis()
                 .track_scroll(scroll)
                 .child(crate::settings_rows::content_column(
                     column,
@@ -1180,54 +1179,54 @@ impl SettingsPage {
                     cx,
                 )),
         )
-        .into_any_element()
+        .widget()
     }
 
-    fn permissions_group(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let column = v_flex().child(crate::material::group_caption(
+    fn permissions_group(&mut self, cx: &mut ModelCx<Self>) -> Widget {
+        let column = vstack().child(crate::material::group_caption(
             tr!("computer_use.permissions_section"),
             cx,
         ));
         if self.capabilities.can_manage_local_permissions()
             && let Some(rows) = self.local_permission_rows()
         {
-            return column.child(rows).into_any_element();
+            return column.child(rows).widget();
         }
         let rows = self.host_permissions.get_or_insert_with(|| {
-            cx.new(|cx| crate::host_permissions::HostPermissions::new(self.store.clone(), cx))
+            cx.model(|cx| crate::host_permissions::HostPermissions::new(self.store.clone(), cx))
         });
-        column.child(rows.clone()).into_any_element()
+        column.child(rows.clone()).widget()
     }
 
     #[cfg(all(feature = "local-permissions", target_os = "macos"))]
-    fn local_permission_rows(&self) -> Option<AnyElement> {
+    fn local_permission_rows(&self) -> Option<Widget> {
         self.local_permissions
             .clone()
-            .map(gpui::IntoElement::into_any_element)
+            .map(crate::scene::IntoWidget::widget)
     }
 
     #[cfg(not(all(feature = "local-permissions", target_os = "macos")))]
-    fn local_permission_rows(&self) -> Option<AnyElement> {
+    fn local_permission_rows(&self) -> Option<Widget> {
         None
     }
 
     fn manage_source_control_host(
         &mut self,
         host: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let store = self.store.clone();
-        let editor = cx.new(|cx| {
+        let editor = cx.model(|cx| {
             crate::source_control_settings::HostEditor::new(store, host, false, true, window, cx)
         });
         self.source_control_host_subscription = Some(cx.subscribe(
             &editor,
-            |this, _, _: &gpui::DismissEvent, cx| {
+            |this, _, _: &crate::scene::Dismiss, cx| {
                 this.window_state.update(cx, |state, cx| state.back(cx));
                 this.section = Section::SourceControl;
                 this.source_control_host = None;
-                cx.notify();
+                cx.changed();
             },
         ));
         self.source_control_host = Some(editor);
@@ -1238,10 +1237,10 @@ impl SettingsPage {
                 cx,
             )
         });
-        cx.notify();
+        cx.changed();
     }
 
-    fn render_source_control(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_source_control(&mut self, cx: &mut ModelCx<Self>) -> crate::scene::Block {
         let remove_credits = self.store.read(cx).settings().remove_agent_credits_on_merge;
         let row = self.bool_setting(
             ("remove-agent-credits", "reset-remove-agent-credits"),
@@ -1254,10 +1253,10 @@ impl SettingsPage {
             SettingsPatch::RemoveAgentCreditsOnMerge,
         );
         kids!(
-            v_flex().gap(crate::material::section_gap(cx)),
+            vstack().gap(crate::material::section_gap(cx)),
             self.source_control_panel.clone(),
             kids!(
-                v_flex(),
+                vstack(),
                 crate::material::group_caption(tr!("source_control.merge_section"), cx,),
                 crate::material::group(cx).child(row)
             )
@@ -1268,29 +1267,29 @@ impl SettingsPage {
     fn toggle_row(
         &self,
         id: &'static str,
-        title: impl Into<SharedString>,
-        desc: impl Into<SharedString>,
+        title: impl Into<SmolStr>,
+        desc: impl Into<SmolStr>,
         checked: bool,
-        reset: impl Into<Option<AnyElement>>,
-        cx: &mut Context<Self>,
+        reset: impl Into<Option<Widget>>,
+        cx: &mut ModelCx<Self>,
         patch: fn(bool) -> SettingsPatch,
-    ) -> AnyElement {
+    ) -> Widget {
         let compact = self.window_state.read(cx).compact;
         ToggleRow::new(
             id,
             title,
             checked,
             compact,
-            cx.listener(move |this, checked: &bool, _, cx| {
+            cx.handler(move |this, checked: &bool, _, cx| {
                 this.patch(patch(*checked), cx);
             }),
         )
         .description(desc)
         .reset(reset)
-        .into_any_element()
+        .widget()
     }
 
-    fn theme_row(&self, mode: ThemeMode, cx: &mut Context<Self>) -> AnyElement {
+    fn theme_row(&self, mode: ThemeMode, cx: &mut ModelCx<Self>) -> Widget {
         let label = match mode {
             ThemeMode::System => tr!("settings.theme.system"),
             ThemeMode::Light => tr!("settings.theme.light"),
@@ -1328,7 +1327,7 @@ impl SettingsPage {
         .render_with(self.flip_row("theme-dropdown", cx), cx)
     }
 
-    fn language_row(&self, language: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
+    fn language_row(&self, language: Option<&str>, cx: &mut ModelCx<Self>) -> Widget {
         let selected = language.map(str::to_owned);
         let label = match language {
             Some(LANGUAGE_ENGLISH) => tr!("settings.language.english"),
@@ -1369,9 +1368,9 @@ impl SettingsPage {
     pub(crate) fn render_compact_section(
         &mut self,
         destination: crate::window_state::Destination,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         if destination == crate::window_state::Destination::SettingsSection
             && self.window_state.read(cx).destination()
                 == crate::window_state::Destination::SettingsThreadRules
@@ -1423,7 +1422,7 @@ impl SettingsPage {
                     .collaborations_panel
                     .update(cx, |panel, cx| panel.render_list(window, cx));
                 return self.render_content_column(
-                    v_flex().child(list),
+                    vstack().child(list),
                     &self.content_scroll,
                     window,
                     cx,
@@ -1436,23 +1435,23 @@ impl SettingsPage {
         }
         let content = self.render_content(window, cx);
         kids!(
-            v_flex().grow_min_h().w_full(),
+            vstack().grow_min_h().fill_width(),
             content,
             ..self.collaboration_footer(cx)
         )
-        .into_any_element()
+        .widget()
     }
 }
 
-impl Render for SettingsPage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for SettingsPage {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         self.leave_inapplicable_section(cx);
         let narrow = crate::window_seam::compact_for(window.viewport_size().width);
         kids!(
-            gpui_base::h_flex().size_full().items_start().fg(cx),
+            crate::scene::hstack().fill().items_start().fg(cx),
             if !narrow => self.render_nav(None, cx),
             kids!(
-                v_flex().grow_min().h_full(),
+                vstack().grow_min().fill_height(),
                 if narrow => self.section_menu(cx),
                 self.render_content(window, cx),
                 ..self.collaboration_footer(cx)

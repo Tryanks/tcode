@@ -62,9 +62,9 @@ impl TimelineView {
         run: &[&TimelineEntry],
         cwd: &Path,
         live_reasoning_id: Option<&str>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let first = run[0];
         let key = key(first);
         let open_key = format!("tool-{key}");
@@ -137,7 +137,7 @@ impl TimelineView {
         super::copy(&mut copy_items, "chat.copy_text", &copy);
         let detail = match window::fold(&self.motion, &key, open, window, cx) {
             Some(shown) => {
-                let rows: Vec<AnyElement> = run
+                let rows: Vec<Widget> = run
                     .iter()
                     .enumerate()
                     .map(|(index, entry)| {
@@ -159,11 +159,7 @@ impl TimelineView {
                     .collect();
                 window::Detail::Fold(
                     shown,
-                    v_flex()
-                        .full_min()
-                        .gap_1()
-                        .children(rows)
-                        .into_any_element(),
+                    vstack().full_min().gap(4.0).children(rows).widget(),
                     run.len() as u64,
                 )
             }
@@ -185,22 +181,22 @@ impl TimelineView {
                 motion: self.motion.clone(),
             },
             detail,
-            cx.listener(move |this, _, _, cx| {
+            cx.handler(move |this, _, _, cx| {
                 if !this.expanded.remove(&open_key) {
                     this.expanded.insert(open_key.clone());
                 }
                 this.remeasure_activity(turn, &first_id, cx);
-                cx.notify();
+                cx.changed();
             }),
             cx,
         );
-        v_flex()
+        vstack()
             .full_min()
-            .gap_1()
+            .gap(4.0)
             .child(toggle)
             .when_some(shot, |run, shot| {
-                run.child(gpui_base::h_flex().pl(gpui::px(30.)).child(shot))
+                run.child(crate::scene::hstack().pad_left(30.).child(shot))
             })
-            .into_any_element()
+            .widget()
     }
 }

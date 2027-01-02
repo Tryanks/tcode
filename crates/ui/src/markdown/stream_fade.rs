@@ -2,7 +2,7 @@ use std::{collections::HashMap, ops::Range, rc::Rc, time::Duration};
 
 use crate::motion::Instant;
 
-use gpui::HighlightStyle;
+use crate::scene::RunStyle;
 
 use super::nodes::{BlockNode, SegmentKind};
 
@@ -22,7 +22,7 @@ pub(super) type Fades = Vec<(Range<usize>, f32)>;
 
 fn opacity(elapsed: Duration) -> f32 {
     let progress = |over: Duration| (elapsed.as_secs_f32() / over.as_secs_f32()).min(1.);
-    let ease = gpui_base::animation::ease_out_cubic;
+    let ease = |t: f32| 1. - (1. - t).powi(3);
     WORD_QUICK_SHARE * ease(progress(WORD_QUICK))
         + (1. - WORD_QUICK_SHARE) * ease(progress(WORD_SETTLE))
 }
@@ -276,36 +276,49 @@ pub(super) fn on_chars(text: &str, fades: Fades) -> Fades {
 }
 
 pub(super) fn fade_highlights(
-    highlights: &[(Range<usize>, HighlightStyle)],
+    highlights: &[(Range<usize>, RunStyle)],
     fades: &[(Range<usize>, f32)],
-) -> Vec<(Range<usize>, HighlightStyle)> {
-    let fades = fades.iter().map(|(range, fade_out)| {
-        (
-            range.clone(),
-            HighlightStyle {
-                fade_out: Some(*fade_out),
-                ..Default::default()
-            },
-        )
-    });
-    let mut combined: Vec<_> =
-        gpui::combine_highlights(highlights.iter().cloned(), fades).collect();
-    for (_, style) in &mut combined {
-        let Some(fade_out) = style.fade_out else {
-            continue;
-        };
-        for color in [
-            style.background_color.as_mut(),
-            style.underline.as_mut().and_then(|u| u.color.as_mut()),
-            style.strikethrough.as_mut().and_then(|s| s.color.as_mut()),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            color.fade_out(fade_out);
+) -> Vec<(Range<usize>, RunStyle)> {
+    fn at<T: Copy>(runs: &mut &[(Range<usize>, T)], pos: usize) -> (Option<T>, usize) {
+        while let Some(((range, value), rest)) = runs.split_first() {
+            if range.start > pos {
+                return (None, range.start);
+            }
+            if range.end > pos {
+                return (Some(*value), range.end);
+            }
+            *runs = rest;
         }
+        (None, usize::MAX)
     }
-    combined
+
+    let mut text = highlights;
+    let mut opacity = fades;
+    let mut output: Vec<(Range<usize>, RunStyle)> = Vec::with_capacity(text.len() + opacity.len());
+    let mut start = 0;
+    loop {
+        let (style, text_end) = at(&mut text, start);
+        let (fade, fade_end) = at(&mut opacity, start);
+        let end = text_end.min(fade_end);
+        if end == usize::MAX {
+            return output;
+        }
+        if style.is_some() || fade.is_some() {
+            let mut style = style.unwrap_or_default();
+            if let Some(fade) = fade {
+                style.alpha = Some(((1. - fade.clamp(0., 1.)) * 255.).round() as u8);
+            }
+            if let Some((previous, value)) = output.last_mut()
+                && previous.end == start
+                && *value == style
+            {
+                previous.end = end;
+            } else {
+                output.push((start..end, style));
+            }
+        }
+        start = end;
+    }
 }
 
 pub(super) fn surround_opacity(fades: &[(Range<usize>, f32)], len: usize) -> f32 {

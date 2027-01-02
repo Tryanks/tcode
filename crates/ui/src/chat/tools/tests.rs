@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
+use crate::session::Model;
+use crate::test_frames::Driver;
 use agent::test_support::{ev, item};
-use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, px};
+use fuju::Modifiers;
 use tcode_core::session::TimelineEntry;
 
 use super::activity;
@@ -12,18 +14,18 @@ use crate::window_state::WindowState;
 
 struct ToolThread {
     live: LiveHost,
-    chat: Entity<ChatView>,
+    chat: Model<ChatView>,
     scripts: tcode_runtime::app::Scripts,
     scripted: Option<crate::chat::tests::ScriptedHandles>,
 }
 
 impl ToolThread {
-    fn open<'a>(cx: &'a mut TestAppContext, log: &str) -> (Self, &'a mut VisualTestContext) {
+    fn open<'a>(cx: &'a mut Driver, log: &str) -> (Self, &'a mut Driver) {
         use tcode_core::project::SessionMeta;
         use tcode_services::store::Mutation;
 
-        cx.update(crate::markdown::init);
-        cx.update(|cx| cx.set_reduce_motion(true));
+        cx.with_client(crate::markdown::init);
+        cx.set_reduce_motion(true);
         let scripts = tcode_runtime::app::Scripts::default();
         let services = tcode_runtime::pipe::HostServices {
             provider_launcher: scripts.launcher(),
@@ -51,7 +53,7 @@ impl ToolThread {
                         .unwrap_or(false)
             })
         });
-        let window_state = cx.new(|_| WindowState::default());
+        let window_state = cx.model(|_| WindowState::default());
         let (chat, cx) = crate::chat::tests::add_chat_window_hosting_dialogs(cx, |window, cx| {
             ChatView::new(store, window_state, Some(session_id), window, cx)
         });
@@ -68,7 +70,7 @@ impl ToolThread {
         )
     }
 
-    fn entry(&self, id: &str, cx: &mut VisualTestContext) -> Arc<TimelineEntry> {
+    fn entry(&self, id: &str, cx: &mut Driver) -> Arc<TimelineEntry> {
         self.live
             .store
             .read_with(cx, |store, cx| {
@@ -85,13 +87,13 @@ impl ToolThread {
             .unwrap_or_else(|| panic!("no entry {id}"))
     }
 
-    fn verb(&self, id: &str, cx: &mut VisualTestContext) -> Option<String> {
+    fn verb(&self, id: &str, cx: &mut Driver) -> Option<String> {
         let entry = self.entry(id, cx);
         let item = activity(&entry, false, std::path::Path::new("/home/user/project"));
         item.header.verb_text(item.status).map(|v| v.to_string())
     }
 
-    fn standing(&self, id: &str, cx: &mut VisualTestContext) -> crate::store::SubThreadState {
+    fn standing(&self, id: &str, cx: &mut Driver) -> crate::store::SubThreadState {
         let entry = self.entry(id, cx);
         self.chat.read_with(cx, |chat, cx| {
             chat.timeline
@@ -102,7 +104,7 @@ impl ToolThread {
         })
     }
 
-    fn open_work_log(&self, first: &str, cx: &mut VisualTestContext) {
+    fn open_work_log(&self, first: &str, cx: &mut Driver) {
         click(cx, &format!("worklog-header-0-{first}"));
     }
 
@@ -111,7 +113,7 @@ impl ToolThread {
         text: &str,
         events: Vec<agent::AgentEvent>,
         last: &str,
-        cx: &mut VisualTestContext,
+        cx: &mut Driver,
     ) {
         let store = self.live.store.clone();
         let thread = store
@@ -153,17 +155,17 @@ impl ToolThread {
         self.scripted = Some((commands, sender));
     }
 
-    fn shutdown(self, cx: &mut VisualTestContext) {
+    fn shutdown(self, cx: &mut Driver) {
         self.live.shutdown(cx);
     }
 }
 
-fn click(cx: &mut VisualTestContext, selector: &str) {
-    click_draw(cx, selector.to_owned().leak());
+fn click(cx: &mut Driver, selector: &str) {
+    click_draw(cx, selector);
 }
 
-fn shows(cx: &mut VisualTestContext, selector: &str) -> bool {
-    cx.debug_bounds(selector.to_owned().leak()).is_some()
+fn shows(cx: &mut Driver, selector: &str) -> bool {
+    cx.bounds(selector).is_some()
 }
 
 fn numbered(lines: usize) -> String {
@@ -185,25 +187,28 @@ fn shell_log(id: &str, lines: usize) -> String {
     )
 }
 
-fn copied_between(
-    from_bounds: gpui::Bounds<gpui::Pixels>,
-    to_bounds: gpui::Bounds<gpui::Pixels>,
-    cx: &mut VisualTestContext,
-) -> String {
-    let from = from_bounds.origin + gpui::point(px(1.), px(1.));
-    let to = to_bounds.bottom_right() - gpui::point(px(1.), px(1.));
-    cx.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::default());
-    cx.simulate_mouse_move(to, Some(gpui::MouseButton::Left), Modifiers::default());
-    cx.simulate_mouse_up(to, gpui::MouseButton::Left, Modifiers::default());
+fn copied_between(from_bounds: fuju::Rect, to_bounds: fuju::Rect, cx: &mut Driver) -> String {
+    let from = from_bounds.origin() + fuju::Point::new(1., 1.);
+    let to = to_bounds.bottom_right() - fuju::Point::new(1., 1.);
+    cx.press(
+        from,
+        crate::scene::PointerButton::Primary,
+        Modifiers::default(),
+    );
+    cx.move_to(to, Modifiers::default());
+    cx.release(
+        to,
+        crate::scene::PointerButton::Primary,
+        Modifiers::default(),
+    );
     draw_settled(cx);
-    cx.dispatch_action(gpui_base::input::Copy);
-    cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
-        .unwrap_or_default()
+    cx.dispatch_action(crate::widgets::input::Copy);
+    cx.clipboard_text().unwrap_or_default()
 }
 
-fn copied_output(id: &str, cx: &mut VisualTestContext) -> String {
+fn copied_output(id: &str, cx: &mut Driver) -> String {
     let output = cx
-        .debug_bounds(format!("command-output-{id}").leak())
+        .bounds(&format!("command-output-{id}"))
         .expect("the output's grid");
     copied_between(output, output, cx)
 }
@@ -224,8 +229,9 @@ fn turn_events(prompt: &str, body: impl IntoIterator<Item = agent::AgentEvent>) 
         .join("\n")
 }
 
-#[gpui::test]
-fn a_call_whose_work_goes_on_in_the_background_says_so_until_it_ends(cx: &mut TestAppContext) {
+#[test]
+fn a_call_whose_work_goes_on_in_the_background_says_so_until_it_ends() {
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::store::SubThreadState;
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let (waited, ag, command, ended) = (
@@ -280,8 +286,9 @@ fn a_call_whose_work_goes_on_in_the_background_says_so_until_it_ends(cx: &mut Te
     thread.shutdown(cx);
 }
 
-#[gpui::test]
-fn a_shortened_output_loads_whole_when_asked(cx: &mut TestAppContext) {
+#[test]
+fn a_shortened_output_loads_whole_when_asked() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let output = format!(
         "header{}\n{}",
@@ -308,13 +315,14 @@ fn a_shortened_output_loads_whole_when_asked(cx: &mut TestAppContext) {
     thread
         .live
         .driver
-        .settle_until(cx, "the whole output", |cx| cx.debug_bounds(more).is_some());
+        .settle_until(cx, "the whole output", |cx| cx.bounds(more).is_some());
     assert!(!shows(cx, "load-output-long"));
     thread.shutdown(cx);
 }
 
-#[gpui::test]
-fn a_long_command_shows_its_last_lines(cx: &mut TestAppContext) {
+#[test]
+fn a_long_command_shows_its_last_lines() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     assert!(numbered(300).len() > tcode_protocol::OUTPUT_PREVIEW_BYTES);
     let (mut thread, cx) = ToolThread::open(cx, &shell_log("count", 300));
@@ -335,22 +343,23 @@ fn a_long_command_shows_its_last_lines(cx: &mut TestAppContext) {
     thread.shutdown(cx);
 }
 
-#[gpui::test]
-fn a_shortened_commands_output_is_copied_and_saved_whole(cx: &mut TestAppContext) {
+#[test]
+fn a_shortened_commands_output_is_copied_and_saved_whole() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let lines = 25_000;
     let (mut thread, cx) = ToolThread::open(cx, &shell_log("long", lines));
     thread.open_work_log("long", cx);
-    let header = cx.debug_bounds("activity-row-long").expect("the window");
-    let open_menu = |cx: &mut VisualTestContext| {
-        cx.simulate_mouse_down(
+    let header = cx.bounds("activity-row-long").expect("the window");
+    let open_menu = |cx: &mut Driver| {
+        cx.press(
             header.center(),
-            gpui::MouseButton::Right,
+            crate::scene::PointerButton::Secondary,
             Modifiers::default(),
         );
-        cx.simulate_mouse_up(
+        cx.release(
             header.center(),
-            gpui::MouseButton::Right,
+            crate::scene::PointerButton::Secondary,
             Modifiers::default(),
         );
         draw_settled(cx);
@@ -362,9 +371,7 @@ fn a_shortened_commands_output_is_copied_and_saved_whole(cx: &mut TestAppContext
         .live
         .driver
         .settle_until(cx, "the whole output copied", |cx| {
-            cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
-                .as_deref()
-                == Some(whole.as_str())
+            cx.clipboard_text().as_deref() == Some(whole.as_str())
         });
 
     open_menu(cx);
@@ -372,9 +379,9 @@ fn a_shortened_commands_output_is_copied_and_saved_whole(cx: &mut TestAppContext
     thread
         .live
         .driver
-        .settle_until(cx, "the save panel", |cx| cx.did_prompt_for_new_path());
+        .settle_until(cx, "the save panel", |cx| cx.saving());
     let destination = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-    cx.simulate_new_path_selection(|_| Some(destination.clone()));
+    cx.choose_destination(destination.clone());
     thread
         .live
         .driver
@@ -385,8 +392,9 @@ fn a_shortened_commands_output_is_copied_and_saved_whole(cx: &mut TestAppContext
     thread.shutdown(cx);
 }
 
-#[gpui::test]
-fn a_selection_runs_from_a_reply_through_a_visualization(cx: &mut TestAppContext) {
+#[test]
+fn a_selection_runs_from_a_reply_through_a_visualization() {
+    let cx = &mut crate::test_frames::Driver::new();
     let html = "<p>Build <a href=\"https://example.com\">status</a> <b>green</b></p>\
                 <table><tr><th>Step</th><th>Took</th></tr>\
                 <tr><td>Compile</td><td>41 s</td></tr></table>";
@@ -404,8 +412,8 @@ fn a_selection_runs_from_a_reply_through_a_visualization(cx: &mut TestAppContext
         ],
     );
     let (thread, cx) = ToolThread::open(cx, &log);
-    let reply = cx.debug_bounds("markdown-block-0").expect("the reply");
-    let page = cx.debug_bounds("visualize-page-page").expect("the page");
+    let reply = cx.bounds("markdown-block-0").expect("the reply");
+    let page = cx.bounds("visualize-page-page").expect("the page");
     assert_eq!(
         copied_between(reply, page, cx),
         "The run:\nBuild status green\nStep\tTook\nCompile\t41 s"
@@ -413,8 +421,9 @@ fn a_selection_runs_from_a_reply_through_a_visualization(cx: &mut TestAppContext
     thread.shutdown(cx);
 }
 
-#[gpui::test]
-fn computer_and_preview_calls_keep_separate_windows_and_screenshots(cx: &mut TestAppContext) {
+#[test]
+fn computer_and_preview_calls_keep_separate_windows_and_screenshots() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let (thread, cx) = ToolThread::open(cx, include_str!("fixtures/run.jsonl"));
     let observe = "toolu_010000000000000000000041:toolu_010000000000000000000042";
@@ -442,8 +451,9 @@ fn computer_and_preview_calls_keep_separate_windows_and_screenshots(cx: &mut Tes
     thread.shutdown(cx);
 }
 
-#[gpui::test]
-fn a_failed_desktop_step_shows_its_message_on_its_own_row(cx: &mut TestAppContext) {
+#[test]
+fn a_failed_desktop_step_shows_its_message_on_its_own_row() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale = crate::settings::TestLocaleGuard::acquire();
     let output = [
         r#"{"outcome":"didnt","state_id":"S2","steps":[{"delivery":"ax","outcome":"worked"},"#,
@@ -469,8 +479,8 @@ fn a_failed_desktop_step_shows_its_message_on_its_own_row(cx: &mut TestAppContex
     click(cx, "activity-row-run-act");
     click(cx, "activity-row-act");
     let [worked, failed, not_run] = [0, 1, 2].map(|step| {
-        let selector = format!("tool-step-act-{step}").leak();
-        cx.debug_bounds(selector).expect("a step").size.height
+        let selector = &format!("tool-step-act-{step}");
+        cx.bounds(selector).expect("a step").height
     });
     assert!(failed > worked && failed > not_run);
     thread.shutdown(cx);

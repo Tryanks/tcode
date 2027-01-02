@@ -209,14 +209,14 @@ impl TimelineView {
         &self,
         turn: usize,
         run: &[&TimelineEntry],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let calls: Vec<(&TimelineEntry, Outbound<'_>)> = run
             .iter()
             .filter_map(|entry| Some((*entry, threads::outbound(entry)?)))
             .collect();
-        let rows: Vec<AnyElement> = calls
+        let rows: Vec<Widget> = calls
             .iter()
             .map(|(entry, call)| {
                 let row = self.outbound(turn, entry, call, window, cx);
@@ -224,7 +224,7 @@ impl TimelineView {
             })
             .collect();
         let mut rows = rows.into_iter();
-        let mut items: Vec<AnyElement> = Vec::new();
+        let mut items: Vec<Widget> = Vec::new();
         let mut start = 0;
         while start < calls.len() {
             let sends = calls[start..]
@@ -241,16 +241,16 @@ impl TimelineView {
                 start += step;
             }
         }
-        v_flex().w_full().gap_2().children(items).into_any_element()
+        vstack().fill_width().gap(8.0).children(items).widget()
     }
 
     fn collapsed_sends(
         &self,
         turn: usize,
         calls: &[(&TimelineEntry, Outbound<'_>)],
-        rows: Vec<AnyElement>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        rows: Vec<Widget>,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let first = calls[0].0;
         let key = format!("outbound-run-{}", first.id);
         let states: Vec<SendState> = calls
@@ -285,13 +285,13 @@ impl TimelineView {
         )
     }
 
-    fn toggler(&self, turn: usize, key: String, cx: &mut Context<Self>) -> event_card::Toggle {
-        Rc::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+    fn toggler(&self, turn: usize, key: String, cx: &mut ModelCx<Self>) -> event_card::Toggle {
+        Rc::new(cx.handler(move |this, _: &Activation, _, cx| {
             this.toggle_expanded(turn, &key, cx);
         }))
     }
 
-    pub(super) fn states(&self, call: &Outbound<'_>, cx: &App) -> Vec<SendState> {
+    pub(super) fn states(&self, call: &Outbound<'_>, cx: &ClientUi) -> Vec<SendState> {
         let store = self.workspace_store.read(cx);
         call.targets
             .iter()
@@ -308,7 +308,13 @@ impl TimelineView {
             .collect()
     }
 
-    fn target_title(&self, key: String, call: &Outbound<'_>, target: &Target, cx: &App) -> Title {
+    fn target_title(
+        &self,
+        key: String,
+        call: &Outbound<'_>,
+        target: &Target,
+        cx: &ClientUi,
+    ) -> Title {
         let named = self.named_thread(&target.thread_id, call.machine, target.title.as_deref(), cx);
         Title {
             key,
@@ -324,7 +330,7 @@ impl TimelineView {
         entry: &TimelineEntry,
         target: &Target,
         state: &SendState,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<Phrase> {
         let store = self.workspace_store.read(cx);
         let harness = match call.machine {
@@ -354,8 +360,8 @@ impl TimelineView {
         turn: usize,
         entry: &TimelineEntry,
         call: &Outbound<'_>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> OutboundRow {
         let id = &entry.id;
         let key = format!("outbound-{id}");
@@ -370,7 +376,7 @@ impl TimelineView {
             tone: Some(StatusTone::Danger),
         });
         let count = call.targets.len();
-        let titles = |cx: &App| -> Vec<Title> {
+        let titles = |cx: &ClientUi| -> Vec<Title> {
             call.targets
                 .iter()
                 .enumerate()
@@ -432,7 +438,7 @@ impl TimelineView {
                         .selectable(true)
                         .compact_headings(true)
                         .image_host(self.workspace_store.read(cx).image_host())
-                        .into_any_element()
+                        .widget()
                 });
                 let attachments = expanded
                     .then(|| self.attachment_strip(&key, &call.attachments, cx))

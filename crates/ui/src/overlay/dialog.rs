@@ -1,11 +1,12 @@
 use crate::ui_prelude::*;
 use std::rc::Rc;
 
-use gpui::{Bounds, ClickEvent, FocusHandle, RenderOnce, StyleRefinement, WeakFocusHandle};
-use gpui_base::motion::{Interpolate as _, PresenceSample};
+use crate::motion::{Interpolate as _, PresenceSample};
+use crate::scene::{Activation, Control, Skin};
+use crate::session::{Focus, WeakFocus};
+use fuju::Rect;
 
 use crate::{motion, motion::PresencePhase, widgets::Button, widgets::ButtonVariant};
-use gpui_base::StyledExt as _;
 
 use super::OverlayExt as _;
 
@@ -14,9 +15,9 @@ const DIALOG_WIDE_WIDTH: f32 = 640.;
 
 pub(crate) const DIALOG_LIST_HEIGHT: f32 = 456.;
 
-type Decision = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) -> bool>;
-type Closed = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
-type ContentBuilder = Rc<dyn Fn(DialogContent, &mut Window, &mut App) -> DialogContent>;
+type Decision = Rc<dyn Fn(&Activation, &mut Surface, &mut ClientUi) -> bool>;
+type Closed = Rc<dyn Fn(&Activation, &mut Surface, &mut ClientUi)>;
+type ContentBuilder = Rc<dyn Fn(DialogContent, &mut Surface, &mut ClientUi) -> DialogContent>;
 
 pub(super) struct ActiveDialog {
     pub id: usize,
@@ -27,26 +28,26 @@ pub(super) struct ActiveDialog {
 }
 
 pub(super) struct DialogFocus {
-    pub handle: FocusHandle,
-    pub previous: Option<WeakFocusHandle>,
+    pub handle: Focus,
+    pub previous: Option<WeakFocus>,
 }
 
 impl DialogFocus {
-    pub fn take(window: &mut Window, cx: &mut App) -> Self {
+    pub fn take(window: &mut Surface, cx: &mut ClientUi) -> Self {
         let previous = window.focused(cx).map(|focus| focus.downgrade());
         let handle = cx.focus_handle();
         handle.focus(window, cx);
         Self { handle, previous }
     }
 
-    pub fn restore(&self, window: &mut Window, cx: &mut App) {
+    pub fn restore(&self, window: &mut Surface, cx: &mut ClientUi) {
         if !self.handle.contains_focused(window, cx) {
             return;
         }
         if let Some(previous) = self
             .previous
             .as_ref()
-            .and_then(WeakFocusHandle::upgrade)
+            .and_then(WeakFocus::upgrade)
             .filter(|focus| focus.is_rendered(window))
         {
             previous.focus(window, cx);
@@ -61,7 +62,7 @@ impl DialogFocus {
     }
 }
 
-type PageOrigin = (Bounds<Pixels>, Pixels);
+type PageOrigin = (Rect, f32);
 
 pub(crate) struct PageDialog<K> {
     page: K,
@@ -74,9 +75,9 @@ impl<K: Copy + Eq> PageDialog<K> {
         slot: &mut Option<Self>,
         page: Option<K>,
         origin: Option<PageOrigin>,
-        window: &mut Window,
-        cx: &mut App,
-        close: impl Fn(&mut App) + 'static,
+        window: &mut Surface,
+        cx: &mut ClientUi,
+        close: impl Fn(&mut ClientUi) + 'static,
     ) -> Option<(K, Dialog)> {
         let presence = motion::appear("page-dialog", page.is_some(), window, cx);
         let topmost = !super::dialog_open(window, cx);
@@ -86,11 +87,13 @@ impl<K: Copy + Eq> PageDialog<K> {
                 origin,
                 focus: DialogFocus::take(window, cx),
             });
-            if topmost
-                && !gpui_base::GlobalState::is_in_deferred_context(cx)
-                && (active.page != page || !active.focus.handle.contains_focused(window, cx))
-            {
-                active.focus.handle.focus(window, cx);
+            if topmost && !active.focus.handle.contains_focused(window, cx) {
+                let focus = active.focus.handle.clone();
+                cx.after_requests(move |w, cx| {
+                    if focus.is_rendered(w) && !focus.contains_focused(w, cx) {
+                        focus.focus(w, cx);
+                    }
+                });
             }
             if active.page != page || presence.phase == PresencePhase::Present {
                 active.origin = origin;
@@ -103,9 +106,9 @@ impl<K: Copy + Eq> PageDialog<K> {
             }
         }
         let active = slot.as_ref()?;
-        let base = gpui_base::Dialog::new(cx).request_close(move |_, _, cx| close(cx));
+
         let dialog = Dialog {
-            base: DialogBase::Dialog(base),
+            close: Rc::new(move |_, cx| close(cx)),
             origin: active.origin,
             ..Dialog::new(cx)
         }
@@ -117,12 +120,12 @@ impl<K: Copy + Eq> PageDialog<K> {
     }
 }
 
-pub type DialogBuilder = Rc<dyn Fn(Dialog, &mut Window, &mut App) -> Dialog>;
+pub type DialogBuilder = Rc<dyn Fn(Dialog, &mut Surface, &mut ClientUi) -> Dialog>;
 
 #[derive(Clone)]
 pub struct DialogButtons {
-    ok_text: Option<SharedString>,
-    cancel_text: Option<SharedString>,
+    ok_text: Option<SmolStr>,
+    cancel_text: Option<SmolStr>,
     ok_variant: ButtonVariant,
     show_cancel: bool,
     on_ok: Decision,
@@ -148,91 +151,94 @@ impl Default for DialogButtons {
 }
 
 impl DialogButtons {
-    crate::builders!(into into => pub ok_text(impl Into<SharedString>), pub cancel_text(impl Into<SharedString>));
+    crate::builders!(into into => pub ok_text(impl Into<SmolStr>), pub cancel_text(impl Into<SmolStr>));
     crate::builders!(val => pub ok_variant(ButtonVariant), pub show_cancel(bool));
     fn on_ok(
         mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static,
+        handler: impl Fn(&Activation, &mut Surface, &mut ClientUi) -> bool + 'static,
     ) -> Self {
         self.on_ok = Rc::new(handler);
         self
     }
     fn on_cancel(
         mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static,
+        handler: impl Fn(&Activation, &mut Surface, &mut ClientUi) -> bool + 'static,
     ) -> Self {
         self.on_cancel = Rc::new(handler);
         self
     }
 }
 
-#[derive(IntoElement)]
 pub struct DialogContent {
-    base: gpui::Div,
-    children: Vec<AnyElement>,
+    base: crate::scene::Block,
+    children: Vec<Widget>,
 }
 
 impl DialogContent {
     fn new() -> Self {
         Self {
-            base: div(),
+            base: block(),
             children: Vec::new(),
         }
     }
 }
 
-impl ParentElement for DialogContent {
-    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
-        self.children.extend(elements);
+impl Container for DialogContent {
+    fn children_mut(&mut self) -> &mut Vec<crate::scene::Widget> {
+        &mut self.children
     }
 }
 
-impl Styled for DialogContent {
-    fn style(&mut self) -> &mut StyleRefinement {
+impl Decorate for DialogContent {
+    fn style(&mut self) -> &mut Skin {
         self.base.style()
     }
 }
 
-impl RenderOnce for DialogContent {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        self.base.flex_auto().min_h_0().children(self.children)
+impl Control for DialogContent {
+    fn compose(self, _: &mut Surface, _: &mut ClientUi) -> impl IntoWidget {
+        self.base
+            .flex_grow(1.)
+            .flex_shrink(1.)
+            .basis(crate::scene::Length::Auto)
+            .min_height(0.0)
+            .children(self.children)
     }
 }
 
-#[derive(IntoElement)]
 pub struct DialogActions {
-    style: StyleRefinement,
-    leading: Vec<AnyElement>,
-    children: Vec<AnyElement>,
+    style: Skin,
+    leading: Vec<Widget>,
+    children: Vec<Widget>,
 }
 
 impl DialogActions {
     pub fn new() -> Self {
         Self {
-            style: StyleRefinement::default(),
+            style: Skin::default(),
             leading: Vec::new(),
             children: Vec::new(),
         }
     }
 
-    pub fn leading(mut self, children: impl IntoIterator<Item = impl IntoElement>) -> Self {
+    pub fn leading(mut self, children: impl IntoIterator<Item = impl IntoWidget>) -> Self {
         self.leading
-            .extend(children.into_iter().map(IntoElement::into_any_element));
+            .extend(children.into_iter().map(IntoWidget::widget));
         self
     }
 
-    pub fn cancel(self, id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+    pub fn cancel(self, id: impl Into<ViewKey>, label: impl Into<SmolStr>) -> Self {
         self.child(
             Button::new(id)
                 .label(label)
-                .on_click(|_, window, cx| window.close_dialog(cx)),
+                .on_activate(|_, window, cx| window.close_dialog(cx)),
         )
     }
 
     pub fn cancel_primary(
-        cancel_id: impl Into<ElementId>,
-        cancel_label: impl Into<SharedString>,
-        primary: impl IntoElement,
+        cancel_id: impl Into<ViewKey>,
+        cancel_label: impl Into<SmolStr>,
+        primary: impl IntoWidget,
     ) -> Self {
         Self::new().cancel(cancel_id, cancel_label).child(primary)
     }
@@ -244,86 +250,44 @@ impl Default for DialogActions {
     }
 }
 
-impl ParentElement for DialogActions {
-    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
-        self.children.extend(elements);
+impl Container for DialogActions {
+    fn children_mut(&mut self) -> &mut Vec<crate::scene::Widget> {
+        &mut self.children
     }
 }
 
 crate::impl_styled!(DialogActions => style);
 
-impl RenderOnce for DialogActions {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        kids!(gpui_base::h_flex()
+impl Control for DialogActions {
+    fn compose(self, _: &mut Surface, _: &mut ClientUi) -> impl IntoWidget {
+        kids!(crate::scene::hstack()
             .items_center()
-            .gap_2()
+            .gap(8.0)
             .justify_end()
-            .refine_style(&self.style), if !self.leading.is_empty() => gpui_base::h_flex()
-                        .flex_1()
+            .refine_style(&self.style), if !self.leading.is_empty() => crate::scene::hstack()
+                        .grow()
                         .flex_wrap()
-                        .gap_2()
+                        .gap(8.0)
                         .children(self.leading), ..self.children)
     }
 }
 
-enum DialogBase {
-    Dialog(gpui_base::Dialog),
-    Alert(gpui_base::AlertDialog),
-}
-
-impl DialogBase {
-    #[allow(clippy::too_many_arguments)]
-    fn render(
-        self,
-        layer: usize,
-        topmost: bool,
-        focus: FocusHandle,
-        keyboard: bool,
-        overlay_closable: bool,
-        backdrop: impl IntoElement,
-        popup: impl IntoElement,
-        on_ok: Decision,
-        on_cancel: Decision,
-        on_close: Closed,
-    ) -> AnyElement {
-        macro_rules! configure {
-            ($base:expr) => {
-                $base
-                    .layer(layer, topmost)
-                    .focus_handle(focus)
-                    .close_on_escape(keyboard)
-                    .backdrop(backdrop)
-                    .popup(popup)
-                    .on_ok(move |event, window, cx| on_ok(event, window, cx))
-                    .on_cancel(move |event, window, cx| on_cancel(event, window, cx))
-                    .on_close(move |event, window, cx| on_close(event, window, cx))
-            };
-        }
-        match self {
-            Self::Dialog(base) => {
-                configure!(base.close_on_backdrop_press(overlay_closable)).into_any_element()
-            }
-            Self::Alert(base) => configure!(base).into_any_element(),
-        }
-    }
-}
-
 struct SheetForm {
-    focus: FocusHandle,
+    focus: Focus,
     close: super::SheetClose,
-    binding: gpui::Entity<super::SheetBack>,
+    binding: crate::session::Model<super::SheetBack>,
     drag_progress: f32,
-    insets: gpui::Edges<Pixels>,
-    max_height: Pixels,
+    insets: fuju::Edges,
+    max_height: f32,
 }
 
 impl SheetForm {
     fn new(
-        focus: FocusHandle,
+        focus: Focus,
         open: bool,
-        close: impl Fn(&mut Window, &mut App) + 'static,
-        window: &mut Window,
-        cx: &mut App,
+        close: impl Fn(&mut Surface, &mut ClientUi) + 'static,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) -> Self {
         let close: super::SheetClose = Rc::new(close);
         let swiped = close.clone();
@@ -343,7 +307,7 @@ impl SheetForm {
             window,
             cx,
         );
-        let insets = crate::window_seam::content_insets_gliding("dialog-seam", None, window, cx);
+        let insets = crate::window_seam::content_insets(window);
         let max_height = super::sheet_max_height(&insets, window);
         Self {
             focus,
@@ -357,63 +321,60 @@ impl SheetForm {
 
     fn render(
         self,
-        surface: impl IntoElement,
-        backdrop: impl IntoElement,
+        surface: impl IntoWidget,
+        backdrop: Block,
         overlay_closable: bool,
         presence: f32,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> AnyElement {
-        let close = self.close;
-        gpui_base::Sheet::new(cx)
-            .focus_handle(self.focus)
-            .overlay_closable(overlay_closable)
-            .request_close(move |window, cx| close(window, cx))
-            .overlay(backdrop)
-            .surface(
-                super::sheet_anchor(self.binding, self.drag_progress, presence, window, cx)
-                    .child(surface),
-            )
-            .into_any_element()
+        window: &mut Surface,
+        cx: &mut ClientUi,
+    ) -> Widget {
+        let enabled = self.binding.read(cx).open;
+        super::modal(
+            self.focus,
+            enabled,
+            overlay_closable.then(|| self.close.clone()),
+            self.close,
+            backdrop,
+            super::sheet_anchor(self.binding, self.drag_progress, presence, window, cx)
+                .child(surface),
+        )
+        .widget()
     }
 }
 
-#[derive(IntoElement)]
 pub struct Dialog {
-    base: DialogBase,
-    style: StyleRefinement,
-    title: Option<AnyElement>,
-    footer: Option<AnyElement>,
+    close: super::SheetClose,
+    style: Skin,
+    title: Option<Widget>,
+    footer: Option<Widget>,
     content: Option<ContentBuilder>,
-    children: Vec<AnyElement>,
-    width: Pixels,
-    max_width: Option<Pixels>,
+    children: Vec<Widget>,
+    width: f32,
+    max_width: Option<f32>,
     close_button: bool,
-    page_height: Option<Pixels>,
+    page_height: Option<f32>,
     origin: Option<PageOrigin>,
     fill: bool,
     sheet: bool,
     overlay_closable: bool,
     keyboard: bool,
     button_props: DialogButtons,
-    focus_handle: FocusHandle,
+    focus_handle: Focus,
     layer: usize,
     topmost: bool,
     presence: Option<PresenceSample>,
 }
 
 impl Dialog {
-    pub fn new(cx: &mut App) -> Self {
+    pub fn new(cx: &mut ClientUi) -> Self {
         Self {
-            base: DialogBase::Dialog(
-                gpui_base::Dialog::new(cx).request_close(|_, window, cx| window.close_dialog(cx)),
-            ),
-            style: StyleRefinement::default(),
+            close: Rc::new(|w, cx| w.close_dialog(cx)),
+            style: Skin::default(),
             title: None,
             footer: None,
             content: None,
             children: Vec::new(),
-            width: px(DIALOG_WIDTH),
+            width: DIALOG_WIDTH,
             max_width: None,
             close_button: true,
             page_height: None,
@@ -429,48 +390,42 @@ impl Dialog {
             presence: None,
         }
     }
-    fn alert(cx: &mut App) -> Self {
+    fn alert(cx: &mut ClientUi) -> Self {
         let mut this = Self::new(cx);
-        this.base = DialogBase::Alert(
-            gpui_base::AlertDialog::new(cx).request_close(|_, window, cx| window.close_dialog(cx)),
-        );
         this.close_button = false;
         this.overlay_closable = false;
         this
     }
-    crate::builders!(into into_any_element => pub title(impl IntoElement), pub footer(impl IntoElement));
+    crate::builders!(into widget => pub title(impl IntoWidget), pub footer(impl IntoWidget));
     crate::builders!(flag => pub fill, pub sheet);
     crate::builders!(val => pub button_props(DialogButtons), pub close_button(bool), pub overlay_closable(bool), pub keyboard(bool));
     crate::builders!(delegate button_props =>
-        pub on_ok(handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static),
-        pub on_cancel(handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static)
+        pub on_ok(handler: impl Fn(&Activation, &mut Surface, &mut ClientUi) -> bool + 'static),
+        pub on_cancel(handler: impl Fn(&Activation, &mut Surface, &mut ClientUi) -> bool + 'static)
     );
-    crate::builders!(rc => pub content(impl Fn(DialogContent, &mut Window, &mut App) -> DialogContent + 'static));
-    crate::builders!(val => pub(crate) focus_handle(FocusHandle));
+    crate::builders!(rc => pub content(impl Fn(DialogContent, &mut Surface, &mut ClientUi) -> DialogContent + 'static));
+    crate::builders!(val => pub(crate) focus_handle(Focus));
     crate::builders!(some => pub(crate) presence(PresenceSample));
-    pub(crate) fn page_size(mut self, width: Pixels, height: Pixels) -> Self {
+    pub(crate) fn page_size(mut self, width: f32, height: f32) -> Self {
         self.width = width;
         self.page_height = Some(height);
         self
     }
 
-    pub fn w(mut self, width: impl Into<Pixels>) -> Self {
+    pub fn width(mut self, width: impl Into<f32>) -> Self {
         self.width = width.into();
         self
     }
-    pub fn max_w(mut self, width: impl Into<Pixels>) -> Self {
+    pub fn max_width(mut self, width: impl Into<f32>) -> Self {
         self.max_width = Some(width.into());
         self
     }
-    pub fn width(self, width: impl Into<Pixels>) -> Self {
-        self.w(width)
-    }
     pub fn wide(self) -> Self {
-        self.w(px(DIALOG_WIDE_WIDTH))
+        self.width(DIALOG_WIDE_WIDTH)
     }
     pub fn on_close(
         mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        handler: impl Fn(&Activation, &mut Surface, &mut ClientUi) + 'static,
     ) -> Self {
         self.button_props.on_close = Rc::new(handler);
         self
@@ -482,17 +437,17 @@ impl Dialog {
     }
 }
 
-impl ParentElement for Dialog {
-    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
-        self.children.extend(elements);
+impl Container for Dialog {
+    fn children_mut(&mut self) -> &mut Vec<crate::scene::Widget> {
+        &mut self.children
     }
 }
 crate::impl_styled!(Dialog => style);
 
-impl RenderOnce for Dialog {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl Control for Dialog {
+    fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
         let viewport = window.viewport_size();
-        let width = crate::sizing::fit_viewport(f32::from(self.width), viewport.width);
+        let width = crate::sizing::fit_viewport(self.width, viewport.width);
         let x = viewport.width / 2. - width / 2.;
         let inset = cx.theme().tokens.spacing.lg;
         let progress = self.presence.map_or(1., |presence| presence.progress);
@@ -503,7 +458,7 @@ impl RenderOnce for Dialog {
         let as_sheet = self.sheet && crate::window_seam::window_is_compact(window, cx);
         let place = self.sheet.then(|| {
             window
-                .use_keyed_state("tcode-dialog-place", cx, |_, _| {
+                .local("tcode-dialog-place", cx, |_, _| {
                     motion::reflow::ReflowState::default()
                 })
                 .read(cx)
@@ -519,7 +474,7 @@ impl RenderOnce for Dialog {
                 self.focus_handle.clone(),
                 !exiting,
                 move |window, cx| {
-                    let event = ClickEvent::default();
+                    let event = Activation::default();
                     if on_cancel(&event, window, cx) {
                         window.close_dialog(cx);
                         on_close(&event, window, cx);
@@ -533,91 +488,99 @@ impl RenderOnce for Dialog {
         let content = self
             .content
             .map(|builder| builder(DialogContent::new(), window, cx));
-        let backdrop = div()
+        let backdrop = block()
             .absolute()
-            .size_full()
-            .bg(crate::material::scrim(scrim, cx))
-            .when(exiting, |el| el.occlude())
-            .on_scroll(|_, _, cx| cx.stop_propagation());
+            .fill()
+            .background(crate::material::scrim(scrim, cx))
+            .when(exiting, |el| el.intercept_pointer())
+            .on_wheel(|_, _, cx| cx.stop_propagation());
         let mut radius = crate::material::radius_overlay(cx);
         let mut children = self.children;
-        let popup = div()
+        let close = self.close.clone();
+        let cancel = self.button_props.on_cancel.clone();
+        let after = self.button_props.on_close.clone();
+        let dismiss: super::SheetClose = Rc::new(move |w, cx| {
+            let event = Activation::default();
+            if cancel(&event, w, cx) {
+                close(w, cx);
+                after(&event, w, cx);
+            }
+        });
+        let close_button = dismiss.clone();
+        let popup = block()
             .id(("tcode-dialog", self.layer))
-            .absolute()
-            .map(|el| {
+            .when(sheet.is_none(), |panel| panel.absolute())
+            .map_view(|el| {
                 if self.fill {
-                    return el.inset_0().overflow_hidden();
+                    return el.inset(0.0).clip();
                 }
                 if let Some(sheet) = &sheet {
                     return crate::material::sheet_chrome(el, cx)
-                        .relative()
-                        .w(viewport.width)
-                        .max_h(sheet.max_height + sheet.insets.bottom)
-                        .flex()
-                        .flex_col()
+                        .width(viewport.width)
+                        .max_height(sheet.max_height + sheet.insets.bottom)
+                        .vertical()
                         .gap(inset)
-                        .px(inset)
-                        .pb(sheet.insets.bottom + inset);
+                        .pad_x(inset)
+                        .pad_bottom(sheet.insets.bottom + inset);
                 }
                 let el = if let Some(height) = self.page_height {
                     let margin = if crate::window_caption::traffic_light_inset(window, cx) > x {
-                        px(crate::window_caption::CAPTION_STRIP_HEIGHT)
+                        crate::window_caption::CAPTION_STRIP_HEIGHT
                     } else {
                         inset
                     };
-                    let height = height.min((viewport.height - margin * 2.).max(px(0.)));
-                    let target = Bounds::new(
-                        gpui::point(x, (viewport.height - height) / 2.),
-                        gpui::size(width, height),
+                    let height = height.min((viewport.height - margin * 2.).max(0.));
+                    let target = Rect::at(
+                        fuju::Point::new(x, (viewport.height - height) / 2.),
+                        fuju::Size::new(width, height),
                     );
                     let bounds = if let Some((button, corner)) = self.origin {
-                        radius = corner.interpolate(&radius, progress);
-                        button.interpolate(&target, progress)
+                        radius = corner.interpolate(radius, progress);
+                        button.interpolate(target, progress)
                     } else {
-                        target + gpui::point(px(0.), motion::lift(progress))
+                        target.offset(fuju::Point::new(0., motion::lift(progress)))
                     };
-                    let body = div()
-                        .flex_none()
-                        .w((width - px(2.)).max(px(0.)))
-                        .h((height - px(2.)).max(px(0.)))
+                    let body = block()
+                        .fixed()
+                        .width((width - 2.).max(0.))
+                        .height((height - 2.).max(0.))
                         .when(self.origin.is_some(), |el| el.opacity(progress))
                         .children(std::mem::take(&mut children));
-                    el.left(bounds.left())
-                        .top(bounds.top())
-                        .w(bounds.size.width)
-                        .h(bounds.size.height)
-                        .overflow_hidden()
+                    el.left(bounds.x)
+                        .top(bounds.y)
+                        .width(bounds.width)
+                        .height(bounds.height)
+                        .clip()
                         .child(body)
                 } else {
                     el.left(x)
                         .top(y + motion::lift(progress))
-                        .w(width)
-                        .max_h(viewport.height - y - inset)
-                        .min_h_24()
+                        .width(width)
+                        .max_height(viewport.height - y - inset)
+                        .min_height(96.0)
                         .gap(inset)
-                        .p(inset)
+                        .pad(inset)
                 };
-                el.when_some(self.max_width, |el, width| el.max_w(width))
-                    .flex()
-                    .flex_col()
-                    .bg(cx.theme().popover)
-                    .border_1()
+                el.when_some(self.max_width, |el, width| el.max_width(width))
+                    .vertical()
+                    .background(cx.theme().popover)
+                    .border(1.)
                     .border_color(cx.theme().border)
-                    .rounded(radius)
-                    .shadow_xl()
+                    .round(radius)
+                    .shadow_large()
             })
-            .occlude()
             .when(self.origin.is_none(), |el| el.opacity(progress))
+            .intercept_pointer()
             .refine_style(&self.style)
             .when(as_sheet, |el| {
-                el.role(gpui::Role::Dialog)
+                el.role(fuju::Role::Dialog)
                     .dbg("dialog-sheet")
                     .child(crate::material::sheet_grabber(cx))
             })
             .when_some(self.title, |el, title| {
                 el.child(
-                    div()
-                        .pr_8()
+                    block()
+                        .pad_right(32.0)
                         .text_token(&cx.theme().tokens.typography.lg)
                         .font_semibold()
                         .child(title),
@@ -627,26 +590,21 @@ impl RenderOnce for Dialog {
             .children(children)
             .when_some(self.footer, |el, footer| el.child(footer))
             .child_if(self.close_button, || {
-                gpui_base::DialogClose::new()
-                    .absolute()
-                    .top_2()
-                    .right_2()
-                    .child(
-                        Button::new(("dialog-close-button", self.layer))
-                            .ghost_sm()
-                            .icon(IconName::Close),
-                    )
-            })
-            .child(crate::scroll::still_surface());
-        let popup = crate::material::raised(popup).child_if(exiting, || {
-            div()
+                block().absolute().top(8.0).right(8.0).child(
+                    Button::new(("dialog-close-button", self.layer))
+                        .ghost_sm()
+                        .icon(IconName::Close)
+                        .on_activate(move |_, w, cx| close_button(w, cx)),
+                )
+            });
+        let popup = popup.child_if(exiting, || {
+            block()
                 .fill_abs()
-                .occlude()
-                .on_scroll(|_, _, cx| cx.stop_propagation())
+                .on_wheel(|_, _, cx| cx.stop_propagation())
         });
         let popup = match &place {
             Some(place) => place.part("surface", popup),
-            None => popup.into_any_element(),
+            None => popup.widget(),
         };
         let host = if let Some(sheet) = sheet {
             sheet.render(
@@ -658,18 +616,51 @@ impl RenderOnce for Dialog {
                 cx,
             )
         } else {
-            self.base.render(
-                self.layer + usize::from(self.page_height.is_none()),
-                self.topmost && !exiting,
+            let keyboard = self.keyboard && !exiting;
+            let on_ok = self.button_props.on_ok;
+            let on_close = self.button_props.on_close;
+            let close = self.close;
+            let escape: super::SheetClose = if keyboard {
+                dismiss.clone()
+            } else {
+                Rc::new(|_, _| {})
+            };
+            let can_close = self.overlay_closable && !exiting;
+            let confirm = Rc::new(move |w: &mut Surface, cx: &mut ClientUi| {
+                let event = Activation::default();
+                if keyboard && on_ok(&event, w, cx) {
+                    close(w, cx);
+                    on_close(&event, w, cx);
+                    cx.stop_propagation();
+                }
+            });
+            let enter = confirm.clone();
+            super::modal(
                 self.focus_handle,
-                self.keyboard && !exiting,
-                self.overlay_closable && !exiting,
+                self.topmost && !exiting,
+                can_close.then_some(dismiss),
+                escape,
                 backdrop,
                 popup,
-                self.button_props.on_ok,
-                self.button_props.on_cancel,
-                self.button_props.on_close,
             )
+            .map_view(|host| {
+                if self.page_height.is_some() {
+                    host.shortcuts("Dialog PageDialog").on_action(
+                        |action: &crate::shortcut::NavigateThread, _, cx| {
+                            crate::shell::navigate_thread(action, cx)
+                        },
+                    )
+                } else {
+                    host.shortcuts("Dialog")
+                }
+            })
+            .on_action(move |_: &crate::shortcut::Confirm, w, cx| confirm(w, cx))
+            .on_key(move |key, w, cx| {
+                if key.key == "Enter" && key.modifiers == Default::default() {
+                    enter(w, cx);
+                }
+            })
+            .widget()
         };
         match place {
             Some(place) => place.render(host),
@@ -678,17 +669,16 @@ impl RenderOnce for Dialog {
     }
 }
 
-#[derive(IntoElement)]
 pub struct AlertDialog {
     base: Dialog,
-    title: Option<AnyElement>,
-    description: Option<AnyElement>,
-    footer: Option<AnyElement>,
+    title: Option<Widget>,
+    description: Option<Widget>,
+    footer: Option<Widget>,
     button_props: DialogButtons,
 }
 
 impl AlertDialog {
-    pub fn new(cx: &mut App) -> Self {
+    pub fn new(cx: &mut ClientUi) -> Self {
         Self {
             base: Dialog::alert(cx),
             title: None,
@@ -697,13 +687,13 @@ impl AlertDialog {
             button_props: DialogButtons::default(),
         }
     }
-    crate::builders!(into into_any_element => pub title(impl IntoElement), pub description(impl IntoElement), pub footer(impl IntoElement));
+    crate::builders!(into widget => pub title(impl IntoWidget), pub description(impl IntoWidget), pub footer(impl IntoWidget));
     crate::builders!(val => pub button_props(DialogButtons));
-    crate::builders!(delegate base => pub width(width: impl Into<Pixels>), pub close_button(value: bool), pub keyboard(value: bool),
-        pub on_close(handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static));
+    crate::builders!(delegate base => pub width(width: impl Into<f32>), pub close_button(value: bool), pub keyboard(value: bool),
+        pub on_close(handler: impl Fn(&Activation, &mut Surface, &mut ClientUi) + 'static));
     crate::builders!(delegate button_props =>
-        pub on_ok(handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static),
-        pub on_cancel(handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static)
+        pub on_ok(handler: impl Fn(&Activation, &mut Surface, &mut ClientUi) -> bool + 'static),
+        pub on_cancel(handler: impl Fn(&Activation, &mut Surface, &mut ClientUi) -> bool + 'static)
     );
     pub fn wide(mut self) -> Self {
         self.base = self.base.wide();
@@ -714,7 +704,7 @@ impl AlertDialog {
         self
     }
 
-    pub(crate) fn build_surface(mut self, _window: &mut Window, cx: &mut App) -> Dialog {
+    pub(crate) fn build_surface(mut self, _window: &mut Surface, cx: &mut ClientUi) -> Dialog {
         let on_ok = self.button_props.on_ok.clone();
         let on_cancel = self.button_props.on_cancel.clone();
         let cancel = self.button_props.show_cancel.then(|| {
@@ -725,12 +715,12 @@ impl AlertDialog {
                 .unwrap_or_else(|| tr!("settings.cancel").into());
             Button::new("alert-cancel")
                 .label(label)
-                .on_click(move |event, window, cx| {
+                .on_activate(move |event, window, cx| {
                     if on_cancel(event, window, cx) {
                         window.close_dialog(cx);
                     }
                 })
-                .into_any_element()
+                .widget()
         });
         let ok_label = self
             .button_props
@@ -740,7 +730,7 @@ impl AlertDialog {
         let ok = Button::new("alert-ok")
             .label(ok_label)
             .with_variant(self.button_props.ok_variant)
-            .on_click(move |event, window, cx| {
+            .on_activate(move |event, window, cx| {
                 if on_ok(event, window, cx) {
                     window.close_dialog(cx);
                 }
@@ -748,53 +738,52 @@ impl AlertDialog {
         let footer = self
             .footer
             .take()
-            .unwrap_or_else(|| kids!(DialogActions::new(), ..cancel, ok).into_any_element());
+            .unwrap_or_else(|| kids!(DialogActions::new(), ..cancel, ok).widget());
         let typography = &cx.theme().tokens.typography;
         self.base.button_props = self.button_props;
         self.base.title = None;
         self.base.footer = Some(footer);
         self.base.children.push(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
+            block()
+                .vertical()
+                .gap(8.0)
                 .when_some(self.title, |el, title| {
                     el.child(
-                        div()
+                        block()
                             .text_token(&typography.lg)
                             .font_semibold()
                             .child(title),
                     )
                 })
                 .when_some(self.description, |el, description| {
-                    el.child(div().text_token(&typography.sm).child(description))
+                    el.child(block().text_token(&typography.sm).child(description))
                 })
-                .into_any_element(),
+                .widget(),
         );
         self.base
     }
 }
 
-impl Styled for AlertDialog {
-    fn style(&mut self) -> &mut StyleRefinement {
+impl Decorate for AlertDialog {
+    fn style(&mut self) -> &mut Skin {
         &mut self.base.style
     }
 }
 
-impl RenderOnce for AlertDialog {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl Control for AlertDialog {
+    fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
         self.build_surface(window, cx)
     }
 }
 
-type ConfirmDecision = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
+type ConfirmDecision = Rc<dyn Fn(&mut Surface, &mut ClientUi) -> bool>;
 
 #[derive(Clone)]
 pub struct ConfirmSpec {
-    pub(crate) title: SharedString,
-    pub(crate) description: Option<SharedString>,
-    pub(crate) ok_text: SharedString,
-    pub(crate) cancel_text: Option<SharedString>,
+    pub(crate) title: SmolStr,
+    pub(crate) description: Option<SmolStr>,
+    pub(crate) ok_text: SmolStr,
+    pub(crate) cancel_text: Option<SmolStr>,
     pub(crate) ok_variant: ButtonVariant,
     pub(crate) on_ok: ConfirmDecision,
     pub(crate) on_cancel: Option<ConfirmDecision>,
@@ -802,10 +791,10 @@ pub struct ConfirmSpec {
 
 impl ConfirmSpec {
     pub fn new(
-        title: impl Into<SharedString>,
-        description: impl Into<SharedString>,
-        ok_text: impl Into<SharedString>,
-        on_ok: impl Fn(&mut Window, &mut App) -> bool + 'static,
+        title: impl Into<SmolStr>,
+        description: impl Into<SmolStr>,
+        ok_text: impl Into<SmolStr>,
+        on_ok: impl Fn(&mut Surface, &mut ClientUi) -> bool + 'static,
     ) -> Self {
         Self {
             title: title.into(),
@@ -823,12 +812,15 @@ impl ConfirmSpec {
         self
     }
 
-    pub fn cancel_text(mut self, text: impl Into<SharedString>) -> Self {
+    pub fn cancel_text(mut self, text: impl Into<SmolStr>) -> Self {
         self.cancel_text = Some(text.into());
         self
     }
 
-    pub fn on_cancel(mut self, handler: impl Fn(&mut Window, &mut App) -> bool + 'static) -> Self {
+    pub fn on_cancel(
+        mut self,
+        handler: impl Fn(&mut Surface, &mut ClientUi) -> bool + 'static,
+    ) -> Self {
         self.on_cancel = Some(Rc::new(handler));
         self
     }

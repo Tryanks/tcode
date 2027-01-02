@@ -1,29 +1,26 @@
+use crate::scene::canvas;
+use crate::scene::{Control, Skin, fraction};
 use crate::sizing::{Sizable, Size};
 use crate::ui_prelude::*;
-use gpui::{
-    Animation, AnimationExt as _, Bounds, ContentMask, Hsla, RenderOnce, StyleRefinement, canvas,
-    fill, point, relative, size,
-};
-use gpui_base::StyledExt as _;
-use gpui_base::{ProgressIndicator, ProgressTrack};
+use fuju::{Color, Rect};
+
 use std::time::Duration;
 
-#[derive(IntoElement)]
 pub struct Progress {
-    id: ElementId,
-    style: StyleRefinement,
-    color: Option<Hsla>,
-    track: Option<Hsla>,
+    id: ViewKey,
+    style: Skin,
+    color: Option<Color>,
+    track: Option<Color>,
     value: f32,
     mark: Option<f32>,
     size: Size,
     loading: bool,
 }
 impl Progress {
-    pub fn new(id: impl Into<ElementId>) -> Self {
+    pub fn new(id: impl Into<ViewKey>) -> Self {
         Self {
             id: id.into(),
-            style: StyleRefinement::default(),
+            style: Skin::default(),
             color: None,
             track: None,
             value: 0.,
@@ -36,11 +33,11 @@ impl Progress {
         self.loading = loading;
         self
     }
-    pub fn color(mut self, color: impl Into<Hsla>) -> Self {
+    pub fn color(mut self, color: impl Into<Color>) -> Self {
         self.color = Some(color.into());
         self
     }
-    pub fn track(mut self, track: impl Into<Hsla>) -> Self {
+    pub fn track(mut self, track: impl Into<Color>) -> Self {
         self.track = Some(track.into());
         self
     }
@@ -61,50 +58,36 @@ impl Sizable for Progress {
 }
 crate::impl_styled!(Progress => style);
 
-fn marked_bar(shown: f32, mark: f32, (color, track): (Hsla, Hsla), line: Hsla) -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        move |bar, _, window, _| {
-            let reach = px(3.);
-            let overhang = px(2.);
-            let at = bar.left()
-                + (bar.size.width * (mark / 100.))
-                    .min(bar.size.width - reach)
-                    .max(reach);
-            let filled = Bounds::new(
-                bar.origin,
-                size(bar.size.width * (shown / 100.), bar.size.height),
-            );
-            for (left, right) in [(bar.left(), at - reach), (at + reach, bar.right())] {
-                let side = Bounds::from_corners(
-                    point(left, bar.top()),
-                    point(right.max(left), bar.bottom()),
-                );
-                window.with_content_mask(Some(ContentMask { bounds: side }), |window| {
-                    for (bounds, color) in [(bar, track), (filled, color)] {
-                        let radius = bounds.size.height.min(bounds.size.width) / 2.;
-                        window.paint_quad(fill(bounds, color).corner_radii(radius));
-                    }
-                });
-            }
-            window.paint_quad(
-                fill(
-                    Bounds::from_corners(
-                        point(at - px(1.), bar.top() - overhang),
-                        point(at + px(1.), bar.bottom() + overhang),
-                    ),
-                    line,
-                )
-                .corner_radii(px(1.)),
-            );
-        },
-    )
+fn marked_bar(
+    shown: f32,
+    mark: f32,
+    (color, track): (Color, Color),
+    line: Color,
+) -> impl IntoWidget {
+    canvas(move |canvas| {
+        let bar: Rect = canvas.size.into();
+        let reach = 3.;
+        let at = (bar.width * mark / 100.).min(bar.width - reach).max(reach);
+        let filled = Rect {
+            width: bar.width * shown / 100.,
+            ..bar
+        };
+        for (left, right) in [(0., at - reach), (at + reach, bar.width)] {
+            let side = Rect::new(left, 0., (right - left).max(0.), bar.height);
+            canvas.with_clip(side, |canvas| {
+                for (bounds, color) in [(bar, track), (filled, color)] {
+                    canvas.fill(bounds, color, bounds.height.min(bounds.width) / 2.);
+                }
+            });
+        }
+        canvas.fill(Rect::new(at - 1., -2., 2., bar.height + 4.), line, 1.);
+    })
     .absolute()
-    .size_full()
+    .fill()
 }
 
-impl RenderOnce for Progress {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl Control for Progress {
+    fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
         let target = self.color.unwrap_or(cx.theme().primary);
         let color = crate::motion::step((self.id.clone(), "color"), target, window, cx);
         let track = crate::motion::step(
@@ -114,10 +97,10 @@ impl RenderOnce for Progress {
             cx,
         );
         let height = match self.size {
-            Size::XSmall => px(4.),
-            Size::Small => px(6.),
-            Size::Medium => px(8.),
-            Size::Large => px(10.),
+            Size::XSmall => 4.,
+            Size::Small => 6.,
+            Size::Medium => 8.,
+            Size::Large => 10.,
             Size::Size(v) => v,
         };
         let value = self.value;
@@ -125,14 +108,21 @@ impl RenderOnce for Progress {
         let mark = self
             .mark
             .map(|mark| crate::motion::step((self.id.clone(), "mark"), mark, window, cx));
-        let reduce_motion = cx.reduce_motion();
-        let bar = gpui_base::Progress::new(self.id)
-            .value(value)
-            .indeterminate(self.loading)
-            .w_full()
-            .relative()
-            .h(height)
-            .rounded(height / 2.)
+        let mut bar = block().id(self.id).role(fuju::Role::Progress);
+        if self.loading {
+            bar.accessibility().busy = true;
+        } else {
+            bar.accessibility().range = Some(fuju::ValueRange {
+                min: 0.,
+                max: 100.,
+                value: f64::from(value),
+                step: 1.,
+            });
+        }
+        let bar = bar
+            .fill_width()
+            .height(height)
+            .round(height / 2.)
             .refine_style(&self.style);
         if let Some(mark) = mark {
             return bar.child(marked_bar(
@@ -144,34 +134,12 @@ impl RenderOnce for Progress {
         }
         kids!(
             bar,
-            ProgressTrack::new()
-                .absolute()
-                .size_full()
-                .rounded(height / 2.)
-                .bg(track),
-            ProgressIndicator::new()
-                .absolute()
-                .top_0()
-                .left_0()
-                .h_full()
-                .rounded(height / 2.)
-                .bg(color)
-                .map(|this| {
-                    if self.loading && reduce_motion {
-                        this.left(relative(0.35))
-                            .w(relative(0.3))
-                            .into_any_element()
-                    } else if self.loading {
-                        this.with_animation(
-                            "progress-loading",
-                            Animation::new(Duration::from_secs(1)).repeat(),
-                            |this, delta| this.left(relative(delta * 0.7)).w(relative(0.3)),
-                        )
-                        .into_any_element()
-                    } else {
-                        this.w(relative(shown / 100.)).into_any_element()
-                    }
-                })
+            block().absolute().fill().round(height/2.).background(track),
+            if self.loading => Widget::cycle(Duration::from_secs(1),0.5,(height,color),|(height,color),delta,_|{
+                block().absolute().top(0.).left(fraction(delta*0.7)).width(fraction(0.3)).fill_height().round(height/2.).background(color)
+            }),
+            if !self.loading => block().absolute().top(0.).left(0.).fill_height().round(height/2.)
+                .background(color).width(fraction(shown/100.))
         )
     }
 }

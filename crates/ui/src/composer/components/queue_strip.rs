@@ -1,12 +1,14 @@
 use super::super::*;
 use crate::motion::drag_ghost;
+use crate::scene::DragMove;
+use crate::session::WeakModel;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
-use gpui::{DragMoveEvent, KeystrokeEvent, MouseButton, StyledImage as _, WeakEntity};
 
 crate::tr_scope!("composer.");
+#[derive(Clone)]
 pub(in super::super) struct DraggedQueued {
     id: u64,
-    label: SharedString,
+    label: SmolStr,
     compact: bool,
 }
 
@@ -14,18 +16,17 @@ pub(in super::super) struct QueueDrag {
     id: u64,
     before: Option<u64>,
     origin: Option<u64>,
-    auto_scroll: gpui_base::AutoScroll,
-    _escape: Subscription,
+    auto_scroll: crate::scroll::EdgeScroll,
 }
 
-fn queued_slot(id: u64) -> SharedString {
+fn queued_slot(id: u64) -> SmolStr {
     format!("queued-{id}").into()
 }
 
 impl Composer {
     fn queued_rows(
         &self,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Option<(
         crate::store::ComposerQueue,
         Vec<tcode_protocol::QueuedMessageStatus>,
@@ -49,31 +50,12 @@ impl Composer {
     }
 
     fn begin_queue_drag(
-        composer: WeakEntity<Self>,
+        composer: WeakModel<Self>,
         dragged: &DraggedQueued,
-        grab: gpui::Point<Pixels>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Entity<drag_ghost::Carried> {
-        let escape = {
-            let composer = composer.clone();
-            cx.intercept_keystrokes(move |event: &KeystrokeEvent, window, cx| {
-                if event.keystroke.key == "escape"
-                    && composer
-                        .update(cx, |this, cx| {
-                            let cancelled = this.queue_drag.take().is_some();
-                            if cancelled {
-                                cx.stop_active_drag(window);
-                                cx.notify();
-                            }
-                            cancelled
-                        })
-                        .unwrap_or(false)
-                {
-                    cx.stop_propagation();
-                }
-            })
-        };
+        grab: fuju::Point,
+        window: &mut Surface,
+        cx: &mut ClientUi,
+    ) {
         let _ = composer.update(cx, |this, cx| {
             let origin = this.queued_rows(cx).and_then(|(_, rows)| {
                 let index = rows.iter().position(|row| row.id == dragged.id)?;
@@ -84,34 +66,33 @@ impl Composer {
                 before: origin,
                 origin,
                 auto_scroll: Default::default(),
-                _escape: escape,
             });
-            cx.notify();
+            cx.changed();
         });
-        crate::haptics::threshold();
+        cx.haptic(crate::session::Haptic::Threshold);
         let (label, compact) = (dragged.label.clone(), dragged.compact);
         drag_ghost::lift(
             queued_slot(dragged.id),
             grab,
             move |lift, _, cx| {
-                drag_ghost::lifted(div(), lift)
-                    .w_full()
-                    .px_1()
-                    .py_0p5()
-                    .rounded(crate::material::radius_overlay(cx))
-                    .bg(cx.theme().list_active)
+                drag_ghost::lifted(block(), lift)
+                    .fill_width()
+                    .pad_x(4.0)
+                    .pad_y(2.0)
+                    .round(crate::material::radius_overlay(cx))
+                    .background(cx.theme().list_active)
                     .text_body(compact, cx)
                     .fg(cx)
-                    .overflow_hidden()
+                    .clip()
                     .child(fade_text(label.clone()))
-                    .into_any_element()
+                    .widget()
             },
             window,
             cx,
         )
     }
 
-    fn queue_drag_over(&mut self, over: u64, lower: bool, cx: &mut Context<Self>) {
+    fn queue_drag_over(&mut self, over: u64, lower: bool, cx: &mut ModelCx<Self>) {
         let Some(drag) = self.queue_drag.as_ref() else {
             return;
         };
@@ -135,41 +116,38 @@ impl Composer {
         }
         let drag = self.queue_drag.as_mut().expect("checked above");
         if drag.before != before {
-            crate::haptics::selection();
+            cx.haptic(crate::session::Haptic::Selection);
         }
         if drag.before != before {
             drag.before = before;
-            cx.notify();
+            cx.changed();
         }
     }
 
-    fn queue_drag_auto_scroll(
-        &mut self,
-        event: &DragMoveEvent<DraggedQueued>,
-        cx: &mut Context<Self>,
-    ) {
+    fn queue_drag_auto_scroll(&mut self, event: &DragMove, cx: &mut ModelCx<Self>) {
         let Some(drag) = self.queue_drag.as_mut() else {
             return;
         };
-        let position = event.event.position;
-        let delta = (event.bounds.left() <= position.x && position.x <= event.bounds.right())
-            .then(|| gpui_base::AutoScroll::compute_delta(position.y, event.bounds))
-            .flatten();
+        let position = event.position;
+        let delta =
+            (!event.leaving && event.bounds.x <= position.x && position.x <= event.bounds.right())
+                .then(|| crate::scroll::EdgeScroll::speed(position.y, event.bounds))
+                .flatten();
         drag.auto_scroll.set(delta, cx, |delta, this, cx| {
             let handle = &this.queue_scroll;
             let max = handle.max_offset().y;
             let mut offset = handle.offset();
-            offset.y = (offset.y - delta).clamp(-max, px(0.));
+            offset.y = (offset.y + delta).clamp(0., max);
             handle.set_offset(offset);
-            cx.notify();
+            cx.changed();
         });
     }
 
-    fn drop_queued_row(&mut self, cx: &mut Context<Self>) {
+    fn drop_queued_row(&mut self, cx: &mut ModelCx<Self>) {
         let Some(drag) = self.queue_drag.take() else {
             return;
         };
-        cx.notify();
+        cx.changed();
         if drag.before != drag.origin {
             let session_id = self.session_id.clone().unwrap_or_default();
             self.workspace_store.update(cx, |store, _cx| {
@@ -180,9 +158,9 @@ impl Composer {
 
     pub(in super::super) fn render_queue_strip(
         &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Option<Widget> {
         if self.queue_drag.is_some() && !cx.has_active_drag() {
             self.queue_drag = None;
         }
@@ -224,17 +202,17 @@ impl Composer {
                 this.render_queued_row(*index, message, reorderable, can_steer, agent, window, cx)
             },
         )
-        .render(v_flex().w_full());
+        .render(vstack().fill_width());
         let held = held.then(|| {
             let cut_off = this
                 .workspace_store
                 .read(cx)
                 .cut_off_for(this.session_id.as_deref())
                 .is_some();
-            div()
-                .w_full()
-                .px_2()
-                .pb_1()
+            block()
+                .fill_width()
+                .pad_x(8.0)
+                .pad_bottom(4.0)
                 .text_xs_tok(cx)
                 .muted_fg(cx)
                 .child(if cut_off {
@@ -243,19 +221,17 @@ impl Composer {
                     tr!("rewind.queue_held")
                 })
         });
-        let strip = kids!(v_flex().w_full(), ..held, strip);
+        let strip = kids!(vstack().fill_width(), ..held, strip);
         Some(super::super::column_fold(
             &shown,
-            div()
+            block()
                 .id("queued-messages-scroll")
-                .w_full()
-                .max_h(px(180.))
-                .on_drop(cx.listener(|this, _: &DraggedQueued, _, cx| this.drop_queued_row(cx)))
-                .on_drag_move(
-                    cx.listener(|this, event: &DragMoveEvent<DraggedQueued>, _, cx| {
-                        this.queue_drag_auto_scroll(event, cx)
-                    }),
-                )
+                .fill_width()
+                .max_height(180.)
+                .on_drop(cx.handler(|this, _: &DraggedQueued, _, cx| this.drop_queued_row(cx)))
+                .on_drag_move::<DraggedQueued>(cx.handler(|this, event: &DragMove, _, cx| {
+                    this.queue_drag_auto_scroll(event, cx)
+                }))
                 .overflow_y_scroll_area()
                 .track_scroll(&self.queue_scroll)
                 .child(strip),
@@ -267,8 +243,8 @@ impl Composer {
         id: u64,
         sender: &tcode_core::session::ThreadRef,
         message: &tcode_protocol::QueuedMessageStatus,
-        cx: &App,
-    ) -> gpui::Div {
+        cx: &ClientUi,
+    ) -> crate::scene::Block {
         let store = self.workspace_store.read(cx);
         let phrase = match (message.fire_at_unix_secs, message.pending) {
             (Some(at), _) => Some(ts!(
@@ -306,7 +282,9 @@ impl Composer {
                     .unwrap_or_else(|| sender.title.clone());
                 let on_open = (!there.invisible).then(|| {
                     Box::new(
-                        move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                        move |_: &crate::scene::Activation,
+                              window: &mut Surface,
+                              cx: &mut ClientUi| {
                             crate::machines::open_thread(&machine, &thread, None, window, cx);
                         },
                     ) as crate::chat::components::changed_files::ClickHandler
@@ -320,7 +298,9 @@ impl Composer {
                 let thread = tcode_core::mention::MentionRef::thread(thread);
                 let on_open = meta.is_some().then(|| {
                     Box::new(
-                        move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                        move |_: &crate::scene::Activation,
+                              window: &mut Surface,
+                              cx: &mut ClientUi| {
                             crate::address::open_thread(&thread, Some(&conversation), window, cx);
                         },
                     ) as crate::chat::components::changed_files::ClickHandler
@@ -329,12 +309,12 @@ impl Composer {
             }
         };
         kids!(
-            h_flex()
-                .min_w_0()
-                .gap_1()
+            hstack()
+                .min_width(0.0)
+                .gap(4.0)
                 .items_center()
                 .text_xs_tok(cx)
-                .text_color(cx.theme().muted_foreground)
+                .ink(cx.theme().muted_foreground)
                 .dbg(format!("queued-from-{id}")),
             crate::chat::components::notices::thread_title(
                 format!("queued-from-title-{id}"),
@@ -342,8 +322,8 @@ impl Composer {
                 on_open,
                 cx,
             ),
-            if phrase.is_some() => div().flex_none().child("·"),
-            if let Some(phrase) = phrase => div().min_w_0().child(fade_text(phrase))
+            if phrase.is_some() => block().fixed().child("·"),
+            if let Some(phrase) = phrase => block().min_width(0.0).child(fade_text(phrase))
         )
     }
 
@@ -351,8 +331,8 @@ impl Composer {
         &self,
         id: u64,
         paths: &[String],
-        cx: &App,
-    ) -> Option<gpui::Stateful<gpui::Div>> {
+        cx: &ClientUi,
+    ) -> Option<crate::scene::Block> {
         const SHOWN: usize = 3;
         if paths.is_empty() {
             return None;
@@ -361,26 +341,30 @@ impl Composer {
         let chips = paths.iter().take(SHOWN).map(|path| {
             let path = PathBuf::from(path);
             if is_image_attachment(&mime_from_path(&path)) {
-                return img(crate::store::image_preview(host, path, 18., true))
-                    .object_fit(gpui::ObjectFit::Cover)
+                return crate::scene::picture(crate::store::image_preview(host, path, 18., true))
+                    .object_fit(crate::scene::ImageFit::Cover)
                     .id("queued-image")
-                    .flex_none()
-                    .size(px(18.))
-                    .rounded(crate::material::radius_chip(cx))
+                    .fixed()
+                    .size(18.)
+                    .round(crate::material::radius_chip(cx))
                     .with_fallback(crate::image_viewer::unpreviewed(false, false, cx))
-                    .into_any_element();
+                    .widget();
             }
             let name = super::files::file_name_of(&path);
             kids!(
-                h_flex().min_w_0().max_w(px(140.)).gap_0p5().items_center(),
+                hstack()
+                    .min_width(0.0)
+                    .max_width(140.)
+                    .gap(2.0)
+                    .items_center(),
                 crate::muted_icon(IconName::File, cx),
-                div()
+                block()
                     .clip_min()
                     .text_meta_mono(self.compact, cx)
                     .muted_fg(cx)
                     .child(fade_text(name))
             )
-            .into_any_element()
+            .widget()
         });
         let more = paths.len().saturating_sub(SHOWN);
         let names = paths
@@ -389,17 +373,17 @@ impl Composer {
             .collect::<Vec<_>>()
             .join("\n");
         Some(
-            h_flex()
+            hstack()
                 .id(("queued-attachments", id as usize))
                 .dbg(format!("queued-attachments-{id}"))
-                .flex_none()
-                .gap_1()
+                .fixed()
+                .gap(4.0)
                 .items_center()
                 .aria_label(names)
                 .children(chips)
                 .when(more > 0, |strip| {
                     strip.child(
-                        div()
+                        block()
                             .text_secondary(self.compact, cx)
                             .muted_fg(cx)
                             .child(format!("+{more}")),
@@ -416,14 +400,14 @@ impl Composer {
         reorderable: bool,
         can_steer: bool,
         agent: &'static str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         {
             let message = message.clone();
             let id = message.id;
             let editable = message.editable;
-            let label: SharedString = crate::chat::model::one_line(
+            let label: SmolStr = crate::chat::model::one_line(
                 &tcode_core::notice::host_notice(&message.text).map_or_else(
                     || tcode_core::mention::strip_mentions(&message.text),
                     |notice| crate::chat::components::disclosure::notice_label(&notice),
@@ -450,47 +434,51 @@ impl Composer {
                     |left| crate::time::format_countdown(left / 1000).into(),
                 )
             });
-            let row = h_flex()
+            let row = hstack()
                 .id(("queued-row", id as usize))
                 .dbg(format!("queued-row-{id}"))
-                .flex_none()
-                .w_full()
-                .gap_1()
+                .fixed()
+                .fill_width()
+                .gap(4.0)
                 .items_center()
-                .px_1()
+                .pad_x(4.0)
                 .when(index > 0, |row| {
-                    row.pt_1().border_t_1().border_color(cx.theme().border)
+                    row.pad_top(4.0)
+                        .border_top(1.)
+                        .border_color(cx.theme().border)
                 })
-                .on_drag_move::<DraggedQueued>(cx.listener(
-                    move |this, event: &DragMoveEvent<DraggedQueued>, _, cx| {
-                        if event.bounds.contains(&event.event.position) {
-                            let lower = event.event.position.y > event.bounds.center().y;
-                            this.queue_drag_over(id, lower, cx);
-                        }
-                    },
-                ));
-            let composer = cx.entity().downgrade();
-            let begin = move |dragged: &DraggedQueued, grab, window: &mut Window, cx: &mut App| {
-                Self::begin_queue_drag(composer.clone(), dragged, grab, window, cx)
-            };
+                .on_drag_move::<DraggedQueued>(cx.handler(move |this, event: &DragMove, _, cx| {
+                    if !event.leaving && event.bounds.contains(event.position) {
+                        let lower = event.position.y > event.bounds.center().y;
+                        this.queue_drag_over(id, lower, cx);
+                    }
+                }));
+            let composer = cx.owner().downgrade();
+            let begin =
+                move |dragged: &DraggedQueued, grab, window: &mut Surface, cx: &mut ClientUi| {
+                    Self::begin_queue_drag(composer.clone(), dragged, grab, window, cx)
+                };
             let (row, grip) = match dragged {
                 Some(dragged) if self.compact => (
                     row,
                     Some(
-                        div()
+                        block()
                             .id(("queue-grip", id as usize))
                             .dbg(format!("queue-grip-{id}"))
                             .role(Role::Button)
                             .aria_label(t!("reorder_queued"))
-                            .flex_none()
-                            .size(px(crate::material::TOUCH_TARGET))
+                            .fixed()
+                            .size(crate::material::TOUCH_TARGET)
                             .center()
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .stop_press()
                             .child(crate::muted_icon(IconName::GripVertical, cx))
-                            .on_drag(dragged, begin),
+                            .drag_source(dragged, begin),
                     ),
                 ),
-                Some(dragged) => (row.cursor_grab().on_drag(dragged, begin), None),
+                Some(dragged) => (
+                    row.cursor(fuju::Cursor::Grab).drag_source(dragged, begin),
+                    None,
+                ),
                 None => (row, None),
             };
             let byline = message
@@ -502,15 +490,15 @@ impl Composer {
                     row,
                     ..grip,
                     kids!(
-                        v_flex().grow_min().overflow_hidden(),
+                        vstack().grow_min().clip(),
                         ..byline,
-                        div()
-                            .min_w_0()
+                        block()
+                            .min_width(0.0)
                             .text_body(self.compact, cx)
                             .fg(cx)
-                            .overflow_hidden()
+                            .clip()
                             .child(fade_text(label)),
-                        if message.space_held => div()
+                        if message.space_held => block()
                             .dbg(format!("queued-held-{id}"))
                             .text_secondary(self.compact, cx)
                             .child(tr!("space_policy.queued_held"))
@@ -519,8 +507,8 @@ impl Composer {
                 )
                 .when_some(countdown, |row, countdown| {
                     row.child(
-                        div()
-                            .flex_none()
+                        block()
+                            .fixed()
                             .text_secondary(self.compact, cx)
                             .child(countdown),
                     )
@@ -534,7 +522,7 @@ impl Composer {
                     .cursor_default()
                     .disabled(!editable || !self.interactive(cx) || (!scheduled && !can_steer))
                     .tooltip(steer_tooltip)
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_activate(cx.handler(move |this, _, _, cx| {
                         this.workspace_store.update(cx, |store, _cx| {
                             store.steer_queued_for(this.session_id.clone().unwrap_or_default(), id)
                         });
@@ -548,7 +536,7 @@ impl Composer {
                     .cursor_default()
                     .disabled(!editable || !self.interactive(cx))
                     .tooltip(t!("edit_queued"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_activate(cx.handler(move |this, _, _, cx| {
                         this.drop_queued_and_refill(id, cx);
                     }))
             )
@@ -580,11 +568,11 @@ impl Composer {
                 }
             });
             let row = drag_ghost::slot(queued_slot(id), row, window, cx);
-            div()
-                .w_full()
-                .when(index > 0, |gap| gap.pt_1())
+            block()
+                .fill_width()
+                .when(index > 0, |gap| gap.pad_top(4.0))
                 .child(row)
-                .into_any_element()
+                .widget()
         }
     }
 }

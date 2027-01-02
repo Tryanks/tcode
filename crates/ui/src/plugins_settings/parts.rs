@@ -2,13 +2,13 @@ use super::*;
 
 crate::tr_scope!("providers.plugins.");
 pub(super) fn install_body(
-    panel: &Entity<PluginsSettingsPanel>,
+    panel: &Model<PluginsSettingsPanel>,
     kind: ProviderKind,
     accounts: &[Account],
     offer: &PluginOffer,
     compact: bool,
-    cx: &mut App,
-) -> AnyElement {
+    cx: &mut ClientUi,
+) -> Widget {
     let this = panel.read(cx);
     let Some(draft) = this.install.as_ref() else {
         return crate::empty();
@@ -61,15 +61,15 @@ pub(super) fn install_body(
                 .unwrap_or_else(|| ts!("not_offered", name = account.name))
         });
         kids!(
-            v_flex().debug_selector(move || selector.clone()).gap_0p5(),
+            vstack().test_id(move || selector.clone()).gap(2.0),
             kids!(
-                h_flex().gap_2().items_center(),
+                hstack().gap(8.0).items_center(),
                 material::status_dot(account.color),
                 Checkbox::new(ss!("plugin-install-account-{}", account.id))
                     .label(account.name.clone())
                     .checked(chosen.contains(&account.id))
                     .disabled(scopes.is_empty())
-                    .on_click(move |checked, _, cx| {
+                    .on_activate(move |checked, _, cx| {
                         let checked = *checked;
                         let id = id.clone();
                         panel.update(cx, |this, cx| {
@@ -80,15 +80,15 @@ pub(super) fn install_body(
                                     draft.accounts.remove(&id);
                                 }
                             }
-                            cx.notify();
+                            cx.changed();
                         });
                     })
             ),
             ..reason.map(|reason| {
-                div()
-                    .pl_5()
+                block()
+                    .pad_left(20.0)
                     .text_secondary(compact, cx)
-                    .text_color(muted)
+                    .ink(muted)
                     .child(reason)
             })
         )
@@ -117,23 +117,23 @@ pub(super) fn install_body(
                     if let Some(draft) = this.install.as_mut() {
                         draft.scope = option;
                     }
-                    cx.notify();
+                    cx.changed();
                 });
             })
         });
         kids!(
-            v_flex().gap_1(),
+            vstack().gap(4.0),
             crate::typography::caption(t!("scope_title"), cx),
             ChoiceGroup::new("plugin-install-scopes")
                 .compact(compact)
                 .choices(choices.collect::<Vec<_>>()),
-            div()
+            block()
                 .text_secondary(compact, cx)
-                .text_color(muted)
+                .ink(muted)
                 .child(scope_help.into_owned())
         )
     });
-    let commands: Vec<AnyElement> = accounts
+    let commands: Vec<Widget> = accounts
         .iter()
         .filter(|account| chosen.contains(&account.id))
         .filter_map(|account| {
@@ -146,55 +146,55 @@ pub(super) fn install_body(
             let selector = format!("plugin-install-command-{}", account.id);
             Some(
                 kids!(
-                    v_flex().debug_selector(move || selector.clone()).gap_0p5(),
+                    vstack().test_id(move || selector.clone()).gap(2.0),
                     crate::typography::code(verbatim(line, cx), cx),
-                    div()
+                    block()
                         .text_secondary(compact, cx)
-                        .text_color(muted)
+                        .ink(muted)
                         .child(t!("runs_as", name = account.name))
                 )
-                .into_any_element(),
+                .widget(),
             )
         })
         .collect();
     let count = chosen.len();
     let confirm_panel = panel.clone();
     let cancel_panel = panel.clone();
-    kids!(v_flex()
+    kids!(vstack()
         .id("plugin-install-body")
-        .map(|col| {
+        .map_view(|col| {
             if compact {
-                col.w_full()
+                col.fill_width()
             } else {
-                col.w(px(380.))
+                col.width(380.)
             }
         })
-        .p_3()
-        .gap_3(), if !compact => div()
+        .pad(12.0)
+        .gap(12.0), if !compact => block()
                     .text_body(false, cx)
                     .font_medium()
-                    .child(t!("install_title", name = offer.entry.name)), kids!(v_flex()
-                .gap_1p5(), crate::typography::caption(t!("install_accounts"), cx), ..account_rows), ..scopes, if !commands.is_empty() => material::card(cx).w_full().gap_2().children(commands), kids!(h_flex()
-                .w_full()
+                    .child(t!("install_title", name = offer.entry.name)), kids!(vstack()
+                .gap(6.0), crate::typography::caption(t!("install_accounts"), cx), ..account_rows), ..scopes, if !commands.is_empty() => material::card(cx).fill_width().gap(8.0).children(commands), kids!(hstack()
+                .fill_width()
                 .justify_end()
-                .gap_2(), if !compact => Button::new("plugin-install-cancel")
+                .gap(8.0), if !compact => Button::new("plugin-install-cancel")
                             .ghost()
                             .label(tr!("settings.cancel"))
-                            .on_click(move |_, _, cx| {
+                            .on_activate(move |_, _, cx| {
                                 cancel_panel.update(cx, |this, cx| {
                                     this.install = None;
-                                    cx.notify();
+                                    cx.changed();
                                 })
                             }), Button::new_dbg("plugin-install-confirm")
                         .primary()
-                        .when(compact, |button| button.w_full())
+                        .when(compact, |button| button.fill_width())
                         .disabled(count == 0)
                         .label(if count > 1 {
                             ts!("install_to_count", count = count)
                         } else {
                             ts!("action.install")
                         })
-                        .on_click(move |_, _, cx| {
+                        .on_activate(move |_, _, cx| {
                             confirm_panel.update(cx, |this, cx| {
                                 if let Some(draft) = this.install.as_mut() {
                                     draft.scope = scope;
@@ -202,16 +202,16 @@ pub(super) fn install_body(
                                 this.confirm_install(cx)
                             })
                         })))
-        .into_any_element()
+        .widget()
 }
 
-pub(super) fn note_row(text: String, cx: &App) -> AnyElement {
+pub(super) fn note_row(text: String, cx: &ClientUi) -> Widget {
     material::group_row_stacked(cx)
         .justify_center()
         .text_secondary(false, cx)
         .muted_fg(cx)
         .child(text)
-        .into_any_element()
+        .widget()
 }
 
 pub(super) fn stopped(catalog: &ProviderPluginCatalog) -> bool {
@@ -221,11 +221,14 @@ pub(super) fn stopped(catalog: &ProviderPluginCatalog) -> bool {
         }
 }
 
-pub(super) fn note_card(text: String, cx: &App) -> AnyElement {
-    material::grouped(vec![note_row(text, cx)], cx).into_any_element()
+pub(super) fn note_card(text: String, cx: &ClientUi) -> Widget {
+    material::grouped(vec![note_row(text, cx)], cx).widget()
 }
 
-pub(super) fn source_chip(entry: &ProviderPluginEntry, cx: &App) -> impl gpui::IntoElement {
+pub(super) fn source_chip(
+    entry: &ProviderPluginEntry,
+    cx: &ClientUi,
+) -> impl crate::scene::IntoWidget {
     let label = match (&entry.source.marketplace, entry.source.kind) {
         (Some(marketplace), PluginSourceKind::Unknown) => marketplace.clone(),
         (Some(marketplace), kind) => format!("{marketplace} · {}", source_kind_label(kind)),
@@ -237,8 +240,8 @@ pub(super) fn source_chip(entry: &ProviderPluginEntry, cx: &App) -> impl gpui::I
 pub(super) fn components_line(
     entry: &ProviderPluginEntry,
     compact: bool,
-    cx: &App,
-) -> Option<AnyElement> {
+    cx: &ClientUi,
+) -> Option<Widget> {
     let mut parts: Vec<String> = Vec::new();
     if let Some(declared) = &entry.declared {
         for (key, names) in [
@@ -273,15 +276,15 @@ pub(super) fn components_line(
         parts.push(ts!("always_on", cost = cost));
     }
     (!parts.is_empty()).then(|| {
-        div()
+        block()
             .text_secondary(compact, cx)
             .muted_fg(cx)
             .child(parts.join(" · "))
-            .into_any_element()
+            .widget()
     })
 }
 
-pub(super) fn details(rcx: RowCtx<'_>, cx: &App) -> impl gpui::IntoElement {
+pub(super) fn details(rcx: RowCtx<'_>, cx: &ClientUi) -> impl crate::scene::IntoWidget {
     let RowCtx {
         columns,
         row,
@@ -291,7 +294,7 @@ pub(super) fn details(rcx: RowCtx<'_>, cx: &App) -> impl gpui::IntoElement {
     } = rcx;
     let entry = &row.entry;
     let muted = cx.theme().muted_foreground;
-    let mut col = v_flex().w_full().pt_2().gap_2();
+    let mut col = vstack().fill_width().pad_top(8.0).gap(8.0);
     if let Some(declared) = &entry.declared {
         for (key, names) in [
             ("skills", &declared.skills),
@@ -306,17 +309,17 @@ pub(super) fn details(rcx: RowCtx<'_>, cx: &App) -> impl gpui::IntoElement {
                 continue;
             };
             col = col.child(kids!(
-                h_flex()
-                    .w_full()
+                hstack()
+                    .fill_width()
                     .items_start()
-                    .gap_2()
+                    .gap(8.0)
                     .text_secondary(false, cx),
-                div()
-                    .w(px(96.))
-                    .flex_none()
-                    .text_color(muted)
+                block()
+                    .width(96.)
+                    .fixed()
+                    .ink(muted)
                     .child(fade_text(tr!(format!("providers.plugins.declared.{key}")))),
-                div().grow_min().child(if names.is_empty() {
+                block().grow_min().child(if names.is_empty() {
                     ts!("none_declared")
                 } else {
                     names.join(", ")
@@ -338,20 +341,20 @@ pub(super) fn details(rcx: RowCtx<'_>, cx: &App) -> impl gpui::IntoElement {
                 continue;
             };
             col = col.child(kids!(
-                v_flex().w_full().gap_0p5().text_secondary(false, cx),
+                vstack().fill_width().gap(2.0).text_secondary(false, cx),
                 kids!(
-                    h_flex().gap_1p5().items_center(),
+                    hstack().gap(6.0).items_center(),
                     material::status_dot(account.color),
                     fade_text(account.name.clone()),
-                    div().text_color(muted).child(fade_text(scope_label(scope))),
+                    block().ink(muted).child(fade_text(scope_label(scope))),
                     ..installation
                         .version
                         .clone()
                         .map(|version| { crate::typography::meta_mono(version, false, cx) })
                 ),
                 ..installation.location.as_ref().map(|location| {
-                    div()
-                        .pl_3()
+                    block()
+                        .pad_left(12.0)
                         .text_meta_mono(false, cx)
                         .child(location.display().to_string())
                 })
@@ -359,13 +362,13 @@ pub(super) fn details(rcx: RowCtx<'_>, cx: &App) -> impl gpui::IntoElement {
         }
         for (key, text) in &cell.diagnostics {
             col = col.child(kids!(
-                v_flex().w_full().gap_0p5(),
+                vstack().fill_width().gap(2.0),
                 crate::typography::caption(
                     format!("{} · {}", diagnostic_label(key), account.name),
                     cx,
                 ),
                 material::card(cx)
-                    .w_full()
+                    .fill_width()
                     .text_code(cx)
                     .child(verbatim(text.clone(), cx))
             ));
@@ -374,13 +377,19 @@ pub(super) fn details(rcx: RowCtx<'_>, cx: &App) -> impl gpui::IntoElement {
     col
 }
 
-pub(super) fn challenge_body(challenge: &PluginChallenge, cx: &App) -> impl gpui::IntoElement {
+pub(super) fn challenge_body(
+    challenge: &PluginChallenge,
+    cx: &ClientUi,
+) -> impl crate::scene::IntoWidget {
     let muted = cx.theme().muted_foreground;
-    let field = |label: SharedString, value: String| {
+    let field = |label: SmolStr, value: String| {
         kids!(
-            v_flex().w_full().gap_0p5(),
+            vstack().fill_width().gap(2.0),
             crate::typography::caption(label, cx),
-            div().w_full().text_code(cx).child(verbatim(value, cx))
+            block()
+                .fill_width()
+                .text_code(cx)
+                .child(verbatim(value, cx))
         )
     };
     let body = match &challenge.kind {
@@ -389,17 +398,17 @@ pub(super) fn challenge_body(challenge: &PluginChallenge, cx: &App) -> impl gpui
             sha256,
             mode,
         } => kids!(
-            v_flex()
-                .w_full()
-                .gap_3()
-                .when_some(challenge.native_text.clone(), |col, text| {
+            vstack().fill_width().gap(12.0).when_some(
+                challenge.native_text.clone(),
+                |col, text| {
                     col.child(
                         material::card(cx)
-                            .w_full()
+                            .fill_width()
                             .text_code(cx)
                             .child(verbatim(text, cx)),
                     )
-                }),
+                }
+            ),
             field(ts!("challenge.command").into(), command.clone()),
             field(ts!("challenge.sha256").into(), sha256.clone())
         )
@@ -407,7 +416,7 @@ pub(super) fn challenge_body(challenge: &PluginChallenge, cx: &App) -> impl gpui
             col.child(field(ts!("challenge.mode").into(), mode))
         }),
         PluginChallengeKind::ConfirmDestructive { uninstalls } => kids!(
-            v_flex().w_full().gap_2().text_body(false, cx),
+            vstack().fill_width().gap(8.0).text_body(false, cx),
             {
                 if uninstalls.is_empty() {
                     t!("challenge.destructive_none")
@@ -417,27 +426,27 @@ pub(super) fn challenge_body(challenge: &PluginChallenge, cx: &App) -> impl gpui
             },
             ..uninstalls.iter().map(|id| {
                 let selector = format!("plugin-challenge-uninstall-{id}");
-                div()
-                    .debug_selector(move || selector.clone())
-                    .pl_3()
+                block()
+                    .test_id(move || selector.clone())
+                    .pad_left(12.0)
                     .child(verbatim(id.clone(), cx))
             })
         )
         .when_some(challenge.native_text.clone(), |col, text| {
-            col.child(div().text_color(muted).child(verbatim(text, cx)))
+            col.child(block().ink(muted).child(verbatim(text, cx)))
         }),
     };
-    div()
+    block()
         .id("plugin-challenge-body")
-        .w_full()
-        .max_h(px(360.))
+        .fill_width()
+        .max_height(360.)
         .overflow_y_scroll_area()
         .child(body)
 }
 
-pub(super) fn verbatim(text: String, cx: &App) -> impl gpui::IntoElement {
-    div()
-        .w_full()
+pub(super) fn verbatim(text: String, cx: &ClientUi) -> impl crate::scene::IntoWidget {
+    block()
+        .fill_width()
         .font_family(cx.theme().mono_font_family.clone())
         .child(text)
 }

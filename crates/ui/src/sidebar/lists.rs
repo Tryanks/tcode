@@ -1,12 +1,12 @@
 use super::*;
 
 struct LinkNotice {
-    line: SharedString,
+    line: SmolStr,
     refused: bool,
 }
 
 impl SessionsSidebar {
-    pub(super) fn want_settled(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn want_settled(&mut self, cx: &mut ModelCx<Self>) {
         if self.expanded_settled.is_empty() {
             return;
         }
@@ -33,7 +33,7 @@ impl SessionsSidebar {
         }
     }
 
-    pub(super) fn thread_lists(&mut self, cx: &App) -> ThreadLists {
+    pub(super) fn thread_lists(&mut self, cx: &ClientUi) -> ThreadLists {
         let lists = self.host_lists(cx);
         self.shown_hosts()
             .into_iter()
@@ -41,7 +41,7 @@ impl SessionsSidebar {
             .collect()
     }
 
-    pub(super) fn host_lists(&mut self, cx: &App) -> ThreadLists {
+    pub(super) fn host_lists(&mut self, cx: &ClientUi) -> ThreadLists {
         let cached = self.host_lists.take().unwrap_or_default();
         let hides_down = self.hides_down();
         let down = |host: &SidebarHost| hides_down && !link_up(host.store.read(cx));
@@ -145,13 +145,13 @@ impl SessionsSidebar {
         })
     }
 
-    pub(super) fn full_scope(&self, cx: &App) -> bool {
+    pub(super) fn full_scope(&self, cx: &ClientUi) -> bool {
         self.shown_hosts()
             .iter()
             .any(|host| host.store.read(cx).scope().is_full())
     }
 
-    pub(super) fn store_of(&self, host: &HostKey) -> Option<Entity<WorkspaceStore>> {
+    pub(super) fn store_of(&self, host: &HostKey) -> Option<Model<WorkspaceStore>> {
         self.hosts
             .iter()
             .find(|listed| listed.key == *host)
@@ -239,7 +239,11 @@ impl SessionsSidebar {
         }
     }
 
-    pub(super) fn grouped_rows(&self, lists: &[HostLists], cx: &App) -> Vec<(GroupedListRow, f32)> {
+    pub(super) fn grouped_rows(
+        &self,
+        lists: &[HostLists],
+        cx: &ClientUi,
+    ) -> Vec<(GroupedListRow, f32)> {
         let mut rows = self.grouped_rows_folding(lists, cx);
         rows.retain(|(_, factor)| *factor >= 0.);
         rows
@@ -248,7 +252,7 @@ impl SessionsSidebar {
     pub(super) fn grouped_rows_folding(
         &self,
         lists: &[HostLists],
-        cx: &App,
+        cx: &ClientUi,
     ) -> Vec<(GroupedListRow, f32)> {
         let mut rows = Vec::new();
         let sectioned = lists.len() > 1;
@@ -355,7 +359,7 @@ impl SessionsSidebar {
         rows
     }
 
-    pub(super) fn navigation_threads(&mut self, cx: &mut Context<Self>) -> Vec<ThreadKey> {
+    pub(super) fn navigation_threads(&mut self, cx: &mut ModelCx<Self>) -> Vec<ThreadKey> {
         if self.compact(cx) {
             return self
                 .compact_model(None, cx)
@@ -402,7 +406,7 @@ impl SessionsSidebar {
         &mut self,
         action: &crate::shortcut::NavigateThread,
         current: Option<&ThreadKey>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> bool {
         use crate::shortcut::NavigateThread;
 
@@ -432,17 +436,22 @@ impl SessionsSidebar {
             store.update(cx, |store, cx| {
                 store.show_thread(thread.session_id.clone(), cx);
             });
-            cx.notify();
+            cx.changed();
             return true;
         }
         false
     }
 
-    pub(super) fn compact(&self, cx: &gpui::App) -> bool {
+    pub(super) fn compact(&self, cx: &crate::session::ClientUi) -> bool {
         self.window_state.read(cx).compact
     }
 
-    pub(super) fn hover_progress(&self, group: &str, window: &mut Window, cx: &mut App) -> f32 {
+    pub(super) fn hover_progress(
+        &self,
+        group: &str,
+        window: &mut Surface,
+        cx: &mut ClientUi,
+    ) -> f32 {
         self.hover.reveal(group, window, cx)
     }
 
@@ -457,7 +466,7 @@ impl SessionsSidebar {
             .unwrap_or(if open { 1. } else { 0. })
     }
 
-    pub(super) fn sample_folds(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn sample_folds(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let compact = self.compact(cx);
         let layout = DevicePreferences::sidebar_layout(cx);
         let lists = self.thread_lists(cx);
@@ -528,17 +537,17 @@ impl SessionsSidebar {
 
     pub(super) fn fold_row(
         &mut self,
-        id: impl Into<gpui::ElementId>,
+        id: impl Into<crate::scene::ViewKey>,
         factor: f32,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        render: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) -> gpui::AnyElement,
-    ) -> gpui::AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+        render: impl FnOnce(&mut Self, &mut Surface, &mut ModelCx<Self>) -> crate::scene::Widget,
+    ) -> crate::scene::Widget {
         let row = render(self, window, cx);
         crate::motion::fold(id, factor.clamp(0., 1.), row)
     }
 
-    pub(super) fn threads_loading(&self, cx: &App) -> bool {
+    pub(super) fn threads_loading(&self, cx: &ClientUi) -> bool {
         let sectioned = self.sectioned();
         let hosts = self.shown_hosts();
         !hosts.is_empty()
@@ -548,7 +557,7 @@ impl SessionsSidebar {
             })
     }
 
-    fn link_notice(&self, cx: &App) -> Option<LinkNotice> {
+    fn link_notice(&self, cx: &ClientUi) -> Option<LinkNotice> {
         let hosts = self.shown_hosts();
         if hosts.iter().any(|host| link_up(host.store.read(cx))) {
             return None;
@@ -583,18 +592,22 @@ impl SessionsSidebar {
         })
     }
 
-    fn render_link_notice(&self, notice: LinkNotice, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_link_notice(
+        &self,
+        notice: LinkNotice,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Widget {
         let compact = self.compact(cx);
         let spacing = &cx.theme().tokens.spacing;
         kids!(
-            v_flex()
+            vstack()
                 .dbg("sidebar-link-state")
                 .grow_min_h()
                 .items_center()
                 .justify_center()
                 .gap(spacing.md)
-                .p(spacing.lg),
-            div()
+                .pad(spacing.lg),
+            block()
                 .text_secondary(compact, cx)
                 .text_center()
                 .child(notice.line),
@@ -602,30 +615,30 @@ impl SessionsSidebar {
                 .primary()
                 .when(!compact, |button| button.small())
                 .label(tr!("hosts.pair_again"))
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_activate(cx.handler(|this, _, _, cx| {
                     this.window_state
                         .update(cx, |state, cx| state.go(Destination::Pair, cx));
                 }))
         )
-        .into_any_element()
+        .widget()
     }
 
     pub(super) fn loading_body(
         &mut self,
-        loaded: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) -> gpui::AnyElement,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+        loaded: impl FnOnce(&mut Self, &mut Surface, &mut ModelCx<Self>) -> crate::scene::Widget,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Widget {
         let loading = self.threads_loading(cx);
         if let Some(notice) = self.link_notice(cx) {
             let pending =
                 (loading || !self.compact(cx)).then(|| self.pending_thread_rows(window, cx));
             return kids!(
-                v_flex().grow_min_h(),
+                vstack().grow_min_h(),
                 ..pending,
                 self.render_link_notice(notice, cx)
             )
-            .into_any_element();
+            .widget();
         }
         if loading
             && self
@@ -633,7 +646,7 @@ impl SessionsSidebar {
                 .iter()
                 .any(|host| !host.store.read(cx).is_remote())
         {
-            return div().flex_1().into_any_element();
+            return block().grow().widget();
         }
         let skeleton = loading
             && self
@@ -653,33 +666,32 @@ impl SessionsSidebar {
         if loading {
             return self.pending_thread_rows(window, cx);
         }
-        v_flex()
+        vstack()
             .grow_min_h()
-            .relative()
             .child(
-                v_flex()
+                vstack()
                     .grow_min_h()
                     .opacity(arriving)
                     .child(loaded(self, window, cx)),
             )
             .when_some(leaving, |body, leaving| {
                 body.child(
-                    div()
+                    block()
                         .fill_abs()
                         .child(leaving.fade(crate::material::loading_skeleton(cx))),
                 )
             })
-            .into_any_element()
+            .widget()
     }
 
-    pub(super) fn track_hover<R: gpui::ParentElement>(&self, row: R, group: &str) -> R {
+    pub(super) fn track_hover<R: crate::scene::Container>(&self, row: R, group: &str) -> R {
         row.child(self.hover.hitbox(group.to_owned()))
     }
-    pub(crate) fn holds_overlay(&self, cx: &App) -> bool {
+    pub(crate) fn holds_overlay(&self, cx: &ClientUi) -> bool {
         self.renaming.is_some()
             || (self.drag.is_some() && cx.has_active_drag())
             || [&self.flat_list_state, &self.grouped_list_state]
                 .iter()
-                .any(|list| list.is_scrollbar_dragging())
+                .any(|list| list.dragging())
     }
 }

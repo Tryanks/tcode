@@ -327,45 +327,9 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  web-bundle:
-    name: Build embedded web bundle
-    needs: setup
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      TCODE_BUILD_VERSION: ${{ needs.setup.outputs.version }}
-    steps:
-      - *checkout
-
-      - name: Install stable Rust
-        run: |
-          rustup toolchain install stable --profile minimal --no-self-update --target wasm32-unknown-unknown
-          rustup default stable
-
-      - name: Install wasm-bindgen and wasm-opt
-        run: .github/scripts/tool.sh wasm-bindgen wasm-opt
-
-      - name: Build browser bundle
-        run: crates/web/build.sh
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-
-      - name: Verify browser bundle initialization
-        run: node crates/web/check_bundle.mjs
-
-      - name: Upload browser bundle
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: web-dist
-          path: crates/web/dist
-          if-no-files-found: error
-          retention-days: 1
-
   headless:
     name: Headless ${{ matrix.label }}
-    needs: [setup, draft, web-bundle]
+    needs: [setup, draft]
     permissions:
       contents: write
     strategy:
@@ -389,12 +353,6 @@ jobs:
         name: Install Linux packages
         if: matrix.platform == 'linux'
         run: .github/scripts/linux-packages.sh server
-
-      - name: Download browser bundle
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: web-dist
-          path: crates/web/dist
 
       - name: Build headless server with embedded web client
         run: |

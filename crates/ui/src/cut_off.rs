@@ -18,8 +18,8 @@ pub(crate) struct CutOffNotice;
 pub(crate) struct CutOffThread {
     pub(crate) id: String,
     pub(crate) cut_off: CutOff,
-    title: SharedString,
-    project: Option<SharedString>,
+    title: SmolStr,
+    project: Option<SmolStr>,
     harness: String,
     held: u32,
 }
@@ -131,21 +131,21 @@ fn sends(threads: &[CutOffThread]) -> String {
 pub(crate) fn sends_disclosure(
     key: &str,
     text: String,
-    window: &mut Window,
-    cx: &mut App,
-) -> (Button, Option<AnyElement>) {
-    let expanded = window.use_keyed_state(ss!("cut-off-sends-{key}"), cx, |_, _| false);
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> (Button, Option<Widget>) {
+    let expanded = window.local(ss!("cut-off-sends-{key}"), cx, |_, _| false);
     let open = *expanded.read(cx);
     let toggle = Button::new(ss!("cut-off-sends-toggle-{key}"))
         .dbg("cut-off-sends")
         .ghost_xs()
         .label(ts!("sends"))
-        .on_click(window.listener_for(&expanded, |expanded, _, _, cx| {
+        .on_activate(window.listener_for(&expanded, |expanded, _, _, cx| {
             *expanded = !*expanded;
-            cx.notify();
+            cx.changed();
         }));
     let body = crate::motion::shown_if(
-        gpui::ElementId::from(ss!("cut-off-sends-fold-{key}")),
+        crate::scene::ViewKey::from(ss!("cut-off-sends-fold-{key}")),
         open,
         window,
         cx,
@@ -170,10 +170,10 @@ pub(crate) struct CutOffPrompt {
 impl CutOffPrompt {
     pub(crate) fn update(
         &mut self,
-        store: &Entity<WorkspaceStore>,
-        said: impl FnOnce(String, &App) -> String,
-        window: &mut Window,
-        cx: &mut App,
+        store: &Model<WorkspaceStore>,
+        said: impl FnOnce(String, &ClientUi) -> String,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) {
         let threads = store.read(cx).cut_off_threads();
         if threads.is_empty() && self.shown.is_empty() {
@@ -210,22 +210,16 @@ impl CutOffPrompt {
     }
 }
 
-pub(crate) fn withdraw(host: &HostKey, cx: &mut App) {
+pub(crate) fn withdraw(host: &HostKey, cx: &mut ClientUi) {
     let slot = host.name().to_string();
-    cx.defer(move |cx| {
-        if let Some((window, _)) = crate::shell::current_window_shell(cx) {
-            let _ = window.update(cx, |_, window, cx| {
-                window.remove_notification1::<CutOffNotice>(slot, cx)
-            });
-        }
-    });
+    cx.queue(move |window, cx| window.remove_notification1::<CutOffNotice>(slot, cx));
 }
 
 fn notice(
     slot: String,
     title: String,
     threads: &[CutOffThread],
-    store: &Entity<WorkspaceStore>,
+    store: &Model<WorkspaceStore>,
     compact: bool,
 ) -> Notification {
     let note = Notification::new()
@@ -241,7 +235,7 @@ fn notice(
     let store = store.clone();
     let threads = threads.to_vec();
     note.content(move |_, window, cx| {
-        let all = window.use_keyed_state(ss!("cut-off-all-{slot}"), cx, |_, _| false);
+        let all = window.local(ss!("cut-off-all-{slot}"), cx, |_, _| false);
         let shows_all = *all.read(cx);
         let rows = threads
             .iter()
@@ -256,9 +250,9 @@ fn notice(
                 } else {
                     ts!("show_all", count = threads.len())
                 })
-                .on_click(window.listener_for(&all, |all, _, _, cx| {
+                .on_activate(window.listener_for(&all, |all, _, _, cx| {
                     *all = !*all;
-                    cx.notify();
+                    cx.changed();
                 }))
         });
         let (sends_toggle, sends_body) = sends_disclosure(&slot, sends(&threads), window, cx);
@@ -266,15 +260,15 @@ fn notice(
         let dismissed = ids(&threads);
         let dismiss_store = store.clone();
         kids!(
-            v_flex().w_full().mt(spacing.xs).gap(spacing.sm),
-            div()
+            vstack().fill_width().margin_top(spacing.xs).gap(spacing.sm),
+            block()
                 .id("cut-off-threads")
-                .w_full()
-                .max_h(px(LIST_MAX_HEIGHT))
+                .fill_width()
+                .max_height(LIST_MAX_HEIGHT)
                 .overflow_y_scroll_area()
-                .child(v_flex().w_full().gap(spacing.sm).children(rows)),
-            ..toggle.map(|toggle| h_flex().child(toggle)),
-            h_flex()
+                .child(vstack().fill_width().gap(spacing.sm).children(rows)),
+            ..toggle.map(|toggle| hstack().child(toggle)),
+            hstack()
                 .gap(spacing.sm)
                 .child(restore_button(&store, ids(&threads)).small())
                 .child(
@@ -282,7 +276,7 @@ fn notice(
                         .dbg("cut-off-dismiss")
                         .ghost_sm()
                         .label(ts!("dismiss"))
-                        .on_click(move |_, _, cx| {
+                        .on_activate(move |_, _, cx| {
                             dismiss_store
                                 .update(cx, |store, _| store.dismiss_cut_off(dismissed.clone()));
                         }),
@@ -290,11 +284,11 @@ fn notice(
                 .child(sends_toggle),
             ..sends_body
         )
-        .into_any_element()
+        .widget()
     })
 }
 
-fn restore_button(store: &Entity<WorkspaceStore>, ids: Vec<String>) -> Button {
+fn restore_button(store: &Model<WorkspaceStore>, ids: Vec<String>) -> Button {
     let store = store.clone();
     Button::new("cut-off-restore")
         .dbg("cut-off-restore")
@@ -304,7 +298,7 @@ fn restore_button(store: &Entity<WorkspaceStore>, ids: Vec<String>) -> Button {
         } else {
             ts!("restore_all")
         })
-        .on_click(move |_, _, cx| {
+        .on_activate(move |_, _, cx| {
             store.update(cx, |store, _| store.restore_cut_off(ids.clone()));
         })
 }
@@ -312,9 +306,9 @@ fn restore_button(store: &Entity<WorkspaceStore>, ids: Vec<String>) -> Button {
 fn row(
     thread: &CutOffThread,
     continues_alone: bool,
-    store: &Entity<WorkspaceStore>,
-    cx: &App,
-) -> AnyElement {
+    store: &Model<WorkspaceStore>,
+    cx: &ClientUi,
+) -> Widget {
     let details = thread
         .project
         .iter()
@@ -325,17 +319,17 @@ fn row(
     let (opens, continues) = (store.clone(), store.clone());
     let (opened, continued) = (thread.id.clone(), vec![thread.id.clone()]);
     kids!(
-        h_flex()
-            .w_full()
+        hstack()
+            .fill_width()
             .gap(cx.theme().tokens.spacing.xs)
             .items_center(),
-        v_flex()
+        vstack()
             .grow_min()
-            .child(div().w_full().child(fade_text(thread.title.clone())))
+            .child(block().fill_width().child(fade_text(thread.title.clone())))
             .when(!details.is_empty(), |text| {
                 text.child(
-                    div()
-                        .w_full()
+                    block()
+                        .fill_width()
                         .text_xs_tok(cx)
                         .muted_fg(cx)
                         .child(fade_text(details)),
@@ -344,17 +338,17 @@ fn row(
         Button::new(ss!("cut-off-open-{}", thread.id))
             .ghost_xs()
             .label(ts!("open"))
-            .on_click(move |_, _, cx| {
+            .on_activate(move |_, _, cx| {
                 opens.update(cx, |store, cx| store.show_thread(opened.clone(), cx));
             }),
         ..continues_alone.then(|| {
             Button::new(ss!("cut-off-continue-{}", thread.id))
                 .outline_xs()
                 .label(ts!("continue"))
-                .on_click(move |_, _, cx| {
+                .on_activate(move |_, _, cx| {
                     continues.update(cx, |store, _| store.restore_cut_off(continued.clone()));
                 })
         })
     )
-    .into_any_element()
+    .widget()
 }

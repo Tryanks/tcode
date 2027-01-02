@@ -1,7 +1,6 @@
 use crate::ui_prelude::*;
 use std::path::PathBuf;
 
-use gpui::{BorrowAppContext as _, Global};
 use tcode_client::HostLink;
 use tcode_core::settings::{Settings, TraverseInstance, TraverseSetting};
 use tcode_protocol::{
@@ -22,8 +21,6 @@ pub struct RemoteController {
     open_failure: Option<String>,
     update_way: Option<tcode_protocol::UpdateWay>,
 }
-
-impl Global for RemoteController {}
 
 impl RemoteController {
     pub fn new(
@@ -222,14 +219,14 @@ pub fn machine_name() -> String {
 }
 
 pub(super) fn reflowing_field_row(
-    id: impl Into<SharedString>,
-    labels: impl IntoElement,
-    field: impl FnOnce(&crate::settings_rows::FlipRow, &App) -> AnyElement,
+    id: impl Into<SmolStr>,
+    labels: impl IntoWidget,
+    field: impl FnOnce(&crate::settings_rows::FlipRow, &ClientUi) -> Widget,
     compact: bool,
     motion: &crate::motion::owned::Owned,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let row = crate::settings_rows::flip_row_in(motion, id, compact, window, cx);
     let field = field(&row, cx);
     let layout = kids!(
@@ -243,19 +240,19 @@ pub(super) fn reflowing_field_row(
 const FIELD_LABEL_BASIS: f32 = 200.;
 
 pub(super) fn field_labels(
-    title: SharedString,
-    description: Option<SharedString>,
+    title: SmolStr,
+    description: Option<SmolStr>,
     compact: bool,
-    cx: &App,
-) -> gpui::Div {
+    cx: &ClientUi,
+) -> crate::scene::Block {
     flat_labels(title, description, compact, cx)
-        .when(!compact, |labels| labels.flex_basis(px(FIELD_LABEL_BASIS)))
+        .when(!compact, |labels| labels.basis(FIELD_LABEL_BASIS))
 }
 
 pub(super) fn apply_hosting_settings(
     traverse: TraverseSetting,
     name: Option<String>,
-    cx: &mut App,
+    cx: &mut ClientUi,
 ) -> Result<(), String> {
     cx.update_global::<RemoteController, _>(|controller, _| {
         controller.save_hosting_settings(traverse.clone(), name);

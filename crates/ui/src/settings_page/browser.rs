@@ -2,7 +2,7 @@ use super::*;
 use tcode_protocol::SettingsPatch;
 
 impl SettingsPage {
-    pub(super) fn render_browser(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn render_browser(&mut self, cx: &mut ModelCx<Self>) -> crate::scene::Block {
         let settings = self.store.read(cx).settings();
         let rows = vec![
             self.bool_setting(
@@ -27,19 +27,19 @@ impl SettingsPage {
                 SettingsPatch::BrowserAllowEvaluate,
             ),
         ];
-        v_flex().gap(crate::material::section_gap(cx)).child(
-            v_flex()
+        vstack().gap(crate::material::section_gap(cx)).child(
+            vstack()
                 .child(crate::material::group_caption(tr!("browser.section"), cx))
                 .child(crate::material::group(cx).children(rows)),
         )
     }
 
-    pub(super) fn home_url_row(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn home_url_row(&self, cx: &mut ModelCx<Self>) -> Widget {
         let overridden = self.store.read(cx).settings().browser.home_url.is_some();
         let reset = crate::settings_rows::reset_action(
             "reset-browser-home-url",
             overridden,
-            cx.listener(|this, _, window, cx| {
+            cx.handler(|this, _, window, cx| {
                 this.patch(SettingsPatch::BrowserHomeUrl(None), cx);
                 this.home_url_input.push(String::new(), window, cx);
             }),
@@ -58,13 +58,13 @@ impl SettingsPage {
                         .placeholder(tr!("browser.home_url.placeholder")),
                     cx,
                 )
-                .into_any_element()
+                .widget()
             },
             cx,
         )
     }
 
-    pub(super) fn image_mode_row(&self, mode: ImageMode, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn image_mode_row(&self, mode: ImageMode, cx: &mut ModelCx<Self>) -> Widget {
         let reset = self.reset_patch(
             "reset-cu-image-mode",
             mode != ImageMode::Auto,
@@ -83,7 +83,7 @@ impl SettingsPage {
             description: Some(tr!(desc_key).into()),
             selected: value == mode,
         };
-        let page = cx.entity();
+        let page = cx.owner();
         crate::settings_rows::SelectRow::new(
             "cu-image-mode-dropdown",
             tr_s!("computer_use.image_mode.title"),

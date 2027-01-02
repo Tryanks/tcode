@@ -36,6 +36,25 @@ fn probe() -> bool {
     }
 }
 
+use wayland_protocols::xdg::system_bell::v1::client::xdg_system_bell_v1::XdgSystemBellV1;
+
+wayland_client::delegate_noop!(Probe: ignore XdgSystemBellV1);
+
+pub(crate) fn bell() -> bool {
+    let Ok(connection) = Connection::connect_to_env() else {
+        return false;
+    };
+    let Ok((globals, queue)) = registry_queue_init::<Probe>(&connection) else {
+        return false;
+    };
+    let Ok(bell) = globals.bind::<XdgSystemBellV1, _, _>(&queue.handle(), 1..=1, ()) else {
+        return false;
+    };
+    bell.ring(None);
+    bell.destroy();
+    connection.flush().is_ok()
+}
+
 struct Probe {
     blur: bool,
 }

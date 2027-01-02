@@ -1,8 +1,8 @@
 use crate::ui_prelude::*;
 use std::path::PathBuf;
 
-use gpui::{Div, ObjectFit, Role, StyledImage as _, img};
-use gpui_base::StyledExt as _;
+use crate::scene::{Block, ImageFit};
+use fuju::Role;
 
 use crate::chat::components::visualize::{self, FileRead, Shown, Visual};
 use crate::material::{StatusTone, accessible_clickable, event_card};
@@ -70,14 +70,14 @@ impl FileCitation {
         }
     }
 
-    fn detail(&self, view: &Entity<MarkdownState>, cx: &App) -> String {
-        let relative = view.read(cx).base_dir().map_or_else(
+    fn detail(&self, view: &Model<MarkdownState>, cx: &ClientUi) -> String {
+        let fraction = view.read(cx).base_dir().map_or_else(
             || self.path.clone(),
             |base| crate::workspace_walk::relativize_to_workspace(&self.path, base),
         );
-        let folder = relative
+        let folder = fraction
             .rfind(['/', '\\'])
-            .map(|at| relative[..at].to_owned())
+            .map(|at| fraction[..at].to_owned())
             .filter(|folder| !folder.is_empty());
         let kind = Some(extension(&self.path).to_uppercase()).filter(|kind| !kind.is_empty());
         kind.into_iter()
@@ -88,7 +88,7 @@ impl FileCitation {
     }
 }
 
-fn open_path(view: &Entity<MarkdownState>, path: &str, window: &mut Window, cx: &mut App) {
+fn open_path(view: &Model<MarkdownState>, path: &str, window: &mut Surface, cx: &mut ClientUi) {
     let state = view.read(cx);
     let host = state.image_host;
     match state.marked_file(path, cx) {
@@ -99,10 +99,10 @@ fn open_path(view: &Entity<MarkdownState>, path: &str, window: &mut Window, cx: 
 
 pub(super) fn chip(
     ix: usize,
-    view: &Entity<MarkdownState>,
+    view: &Model<MarkdownState>,
     directive: &Directive,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     let (icon, label, target) = match directive {
         Directive::File(file) => (
             icon_for(&file.path),
@@ -121,54 +121,56 @@ pub(super) fn chip(
 }
 
 fn chip_frame(
-    id: impl Into<ElementId>,
+    id: impl Into<ViewKey>,
     icon: IconName,
     label: String,
     target: Option<String>,
-    view: &Entity<MarkdownState>,
-    cx: &App,
-) -> AnyElement {
+    view: &Model<MarkdownState>,
+    cx: &ClientUi,
+) -> Widget {
     let theme = cx.theme();
     let accent = theme.accent;
-    let frame = |el: Div| {
-        el.flex_none()
+    let frame = |el: Block| {
+        el.fixed()
             .items_center()
-            .gap_1()
-            .px(px(6.))
-            .max_w(px(crate::mention_chip::MAX_WIDTH))
-            .overflow_hidden()
-            .rounded(crate::material::radius_chip(cx))
-            .bg(theme.foreground.opacity(0.06))
-            .text_color(theme.foreground)
+            .gap(4.0)
+            .pad_x(6.)
+            .max_width(crate::mention_chip::MAX_WIDTH)
+            .clip()
+            .round(crate::material::radius_chip(cx))
+            .background(theme.foreground.opacity(0.06))
+            .ink(theme.foreground)
     };
-    let icon = Icon::new(icon).small().text_color(theme.muted_foreground);
-    let text = div().clip_min().child(fade_text(label.clone()));
+    let icon = Icon::new(icon).small().ink(theme.muted_foreground);
+    let text = crate::scene::block()
+        .clip_min()
+        .child(fade_text(label.clone()));
     let Some(target) = target else {
-        return kids!(frame(h_flex()), icon, text).into_any_element();
+        return kids!(frame(hstack()), icon, text).widget();
     };
     let (menu_view, menu_path) = (view.clone(), target.clone());
     let (view, tooltip) = (view.clone(), target.clone());
     kids!(
-        accessible_clickable(frame(h_flex()), id, Role::Link, label, cx)
-            .cursor_pointer()
-            .hover(move |chip| chip.bg(accent)),
+        accessible_clickable(frame(hstack()), id, Role::Link, label, cx)
+            .pointer()
+            .hover(move |chip| chip.background(accent)),
         icon,
         text
     )
     .with_text_tooltip(tooltip)
-    .on_click(move |_, window, cx| {
+    .on_activate(move |_, window, cx| {
         cx.stop_propagation();
         open_path(&view, &target, window, cx);
     })
     .context_menu(move |menu, _, cx| target_items(menu, menu_view.read(cx), &menu_path, cx))
-    .into_any_element()
+    .widget()
 }
 
 fn target_items(
     menu: crate::widgets::menu::PopupMenu,
     view: &MarkdownState,
     path: &str,
-    cx: &App,
+    cx: &ClientUi,
 ) -> crate::widgets::menu::PopupMenu {
     match view.marked_file(path, cx) {
         Some(file) => menu.path_items(&file.to_string_lossy(), view.base_dir()),
@@ -188,7 +190,7 @@ struct Tile<'a> {
     opens: bool,
 }
 
-fn tile_card(tile: Tile<'_>, view: &Entity<MarkdownState>, cx: &mut App) -> AnyElement {
+fn tile_card(tile: Tile<'_>, view: &Model<MarkdownState>, cx: &mut ClientUi) -> Widget {
     let Tile {
         key,
         icon,
@@ -199,26 +201,26 @@ fn tile_card(tile: Tile<'_>, view: &Entity<MarkdownState>, cx: &mut App) -> AnyE
     } = tile;
     let picture = is_image(path).then(|| {
         let source = view.read(cx).image_source(&path.to_owned().into());
-        div().flex_none().size(px(THUMBNAIL)).child(
-            img(source)
-                .size(px(THUMBNAIL))
-                .rounded(crate::material::radius_chip(cx))
-                .object_fit(ObjectFit::Cover)
+        crate::scene::block().fixed().size(THUMBNAIL).child(
+            crate::scene::picture(source)
+                .size(THUMBNAIL)
+                .round(crate::material::radius_chip(cx))
+                .object_fit(ImageFit::Cover)
                 .with_fallback(crate::image_viewer::unpreviewed(true, false, cx)),
         )
     });
     let picture = picture.unwrap_or_else(|| event_card::icon_tile(icon, cx));
     let detail = Some(detail)
         .filter(|detail| !detail.is_empty())
-        .map(SharedString::from);
+        .map(SmolStr::from);
     let header = kids!(
         event_card::header(false, cx),
         picture,
         event_card::header_text(title.clone(), detail, cx)
     );
-    let card = event_card::event_card(cx).max_w(px(CARD_MAX_WIDTH));
+    let card = event_card::event_card(cx).max_width(CARD_MAX_WIDTH);
     if !opens {
-        return kids!(card, header).into_any_element();
+        return kids!(card, header).widget();
     }
     let remote = HostImages::link(view.read(cx).image_host, cx).is_some_and(|l| l.is_remote());
     let glyph = if remote && !path.contains("://") {
@@ -228,9 +230,9 @@ fn tile_card(tile: Tile<'_>, view: &Entity<MarkdownState>, cx: &mut App) -> AnyE
     };
     let header = header.child(
         glyph
-            .size(px(LINE_ICON))
-            .flex_none()
-            .text_color(cx.theme().muted_foreground),
+            .size(LINE_ICON)
+            .fixed()
+            .ink(cx.theme().muted_foreground),
     );
     let hovered = cx.theme().foreground.opacity(0.06);
     let (menu_view, menu_path) = (view.clone(), path.to_owned());
@@ -238,36 +240,36 @@ fn tile_card(tile: Tile<'_>, view: &Entity<MarkdownState>, cx: &mut App) -> AnyE
     kids!(
         accessible_clickable(card, ss!("directive-{key}"), Role::Button, title, cx)
             .dbg(format!("directive-{key}"))
-            .cursor_pointer()
-            .hover(move |card| card.bg(hovered)),
+            .pointer()
+            .hover(move |card| card.background(hovered)),
         header
     )
     .with_text_tooltip(path.to_owned())
-    .on_click(move |_, window, cx| {
+    .on_activate(move |_, window, cx| {
         cx.stop_propagation();
         open_path(&view, &target, window, cx);
     })
     .context_menu(move |menu, _, cx| target_items(menu, menu_view.read(cx), &menu_path, cx))
-    .into_any_element()
+    .widget()
 }
 
-fn quiet_line(icon: IconName, content: AnyElement, cx: &App) -> Div {
+fn quiet_line(icon: IconName, content: Widget, cx: &ClientUi) -> Block {
     let theme = cx.theme();
-    h_flex()
-        .w_full()
-        .gap_2()
+    hstack()
+        .fill_width()
+        .gap(8.0)
         .items_center()
         .text_secondary(false, cx)
         .child(
             Icon::new(icon)
-                .size(px(LINE_ICON))
-                .flex_none()
-                .text_color(theme.muted_foreground),
+                .size(LINE_ICON)
+                .fixed()
+                .ink(theme.muted_foreground),
         )
-        .child(div().flex_1().min_w_0().child(content))
+        .child(crate::scene::block().grow().min_width(0.0).child(content))
 }
 
-fn priority_chip(priority: u8, cx: &App) -> Div {
+fn priority_chip(priority: u8, cx: &ClientUi) -> Block {
     let label = format!("P{priority}");
     match priority {
         0 => crate::material::status_chip(StatusTone::Danger, label, cx),
@@ -277,14 +279,14 @@ fn priority_chip(priority: u8, cx: &App) -> Div {
     }
 }
 
-fn text_card(cx: &App) -> Div {
+fn text_card(cx: &ClientUi) -> Block {
     event_card::comment_card(cx)
-        .gap(px(8.))
+        .gap(8.)
         .text_token(&cx.theme().tokens.typography.sm)
 }
 
-fn stacked(children: Vec<AnyElement>) -> Div {
-    v_flex().full_min().gap(px(6.)).children(children)
+fn stacked(children: Vec<Widget>) -> Block {
+    vstack().full_min().gap(6.).children(children)
 }
 
 fn git_line(step: GitStep, branch: Option<&str>) -> (IconName, String) {
@@ -307,11 +309,11 @@ fn git_line(step: GitStep, branch: Option<&str>) -> (IconName, String) {
 fn writing_card(
     writing: &Writing,
     path: &str,
-    children: Vec<AnyElement>,
-    view: &Entity<MarkdownState>,
-    window: &Window,
-    cx: &mut App,
-) -> Div {
+    children: Vec<Widget>,
+    view: &Model<MarkdownState>,
+    window: &Surface,
+    cx: &mut ClientUi,
+) -> Block {
     let copied = view.read(cx).copied.is(path);
     let compact = crate::window_seam::window_is_compact(window, cx);
     let motion = view.read(cx).motion();
@@ -343,17 +345,20 @@ fn writing_card(
         kids!(
             event_card::comment_header(cx),
             Icon::new(IconName::Pencil)
-                .size(px(LINE_ICON))
-                .flex_none()
-                .text_color(muted),
-            div().grow_clip().font_medium().child(fade_text(heading)),
+                .size(LINE_ICON)
+                .fixed()
+                .ink(muted),
+            crate::scene::block()
+                .grow_clip()
+                .font_medium()
+                .child(fade_text(heading)),
             copy
         ),
         ..people.into_iter().flatten().map(|line| {
-            div()
+            crate::scene::block()
                 .full_min()
                 .text_xs_tok(cx)
-                .text_color(muted)
+                .ink(muted)
                 .child(fade_text(line))
         }),
         stacked(children)
@@ -364,13 +369,12 @@ fn page_card(
     path: Option<&str>,
     title: Option<&str>,
     key: &str,
-    view: &Entity<MarkdownState>,
-    cx: &mut App,
-) -> AnyElement {
+    view: &Model<MarkdownState>,
+    cx: &mut ClientUi,
+) -> Widget {
     let title = title.map_or_else(|| ts!("visualization"), str::to_owned);
     let Some(path) = path else {
-        return quiet_line(IconName::ChartPie, fade_text(title).into_any_element(), cx)
-            .into_any_element();
+        return quiet_line(IconName::ChartPie, fade_text(title).widget(), cx).widget();
     };
     view.update(cx, |state, cx| state.read_page(path, cx));
     let shown = match view.read(cx).pages.get(path) {
@@ -391,12 +395,12 @@ fn page_card(
 pub(super) fn block(
     directive: &Directive,
     path: &str,
-    children: Vec<AnyElement>,
-    view: &Entity<MarkdownState>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let key = format!("{}-{path}", view.entity_id());
+    children: Vec<Widget>,
+    view: &Model<MarkdownState>,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
+    let key = format!("{}-{path}", view.id());
     match directive {
         Directive::File(file) => tile_card(
             Tile {
@@ -430,7 +434,7 @@ pub(super) fn block(
             cx,
         ),
         Directive::Completed => {
-            quiet_line(IconName::Check, stacked(children).into_any_element(), cx).into_any_element()
+            quiet_line(IconName::Check, stacked(children).widget(), cx).widget()
         }
         Directive::Comment { priority, file } => kids!(
             text_card(cx),
@@ -448,19 +452,19 @@ pub(super) fn block(
             ),
             stacked(children)
         )
-        .into_any_element(),
+        .widget(),
         Directive::Inbox => kids!(
             text_card(cx),
-            h_flex()
+            hstack()
                 .full_min()
                 .items_start()
-                .gap(px(10.))
+                .gap(10.)
                 .child(event_card::icon_tile(IconName::Inbox, cx))
                 .child(stacked(children))
         )
-        .into_any_element(),
+        .widget(),
         Directive::Writing(writing) => {
-            writing_card(writing, path, children, view, window, cx).into_any_element()
+            writing_card(writing, path, children, view, window, cx).widget()
         }
         Directive::Page {
             path: page, title, ..
@@ -479,7 +483,7 @@ pub(super) fn block(
                 Some(folder) => format!("{said} · {folder}"),
                 None => said,
             };
-            let line = quiet_line(icon, fade_text(said).into_any_element(), cx);
+            let line = quiet_line(icon, fade_text(said).widget(), cx);
             match url {
                 Some(url) => line
                     .child(chip_frame(
@@ -490,16 +494,16 @@ pub(super) fn block(
                         view,
                         cx,
                     ))
-                    .into_any_element(),
-                None => line.into_any_element(),
+                    .widget(),
+                None => line.widget(),
             }
         }
         Directive::ArchiveThread => quiet_line(
             IconName::Inbox,
-            fade_text(ts!("archive_thread")).into_any_element(),
+            fade_text(ts!("archive_thread")).widget(),
             cx,
         )
-        .into_any_element(),
+        .widget(),
         Directive::Annotation { .. } | Directive::Resource { .. } => {
             unreachable!("these are written inside a line")
         }
@@ -507,7 +511,7 @@ pub(super) fn block(
 }
 
 impl MarkdownState {
-    fn marked_file(&self, path: &str, cx: &App) -> Option<PathBuf> {
+    fn marked_file(&self, path: &str, cx: &ClientUi) -> Option<PathBuf> {
         match self.resolve_link(path, cx) {
             LinkTarget::Local(file) => Some(file),
             _ if path.contains("://") => None,
@@ -518,7 +522,7 @@ impl MarkdownState {
         }
     }
 
-    fn read_page(&mut self, path: &str, cx: &mut Context<Self>) {
+    fn read_page(&mut self, path: &str, cx: &mut ModelCx<Self>) {
         if self.pages.contains_key(path) {
             return;
         }

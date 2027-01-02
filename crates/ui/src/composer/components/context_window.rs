@@ -5,29 +5,29 @@ use crate::store::ComposerState;
 use agent::context_window;
 
 pub(in super::super) struct ContextWindowDialog {
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     session_id: Option<String>,
-    custom: Entity<InputState>,
+    custom: Model<InputState>,
     invalid: bool,
     _custom_events: Subscription,
 }
 
 impl ContextWindowDialog {
     fn new(
-        store: Entity<WorkspaceStore>,
+        store: Model<WorkspaceStore>,
         session_id: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         let (min, max) = custom_range(&store, session_id.as_deref(), cx);
         let placeholder = range_text(false, min, max);
-        let custom = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let custom = cx.model(|cx| InputState::new(window, cx).placeholder(placeholder));
         let custom_events =
             cx.subscribe_in(&custom, window, |this, _, event, window, cx| match event {
                 InputEvent::PressEnter { .. } => this.apply_custom(window, cx),
                 InputEvent::Change => {
                     this.invalid = false;
-                    cx.notify();
+                    cx.changed();
                 }
                 _ => {}
             });
@@ -40,7 +40,7 @@ impl ContextWindowDialog {
         }
     }
 
-    fn apply_custom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply_custom(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let value = self.custom.read(cx).value().to_string();
         let (min, max) = custom_range(&self.store, self.session_id.as_deref(), cx);
         let id = self
@@ -62,14 +62,14 @@ impl ContextWindowDialog {
             }
             None => {
                 self.invalid = true;
-                cx.notify();
+                cx.changed();
             }
         }
     }
 }
 
-impl Render for ContextWindowDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Component for ContextWindowDialog {
+    fn view(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> impl IntoWidget {
         let composer = self
             .store
             .read(cx)
@@ -105,18 +105,24 @@ impl Render for ContextWindowDialog {
         let primary = cx.theme().primary;
         let default_suffix = tr_s!("composer.option_default");
 
-        let row = |id: gpui::SharedString, label: String, checked: bool, cx: &App| {
+        let row = |id: smol_str::SmolStr, label: String, checked: bool, cx: &ClientUi| {
             kids!(crate::material::menu_item_frame(compact, crate::material::ItemFill::Hover, cx)
                 .id(id)
-                .w_full()
+                .fill_width()
                 .items_center()
-                .cursor_pointer()
-                .text_body(compact, cx), fade_flex(label), if checked => Icon::new(IconName::Check).text_color(primary))
+                .pointer()
+                .text_body(compact, cx), fade_flex(label), if checked => Icon::new(IconName::Check).ink(primary))
         };
 
-        let mut list = v_flex().w_full().gap_0p5();
+        let mut list = vstack().fill_width().gap(2.0);
         if let Some(note) = note {
-            list = list.child(div().px_2().pb_1().text_secondary(compact, cx).child(note));
+            list = list.child(
+                block()
+                    .pad_x(8.0)
+                    .pad_bottom(4.0)
+                    .text_secondary(compact, cx)
+                    .child(note),
+            );
         }
         for (index, option) in options.iter().enumerate() {
             let mut label = option.label.clone();
@@ -132,7 +138,7 @@ impl Render for ContextWindowDialog {
             let value = option.value.clone();
             let id = id.clone();
             list = list.child(
-                row(format!("context-window-{index}").into(), label, checked, cx).on_click(
+                row(format!("context-window-{index}").into(), label, checked, cx).on_activate(
                     move |_, window, cx| {
                         let value = value.clone();
                         store.update(cx, |store, _cx| {
@@ -167,18 +173,18 @@ impl Render for ContextWindowDialog {
                 custom_selected,
                 cx,
             )
-            .on_click(move |_, window, cx| {
+            .on_activate(move |_, window, cx| {
                 custom.update(cx, |state, cx| state.focus(window, cx));
             }),
             kids!(
-                v_flex().px_2().pt_1(),
+                vstack().pad_x(8.0).pad_top(4.0),
                 Input::new(&self.custom),
                 ..invalid.map(|shown| {
                     shown.fold(
-                        div()
-                            .pt_1()
+                        block()
+                            .pad_top(4.0)
                             .text_secondary(compact, cx)
-                            .text_color(cx.theme().danger_foreground)
+                            .ink(cx.theme().danger_foreground)
                             .child({
                                 let (min, max) =
                                     custom_range(&self.store, self.session_id.as_deref(), cx);
@@ -188,7 +194,7 @@ impl Render for ContextWindowDialog {
                 })
             )
         )
-        .into_any_element()
+        .widget()
     }
 }
 
@@ -207,9 +213,9 @@ pub(in super::super) fn context_window_descriptor(
 }
 
 fn custom_range(
-    store: &Entity<WorkspaceStore>,
+    store: &Model<WorkspaceStore>,
     session_id: Option<&str>,
-    cx: &App,
+    cx: &ClientUi,
 ) -> (Option<u64>, Option<u64>) {
     let composer = store.read(cx).composer_state_for(session_id, cx);
     let descriptors = &composer.active_option_descriptors;
@@ -254,12 +260,12 @@ fn range_text(invalid: bool, min: Option<u64>, max: Option<u64>) -> String {
 }
 
 pub(in super::super) fn open(
-    store: Entity<WorkspaceStore>,
+    store: Model<WorkspaceStore>,
     session_id: Option<String>,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
-    let dialog = cx.new(|cx| ContextWindowDialog::new(store, session_id, window, cx));
+    let dialog = cx.model(|cx| ContextWindowDialog::new(store, session_id, window, cx));
     window.open_dialog(cx, move |builder, _, _| {
         let content = dialog.clone();
         builder
@@ -269,10 +275,10 @@ pub(in super::super) fn open(
             .footer(
                 kids!(DialogActions::new(), Button::new("context-window-cancel")
                             .label(tr!("composer.cancel"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)), Button::new("context-window-apply")
+                            .on_activate(|_, window, cx| window.close_dialog(cx)), Button::new("context-window-apply")
                             .primary()
                             .label(tr!("composer.context_window_apply"))
-                            .on_click(update_win_cb!(dialog => |dialog, window, cx| dialog.apply_custom(window, cx)))),
+                            .on_activate(update_win_cb!(dialog => |dialog, window, cx| dialog.apply_custom(window, cx)))),
             )
     });
 }

@@ -1,19 +1,17 @@
 use super::super::*;
-use gpui::{Bounds, HitboxBehavior, Point, TouchDragEvent, TouchPhase, canvas, deferred};
-use gpui_base::Positioner;
-
-const CHOICE_GAP: Pixels = px(8.);
+use fuju::{Point, Rect, Touch};
+const CHOICE_GAP: f32 = 8.;
 
 pub(in super::super) struct SteerGesture {
-    position: Point<Pixels>,
-    bounds: Bounds<Pixels>,
+    position: Point,
+    bounds: Rect,
     revealed: bool,
     _hold: Task<()>,
 }
 
 impl SteerGesture {
     pub(in super::super) fn armed(&self) -> bool {
-        self.position.y < self.bounds.top() - CHOICE_GAP
+        self.position.y < self.bounds.y - CHOICE_GAP
     }
 
     fn queues(&self) -> bool {
@@ -22,40 +20,25 @@ impl SteerGesture {
 }
 
 impl Composer {
-    pub(in super::super) fn render_steer_gesture(&self, cx: &mut Context<Self>) -> AnyElement {
-        let composer = cx.entity();
-        let touch = canvas(
-            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-            move |bounds, hitbox, window, _| {
-                window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
-                    if !phase.bubble() {
-                        return;
-                    }
-                    match event.phase {
-                        TouchPhase::Started => {
-                            if window.default_prevented() || !hitbox.is_hovered(window) {
-                                return;
-                            }
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            composer.update(cx, |this, cx| {
-                                this.begin_steer_gesture(bounds, event.position, cx);
-                            });
-                        }
-                        TouchPhase::Moved => composer.update(cx, |this, cx| {
-                            this.move_steer_gesture(event.position, cx);
-                        }),
-                        TouchPhase::Ended | TouchPhase::Cancelled => {
-                            composer.update(cx, |this, cx| {
-                                this.end_steer_gesture(event.phase, event.position, window, cx);
-                            });
+    pub(in super::super) fn render_steer_gesture(&self, cx: &mut ModelCx<Self>) -> Widget {
+        let composer = cx.owner();
+        let touch = block()
+            .fill_abs()
+            .on_input(false, move |event, info, window, cx| {
+                let fuju::Event::Touch { phase, .. } = *event else {
+                    return;
+                };
+                composer.update(cx, |this, cx| {
+                    match phase {
+                        Touch::Start => this.begin_steer_gesture(info.bounds, info.position, cx),
+                        Touch::Move => this.move_steer_gesture(info.position, cx),
+                        Touch::End | Touch::Cancel => {
+                            this.end_steer_gesture(phase, info.position, window, cx)
                         }
                     }
+                    cx.stop_propagation();
                 });
-            },
-        )
-        .fill_abs()
-        .into_any_element();
+            });
         let choices = self.steer_gesture.as_ref().map(|gesture| Choices {
             bounds: gesture.bounds,
             armed: gesture.armed(),
@@ -63,7 +46,7 @@ impl Composer {
             revealed: gesture.revealed,
         });
         kids!(
-            div().fill_abs(),
+            block().fill_abs(),
             touch,
             crate::motion::Sampled::new(move |window, cx| {
                 let revealed = crate::motion::shown(
@@ -76,22 +59,17 @@ impl Composer {
                     (Some(choices), Some(shown)) => {
                         render_steer_choices(choices, shown.progress(), window, cx)
                     }
-                    _ => gpui::Empty.into_any_element(),
+                    _ => crate::scene::block().widget(),
                 }
             })
         )
-        .into_any_element()
+        .widget()
     }
 
-    fn begin_steer_gesture(
-        &mut self,
-        bounds: Bounds<Pixels>,
-        position: Point<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        let hold = gpui::GestureTuning::default().long_press_duration;
+    fn begin_steer_gesture(&mut self, bounds: Rect, position: Point, cx: &mut ModelCx<Self>) {
+        let hold = fuju::GestureSettings::default().long_press;
         let hold = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(hold).await;
+            cx.clock().sleep(hold).await;
             _ = this.update(cx, |this, cx| {
                 this.update_steer_gesture(cx, |gesture| gesture.revealed = true);
             });
@@ -102,19 +80,19 @@ impl Composer {
             revealed: false,
             _hold: hold,
         });
-        cx.notify();
+        cx.changed();
     }
 
-    fn move_steer_gesture(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+    fn move_steer_gesture(&mut self, position: Point, cx: &mut ModelCx<Self>) {
         self.update_steer_gesture(cx, |gesture| {
             gesture.position = position;
-            gesture.revealed |= position.y < gesture.bounds.top();
+            gesture.revealed |= position.y < gesture.bounds.y;
         });
     }
 
     fn update_steer_gesture(
         &mut self,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
         change: impl FnOnce(&mut SteerGesture),
     ) {
         let Some(gesture) = self.steer_gesture.as_mut() else {
@@ -124,23 +102,23 @@ impl Composer {
         change(gesture);
         let armed = gesture.armed();
         if armed && !was_armed {
-            crate::haptics::long_press();
+            cx.haptic(crate::session::Haptic::LongPress);
         }
-        cx.notify();
+        cx.changed();
     }
 
     fn end_steer_gesture(
         &mut self,
-        phase: TouchPhase,
-        position: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        phase: Touch,
+        position: Point,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some(mut gesture) = self.steer_gesture.take() else {
             return;
         };
-        cx.notify();
-        if phase == TouchPhase::Cancelled {
+        cx.changed();
+        if phase == Touch::Cancel {
             return;
         }
         gesture.position = position;
@@ -154,7 +132,7 @@ impl Composer {
 
 #[derive(Clone, Copy)]
 struct Choices {
-    bounds: Bounds<Pixels>,
+    bounds: Rect,
     armed: bool,
     queues: bool,
     revealed: bool,
@@ -163,10 +141,10 @@ struct Choices {
 fn render_steer_choices(
     gesture: Choices,
     progress: f32,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let choices = v_flex()
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
+    let choices = vstack()
         .gap(CHOICE_GAP)
         .children([true, false].map(|steer| {
             let id = if steer {
@@ -186,11 +164,12 @@ fn render_steer_choices(
                 (true, false) => "mobile.steer",
                 (false, false) => "mobile.queue",
             });
-            let glide = |part: &'static str, color: Hsla, window: &mut Window, cx: &mut App| {
-                crate::motion::step((id, part), color, window, cx)
-            };
+            let glide =
+                |part: &'static str, color: Color, window: &mut Surface, cx: &mut ClientUi| {
+                    crate::motion::step((id, part), color, window, cx)
+                };
             let theme = cx.theme().clone();
-            let pick = |on: Hsla, off: Hsla| if selected { on } else { off };
+            let pick = |on: Color, off: Color| if selected { on } else { off };
             let border = glide("border", pick(theme.primary, theme.border), window, cx);
             let fill = glide("fill", pick(theme.primary, theme.popover), window, cx);
             let glyph = glide(
@@ -201,50 +180,51 @@ fn render_steer_choices(
             );
             let hint_color = glide("hint", pick(theme.primary, theme.foreground), window, cx);
             let content = kids!(
-                div().relative().size_full().center(),
-                div()
-                    .size(px(40.))
-                    .rounded_full()
-                    .border_1()
+                block().fill().center(),
+                block()
+                    .size(40.)
+                    .pill()
+                    .border(1.)
                     .border_color(border)
-                    .bg(fill)
-                    .text_color(glyph)
+                    .background(fill)
+                    .ink(glyph)
                     .shadow_lg()
                     .center()
-                    .child(Icon::new(IconName::ArrowUp).size(px(18.))),
-                crate::material::overlay_contour(div(), cx)
+                    .child(Icon::new(IconName::ArrowUp).size(18.)),
+                crate::material::overlay_contour(block(), cx)
                     .absolute()
-                    .right(px(52.))
-                    .px(cx.theme().tokens.spacing.sm)
-                    .py(cx.theme().tokens.spacing.xs)
-                    .rounded(crate::material::radius_chip(cx))
-                    .whitespace_nowrap()
+                    .right(52.)
+                    .pad_x(cx.theme().tokens.spacing.sm)
+                    .pad_y(cx.theme().tokens.spacing.xs)
+                    .round(crate::material::radius_chip(cx))
+                    .single_line()
                     .text_xs_tok(cx)
-                    .text_color(hint_color)
+                    .ink(hint_color)
                     .child(fade_text(hint))
             )
-            .into_any_element();
-            let content = div()
-                .relative()
-                .size_full()
-                .when(steer, |el| el.top((px(52.) * (1. - progress)).max(px(0.))))
+            .widget();
+            let content = block()
+                .fill()
+                .when(steer, |el| el.top((52. * (1. - progress)).max(0.)))
                 .opacity(progress)
                 .child(content)
-                .into_any_element();
-            crate::material::accessible_clickable(div(), id, Role::Button, label, cx)
+                .widget();
+            crate::material::accessible_clickable(block(), id, Role::Button, label, cx)
                 .dbg(id)
-                .relative()
-                .w(gesture.bounds.size.width)
-                .h(gesture.bounds.size.height)
-                .occlude()
+                .width(gesture.bounds.width)
+                .height(gesture.bounds.height)
                 .child(content)
-                .into_any_element()
+                .widget()
         }));
-    deferred(
-        Positioner::corner(Anchor::BottomRight, gesture.bounds.bottom_right())
-            .margin(px(0.))
-            .child(choices),
-    )
-    .with_priority(gpui_base::POPUP_PRIORITY)
-    .into_any_element()
+    block()
+        .popup(fuju::PopupOptions {
+            mode: fuju::PopupMode::Passive,
+            placement: fuju::Placement::At(Point::new(
+                gesture.bounds.x,
+                gesture.bounds.y - gesture.bounds.height - CHOICE_GAP,
+            )),
+            ..Default::default()
+        })
+        .child(choices)
+        .widget()
 }

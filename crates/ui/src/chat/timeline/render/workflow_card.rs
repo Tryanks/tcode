@@ -1,6 +1,7 @@
+use crate::scene::fraction;
 use crate::ui_prelude::*;
 use agent::ItemStatus;
-use gpui::{Role, relative};
+use fuju::Role;
 use std::path::Path;
 use tcode_core::session::TimelineEntry;
 
@@ -18,7 +19,7 @@ use crate::workflow_run::{Mirrors, Run, RunAgent, RunPhase, SHOWN_WHOLE, elapsed
 const MARK: f32 = 13.;
 
 impl TimelineView {
-    fn workflow_run(&self, entry: &TimelineEntry, cx: &App) -> Option<Run> {
+    fn workflow_run(&self, entry: &TimelineEntry, cx: &ClientUi) -> Option<Run> {
         let (_, status) = workflow(entry)?;
         let background = self.runs_in_background(entry, status, cx);
         let store = self.workspace_store.read(cx);
@@ -30,9 +31,9 @@ impl TimelineView {
         &mut self,
         entry: &TimelineEntry,
         cwd: &Path,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let Some(run) = self.workflow_run(entry, cx) else {
             return crate::empty();
         };
@@ -53,7 +54,7 @@ impl TimelineView {
             cx,
             |state, _, cx| state.chip(cx),
         );
-        let state = div().flex_none().child(state).into_any_element();
+        let state = block().fixed().child(state).widget();
         let (beside, under) = if compact {
             (None, Some(state))
         } else {
@@ -61,10 +62,10 @@ impl TimelineView {
         };
         let facts = under
             .into_iter()
-            .chain([div()
-                .min_w_0()
+            .chain([block()
+                .min_width(0.0)
                 .child(fade_text(run.name.clone()))
-                .into_any_element()])
+                .widget()])
             .chain(ran)
             .collect();
         let header = kids!(
@@ -82,8 +83,8 @@ impl TimelineView {
         }
         let phases = (!phases.is_empty()).then(|| {
             event_card::section(cx)
-                .gap(px(2.))
-                .py(px(if compact { 2. } else { 6. }))
+                .gap(2.)
+                .pad_y(if compact { 2. } else { 6. })
                 .children(phases)
         });
         let (summary, failed) = workflow(entry)
@@ -94,10 +95,10 @@ impl TimelineView {
             .filter(|summary| failed && !summary.trim().is_empty())
             .map(|summary| {
                 event_card::section(cx).child(
-                    div()
+                    block()
                         .full_min()
                         .whitespace_normal()
-                        .text_color(cx.theme().danger_foreground)
+                        .ink(cx.theme().danger_foreground)
                         .dbg(format!("run-failure-{id}"))
                         .child(summary),
                 )
@@ -127,17 +128,17 @@ impl TimelineView {
             "tools.copy_code",
             tools::workflow::script(entry).unwrap_or_default(),
         );
-        let card = h_flex()
+        let card = hstack()
             .id(ss!("run-card-menu-{id}"))
-            .w_full()
+            .fill_width()
             .child(card)
             .context_menu(move |menu, _, _| {
                 copy.iter()
                     .cloned()
                     .fold(menu, |menu, (label, text)| menu.menu(label, CopyText(text)))
             })
-            .into_any_element();
-        self.ringed_when_located(id, px(event_card::RADIUS), card, window, cx)
+            .widget();
+        self.ringed_when_located(id, event_card::RADIUS, card, window, cx)
     }
 
     fn run_launch(
@@ -145,8 +146,8 @@ impl TimelineView {
         entry: &TimelineEntry,
         live: bool,
         cwd: &Path,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let key = format!("run-launch-{}", entry.id);
         let link = live.then(|| self.background_link(&entry.id, cx));
         let mut ctx = tools::ToolCtx {
@@ -166,8 +167,12 @@ impl TimelineView {
             tr!("workflow.show_launch")
         };
         let bar = kids!(
-            h_flex().full_min().gap_2().items_center().justify_between(),
-            div().min_w_0().dbg(key.clone()).child(quiet_control(
+            hstack()
+                .full_min()
+                .gap(8.0)
+                .items_center()
+                .justify_between(),
+            block().min_width(0.0).dbg(key.clone()).child(quiet_control(
                 ss!("{key}"),
                 label.into(),
                 on_click,
@@ -176,10 +181,10 @@ impl TimelineView {
             ..link
         );
         event_card::section(cx)
-            .py(px(6.))
+            .pad_y(6.)
             .child(bar)
             .children(body)
-            .into_any_element()
+            .widget()
     }
 
     fn run_phase(
@@ -188,9 +193,9 @@ impl TimelineView {
         phase: RunPhase,
         run_opens_whole: bool,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let key = format!("run-phase-{}-{}", entry.id, phase.key);
         let rows = Rows {
             store: self.workspace_store.clone(),
@@ -216,17 +221,17 @@ impl TimelineView {
             );
         let state = phase.state();
         let line = kids!(
-            h_flex()
+            hstack()
                 .full_min()
-                .relative()
-                .min_h(px(material::bar_height(material::Bar::Section, compact)))
-                .px_1()
-                .gap_2()
+
+                .min_height(material::bar_height(material::Bar::Section, compact))
+                .pad_x(4.0)
+                .gap(8.0)
                 .items_center(),
             if started => self
                 .hover
                 .layer(key.clone(), cx.theme().accent, material::radius_chip(cx)),
-            div().flex_none().size(px(MARK)).child_if(started, || {
+            block().fixed().size(MARK).child_if(started, || {
                 crate::widgets::Chevron::owned_icon(
                     &self.motion,
                     ss!("{key}-chevron"),
@@ -234,13 +239,13 @@ impl TimelineView {
                     window,
                     cx,
                 )
-                .size(px(MARK))
+                .size(MARK)
                 .muted_fg(cx)
             }),
             mark(&self.motion, &key, state, window, cx),
-            div()
+            block()
                 .grow_min()
-                .overflow_hidden()
+                .clip()
                 .text_body(compact, cx)
                 .when(started, |title| title.fg(cx))
                 .when(!started, |title| title.muted_fg(cx))
@@ -248,24 +253,24 @@ impl TimelineView {
             head.counts(cx).text_secondary(compact, cx)
         );
         if !started {
-            return line.dbg(key).into_any_element();
+            return line.dbg(key).widget();
         }
         let label = match state {
             Some(state) => format!("{}, {}", head.title, state.label()),
             None => head.title,
         };
         let entry_id = entry.id.clone();
-        let toggle = cx.listener(
-            clone_move!(key => move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
+        let toggle = cx.handler(
+            clone_move!(key => move |this: &mut Self, _: &crate::scene::Activation, _, cx| {
                 this.toggle_activity_expanded((turn, &entry_id), &key, expanded, cx);
             }),
         );
         let line = material::accessible_clickable(line, ss!("{key}"), Role::Button, label, cx)
             .aria_expanded(expanded)
             .dbg(key.clone())
-            .rounded(material::radius_chip(cx))
-            .cursor_pointer()
-            .on_click(toggle);
+            .round(material::radius_chip(cx))
+            .pointer()
+            .on_activate(toggle);
         let agents = self.motion.fold_if(
             format!("{key}-fold"),
             expanded,
@@ -273,13 +278,13 @@ impl TimelineView {
             cx,
             move |window, cx| rows.list(ss!("{key}-rows"), phase.agents, window, cx),
         );
-        kids!(v_flex().full_min(), line, ..agents).into_any_element()
+        kids!(vstack().full_min(), line, ..agents).widget()
     }
 }
 
 struct Rows {
-    store: Entity<WorkspaceStore>,
-    host: Option<Entity<ChatView>>,
+    store: Model<WorkspaceStore>,
+    host: Option<Model<ChatView>>,
     motion: Owned,
     hover: ListHover,
     origins: Origins,
@@ -298,16 +303,16 @@ impl Rows {
 
     fn list(
         self,
-        id: SharedString,
+        id: SmolStr,
         agents: Vec<RunAgent>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ClientUi,
+    ) -> Widget {
         if agents.len() <= SHOWN_WHOLE {
-            return v_flex()
+            return vstack()
                 .full_min()
                 .children(agents.iter().map(|agent| self.row(agent, window, cx)))
-                .into_any_element();
+                .widget();
         }
         let height = self.height() * (SHOWN_WHOLE as f32 + 0.5);
         VirtualList::uniform(id, agents.len(), move |range, window, cx| {
@@ -316,12 +321,12 @@ impl Rows {
                 .collect()
         })
         .scrollbar()
-        .w_full()
-        .h(px(height))
-        .into_any_element()
+        .fill_width()
+        .height(height)
+        .widget()
     }
 
-    fn row(&self, agent: &RunAgent, window: &mut Window, cx: &mut App) -> AnyElement {
+    fn row(&self, agent: &RunAgent, window: &mut Surface, cx: &mut ClientUi) -> Widget {
         let key = ss!("run-agent-{}", agent.key);
         let compact = self.compact;
         let radius = material::radius_chip(cx);
@@ -339,48 +344,48 @@ impl Rows {
                 _ if agent.asks() => StatusTone::Warning.foreground(cx),
                 _ => cx.theme().muted_foreground,
             };
-            div()
-                .min_w_0()
-                .overflow_hidden()
+            block()
+                .min_width(0.0)
+                .clip()
                 .text_secondary(false, cx)
-                .text_color(color)
+                .ink(color)
                 .child(fade_text(crate::chat::model::one_line(&text)))
         });
-        let label = div()
-            .min_w_0()
-            .overflow_hidden()
+        let label = block()
+            .min_width(0.0)
+            .clip()
             .text_body(compact, cx)
             .fg(cx)
             .child(fade_text(agent.label.clone()));
         let words = if compact {
-            kids!(v_flex().grow_min(), label, ..detail)
+            kids!(vstack().grow_min(), label, ..detail)
         } else {
             kids!(
-                h_flex().grow_min().gap_2().items_center(),
-                label.flex_none().max_w(relative(0.6)),
-                ..detail.map(|detail| detail.flex_1())
+                hstack().grow_min().gap(8.0).items_center(),
+                label.fixed().max_width(fraction(0.6)),
+                ..detail.map(|detail| detail.grow())
             )
         };
         let line = kids!(
-            h_flex()
+            hstack()
                 .full_min()
-                .relative()
-                .h(px(self.height()))
-                .px_1()
-                .when(self.indented, |line| line.pl(px(MARK + 12.)))
-                .gap_2()
+
+                .height(self.height())
+                .pad_x(4.0)
+                .when(self.indented, |line| line.pad_left(MARK + 12.))
+                .gap(8.0)
                 .items_center(),
             if agent.open.is_some() => self.hover.layer(key.clone(), cx.theme().accent, radius),
             mark(&self.motion, &key, Some(agent.state), window, cx),
             words,
-            ..ran.map(|ran| div()
-                .flex_none()
-                .whitespace_nowrap()
+            ..ran.map(|ran| block()
+                .fixed()
+                .single_line()
                 .text_secondary(false, cx)
                 .child(ran))
         );
         let Some(thread) = agent.open.clone() else {
-            return line.dbg(key.to_string()).into_any_element();
+            return line.dbg(key.to_string()).widget();
         };
         let (store, host) = (self.store.clone(), self.host.clone());
         let row = material::accessible_clickable(
@@ -391,9 +396,9 @@ impl Rows {
             cx,
         )
         .dbg(key.to_string())
-        .rounded(radius)
-        .cursor_pointer()
-        .on_click(clone_move!(key => move |_, window, cx| {
+        .round(radius)
+        .pointer()
+        .on_activate(clone_move!(key => move |_, window, cx| {
             crate::agents_panel::open_agent(
                 &store,
                 thread.clone(),
@@ -411,16 +416,16 @@ fn mark(
     motion: &Owned,
     key: &str,
     state: Option<SubThreadState>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    h_flex()
-        .flex_none()
-        .size(px(MARK))
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
+    hstack()
+        .fixed()
+        .size(MARK)
         .items_center()
         .justify_center()
         .child(status_mark(Clock::Owned(motion), key, state, window, cx))
-        .into_any_element()
+        .widget()
 }
 
 fn detail(agent: &RunAgent) -> Option<String> {
@@ -439,11 +444,11 @@ fn detail(agent: &RunAgent) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_frames::Driver;
     use agent::{
         AgentEvent, ItemStatus, RunPlace, ThreadItem,
         test_support::{ev, item},
     };
-    use gpui::{TestAppContext, VisualTestContext, px, size};
 
     use crate::chat::tests::*;
     use crate::test_frames::{click, draw_settled};
@@ -466,13 +471,13 @@ mod tests {
         events
     }
 
-    fn drawn(cx: &mut VisualTestContext, agent: &str) -> bool {
-        cx.debug_bounds(format!("run-agent-{agent}").leak())
-            .is_some()
+    fn drawn(cx: &mut Driver, agent: &str) -> bool {
+        cx.bounds(&format!("run-agent-{agent}")).is_some()
     }
 
-    #[gpui::test]
-    fn one_press_on_a_runs_agent_opens_the_thread_that_did_its_work(cx: &mut TestAppContext) {
+    #[test]
+    fn one_press_on_a_runs_agent_opens_the_thread_that_did_its_work() {
+        let cx = &mut crate::test_frames::Driver::new();
         let (mut live, lead, (_commands, provider)) = live_turn(cx);
         let store = live.store.clone();
         let done = ItemStatus::Completed;
@@ -510,8 +515,8 @@ mod tests {
         ] {
             provider.try_send(event).unwrap();
         }
-        let (chat, cx) = open_shown(&live.store, &lead, size(px(1_600.), px(900.)), cx);
-        let thread_of = |item: &str, cx: &mut VisualTestContext| {
+        let (chat, cx) = open_shown(&live.store, &lead, fuju::Size::new(1_600., 900.), cx);
+        let thread_of = |item: &str, cx: &mut Driver| {
             store.read_with(cx, |store, _| {
                 let mut threads = store.sidebar_sessions().iter();
                 threads
@@ -548,8 +553,9 @@ mod tests {
         });
     }
 
-    #[gpui::test]
-    fn a_large_run_opens_the_phases_at_work_until_the_reader_chooses(cx: &mut TestAppContext) {
+    #[test]
+    fn a_large_run_opens_the_phases_at_work_until_the_reader_chooses() {
+        let cx = &mut crate::test_frames::Driver::new();
         let in_phase = |phase| RunPlace {
             phase: Some(phase),
             ..Default::default()
@@ -558,7 +564,7 @@ mod tests {
         let polishing = of_run(9, ItemStatus::InProgress, in_phase(2));
         let mut thread = ScriptedThread::new(cx, launched(dusted.chain([polishing])), 0, true);
         let (_chat, cx) = thread.open(cx);
-        cx.update(|_, cx| cx.set_reduce_motion(true));
+        cx.set_reduce_motion(true);
         thread.deliver(cx);
         draw_settled(cx);
         assert!(!drawn(cx, "run:1") && drawn(cx, "run:9"));
@@ -579,8 +585,9 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn an_agent_that_asks_comes_before_those_that_do_not(cx: &mut TestAppContext) {
+    #[test]
+    fn an_agent_that_asks_comes_before_those_that_do_not() {
+        let cx = &mut crate::test_frames::Driver::new();
         let (mut live, lead, (_commands, provider)) = live_turn(cx);
         let queued = RunPlace {
             queued: true,
@@ -601,18 +608,18 @@ mod tests {
         ] {
             provider.try_send(event).unwrap();
         }
-        let (_chat, cx) = open_shown(&live.store, &lead, size(px(1_024.), px(900.)), cx);
+        let (_chat, cx) = open_shown(&live.store, &lead, fuju::Size::new(1_024., 900.), cx);
         let store = live.store.clone();
         live.driver.settle_until(cx, "the request", |cx| {
             store.read_with(cx, |store, _| !store.asking(&lead).is_empty()) && drawn(cx, "run:4")
         });
         let mut listed: Vec<_> = (1..=4)
             .map(|index| {
-                let selector = format!("run-agent-run:{index}").leak();
-                (cx.debug_bounds(selector).expect(selector).top(), index)
+                let selector = &format!("run-agent-run:{index}");
+                (cx.bounds(selector).expect(selector).y, index)
             })
             .collect();
-        listed.sort_by_key(|(top, _)| *top);
+        listed.sort_by(|a, b| a.0.total_cmp(&b.0));
         let order: Vec<_> = listed.into_iter().map(|(_, index)| index).collect();
         assert_eq!(order, [4, 3, 2, 1]);
     }

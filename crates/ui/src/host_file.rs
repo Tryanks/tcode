@@ -10,7 +10,7 @@ use crate::widgets::Button;
 
 struct Download;
 
-pub(crate) fn open(host: ImageHost, path: &Path, window: &mut Window, cx: &mut App) {
+pub(crate) fn open(host: ImageHost, path: &Path, window: &mut Surface, cx: &mut ClientUi) {
     if !HostImages::link(host, cx).is_some_and(|link| link.is_remote()) {
         cx.open_with_system(path);
         return;
@@ -20,55 +20,12 @@ pub(crate) fn open(host: ImageHost, path: &Path, window: &mut Window, cx: &mut A
     }
 }
 
-#[cfg(not(target_os = "windows"))]
-pub(crate) fn reveal(path: &Path, cx: &App) {
-    cx.reveal_path(path);
-}
-
-// upstream: #1373
-#[cfg(target_os = "windows")]
-pub(crate) fn reveal(path: &Path, cx: &App) {
-    let path = shell_path(path);
-    if path.parent().is_some() {
-        cx.reveal_path(&path);
-    } else {
-        cx.open_with_system(&path);
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn shell_path(path: &Path) -> std::path::PathBuf {
-    use std::path::{Component, PathBuf, Prefix};
-
-    let mut components = path.components();
-    let plain_prefix = match components.next() {
-        Some(Component::Prefix(prefix)) => match prefix.kind() {
-            Prefix::VerbatimDisk(disk) => Some(format!("{}:", char::from(disk)).into()),
-            Prefix::VerbatimUNC(server, share) => {
-                let mut prefix = std::ffi::OsString::from(r"\\");
-                prefix.push(server);
-                prefix.push(r"\");
-                prefix.push(share);
-                Some(prefix)
-            }
-            _ => None,
-        },
-        _ => None,
-    };
-    let path = match plain_prefix {
-        Some(mut plain) => {
-            plain.push(components.as_path());
-            PathBuf::from(plain)
-        }
-        None => path.to_path_buf(),
-    };
-    std::path::absolute(&path)
-        .unwrap_or(path)
-        .components()
-        .collect()
-}
-
-pub(crate) fn open_attachment(host: ImageHost, path: &Path, window: &mut Window, cx: &mut App) {
+pub(crate) fn open_attachment(
+    host: ImageHost,
+    path: &Path,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) {
     if HostImages::link(host, cx).is_some_and(|link| link.is_remote()) {
         fetch(host, path, Purpose::Open, window, cx);
     } else {
@@ -76,23 +33,22 @@ pub(crate) fn open_attachment(host: ImageHost, path: &Path, window: &mut Window,
     }
 }
 
-pub(crate) fn download(host: ImageHost, path: &Path, window: &mut Window, cx: &mut App) {
+pub(crate) fn download(host: ImageHost, path: &Path, window: &mut Surface, cx: &mut ClientUi) {
     fetch(host, path, Purpose::Save, window, cx);
 }
 
-fn fetch(host: ImageHost, path: &Path, purpose: Purpose, window: &mut Window, cx: &mut App) {
+fn fetch(host: ImageHost, path: &Path, purpose: Purpose, _window: &mut Surface, cx: &mut ClientUi) {
     let name = crate::save_file::file_name(&path.to_string_lossy(), "file");
-    let key = SharedString::from(uuid::Uuid::new_v4().to_string());
+    let key = SmolStr::from(uuid::Uuid::new_v4().to_string());
     let link = HostImages::link(host, cx);
     let target = OriginalTarget::File {
         path: path.to_path_buf(),
     };
-    let handle = window.window_handle();
     let (cancel, cancelled) = async_channel::bounded::<()>(1);
     cx.spawn(async move |cx| {
         let started = {
             let (name, key) = (name.clone(), key.clone());
-            move |length: u64, cx: &mut gpui::AsyncApp| {
+            move |length: u64, cx: &mut crate::session::AsyncUi| {
                 let note = Notification::info(tr!(
                     "export.downloading",
                     name = name,
@@ -104,11 +60,11 @@ fn fetch(host: ImageHost, path: &Path, purpose: Purpose, window: &mut Window, cx
                     let cancel = cancel.clone();
                     Button::new("cancel-download")
                         .label(tr!("export.cancel"))
-                        .on_click(move |_, _, _| {
+                        .on_activate(move |_, _, _| {
                             let _ = cancel.try_send(());
                         })
                 });
-                let _ = handle.update(cx, |_, window, cx| window.push_notification(note, cx));
+                let _ = cx.with_surface(|window, cx| window.push_notification(note, cx));
             }
         };
         let received = async {
@@ -122,7 +78,7 @@ fn fetch(host: ImageHost, path: &Path, purpose: Purpose, window: &mut Window, cx
             Ok(None)
         };
         let outcome = futures_lite::future::or(stopped, received).await;
-        let _ = handle.update(cx, |_, window, cx| {
+        let _ = cx.with_surface(|window, cx| {
             let note = match outcome {
                 Ok(Some(saved)) => Notification::success(tr!("export.downloaded", name = saved)),
                 Ok(None) => return window.remove_notification1::<Download>(key, cx),
@@ -140,7 +96,6 @@ fn fetch(host: ImageHost, path: &Path, purpose: Purpose, window: &mut Window, cx
 mod tests {
     use std::sync::Arc;
 
-    use gpui::TestAppContext;
     use tcode_client::original::{
         OpenedOriginal, OriginalFuture, OriginalOpener, OriginalReader, error,
     };
@@ -187,9 +142,10 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn a_download_that_breaks_off_leaves_no_file(cx: &mut TestAppContext) {
-        cx.update(crate::test_client::init);
+    #[test]
+    fn a_download_that_breaks_off_leaves_no_file() {
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
         let (_, cx) = crate::test_client::open_empty_root(cx);
         let (to_host, _control) = async_channel::unbounded();
         let (_replies, from_host) = async_channel::unbounded();
@@ -200,10 +156,10 @@ mod tests {
         let destination = directory.join("saved.zip");
         let mut fetch = |path: &str| {
             cx.update(|window, cx| download(host, Path::new(path), window, cx));
-            cx.run_until_parked();
-            assert!(cx.did_prompt_for_new_path(), "a download asks where to");
-            cx.simulate_new_path_selection(|_| Some(destination.clone()));
-            cx.run_until_parked();
+            cx.flush();
+            assert!(cx.saving(), "a download asks where to");
+            cx.choose_destination(destination.clone());
+            cx.flush();
             std::fs::read(&destination).ok()
         };
 
@@ -215,10 +171,11 @@ mod tests {
         std::fs::remove_dir_all(&directory).expect("remove the directory");
     }
 
-    #[gpui::test]
-    fn a_phone_is_handed_only_whole_downloads(cx: &mut TestAppContext) {
-        cx.update(crate::test_client::init);
-        let (scratch, kept) = cx.update(crate::test_client::PhoneFiles::attach);
+    #[test]
+    fn a_phone_is_handed_only_whole_downloads() {
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
+        let (scratch, kept) = cx.with_client(crate::test_client::PhoneFiles::attach);
         let (_, cx) = crate::test_client::open_empty_root(cx);
         let (to_host, _control) = async_channel::unbounded();
         let (_replies, from_host) = async_channel::unbounded();
@@ -226,7 +183,7 @@ mod tests {
         let host = cx.update(|_, cx| HostImages::open(link, cx));
         let mut fetch = |path: &str| {
             cx.update(|window, cx| download(host, Path::new(path), window, cx));
-            cx.run_until_parked();
+            cx.flush();
             assert_eq!(
                 std::fs::read_dir(&scratch).expect("the scratch").count(),
                 0,

@@ -7,9 +7,9 @@ use std::time::Duration;
 use super::android::WebView;
 #[cfg(target_os = "windows")]
 use super::webview2::WebView;
-use gpui::{EntityId, WeakEntity};
 #[cfg(not(any(target_os = "android", target_os = "windows")))]
-use gpui_webview::WebView;
+use crate::preview_panel::document::WebView;
+use crate::session::{ModelId, WeakModel};
 use preview_mcp::page::{self, Evaluated};
 use serde_json::Value;
 use tcode_protocol::PreviewResponse;
@@ -22,27 +22,27 @@ use super::page_agent;
 use super::unavailable_message;
 use crate::store::WorkspaceStore;
 
-#[cfg(any(target_os = "windows", target_os = "android"))]
+mod fade;
+pub(super) use fade::Fades;
+
 pub(super) const STARTING_MESSAGE: &str = "preview is starting; retry the operation shortly";
 
 const CLOSED: &str = "preview browser was closed";
 
 #[derive(Clone)]
 pub enum Availability {
-    #[cfg(any(target_os = "windows", target_os = "android"))]
     Starting,
-    Ready(Entity<WebView>),
+    Ready(Model<WebView>),
     Unavailable,
 }
 
 enum WebViewSlot {
-    #[cfg(any(target_os = "windows", target_os = "android"))]
     Creating {
         id: u64,
         pending_url: Option<String>,
     },
     Ready {
-        view: Entity<WebView>,
+        view: Model<WebView>,
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         remote: Option<super::remote::RemoteBrowser>,
         page: Box<Page>,
@@ -55,9 +55,8 @@ struct Page {
 }
 
 impl WebViewSlot {
-    fn ready(&self) -> Option<&Entity<WebView>> {
+    fn ready(&self) -> Option<&Model<WebView>> {
         match self {
-            #[cfg(any(target_os = "windows", target_os = "android"))]
             Self::Creating { .. } => None,
             Self::Ready { view, .. } => Some(view),
         }
@@ -69,7 +68,6 @@ impl WebViewSlot {
 
     fn page(&self) -> Option<&Page> {
         match self {
-            #[cfg(any(target_os = "windows", target_os = "android"))]
             Self::Creating { .. } => None,
             Self::Ready { page, .. } => Some(page),
         }
@@ -77,7 +75,6 @@ impl WebViewSlot {
 
     fn page_mut(&mut self) -> Option<&mut Page> {
         match self {
-            #[cfg(any(target_os = "windows", target_os = "android"))]
             Self::Creating { .. } => None,
             Self::Ready { page, .. } => Some(page),
         }
@@ -85,7 +82,6 @@ impl WebViewSlot {
 
     fn availability(&self) -> Availability {
         match self {
-            #[cfg(any(target_os = "windows", target_os = "android"))]
             Self::Creating { .. } => Availability::Starting,
             Self::Ready { view, .. } => Availability::Ready(view.clone()),
         }
@@ -102,13 +98,13 @@ enum Creator {
 
 pub struct BrowserLifecycle {
     owner: Weak<()>,
-    store: WeakEntity<WorkspaceStore>,
+    store: WeakModel<WorkspaceStore>,
     slots: HashMap<String, WebViewSlot>,
     next_page: u64,
-    active_identity: HashMap<EntityId, (String, String)>,
-    shown: HashMap<EntityId, String>,
+    active_identity: HashMap<ModelId, (String, String)>,
+    shown: HashMap<ModelId, String>,
     #[cfg(not(target_os = "android"))]
-    panel_size: Option<gpui::Size<gpui::Pixels>>,
+    panel_size: Option<fuju::Size>,
     creator: Creator,
     #[cfg(not(target_os = "windows"))]
     proxy: Option<tcode_traverse::preview::ProxyEntry>,
@@ -125,7 +121,7 @@ pub(super) struct KeyReconciliation {
 impl BrowserLifecycle {
     pub(super) fn new(
         owner: Weak<()>,
-        store: WeakEntity<WorkspaceStore>,
+        store: WeakModel<WorkspaceStore>,
         proxy: Result<Option<crate::store::PreviewTarget>, String>,
     ) -> Self {
         let endpoint = proxy.as_ref().ok().and_then(|target| {
@@ -199,7 +195,7 @@ impl BrowserLifecycle {
         }
     }
 
-    pub(super) fn active_identity(&self, owner: EntityId) -> Option<&(String, String)> {
+    pub(super) fn active_identity(&self, owner: ModelId) -> Option<&(String, String)> {
         self.active_identity.get(&owner)
     }
 
@@ -207,7 +203,7 @@ impl BrowserLifecycle {
         self.shown.values().any(|shown| shown == key)
     }
 
-    pub(super) fn forget_owner(&mut self, owner: EntityId, cx: &mut Context<Self>) {
+    pub(super) fn forget_owner(&mut self, owner: ModelId, cx: &mut ModelCx<Self>) {
         self.active_identity.remove(&owner);
         self.hide_except(owner, None, cx);
     }
@@ -220,8 +216,8 @@ impl BrowserLifecycle {
         &mut self,
         key: &str,
         initial_url: Option<&str>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Availability {
         if let Some(slot) = self.slots.get(key) {
             return slot.availability();
@@ -236,8 +232,8 @@ impl BrowserLifecycle {
         &mut self,
         key: &str,
         url: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Availability {
         let availability = self.ensure(key, Some(url), window, cx);
         match &availability {
@@ -245,7 +241,6 @@ impl BrowserLifecycle {
                 let webview = webview.clone();
                 self.load(key, &webview, url, cx);
             }
-            #[cfg(any(target_os = "windows", target_os = "android"))]
             Availability::Starting => {
                 if let Some(WebViewSlot::Creating { pending_url, .. }) = self.slots.get_mut(key) {
                     *pending_url = Some(url.to_string());
@@ -256,7 +251,7 @@ impl BrowserLifecycle {
         availability
     }
 
-    fn load(&mut self, key: &str, webview: &Entity<WebView>, url: &str, cx: &mut Context<Self>) {
+    fn load(&mut self, key: &str, webview: &Model<WebView>, url: &str, cx: &mut ModelCx<Self>) {
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         let mapped = self
             .remote_browser(key)
@@ -271,7 +266,7 @@ impl BrowserLifecycle {
         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         let actual = url;
         if let Some(page) = self.slots.get_mut(key).and_then(WebViewSlot::page_mut) {
-            let now = cx.background_executor().now();
+            let now = cx.clock().now();
             let outcome = page.events.navigate_to(actual, now);
             self.apply(key, outcome, cx);
         }
@@ -305,7 +300,7 @@ impl BrowserLifecycle {
         url: &str,
         code: &str,
         message: String,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         if let Some(page) = self.slots.get_mut(key).and_then(WebViewSlot::page_mut) {
             let outcome = page.events.handle(
@@ -314,60 +309,36 @@ impl BrowserLifecycle {
                     code: code.to_owned(),
                     message,
                 }),
-                cx.background_executor().now(),
+                cx.clock().now(),
             );
             self.apply(key, outcome, cx);
         }
     }
 
-    /// Show `key`'s page for the panel `owner`, whose element has laid it out
-    /// for this frame, letting go of what that panel showed. Pages other
-    /// panels show are theirs to place.
-    ///
-    /// On macOS and iOS a page fades in and out (`PreviewPanel::native_fade`).
-    /// Gap: on Windows, Linux and Android it shows and hides at once.
-    /// gpui-fast-windows' native surface has no opacity (its
-    /// `DCompositionCreateDevice` visual is not an `IDCompositionVisual3`),
-    /// gpui-webview has none, and an X11 child window or an Android view is
-    /// not faded here; a snapshot drawn by GPUI in the page's place is the
-    /// open alternative.
-    pub(super) fn show_for(&mut self, owner: EntityId, key: Option<&str>, cx: &mut Context<Self>) {
-        #[cfg_attr(not(any(target_os = "macos", target_os = "ios")), allow(unused_mut))]
-        let mut fading = self.set_wanted(owner, key);
-        for (candidate, slot) in &self.slots {
-            let Some(view) = slot.ready() else {
-                continue;
-            };
-            let visible = Some(candidate.as_str()) == key;
-            if visible {
-                view.update(cx, |view, _| {
-                    #[cfg(any(target_os = "macos", target_os = "ios"))]
-                    if !view.visible() {
-                        fade::set_alpha(view.raw(), 0.);
-                        fading = true;
-                    }
+    pub(super) fn show_for(&mut self, owner: ModelId, key: Option<&str>, cx: &mut ModelCx<Self>) {
+        let mut changed = self.set_wanted(owner, key);
+        if let Some(view) = key.and_then(|key| self.ready_view(key)) {
+            view.update(cx, |view, _| {
+                if !view.visible() {
+                    view.present(0., true);
+                    changed = true;
                     set_webview_visible(view, true);
-                });
-            } else if !self.shown.values().any(|shown| shown == candidate) {
-                leave(view, cx);
-            }
+                }
+            });
             #[cfg(not(target_os = "android"))]
-            if visible {
-                let size = view.read(cx).bounds().size;
-                if size.width > gpui::px(0.) && size.height > gpui::px(0.) {
+            {
+                let size = view.read(cx).bounds().size();
+                if size.width > 0. && size.height > 0. {
                     self.panel_size = Some(size);
                 }
             }
         }
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        if fading {
-            cx.notify();
+        if changed {
+            cx.changed();
         }
-        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-        let _ = fading;
     }
 
-    fn set_wanted(&mut self, owner: EntityId, key: Option<&str>) -> bool {
+    fn set_wanted(&mut self, owner: ModelId, key: Option<&str>) -> bool {
         if self.shown.get(&owner).map(String::as_str) == key {
             return false;
         }
@@ -382,9 +353,9 @@ impl BrowserLifecycle {
     pub fn stage_hidden(
         &self,
         key: &str,
-        canvas: Option<gpui::Size<gpui::Pixels>>,
-        fallback: gpui::Size<gpui::Pixels>,
-        cx: &App,
+        canvas: Option<fuju::Size>,
+        fallback: fuju::Size,
+        cx: &ClientUi,
     ) {
         let Some(view) = self.ready_view(key) else {
             return;
@@ -393,49 +364,43 @@ impl BrowserLifecycle {
         if view.visible() {
             return;
         }
-        let own = Some(view.bounds().size)
-            .filter(|size| size.width > gpui::px(0.) && size.height > gpui::px(0.));
+        let own = Some(view.bounds().size()).filter(|size| size.width > 0. && size.height > 0.);
         let size = canvas.or(self.panel_size).or(own).unwrap_or(fallback);
         #[cfg(target_os = "windows")]
         view.stage(size);
+        #[cfg(target_os = "linux")]
+        if let Some(view) = view.nested() {
+            view.stage(size);
+            return;
+        }
         #[cfg(not(target_os = "windows"))]
         let rect = wry::Rect {
             position: wry::dpi::LogicalPosition::new(-20000., -20000.).into(),
             size: wry::dpi::LogicalSize::new(f64::from(size.width), f64::from(size.height)).into(),
         };
         #[cfg(not(target_os = "windows"))]
-        if let Err(error) = view.set_bounds(rect) {
+        if let Err(error) = view.raw().set_bounds(rect) {
             log::debug!("preview: failed to size hidden webview {key}: {error}");
         }
         #[cfg(target_os = "ios")]
         super::ios::set_frame(
             view.raw(),
-            gpui::Bounds::new(gpui::point(gpui::px(-20000.), gpui::px(-20000.)), size),
+            fuju::Rect::at(fuju::Point::new(-20000., -20000.), size),
         );
     }
 
     pub(super) fn hide_except(
         &mut self,
-        owner: EntityId,
+        owner: ModelId,
         key: Option<&str>,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         if self.shown.get(&owner).map(String::as_str) != key && self.set_wanted(owner, None) {
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
-            cx.notify();
-        }
-        for (candidate, slot) in &self.slots {
-            if Some(candidate.as_str()) == key || self.is_shown(candidate) {
-                continue;
-            }
-            let Some(view) = slot.ready() else {
-                continue;
-            };
-            leave(view, cx);
+            cx.changed();
         }
     }
 
-    pub fn hide_now(&mut self, key: Option<&str>, cx: &mut Context<Self>) {
+    pub fn hide_now(&mut self, key: Option<&str>, cx: &mut ModelCx<Self>) {
         self.shown
             .retain(|_, shown| key.is_some_and(|key| key != shown));
         for (_, slot) in self
@@ -449,31 +414,13 @@ impl BrowserLifecycle {
         }
     }
 
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub(super) fn has_pages(&self) -> bool {
         !self.slots.is_empty()
     }
 
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    pub(super) fn native_pages(
-        &self,
-    ) -> Vec<crate::motion::native_fade::NativeEntry<Entity<WebView>>> {
-        self.slots
-            .iter()
-            .filter_map(|(key, slot)| {
-                let view = slot.ready()?;
-                Some((
-                    view.entity_id().to_string().into(),
-                    view.clone(),
-                    self.is_shown(key),
-                ))
-            })
-            .collect()
-    }
-
     pub(super) fn reconcile_key(
         &mut self,
-        owner: EntityId,
+        owner: ModelId,
         current: Option<(String, String)>,
     ) -> KeyReconciliation {
         let migration = match (self.active_identity.get(&owner), current.as_ref()) {
@@ -508,12 +455,12 @@ impl BrowserLifecycle {
         }
     }
 
-    pub fn drop_view(&mut self, key: &str, cx: &App) {
+    pub fn drop_view(&mut self, key: &str, cx: &ClientUi) {
         self.close_page(key, cx);
         self.slots.remove(key);
     }
 
-    pub fn prune(&mut self, live: impl Fn(&str, &App) -> bool, cx: &App) {
+    pub fn prune(&mut self, live: impl Fn(&str, &ClientUi) -> bool, cx: &ClientUi) {
         let deleted = self
             .slots
             .keys()
@@ -526,7 +473,7 @@ impl BrowserLifecycle {
         }
     }
 
-    pub(super) fn load_error(&self, key: &str, cx: &App) -> Option<LoadError> {
+    pub(super) fn load_error(&self, key: &str, cx: &ClientUi) -> Option<LoadError> {
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         if let Some(remote) = self.remote_browser(key) {
             let routes = remote.routes.borrow();
@@ -548,6 +495,7 @@ impl BrowserLifecycle {
     fn remote_browser(&self, key: &str) -> Option<&super::remote::RemoteBrowser> {
         match self.slots.get(key)? {
             WebViewSlot::Ready { remote, .. } => remote.as_ref(),
+            WebViewSlot::Creating { .. } => None,
         }
     }
 
@@ -577,7 +525,7 @@ impl BrowserLifecycle {
         }
     }
 
-    fn close_page(&mut self, key: &str, cx: &App) {
+    fn close_page(&mut self, key: &str, cx: &ClientUi) {
         if let Some(view) = self.ready_view(key) {
             page_agent::forget(view.read(cx).raw());
         }
@@ -593,7 +541,7 @@ impl BrowserLifecycle {
         }
     }
 
-    pub(super) fn ready_view(&self, key: &str) -> Option<Entity<WebView>> {
+    pub(super) fn ready_view(&self, key: &str) -> Option<Model<WebView>> {
         self.slots.get(key).and_then(WebViewSlot::ready).cloned()
     }
 
@@ -618,7 +566,7 @@ impl BrowserLifecycle {
         )
     }
 
-    fn watch_page(&self, id: u64, events: async_channel::Receiver<Event>, cx: &mut Context<Self>) {
+    fn watch_page(&self, id: u64, events: async_channel::Receiver<Event>, cx: &mut ModelCx<Self>) {
         use crate::ContextSpawnExt as _;
         cx.spawn_recv(events, move |lifecycle, event, cx| {
             lifecycle.page_event(id, event, cx);
@@ -626,7 +574,7 @@ impl BrowserLifecycle {
         .detach();
     }
 
-    fn page_event(&mut self, id: u64, event: Event, cx: &mut Context<Self>) {
+    fn page_event(&mut self, id: u64, event: Event, cx: &mut ModelCx<Self>) {
         log::trace!("preview: page {id} {event:.300?}");
         let Some(key) = self
             .slots
@@ -635,6 +583,13 @@ impl BrowserLifecycle {
         else {
             return;
         };
+        #[cfg(target_os = "windows")]
+        if let Event::Unavailable(error) = event {
+            self.close_page(&key, cx);
+            self.slots.remove(&key);
+            self.record_unavailable(error, cx);
+            return;
+        }
         if let Event::NewWindow(url) = &event {
             if let Some(view) = self.ready_view(&key) {
                 self.load(&key, &view, url, cx);
@@ -644,11 +599,11 @@ impl BrowserLifecycle {
         let Some(page) = self.slots.get_mut(&key).and_then(WebViewSlot::page_mut) else {
             return;
         };
-        let outcome = page.events.handle(event, cx.background_executor().now());
+        let outcome = page.events.handle(event, cx.clock().now());
         self.apply(&key, outcome, cx);
     }
 
-    fn apply(&mut self, key: &str, outcome: Outcome, cx: &mut Context<Self>) {
+    fn apply(&mut self, key: &str, outcome: Outcome, cx: &mut ModelCx<Self>) {
         if let Some(view) = self.ready_view(key) {
             for script in &outcome.scripts {
                 page_agent::run(view.read(cx).raw(), script);
@@ -667,16 +622,16 @@ impl BrowserLifecycle {
                 .update(cx, |store, _| store.report_page_input(key));
         }
         if outcome.changed {
-            cx.notify();
+            cx.changed();
         }
     }
 
     fn run_evaluation(
         &self,
         key: &str,
-        view: &Entity<WebView>,
+        view: &Model<WebView>,
         evaluating: Evaluating,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) {
         let Evaluating {
             evaluation: Evaluation { js, timeout, reply },
@@ -714,14 +669,14 @@ impl BrowserLifecycle {
         .detach();
     }
 
-    fn expire_after(&self, key: &str, call: u64, after: Duration, cx: &mut Context<Self>) {
+    fn expire_after(&self, key: &str, call: u64, after: Duration, cx: &mut ModelCx<Self>) {
         let Some(page) = self.page_id(key) else {
             return;
         };
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(after).await;
+            cx.clock().sleep(after).await;
             let _ = this.update(cx, |lifecycle, cx| {
-                let now = cx.background_executor().now();
+                let now = cx.clock().now();
                 let Some((key, outcome)) = lifecycle.slots.iter_mut().find_map(|(key, slot)| {
                     let page = slot.page_mut().filter(|candidate| candidate.id == page)?;
                     Some((key.clone(), page.events.expire(call, now)))
@@ -738,7 +693,7 @@ impl BrowserLifecycle {
         Some(self.slots.get(key)?.page()?.id)
     }
 
-    fn forget_when_abandoned(&self, key: &str, call: u64, answer: Answer, cx: &mut Context<Self>) {
+    fn forget_when_abandoned(&self, key: &str, call: u64, answer: Answer, cx: &mut ModelCx<Self>) {
         let Some(page) = self.page_id(key) else {
             return;
         };
@@ -761,7 +716,7 @@ impl BrowserLifecycle {
     fn ask(
         &mut self,
         key: &str,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
         ask: impl FnOnce(&mut PageEvents, Answer, std::time::Instant) -> (u64, Outcome),
     ) -> async_channel::Receiver<Result<Value, String>> {
         let (answer, answered): (Answer, _) = async_channel::bounded(1);
@@ -769,7 +724,7 @@ impl BrowserLifecycle {
             let _ = answer.try_send(Err("preview browser is not open".into()));
             return answered;
         };
-        let now = cx.background_executor().now();
+        let now = cx.clock().now();
         let (id, outcome) = ask(&mut page.events, answer.clone(), now);
         self.apply(key, outcome, cx);
         self.forget_when_abandoned(key, id, answer, cx);
@@ -781,7 +736,7 @@ impl BrowserLifecycle {
         key: &str,
         method: &'static str,
         args: Value,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> async_channel::Receiver<Result<Value, String>> {
         self.ask(key, cx, |events, answer, now| {
             events.call(method, args, answer, now)
@@ -793,7 +748,7 @@ impl BrowserLifecycle {
         key: &str,
         method: &'static str,
         args: Value,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> async_channel::Receiver<Result<Value, String>> {
         self.ask(key, cx, |events, answer, now| {
             events.act(method, args, answer, now)
@@ -803,7 +758,7 @@ impl BrowserLifecycle {
     pub fn arrive(
         &mut self,
         key: &str,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> async_channel::Receiver<Result<Value, String>> {
         self.ask(key, cx, |events, answer, now| events.arrive(answer, now))
     }
@@ -815,7 +770,7 @@ impl BrowserLifecycle {
         text: Option<String>,
         url_includes: Option<String>,
         timeout: Duration,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> async_channel::Receiver<Result<Value, String>> {
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         let logical: LogicalUrl = match self.remote_browser(key) {
@@ -843,7 +798,7 @@ impl BrowserLifecycle {
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    pub(super) fn loading(&mut self, view: &Entity<WebView>, cx: &mut Context<Self>) {
+    pub(super) fn loading(&mut self, view: &Model<WebView>, cx: &mut ModelCx<Self>) {
         let Some((key, page)) = self.slots.iter_mut().find_map(|(key, slot)| match slot {
             WebViewSlot::Ready {
                 view: candidate,
@@ -854,16 +809,16 @@ impl BrowserLifecycle {
         }) else {
             return;
         };
-        let outcome = page.events.navigate(cx.background_executor().now());
+        let outcome = page.events.navigate(cx.clock().now());
         self.apply(&key, outcome, cx);
     }
 
-    pub(super) fn stop(&mut self, key: &str, cx: &mut Context<Self>) {
+    pub(super) fn stop(&mut self, key: &str, cx: &mut ModelCx<Self>) {
         let Some(WebViewSlot::Ready { view, page, .. }) = self.slots.get_mut(key) else {
             return;
         };
         page_agent::stop(view.read(cx).raw());
-        let outcome = page.events.stopped(cx.background_executor().now());
+        let outcome = page.events.stopped(cx.clock().now());
         self.apply(key, outcome, cx);
     }
 
@@ -879,7 +834,7 @@ impl BrowserLifecycle {
         key: &str,
         reference: Option<String>,
         full_page: bool,
-        cx: &mut Context<Self>,
+        cx: &mut ModelCx<Self>,
     ) -> async_channel::Receiver<Result<PreviewResponse, String>> {
         let (reply, pictured) = async_channel::bounded(1);
         #[cfg(target_os = "android")]
@@ -943,7 +898,7 @@ impl BrowserLifecycle {
         self.slots.get(key)?.page()?.events.console()
     }
 
-    pub(super) fn reload(&self, key: &str, cx: &App) {
+    pub(super) fn reload(&self, key: &str, cx: &ClientUi) {
         if let Some(view) = self.ready_view(key)
             && let Err(error) = view.read(cx).raw().reload()
         {
@@ -956,12 +911,11 @@ impl BrowserLifecycle {
         key: &str,
         initial_url: Option<&str>,
         evaluation: Evaluation,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         match self.ensure(key, initial_url, window, cx) {
             Availability::Ready(_) => {}
-            #[cfg(any(target_os = "windows", target_os = "android"))]
             Availability::Starting => {
                 let _ = evaluation.reply.try_send(Err(STARTING_MESSAGE.into()));
                 return;
@@ -982,7 +936,7 @@ impl BrowserLifecycle {
         self.apply(key, outcome, cx);
     }
 
-    fn record_unavailable(&mut self, error: String, cx: &mut Context<Self>) {
+    fn record_unavailable(&mut self, error: String, cx: &mut ModelCx<Self>) {
         log::warn!("preview: no webview ({error})");
         let previous = std::mem::replace(
             &mut self.creator,
@@ -997,7 +951,7 @@ impl BrowserLifecycle {
         };
         self.creator = Creator::Unavailable { adapter, error };
         self.slots.retain(|_, slot| slot.is_ready());
-        cx.notify();
+        cx.changed();
     }
 
     #[cfg(any(target_os = "windows", target_os = "android"))]
@@ -1010,7 +964,6 @@ impl BrowserLifecycle {
         })
     }
 
-    #[cfg(any(target_os = "windows", target_os = "android"))]
     fn remove_creation(&mut self, creation_id: u64) -> Option<(String, Option<String>)> {
         let key = self.slots.iter().find_map(|(key, slot)| {
             matches!(
@@ -1032,10 +985,11 @@ impl BrowserLifecycle {
         pending_url: Option<String>,
         controller: webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2CompositionController,
         nonce: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
-        let prepared = match WebView::prepare(controller.clone(), window) {
+        let (page, events, receiver) = self.open_page(nonce.clone(), pending_url.is_some());
+        let prepared = match WebView::prepare(controller.clone(), window, events.clone()) {
             Ok(prepared) => prepared,
             Err(error) => {
                 super::webview2::discard(&controller);
@@ -1044,7 +998,6 @@ impl BrowserLifecycle {
             }
         };
         let raw = prepared.raw();
-        let (page, events, receiver) = self.open_page(nonce.clone(), pending_url.is_some());
         page_agent::install(raw, events, &nonce);
         if let Some(url) = &pending_url
             && let Err(error) = raw.load_url(url)
@@ -1052,7 +1005,7 @@ impl BrowserLifecycle {
             log::warn!("preview: failed to replay URL for {key}: {error}");
         }
         let id = page.id;
-        let webview = cx.new(|cx| WebView::new(prepared, window, cx));
+        let webview = cx.model(|_| WebView::new(prepared));
         self.slots.insert(
             key,
             WebViewSlot::Ready {
@@ -1061,15 +1014,15 @@ impl BrowserLifecycle {
             },
         );
         self.watch_page(id, receiver, cx);
-        cx.notify();
+        cx.changed();
     }
 }
 
 fn evaluate_in_page(
-    view: &Entity<WebView>,
+    view: &Model<WebView>,
     script: &str,
     done: async_channel::Sender<Result<String, String>>,
-    cx: &Context<BrowserLifecycle>,
+    cx: &ModelCx<BrowserLifecycle>,
 ) {
     #[cfg(target_os = "android")]
     view.read(cx).raw().evaluate_json(script, done, cx);
@@ -1091,84 +1044,12 @@ fn evaluate_in_page(
     }
 }
 
-fn leave(view: &Entity<WebView>, cx: &mut App) {
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    let _ = (view, cx);
-    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-    view.update(cx, |view, _| {
-        if view.visible() {
-            set_webview_visible(view, false);
-        }
-    });
-}
-
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-mod fade {
-    use gpui::{App, Bounds, Entity, Pixels};
-    use gpui_webview::WebView;
-
-    use crate::motion::native_fade::NativeView;
-
-    pub(super) fn set_alpha(raw: &wry::WebView, alpha: f32) {
-        #[cfg(target_os = "macos")]
-        {
-            use wry::WebViewExtMacOS as _;
-            raw.webview().setAlphaValue(f64::from(alpha));
-        }
-        #[cfg(target_os = "ios")]
-        {
-            use wry::WebViewExtIOS as _;
-            raw.webview().setAlpha(f64::from(alpha));
-        }
-    }
-
-    impl NativeView for Entity<WebView> {
-        fn shown(&self, cx: &App) -> bool {
-            self.read(cx).visible()
-        }
-
-        fn hide(&self, cx: &mut App) {
-            self.update(cx, |view, _| super::set_webview_visible(view, false));
-        }
-
-        fn set_alpha(&self, alpha: f32, cx: &App) {
-            set_alpha(self.read(cx).raw(), alpha);
-        }
-
-        #[cfg(target_os = "ios")]
-        fn set_inert(&self, inert: bool, cx: &App) {
-            use wry::WebViewExtIOS as _;
-            self.read(cx)
-                .raw()
-                .webview()
-                .setUserInteractionEnabled(!inert);
-        }
-
-        fn bounds(&self, cx: &App) -> Bounds<Pixels> {
-            self.read(cx).bounds()
-        }
-    }
-}
-
-#[cfg(not(target_os = "android"))]
 fn set_webview_visible(view: &mut WebView, visible: bool) {
+    #[cfg(target_os = "android")]
+    view.set_visible(visible);
+    #[cfg(not(target_os = "android"))]
     if let Err(error) = view.set_visible(visible) {
         log::debug!("preview: failed to set webview visibility to {visible}: {error}");
-    }
-}
-
-#[cfg(target_os = "android")]
-fn set_webview_visible(view: &mut WebView, visible: bool) {
-    if visible {
-        view.show();
-    } else {
-        view.hide();
-        if let Err(error) = view.raw().focus_parent() {
-            log::debug!("preview: failed to focus parent while hiding webview: {error}");
-        }
-        if let Err(error) = view.raw().set_visible(false) {
-            log::debug!("preview: failed to hide native webview: {error}");
-        }
     }
 }
 
@@ -1190,8 +1071,8 @@ mod platform {
         lifecycle: &mut BrowserLifecycle,
         key: &str,
         _initial_url: Option<&str>,
-        window: &mut Window,
-        cx: &mut Context<BrowserLifecycle>,
+        _window: &mut Surface,
+        cx: &mut ModelCx<BrowserLifecycle>,
     ) -> Availability {
         #[cfg(target_os = "linux")]
         if let Err(error) = gtk_dlopen::load() {
@@ -1200,58 +1081,67 @@ mod platform {
         }
         let nonce = page_agent::nonce();
         let (page, events, receiver) = lifecycle.open_page(nonce.clone(), false);
-        let builder = page_agent::observe(wry::WebViewBuilder::new().with_devtools(true), &events);
-        let builder = match super::super::proxy::builder(builder, lifecycle.proxy.as_ref()) {
-            Ok(builder) => builder,
-            Err(error) => {
-                lifecycle.record_unavailable(error, cx);
-                return Availability::Unavailable;
-            }
-        };
-        #[cfg(target_os = "linux")]
-        let wayland = super::super::wayland::active(window);
-        #[cfg(target_os = "linux")]
-        let built = if wayland {
-            super::super::wayland::build(builder, window, cx)
-        } else {
-            WebView::build(builder, window, cx)
-        };
-        #[cfg(not(target_os = "linux"))]
-        let built = WebView::build(builder, window, cx);
-        let webview = match built {
-            Ok(webview) => cx.new(|_| webview),
-            Err(error) => {
-                lifecycle.record_unavailable(error.to_string(), cx);
-                return Availability::Unavailable;
-            }
-        };
-        keep_pages_out_of_fullscreen(webview.read(cx).raw());
-        page_agent::install(webview.read(cx).raw(), events, &nonce);
-        lifecycle.watch_page(page.id, receiver, cx);
-        #[cfg(target_os = "linux")]
-        if !wayland {
-            trap_gdk_x_errors();
-        }
-        #[cfg(target_os = "ios")]
-        super::super::ios::adopt(webview.read(cx).raw());
-        #[cfg(target_os = "macos")]
-        keep_scripts_off_the_keyboard(webview.read(cx).raw());
-        webview.update(cx, |view, _| set_webview_visible(view, false));
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        let remote = lifecycle
-            .endpoint
-            .clone()
-            .map(|endpoint| super::super::remote::RemoteBrowser::install(&webview, endpoint, cx));
+        let opening = WebView::open(events.clone(), lifecycle.proxy.clone(), cx);
+        let id = page.id;
         lifecycle.slots.insert(
-            key.to_string(),
-            WebViewSlot::Ready {
-                view: webview.clone(),
-                #[cfg(any(target_os = "macos", target_os = "ios"))]
-                remote,
-                page,
+            key.into(),
+            WebViewSlot::Creating {
+                id,
+                pending_url: _initial_url.map(str::to_owned),
             },
         );
-        Availability::Ready(webview)
+        cx.spawn(async move |this, cx| {
+            let result = futures_lite::future::or(opening, async {
+                cx.clock().sleep(Duration::from_secs(15)).await;
+                Err("Web view creation timed out".into())
+            })
+            .await;
+            let _ = this.update(cx, |lifecycle, cx| {
+                let Some((key, pending_url)) = lifecycle.remove_creation(id) else {
+                    return;
+                };
+                if !lifecycle.owner_is_live() {
+                    return;
+                }
+                let webview = match result {
+                    Ok(webview) => cx.model(|_| webview),
+                    Err(error) => {
+                        lifecycle.record_unavailable(error, cx);
+                        return;
+                    }
+                };
+                keep_pages_out_of_fullscreen(webview.read(cx).raw());
+                page_agent::install(webview.read(cx).raw(), events, &nonce);
+                lifecycle.watch_page(id, receiver, cx);
+                #[cfg(target_os = "linux")]
+                if webview.read(cx).nested().is_none() {
+                    trap_gdk_x_errors();
+                }
+                #[cfg(target_os = "ios")]
+                super::super::ios::adopt(webview.read(cx).raw());
+                #[cfg(target_os = "macos")]
+                keep_scripts_off_the_keyboard(webview.read(cx).raw());
+                #[cfg(any(target_os = "macos", target_os = "ios"))]
+                let remote = lifecycle.endpoint.clone().map(|endpoint| {
+                    super::super::remote::RemoteBrowser::install(&webview, endpoint, cx)
+                });
+                lifecycle.slots.insert(
+                    key.clone(),
+                    WebViewSlot::Ready {
+                        view: webview.clone(),
+                        #[cfg(any(target_os = "macos", target_os = "ios"))]
+                        remote,
+                        page,
+                    },
+                );
+                if let Some(url) = pending_url {
+                    lifecycle.load(&key, &webview, &url, cx);
+                }
+                cx.changed();
+            });
+        })
+        .detach();
+        Availability::Starting
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -1279,13 +1169,6 @@ mod platform {
         }
     }
 
-    /// A page takes the keyboard when the user presses it, never because its
-    /// script focused an element. WebKit otherwise makes the web view the
-    /// window's first responder for that, hidden or not, and GPUI's fields
-    /// then get no text while GPUI still shows them focused.
-    ///
-    /// Gap: GPUI Fast refuses such a request only from its own `NativeView`s,
-    /// and gpui-webview puts the page on a composition surface instead.
     #[cfg(target_os = "macos")]
     fn keep_scripts_off_the_keyboard(raw: &wry::WebView) {
         use objc2::runtime::NSObjectProtocol as _;
@@ -1336,8 +1219,8 @@ mod platform {
         lifecycle: &mut BrowserLifecycle,
         key: &str,
         initial_url: Option<&str>,
-        window: &mut Window,
-        cx: &mut Context<BrowserLifecycle>,
+        window: &mut Surface,
+        cx: &mut ModelCx<BrowserLifecycle>,
     ) -> Availability {
         let (environment, private, creation_id) = match &mut lifecycle.creator {
             Creator::Available(adapter) => {
@@ -1350,13 +1233,7 @@ mod platform {
             }
             Creator::Unavailable { .. } => return Availability::Unavailable,
         };
-        let parent = match webview2::parent_window(window) {
-            Ok(parent) => parent,
-            Err(error) => {
-                lifecycle.record_unavailable(error, cx);
-                return Availability::Unavailable;
-            }
-        };
+        let parent = webview2::parent_window(cx);
 
         let creation_key = key.to_string();
         lifecycle.slots.insert(
@@ -1377,14 +1254,6 @@ mod platform {
             if !slot_is_live {
                 return;
             }
-            if cx.update(|_, _| ()).is_err() {
-                let _ = lifecycle.update(cx, |lifecycle, cx| {
-                    lifecycle.remove_creation(creation_id);
-                    cx.notify();
-                });
-                return;
-            }
-
             let built = match webview2::create(environment, parent, private).await {
                 Ok(controller) => {
                     let prepared = match webview2::core_webview(&controller) {
@@ -1402,63 +1271,29 @@ mod platform {
                 Err(error) => Err(error),
             };
 
-            match built {
-                Ok(controller) => {
-                    let mut controller = Some(controller);
-                    let installed = matches!(
-                        cx.update(|window, app| {
-                            lifecycle.update(app, |lifecycle, cx| {
-                                if !lifecycle.owner_is_live() {
-                                    return false;
-                                }
-                                let Some((key, pending_url)) =
-                                    lifecycle.remove_creation(creation_id)
-                                else {
-                                    return false;
-                                };
-                                lifecycle.install_created_webview(
-                                    key,
-                                    pending_url,
-                                    controller.take().expect("controller already consumed"),
-                                    nonce.clone(),
-                                    window,
-                                    cx,
-                                );
-                                true
-                            })
-                        }),
-                        Ok(Ok(true))
-                    );
-                    if let Some(controller) = controller {
-                        webview2::discard(&controller);
-                    }
-                    if !installed {
-                        log::debug!(
-                            "preview: discarded stale creation {creation_id} for {creation_key}"
-                        );
-                    }
+            let mut result = Some(built);
+            let _ = lifecycle.update_in(cx, |lifecycle, window, cx| {
+                if !lifecycle.owner_is_live() {
+                    return;
                 }
-                Err(error) => {
-                    let recorded = matches!(
-                        cx.update(|_, app| {
-                            lifecycle.update(app, |lifecycle, cx| {
-                                if !lifecycle.owner_is_live()
-                                    || !lifecycle.has_creation(creation_id)
-                                {
-                                    return false;
-                                }
-                                lifecycle.record_unavailable(error.clone(), cx);
-                                true
-                            })
-                        }),
-                        Ok(Ok(true))
-                    );
-                    if !recorded {
-                        log::debug!(
-                            "preview: creation {creation_id} for {creation_key} failed after teardown: {error}"
-                        );
-                    }
+                let Some((key, pending_url)) = lifecycle.remove_creation(creation_id) else {
+                    return;
+                };
+                match result.take().unwrap() {
+                    Ok(controller) => lifecycle.install_created_webview(
+                        key,
+                        pending_url,
+                        controller,
+                        nonce,
+                        window,
+                        cx,
+                    ),
+                    Err(error) => lifecycle.record_unavailable(error, cx),
                 }
+            });
+            if let Some(Ok(controller)) = result {
+                webview2::discard(&controller);
+                log::debug!("preview: discarded stale creation {creation_id} for {creation_key}");
             }
         })
         .detach();
@@ -1487,8 +1322,8 @@ mod platform {
         lifecycle: &mut BrowserLifecycle,
         key: &str,
         initial_url: Option<&str>,
-        window: &mut Window,
-        cx: &mut Context<BrowserLifecycle>,
+        window: &mut Surface,
+        cx: &mut ModelCx<BrowserLifecycle>,
     ) -> Availability {
         let initial_url = initial_url.unwrap_or("about:blank").to_owned();
         let nonce = page_agent::nonce();
@@ -1498,6 +1333,7 @@ mod platform {
             &initial_url,
             &agent,
             lifecycle.proxy.as_ref(),
+            cx,
         ) {
             Ok(created) => created,
             Err(error) => {
@@ -1520,7 +1356,7 @@ mod platform {
         cx.spawn_in(window, async move |this, cx| {
             let created = futures::future::select(
                 Box::pin(events.next()),
-                Box::pin(cx.background_executor().timer(Duration::from_secs(10))),
+                Box::pin(cx.clock().sleep(Duration::from_secs(10))),
             )
             .await;
             let result = match created {
@@ -1544,13 +1380,13 @@ mod platform {
                             let _ = raw.load_url(&url);
                         }
                         let id = page.id;
-                        let view = cx.new(|cx| WebView::new(raw, events, page_events, cx));
-                        cx.observe(&view, |_, _, cx| cx.notify()).detach();
+                        let view = cx.model(|cx| WebView::new(raw, events, page_events, cx));
+                        cx.observe(&view, |_, _, cx| cx.changed()).detach();
                         lifecycle
                             .slots
                             .insert(key, WebViewSlot::Ready { view, page });
                         lifecycle.watch_page(id, receiver, cx);
-                        cx.notify();
+                        cx.changed();
                     }
                 }
             });
@@ -1564,15 +1400,16 @@ mod platform {
 mod tests {
     use std::rc::Weak;
 
-    use gpui::{AppContext as _, TestAppContext};
-
     use super::BrowserLifecycle;
 
-    #[gpui::test]
-    fn each_panel_keeps_the_page_it_shows(cx: &mut TestAppContext) {
-        let (left, right) = (cx.new(|_| ()).entity_id(), cx.new(|_| ()).entity_id());
-        let lifecycle = cx
-            .new(|_| BrowserLifecycle::new(Weak::new(), gpui::WeakEntity::new_invalid(), Ok(None)));
+    #[test]
+    fn each_panel_keeps_the_page_it_shows() {
+        let cx = &mut crate::test_frames::Driver::new();
+        let (left, right) = (cx.model(|_| ()).id(), cx.model(|_| ()).id());
+        let (store, _requests, _replies, _link) =
+            crate::test_client::manual_store(crate::store::WorkspaceAttachment::Local, cx);
+        let lifecycle =
+            cx.model(|_| BrowserLifecycle::new(Weak::new(), store.downgrade(), Ok(None)));
         lifecycle.update(cx, |lifecycle, cx| {
             lifecycle.show_for(left, Some("thread-1"), cx);
             lifecycle.show_for(right, Some("thread-2"), cx);

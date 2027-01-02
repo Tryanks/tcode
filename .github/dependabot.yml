@@ -11,9 +11,10 @@ updates:
       cargo-minor-and-patch:
         update-types: ["minor", "patch"]
     ignore:
-      # crates/ui downcasts the visual gpui-fast-windows hands it to its own
-      # windows-core IUnknown, so windows-core (and webview2-com, which binds
-      # it) stays on the release gpui-fast-windows binds. Lift with that crate.
+      # Fuju and the preview exchange DirectComposition interfaces with
+      # webview2-com. Keep their windows and windows-core types compatible.
+      - dependency-name: windows
+        update-types: ["version-update:semver-minor"]
       - dependency-name: windows-core
         update-types: ["version-update:semver-minor"]
       - dependency-name: webview2-com
@@ -27,14 +28,6 @@ updates:
         update-types: ["version-update:semver-minor"]
       - dependency-name: gtk
         update-types: ["version-update:semver-minor"]
-      # crates/ui's Android SVG rasterizer uses the resvg release GPUI's
-      # SvgRenderer uses, so the app carries one resvg, fontdb and usvg.
-      # Lift with gpui-fast.
-      - dependency-name: resvg
-        update-types: ["version-update:semver-minor"]
-      # crates/platform/gpui-ios caps libc below 0.2.190, which gates dyld
-      # bindings and in6_ifreq to macOS (#668). Lift with that cap.
-      - dependency-name: libc
 
   - package-ecosystem: github-actions
     directory: /

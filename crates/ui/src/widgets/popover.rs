@@ -1,45 +1,132 @@
 use crate::material;
 use crate::motion::PresencePhase;
 use crate::motion::STEP;
+use crate::scene::Focusable;
+use crate::scene::{Anchor, Control, PointerButton, Skin};
+use crate::session::Focus;
+use crate::session::Task;
 use crate::ui_prelude::*;
 use crate::widgets::Button;
-use gpui::{Anchor, FocusHandle, MouseButton, RenderOnce, StyleRefinement};
-use gpui::{Focusable as _, Role, Task, deferred};
-use gpui_base::StyledExt as _;
+use fuju::Role;
+
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-pub use gpui_base::PopoverState;
+pub struct PopoverState {
+    open: bool,
+    focus: Focus,
+    target: Option<Focus>,
+    previous: Option<crate::session::WeakFocus>,
+    changed: Option<super::ToggleHandler>,
+}
 
-#[derive(IntoElement)]
+impl Focusable for PopoverState {
+    fn focus_handle(&self, _: &ClientUi) -> Focus {
+        self.focus.clone()
+    }
+}
+
+impl PopoverState {
+    fn new(open: bool, cx: &mut ModelCx<Self>) -> Self {
+        Self {
+            open,
+            focus: cx.focus_handle(),
+            target: None,
+            previous: None,
+            changed: None,
+        }
+    }
+    fn is_open(&self) -> bool {
+        self.open
+    }
+    fn sync_open(&mut self, open: bool, window: &mut Surface, cx: &mut ModelCx<Self>) {
+        if self.open == open {
+            return;
+        }
+        self.open = open;
+        if open {
+            self.previous = window.focused(cx).map(|f| f.downgrade());
+            self.target
+                .as_ref()
+                .unwrap_or(&self.focus)
+                .focus(window, cx);
+        } else if self.focus.contains_focused(window, cx) {
+            match self
+                .previous
+                .take()
+                .and_then(|f| f.upgrade())
+                .filter(|f| f.target().is_some())
+            {
+                Some(f) => f.focus(window, cx),
+                None => window.blur(cx),
+            }
+        }
+        cx.changed();
+    }
+    pub(crate) fn dismiss(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
+        if self.open {
+            self.toggle_open(window, cx);
+        }
+    }
+    fn toggle_open(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) {
+        let open = !self.open;
+        self.sync_open(open, window, cx);
+        if let Some(notify) = self.changed.clone() {
+            cx.queue(move |w, cx| notify(&open, w, cx));
+        }
+    }
+}
+
+pub(crate) fn anchored(anchor: Anchor, active: bool) -> fuju::PopupOptions {
+    let side = match anchor {
+        Anchor::TopLeft | Anchor::TopRight => fuju::Side::Bottom,
+        Anchor::BottomLeft | Anchor::BottomRight => fuju::Side::Top,
+    };
+    let align = match anchor {
+        Anchor::TopLeft | Anchor::BottomLeft => fuju::PopupAlign::Start,
+        Anchor::TopRight | Anchor::BottomRight => fuju::PopupAlign::End,
+    };
+    fuju::PopupOptions {
+        align,
+        gap: 4.,
+        margin: 8.,
+        ..crate::overlay::floating(
+            if active {
+                fuju::PopupMode::NonModal
+            } else {
+                fuju::PopupMode::Passive
+            },
+            fuju::Placement::Parent(side),
+        )
+    }
+}
+
 pub struct Popover {
-    id: ElementId,
-    sheet_title: Option<SharedString>,
+    id: ViewKey,
+    sheet_title: Option<SmolStr>,
     anchor: Anchor,
     default_open: bool,
     open: Option<bool>,
-    tracked_focus: Option<FocusHandle>,
+    tracked_focus: Option<Focus>,
     trigger: Option<TriggerBuilder>,
     content: Option<ContentBuilder>,
-    children: Vec<AnyElement>,
-    style: StyleRefinement,
-    mouse_button: MouseButton,
+    children: Vec<Widget>,
+    style: Skin,
+    mouse_button: PointerButton,
     overlay_closable: bool,
-    spares: Option<Spares>,
     appearance: bool,
     hover: bool,
     on_open_change: Option<super::ToggleHandler>,
 }
 
-type TriggerBuilder = Box<dyn FnOnce(bool, Option<SheetToggle>, &Window, &App) -> AnyElement>;
-pub(crate) type SheetToggle = Rc<dyn Fn(&mut Window, &mut App)>;
-type Spares = Rc<dyn Fn(gpui::Point<Pixels>, &App) -> bool>;
+type TriggerBuilder = Box<dyn FnOnce(bool, Option<SheetToggle>, &Surface, &ClientUi) -> Widget>;
+pub(crate) type SheetToggle = Rc<dyn Fn(&mut Surface, &mut ClientUi)>;
 type ContentBuilder =
-    Box<dyn FnOnce(&mut PopoverState, &mut Window, &mut Context<PopoverState>) -> AnyElement>;
+    Box<dyn FnOnce(&mut PopoverState, &mut Surface, &mut ModelCx<PopoverState>) -> Widget>;
 
 impl Popover {
-    pub fn new(id: impl Into<ElementId>) -> Self {
+    pub fn new(id: impl Into<ViewKey>) -> Self {
         Self {
             id: id.into(),
             sheet_title: None,
@@ -50,21 +137,20 @@ impl Popover {
             trigger: None,
             content: None,
             children: Vec::new(),
-            style: StyleRefinement::default(),
-            mouse_button: MouseButton::Left,
+            style: Skin::default(),
+            mouse_button: PointerButton::Primary,
             overlay_closable: true,
-            spares: None,
             appearance: true,
             hover: false,
             on_open_change: None,
         }
     }
     crate::builders!(into => pub anchor(impl Into<Anchor>));
-    pub fn bottom_sheet(mut self, title: impl Into<SharedString>) -> Self {
+    pub fn bottom_sheet(mut self, title: impl Into<SmolStr>) -> Self {
         self.sheet_title = Some(title.into());
         self
     }
-    pub fn bottom_sheet_if(self, compact: bool, title: impl Into<SharedString>) -> Self {
+    pub fn bottom_sheet_if(self, compact: bool, title: impl Into<SmolStr>) -> Self {
         if compact {
             self.bottom_sheet(title)
         } else {
@@ -77,61 +163,52 @@ impl Popover {
             None => self,
         }
     }
-    crate::builders!(val => pub mouse_button(MouseButton), pub default_open(bool), pub overlay_closable(bool), pub appearance(bool));
+    crate::builders!(val => pub mouse_button(PointerButton), pub default_open(bool), pub overlay_closable(bool), pub appearance(bool));
     crate::builders!(some => pub open(bool));
     crate::builders!(set => pub open_on_hover: hover = true);
-    crate::builders!(rc => pub on_open_change(impl Fn(&bool, &mut Window, &mut App) + 'static));
-    // upstream: #1340
-    pub(crate) fn spares(
-        mut self,
-        spares: impl Fn(gpui::Point<Pixels>, &App) -> bool + 'static,
-    ) -> Self {
-        self.spares = Some(Rc::new(spares));
-        self
-    }
-    pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
+    crate::builders!(rc => pub on_open_change(impl Fn(&bool, &mut Surface, &mut ClientUi) + 'static));
+    pub fn track_focus(mut self, focus: &Focus) -> Self {
         self.tracked_focus = Some(focus.clone());
         self
     }
     pub fn trigger(mut self, trigger: super::Button) -> Self {
         self.trigger = Some(Box::new(move |open, toggle, _, _| {
-            let is_open = gpui_base::Selectable::is_open(&trigger);
-            let trigger = gpui_base::Selectable::open(trigger, is_open || open);
+            let trigger = trigger.expanded(open);
             match toggle {
-                Some(toggle) => trigger.press_action(toggle).into_any_element(),
-                None => trigger.into_any_element(),
+                Some(toggle) => trigger.press_action(toggle).widget(),
+                None => trigger.widget(),
             }
         }));
         self
     }
     pub(crate) fn trigger_with(
         mut self,
-        trigger: impl FnOnce(bool, Option<SheetToggle>, &Window, &App) -> AnyElement + 'static,
+        trigger: impl FnOnce(bool, Option<SheetToggle>, &Surface, &ClientUi) -> Widget + 'static,
     ) -> Self {
         self.trigger = Some(Box::new(trigger));
         self
     }
     pub fn content<F, E>(mut self, builder: F) -> Self
     where
-        F: FnOnce(&mut PopoverState, &mut Window, &mut Context<PopoverState>) -> E + 'static,
-        E: IntoElement,
+        F: FnOnce(&mut PopoverState, &mut Surface, &mut ModelCx<PopoverState>) -> E + 'static,
+        E: IntoWidget,
     {
         self.content = Some(Box::new(move |state, window, cx| {
-            builder(state, window, cx).into_any_element()
+            builder(state, window, cx).widget()
         }));
         self
     }
 }
 
-impl ParentElement for Popover {
-    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
-        self.children.extend(elements);
+impl Container for Popover {
+    fn children_mut(&mut self) -> &mut Vec<crate::scene::Widget> {
+        &mut self.children
     }
 }
 crate::impl_styled!(Popover => style);
 
-impl RenderOnce for Popover {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl Control for Popover {
+    fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
         if self.sheet_title.is_some() {
             return self.render_sheet(window, cx);
         }
@@ -139,115 +216,76 @@ impl RenderOnce for Popover {
             return self.render_hover(window, cx);
         }
 
-        let dismissal = crate::overlay::OutsideDismissal::new(self.id.clone(), window, cx);
-        let release = dismissal.clone();
-        let closable = self.overlay_closable;
-        let spares = self.spares;
-        let appearance = self.appearance;
-        let state = window.use_keyed_state(self.id.clone(), cx, |_, cx| {
+        let model = window.local(self.id.clone(), cx, |_, cx| {
             PopoverState::new(self.default_open, cx)
         });
-        state.update(cx, |state, cx| {
-            state.track_focus(self.tracked_focus.clone());
-            state.set_on_open_change(self.on_open_change.clone());
+        model.update(cx, |state, cx| {
+            state.target = self.tracked_focus;
+            state.changed = self.on_open_change;
             if let Some(open) = self.open {
                 state.sync_open(open, window, cx);
             }
         });
-        let open = state.read(cx).is_open();
-        let shown = window
-            .use_keyed_state((self.id.clone(), "shown"), cx, |_, _| {
-                Rc::new(Cell::new(false))
-            })
-            .read(cx)
-            .clone();
+        let open = model.read(cx).is_open();
+        let focus = model.read(cx).focus.clone();
+        let shown = window.remember::<Rc<Cell<bool>>>((self.id.clone(), "visible"));
         let presence = (open || shown.get())
             .then(|| crate::motion::appear((self.id.clone(), "presence"), open, window, cx));
-        let leaving =
-            !open && presence.is_some_and(|presence| presence.phase == PresencePhase::Exiting);
+        let leaving = !open && presence.is_some_and(|p| p.phase == PresencePhase::Exiting);
         shown.set(open || leaving);
-        let progress = presence.map_or(1., |presence| presence.progress);
-        let content = self.content;
-        let children = self.children;
-        let style = self.style;
-        let parent = window.current_view();
+        let owner = model.clone();
+        let toggle: SheetToggle =
+            Rc::new(move |w, cx| owner.update(cx, |s, cx| s.toggle_open(w, cx)));
+        let primary = self.mouse_button == PointerButton::Primary;
         let trigger = self.trigger.map(|trigger| {
-            let state = state.clone();
-            move |open: bool, window: &Window, cx: &App| {
-                let toggle: SheetToggle = Rc::new(move |window, cx| {
-                    state.update(cx, |state, cx| state.toggle_open(window, cx));
-                    cx.notify(parent);
-                });
-                kids!(
-                    div(),
-                    trigger(open, Some(toggle), window, cx),
-                    release.release_listener()
-                )
-                .into_any_element()
-            }
+            let click = toggle.clone();
+            let confirm = toggle.clone();
+            block()
+                .id("popover-trigger")
+                .shortcuts("Popover")
+                .on_action(move |_: &crate::shortcut::Confirm, w, cx| confirm(w, cx))
+                .when(primary, |el| {
+                    el.stop_press().on_activate(move |_, w, cx| click(w, cx))
+                })
+                .when(!primary, |el| {
+                    el.on_press(
+                        self.mouse_button,
+                        clone_move!(toggle=>move |_,w,cx|{
+                            toggle(w,cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                })
+                .child(trigger(open, primary.then_some(toggle), window, cx))
         });
-
-        if leaving && let Some(trigger) = trigger {
-            let content =
-                content.map(|builder| state.update(cx, |state, cx| builder(state, window, cx)));
-            let surface = kids!(surface(appearance, progress, cx), ..content, ..children)
-                .refine_style(&style)
-                .child(div().fill_abs().occlude());
-            let confirm = state.clone();
-            return gpui_base::Popup::new(self.id, trigger(false, window, cx))
-                .anchor(self.anchor)
-                .key_context("Popover")
-                .on_action(move |_: &gpui_base::actions::Confirm, window, cx| {
-                    confirm.update(cx, |state, cx| state.toggle_open(window, cx));
-                    cx.notify(parent);
+        let mut root = block().id(self.id).children(trigger);
+        if open || leaving {
+            let content = self
+                .content
+                .map(|builder| model.update(cx, |state, cx| builder(state, window, cx)));
+            if open && self.overlay_closable {
+                let close = model.clone();
+                root = root.on_press_outside(move |_, w, cx| {
+                    crate::overlay::dismiss_outside(w, cx);
+                    close.update(cx, |state, cx| state.dismiss(w, cx));
+                });
+            }
+            let panel = surface(self.appearance, presence.map_or(1., |v| v.progress), cx)
+                .refine_style(&self.style)
+                .focus_target(&focus)
+                .on_cancel(move |w, cx| {
+                    model.update(cx, |state, cx| state.dismiss(w, cx));
                 })
-                .on_mouse_down(self.mouse_button, move |_, window, cx| {
-                    cx.stop_propagation();
-                    state.update(cx, |state, cx| state.show(window, cx));
-                    cx.notify(parent);
-                })
-                .content(div().id("content").child(surface))
-                .into_any_element();
+                .children(content)
+                .children(self.children);
+            root = root.child(
+                block()
+                    .id("content")
+                    .popup(anchored(self.anchor, open))
+                    .child(panel),
+            );
         }
-
-        gpui_base::Popover::new(self.id)
-            .anchor(self.anchor)
-            .mouse_button(self.mouse_button)
-            .default_open(self.default_open)
-            .overlay_closable(false)
-            .when_some(self.open, |base, open| base.open(open))
-            .when_some(self.tracked_focus, |base, focus| base.track_focus(&focus))
-            .when_some(trigger, |base, trigger| base.trigger_with(trigger))
-            .when_some(self.on_open_change, |base, callback| {
-                base.on_open_change(move |open, window, cx| callback(open, window, cx))
-            })
-            .content(move |state, window, cx| {
-                let popover = cx.entity();
-                let content = content.map(|builder| builder(state, window, cx));
-                if !state.is_open() {
-                    shown.set(false);
-                }
-                kids!(
-                    surface(appearance, progress, cx).when(closable, |el| {
-                        el.on_mouse_down_out(move |event, window, cx| {
-                            if spares
-                                .as_ref()
-                                .is_some_and(|spares| spares(event.position, cx))
-                            {
-                                return;
-                            }
-                            dismissal.consume(window, cx);
-                            popover.update(cx, |state, cx| state.dismiss(window, cx));
-                            cx.notify(parent);
-                        })
-                    }),
-                    ..content,
-                    ..children
-                )
-                .refine_style(&style)
-            })
-            .render(window, cx)
-            .into_any_element()
+        root.widget()
     }
 }
 
@@ -265,7 +303,7 @@ struct HoverIntent {
 }
 
 impl HoverIntent {
-    fn hover_trigger(&mut self, hovering: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn hover_trigger(&mut self, hovering: bool, window: &mut Surface, cx: &mut ModelCx<Self>) {
         self.on_trigger = hovering;
         if hovering {
             self.schedule(true, window, cx);
@@ -274,7 +312,7 @@ impl HoverIntent {
         }
     }
 
-    fn hover_content(&mut self, hovering: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn hover_content(&mut self, hovering: bool, window: &mut Surface, cx: &mut ModelCx<Self>) {
         self.on_content = hovering;
         if hovering {
             self.epoch += 1;
@@ -284,7 +322,7 @@ impl HoverIntent {
         }
     }
 
-    fn schedule(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn schedule(&mut self, open: bool, window: &mut Surface, cx: &mut ModelCx<Self>) {
         self.epoch += 1;
         let epoch = self.epoch;
         let delay = if open {
@@ -296,7 +334,7 @@ impl HoverIntent {
             let stays = open || (!this.on_trigger && !this.on_content);
             if this.epoch == epoch && stays && this.open != open {
                 this.open = open;
-                cx.notify();
+                cx.changed();
                 if let Some(callback) = this.on_open_change.clone() {
                     callback(&open, window, cx);
                 }
@@ -306,14 +344,14 @@ impl HoverIntent {
 }
 
 impl Popover {
-    fn render_hover(self, window: &mut Window, cx: &mut App) -> AnyElement {
-        let intent = window.use_keyed_state((self.id.clone(), "hover"), cx, |_, _| {
+    fn render_hover(self, window: &mut Surface, cx: &mut ClientUi) -> Widget {
+        let intent = window.local((self.id.clone(), "hover"), cx, |_, _| {
             HoverIntent::default()
         });
         intent.update(cx, |intent, _| intent.on_open_change = self.on_open_change);
         let open = intent.read(cx).open;
         let shown = window
-            .use_keyed_state((self.id.clone(), "shown"), cx, |_, _| {
+            .local((self.id.clone(), "shown"), cx, |_, _| {
                 Rc::new(Cell::new(false))
             })
             .read(cx)
@@ -324,8 +362,8 @@ impl Popover {
             !open && presence.is_some_and(|presence| presence.phase == PresencePhase::Exiting);
         shown.set(open || leaving);
         let progress = presence.map_or(1., |presence| presence.progress);
-        let hoverable = !gpui_base::is_mobile();
-        let trigger = div()
+        let hoverable = !crate::window_seam::is_mobile(cx);
+        let trigger = block()
             .id("hover-trigger")
             .children(self.trigger.map(|trigger| trigger(open, None, window, cx)))
             .when(hoverable, |trigger| {
@@ -334,11 +372,11 @@ impl Popover {
                 }))
             });
         let id = self.id.clone();
-        let popup = gpui_base::Popup::new(self.id, trigger).anchor(self.anchor);
+        let popup = block().id(self.id).child(trigger);
         if !open && !leaving {
-            return popup.into_any_element();
+            return popup.widget();
         }
-        let state = window.use_keyed_state((id, "hover-content"), cx, |_, cx| {
+        let state = window.local((id, "hover-content"), cx, |_, cx| {
             PopoverState::new(false, cx)
         });
         let content = self
@@ -355,44 +393,44 @@ impl Popover {
                 intent.hover_content(*hovered, window, cx)
             }))
         })
-        .child_if(leaving, || div().fill_abs().occlude());
+        .child_if(leaving, || block().fill_abs().intercept_pointer());
         popup
-            .content(div().id("content").child(surface))
-            .into_any_element()
+            .child(
+                block()
+                    .id("content")
+                    .popup(anchored(self.anchor, open))
+                    .child(surface),
+            )
+            .widget()
     }
 }
 
-fn surface(
-    appearance: bool,
-    progress: f32,
-    cx: &App,
-) -> gpui::Stateful<material::Raised<gpui::Div>> {
+fn surface(appearance: bool, progress: f32, cx: &ClientUi) -> crate::scene::Block {
     if appearance {
-        material::overlay_contour(gpui_base::v_flex(), cx)
-            .p_1()
-            .rounded(material::radius_overlay(cx))
+        material::overlay_contour(crate::scene::vstack(), cx)
+            .pad(4.0)
+            .round(material::radius_overlay(cx))
     } else {
-        material::raised(gpui_base::v_flex())
+        crate::scene::vstack()
     }
     .id("tcode-popover-content")
-    .occlude()
+    .intercept_pointer()
     .opacity(progress)
     .top(crate::motion::lift(progress))
 }
 
 impl Popover {
-    fn render_sheet(self, window: &mut Window, cx: &mut App) -> AnyElement {
-        let state = window.use_keyed_state(self.id.clone(), cx, |_, cx| {
+    fn render_sheet(self, window: &mut Surface, cx: &mut ClientUi) -> Widget {
+        let state = window.local(self.id.clone(), cx, |_, cx| {
             PopoverState::new(self.default_open, cx)
         });
         state.update(cx, |state, cx| {
-            state.track_focus(self.tracked_focus);
-            state.set_on_open_change(self.on_open_change);
+            state.target = self.tracked_focus;
+            state.changed = self.on_open_change;
             if let Some(open) = self.open {
                 state.sync_open(open, window, cx);
             }
         });
-        let dismissal = crate::overlay::OutsideDismissal::new(self.id.clone(), window, cx);
         let closable = self.overlay_closable;
         let open = state.read(cx).is_open();
         let parent = window.current_view();
@@ -403,7 +441,7 @@ impl Popover {
             open,
             move |window, cx| {
                 close.update(cx, |state, cx| state.dismiss(window, cx));
-                cx.notify(parent);
+                cx.invalidate(parent);
             },
             window,
             cx,
@@ -416,150 +454,134 @@ impl Popover {
             window,
             cx,
         );
-        let presence = gpui_base::motion::Presence::new(ss!("{:?}-sheet", self.id), open)
-            .transition(gpui_base::motion::Transition::new(STEP))
+        let presence = crate::motion::Presence::new(ss!("{:?}-sheet", self.id), open)
+            .transition(crate::motion::Curve::new(STEP))
             .sample(window, cx);
         let progress = presence.progress;
         let toggle: SheetToggle = Rc::new(clone_move!(state => move |window, cx| {
             state.update(cx, |state, cx| state.toggle_open(window, cx));
-            cx.notify(parent);
+            cx.invalidate(parent);
         }));
-        let mut root = div()
+        let mut root = block()
             .id(self.id)
-            .on_click(clone_move!(toggle => move |_, window, cx| {
+            .on_activate(clone_move!(toggle => move |_, window, cx| {
                 cx.stop_propagation();
                 toggle(window, cx)
             }))
             .when_some(self.trigger, |el, trigger| {
                 el.child(trigger(open, Some(toggle), window, cx))
-            })
-            .child(dismissal.release_listener());
+            });
         if presence.should_render() && (open || progress > 0.) {
             let viewport = window.viewport_size();
-            let insets = crate::window_seam::content_insets_gliding("sheet-seam", None, window, cx);
+            let insets = crate::window_seam::content_insets(window);
             let max_height = crate::overlay::sheet_max_height(&insets, window);
-            let chrome_height =
-                px(material::SHEET_GRABBER_HEIGHT + material::SHEET_TITLE_HEIGHT + 1.);
+            let chrome_height = material::SHEET_GRABBER_HEIGHT + material::SHEET_TITLE_HEIGHT + 1.;
             let close = state.clone();
             let focus = state.read(cx).focus_handle(cx);
             let content = self
                 .content
                 .map(|content| state.update(cx, |state, cx| content(state, window, cx)));
             let surface = kids!(
-                material::sheet_contour(gpui_base::v_flex(), cx)
+                material::sheet_contour(crate::scene::vstack(), cx)
                     .id_dbg("touch-picker-sheet")
                     .role(Role::Group)
                     .aria_label(self.sheet_title.clone().unwrap_or_default())
-                    .occlude()
+                    .intercept_pointer()
                     .opacity(progress)
-                    .w(viewport.width)
-                    .max_w(viewport.width)
-                    .flex_none()
-                    .max_h(max_height + insets.bottom)
-                    .pb(insets.bottom)
-                    .pl(insets.left)
-                    .pr(insets.right)
+                    .width(viewport.width)
+                    .max_width(viewport.width)
+                    .fixed()
+                    .max_height(max_height + insets.bottom)
+                    .pad_bottom(insets.bottom)
+                    .pad_left(insets.left)
+                    .pad_right(insets.right)
                     .fg(cx),
                 material::sheet_grabber(cx),
                 kids!(
-                    gpui_base::h_flex()
-                        .h(px(material::SHEET_TITLE_HEIGHT))
-                        .flex_none()
-                        .px(px(material::COMPACT_PAGE_INSET))
+                    crate::scene::hstack()
+                        .height(material::SHEET_TITLE_HEIGHT)
+                        .fixed()
+                        .pad_x(material::COMPACT_PAGE_INSET)
                         .items_center()
                         .text_body(true, cx),
-                    div()
+                    block()
                         .grow_min()
                         .text_title(cx)
-                        .overflow_hidden()
+                        .clip()
                         .children(self.sheet_title.map(super::fade_text)),
                     Button::new("touch-picker-close")
                         .text()
                         .touch(true)
                         .label(tr!("mobile.cancel"))
-                        .on_click(move |_, window, cx| {
+                        .on_activate(move |_, window, cx| {
                             close.update(cx, |state, cx| state.dismiss(window, cx));
-                            cx.notify(parent);
+                            cx.invalidate(parent);
                         })
                 ),
                 material::faded_hairline(cx),
                 kids!(
-                    div()
+                    block()
                         .id_dbg("touch-picker-content")
-                        .w_full()
-                        .max_h((max_height - chrome_height).max(px(0.)))
+                        .fill_width()
+                        .max_height((max_height - chrome_height).max(0.))
                         .overflow_y_scroll_area()
-                        .p(px(material::COMPACT_PAGE_INSET)),
+                        .pad(material::COMPACT_PAGE_INSET),
                     ..content,
                     ..self.children
-                ),
-                crate::scroll::still_surface()
+                )
             );
             let request_close = state.clone();
-            root = root.child(
-                deferred(
-                    gpui_base::Sheet::new(cx)
-                        .focus_handle(focus)
-                        .overlay_closable(closable)
-                        .request_close(move |window, cx| {
-                            dismissal.dismissed();
-                            request_close.update(cx, |state, cx| state.dismiss(window, cx));
-                            cx.notify(parent);
-                        })
-                        .overlay(
-                            div()
-                                .id_dbg("touch-picker-backdrop")
-                                .fill_abs()
-                                .occlude()
-                                .bg(material::scrim(progress * (1. - drag_progress), cx))
-                                .child(crate::scroll::still_surface()),
-                        )
-                        .surface(
-                            crate::overlay::sheet_anchor(
-                                binding,
-                                drag_progress,
-                                progress,
-                                window,
-                                cx,
-                            )
-                            .child(surface),
-                        ),
-                )
-                .with_priority(gpui_base::POPUP_PRIORITY),
-            );
+            let close: crate::overlay::SheetClose = Rc::new(move |window, cx| {
+                request_close.update(cx, |state, cx| state.dismiss(window, cx));
+                cx.invalidate(parent);
+            });
+            root = root.child(crate::overlay::modal(
+                focus,
+                open,
+                closable.then(|| close.clone()),
+                close,
+                block()
+                    .id_dbg("touch-picker-backdrop")
+                    .intercept_pointer()
+                    .fill_abs()
+                    .background(material::scrim(progress * (1. - drag_progress), cx)),
+                crate::overlay::sheet_anchor(binding, drag_progress, progress, window, cx)
+                    .child(surface),
+            ));
         }
-        root.into_any_element()
+        root.widget()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{Render, TestAppContext};
+    use crate::scene::Component;
+    use crate::test_frames::Driver;
     use std::cell::Cell;
 
     struct SheetHarness(Rc<Cell<usize>>);
-    impl Render for SheetHarness {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    impl Component for SheetHarness {
+        fn view(&mut self, _: &mut Surface, _: &mut ModelCx<Self>) -> impl IntoWidget {
             let selected = self.0.clone();
-            div().size_full().flex().flex_col().justify_end().child(
-                div().h(px(44.)).w_full().overflow_hidden().child(
+            block().fill().vertical().justify_end().child(
+                block().height(44.).fill_width().clip().child(
                     Popover::new("sheet-test")
                         .bottom_sheet("Model")
                         .default_open(false)
                         .trigger(
                             crate::widgets::button::Button::new("trigger")
                                 .label("Model")
-                                .debug_selector(|| "sheet-trigger".into()),
+                                .test_id(|| "sheet-trigger".into()),
                         )
                         .content(move |_, _, _| {
-                            div()
+                            block()
                                 .id("sheet-option")
-                                .debug_selector(|| "sheet-option".into())
-                                .h(px(48.))
-                                .w_full()
+                                .test_id(|| "sheet-option".into())
+                                .height(48.)
+                                .fill_width()
                                 .child("Choose")
-                                .on_click(move |_, _, _| selected.set(selected.get() + 1))
+                                .on_activate(move |_, _, _| selected.set(selected.get() + 1))
                         }),
                 ),
             )
@@ -577,50 +599,51 @@ mod tests {
         clicks: Rc<Cell<usize>>,
         releases: Rc<Cell<usize>>,
     }
-    impl Render for OutsideHarness {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    impl Component for OutsideHarness {
+        fn view(&mut self, _: &mut Surface, _: &mut ModelCx<Self>) -> impl IntoWidget {
             use crate::widgets::menu::DropdownMenu as _;
             let button = crate::widgets::Button::new("open")
                 .label("Open")
-                .debug_selector(|| "outside-trigger".into());
+                .test_id(|| "outside-trigger".into());
             let trigger = match self.kind {
                 Kind::Dropdown => button
-                    .dropdown_menu(|menu, _, _| menu.menu("Choose", gpui_base::actions::Cancel))
-                    .into_any_element(),
+                    .dropdown_menu(|menu, _, _| menu.menu("Choose", crate::shortcut::Cancel))
+                    .widget(),
                 kind => Popover::new("outside-popover")
                     .when(matches!(kind, Kind::Sheet), |popover| {
                         popover.bottom_sheet("Choose")
                     })
                     .trigger(button)
-                    .content(|_, _, _| div().size(px(60.)).child("Option"))
-                    .into_any_element(),
+                    .content(|_, _, _| block().size(60.).child("Option"))
+                    .widget(),
             };
             let clicks = self.clicks.clone();
             let releases = self.releases.clone();
-            div().size_full().child(trigger).child(
-                div()
+            block().fill().child(trigger).child(
+                block()
                     .id("outside-target")
                     .absolute()
-                    .top(px(300.))
-                    .left(px(280.))
-                    .size(px(60.))
-                    .debug_selector(|| "outside-target".into())
-                    .on_mouse_up(MouseButton::Left, move |_, _, _| {
+                    .top(300.)
+                    .left(280.)
+                    .size(60.)
+                    .test_id(|| "outside-target".into())
+                    .on_release_pointer(PointerButton::Primary, move |_, _, _| {
                         releases.set(releases.get() + 1)
                     })
-                    .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
+                    .on_activate(move |_, _, _| clicks.set(clicks.get() + 1)),
             )
         }
     }
 
-    #[gpui::test]
-    fn all_popovers_consume_dismissal_release_even_after_redraw(cx: &mut TestAppContext) {
-        cx.update(crate::test_client::init);
+    #[test]
+    fn all_popovers_consume_dismissal_release_even_after_redraw() {
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
         for kind in [Kind::Popover, Kind::Sheet, Kind::Dropdown] {
             for redraw in [false, true] {
                 let clicks = Rc::new(Cell::new(0));
                 let releases = Rc::new(Cell::new(0));
-                let (_, cx) = cx.add_window_view({
+                let (_, cx) = cx.mount({
                     let clicks = clicks.clone();
                     let releases = releases.clone();
                     move |_, _| OutsideHarness {
@@ -629,28 +652,18 @@ mod tests {
                         releases,
                     }
                 });
-                cx.simulate_resize(gpui::size(px(393.), px(852.)));
-                cx.update(|window, cx| window.draw(cx).clear(cx));
-                let trigger = cx.debug_bounds("outside-trigger").unwrap().center();
-                cx.simulate_click(trigger, Default::default());
-                cx.update(|window, cx| window.draw(cx).clear(cx));
-                cx.update(|window, cx| window.draw(cx).clear(cx));
-                let position = cx.debug_bounds("outside-target").unwrap().center();
-                cx.simulate_event(gpui::MouseDownEvent {
-                    button: MouseButton::Left,
-                    position,
-                    click_count: 1,
-                    ..Default::default()
-                });
+                cx.resize(fuju::Size::new(393., 852.));
+                crate::test_frames::draw(cx);
+                let trigger = cx.bounds("outside-trigger").unwrap().center();
+                cx.click_at(trigger, Default::default());
+                crate::test_frames::draw(cx);
+                crate::test_frames::draw(cx);
+                let position = cx.bounds("outside-target").unwrap().center();
+                cx.press(position, PointerButton::Primary, Default::default());
                 if redraw {
-                    cx.update(|window, cx| window.draw(cx).clear(cx));
+                    crate::test_frames::draw(cx);
                 }
-                cx.simulate_event(gpui::MouseUpEvent {
-                    button: MouseButton::Left,
-                    position,
-                    click_count: 1,
-                    ..Default::default()
-                });
+                cx.release(position, PointerButton::Primary, Default::default());
                 assert_eq!(clicks.get(), 0);
                 assert_eq!(
                     releases.get(),
@@ -658,19 +671,20 @@ mod tests {
                     "dismissed popup must retain its release guard"
                 );
                 crate::test_frames::draw_settled(cx);
-                cx.simulate_click(position, Default::default());
+                cx.click_at(position, Default::default());
                 assert_eq!(clicks.get(), 1);
                 assert_eq!(releases.get(), 1);
             }
         }
     }
 
-    #[gpui::test]
-    fn a_dismissal_without_a_press_leaves_the_next_click_alone(cx: &mut TestAppContext) {
-        cx.update(crate::test_client::init);
+    #[test]
+    fn a_dismissal_without_a_press_leaves_the_next_click_alone() {
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
         let clicks = Rc::new(Cell::new(0));
         let releases = Rc::new(Cell::new(0));
-        let (_, cx) = cx.add_window_view({
+        let (_, cx) = cx.mount({
             let clicks = clicks.clone();
             let releases = releases.clone();
             move |_, _| OutsideHarness {
@@ -679,100 +693,100 @@ mod tests {
                 releases,
             }
         });
-        cx.simulate_resize(gpui::size(px(393.), px(852.)));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        let trigger = cx.debug_bounds("outside-trigger").unwrap().center();
-        cx.simulate_click(trigger, Default::default());
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.debug_bounds("touch-picker-sheet").is_some());
+        cx.resize(fuju::Size::new(393., 852.));
+        crate::test_frames::draw(cx);
+        let trigger = cx.bounds("outside-trigger").unwrap().center();
+        cx.click_at(trigger, Default::default());
+        crate::test_frames::draw(cx);
+        crate::test_frames::draw(cx);
+        assert!(cx.bounds("touch-picker-sheet").is_some());
 
-        cx.simulate_keystrokes("escape");
+        cx.keys("escape");
         crate::test_frames::draw_settled(cx);
-        assert!(cx.debug_bounds("touch-picker-sheet").is_none());
+        assert!(cx.bounds("touch-picker-sheet").is_none());
 
-        let position = cx.debug_bounds("outside-target").unwrap().center();
-        cx.simulate_click(position, Default::default());
+        let position = cx.bounds("outside-target").unwrap().center();
+        cx.click_at(position, Default::default());
         assert_eq!((clicks.get(), releases.get()), (1, 1));
     }
 
-    #[gpui::test]
-    fn bottom_sheet_options_receive_clicks_above_the_backdrop(cx: &mut TestAppContext) {
-        cx.update(crate::test_client::init);
+    #[test]
+    fn bottom_sheet_options_receive_clicks_above_the_backdrop() {
+        let cx = &mut crate::test_frames::Driver::new();
+        cx.with_client(crate::test_client::init);
         let selected = Rc::new(Cell::new(0));
-        let (_, window) = cx.add_window_view({
+        let (_, window) = cx.mount({
             let selected = selected.clone();
             move |_, _| SheetHarness(selected)
         });
-        window.update(|window, cx| window.draw(cx).clear(cx));
-        window.update(|window, cx| window.draw(cx).clear(cx));
-        let trigger = window.debug_bounds("sheet-trigger").expect("trigger");
-        window.simulate_click(trigger.center(), gpui::Modifiers::default());
-        window.update(|window, cx| window.draw(cx).clear(cx));
-        window.update(|window, cx| window.draw(cx).clear(cx));
+        crate::test_frames::draw(window);
+        crate::test_frames::draw(window);
+        let trigger = window.bounds("sheet-trigger").expect("trigger");
+        window.click_at(trigger.center(), fuju::Modifiers::default());
+        crate::test_frames::draw(window);
+        crate::test_frames::draw(window);
         assert_eq!(
             selected.get(),
             0,
             "opening must not select an overlapping option"
         );
         let bounds = window
-            .debug_bounds("sheet-option")
+            .bounds("sheet-option")
             .expect("sheet option is laid out");
-        window.simulate_click(bounds.center(), gpui::Modifiers::default());
+        window.click_at(bounds.center(), fuju::Modifiers::default());
         assert_eq!(selected.get(), 1);
     }
 
-    type SheetContent = Rc<dyn Fn(&mut Window, &mut App) -> gpui::AnyElement>;
+    type SheetContent = Rc<dyn Fn(&mut Surface, &mut ClientUi) -> crate::scene::Widget>;
 
     fn tall(height: f32) -> SheetContent {
-        Rc::new(move |_, _| div().h(px(height)).w_full().into_any_element())
+        Rc::new(move |_, _| block().height(height).fill_width().widget())
     }
 
     struct CoveredHarness {
-        scroll: gpui::ScrollHandle,
+        scroll: crate::scene::Scroller,
         menus: Rc<Cell<usize>>,
         sheet_content: SheetContent,
     }
-    impl Render for CoveredHarness {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    impl Component for CoveredHarness {
+        fn view(&mut self, _: &mut Surface, _: &mut ModelCx<Self>) -> impl IntoWidget {
             use crate::widgets::menu::ContextMenuExt as _;
             let (menus, sheet_content) = (self.menus.clone(), self.sheet_content.clone());
-            div()
-                .size_full()
-                .relative()
-                .child(crate::scroll::gesture_recorder())
+            block()
+                .fill()
                 .child(
-                    div()
+                    block()
                         .id("covered-scroller")
-                        .size_full()
+                        .fill()
                         .track_scroll(&self.scroll)
                         .overflow_y_scroll()
                         .child(
-                            div()
+                            block()
                                 .id("covered-row")
-                                .h(px(1000.))
-                                .w_full()
+                                .fixed()
+                                .height(1000.)
+                                .fill_width()
                                 .context_menu(move |menu, _, _| {
                                     menus.set(menus.get() + 1);
-                                    menu.menu("Copy", gpui_base::actions::Cancel)
+                                    menu.menu("Copy", crate::shortcut::Cancel)
                                 })
                                 .touch(true),
                         ),
                 )
                 .child(
-                    div()
+                    block()
                         .absolute()
-                        .inset_0()
+                        .inset(0.0)
                         .child(crate::widgets::scrollbar::Scrollbar::vertical(&self.scroll)),
                 )
                 .child(
-                    div().absolute().top_0().left_0().child(
+                    block().absolute().top(0.0).left(0.0).child(
                         Popover::new("covering-sheet")
                             .bottom_sheet("Model")
                             .trigger(
                                 crate::widgets::button::Button::new("trigger")
                                     .label("Model")
-                                    .debug_selector(|| "sheet-trigger".into()),
+                                    .test_id(|| "sheet-trigger".into()),
                             )
                             .content(move |_, window, cx| sheet_content(window, cx)),
                     ),
@@ -782,20 +796,20 @@ mod tests {
 
     fn covered_phone(
         sheet_content: SheetContent,
-        cx: &mut TestAppContext,
+        cx: &mut Driver,
     ) -> (
-        gpui::ScrollHandle,
+        crate::scene::Scroller,
         Rc<Cell<usize>>,
-        &mut gpui::VisualTestContext,
+        &mut crate::test_frames::Driver,
     ) {
-        cx.update(crate::test_client::init);
-        cx.update(crate::window_seam::force_mobile_layout);
-        let scroll = gpui::ScrollHandle::new();
+        cx.with_client(crate::test_client::init);
+        cx.with_client(crate::window_seam::force_mobile_layout);
+        let scroll = crate::scene::Scroller::new();
         let menus = Rc::new(Cell::new(0));
         let (_, cx) = crate::test_client::add_root_view(cx, {
             let (scroll, menus) = (scroll.clone(), menus.clone());
             move |_, cx| {
-                cx.new(|_| CoveredHarness {
+                cx.model(|_| CoveredHarness {
                     scroll,
                     menus,
                     sheet_content,
@@ -807,59 +821,57 @@ mod tests {
         (scroll, menus, cx)
     }
 
-    fn drag(cx: &mut gpui::VisualTestContext, id: u64, x: f32, ys: &[f32]) {
-        use gpui::TouchPhase::{Ended, Moved, Started};
+    fn drag(cx: &mut crate::test_frames::Driver, id: u64, x: f32, ys: &[f32]) {
+        use fuju::Touch::{End, Move, Start};
         let last = ys.len() - 1;
         for (index, y) in ys.iter().enumerate() {
-            let phase = if index == 0 { Started } else { Moved };
-            crate::test_frames::touch(cx, id, phase, gpui::point(px(x), px(*y)));
+            let phase = if index == 0 { Start } else { Move };
+            crate::test_frames::touch(cx, id, phase, fuju::Point::new(x, *y));
             if index == last {
-                crate::test_frames::touch(cx, id, Ended, gpui::point(px(x), px(*y)));
+                crate::test_frames::touch(cx, id, End, fuju::Point::new(x, *y));
             } else {
-                cx.executor().advance_clock(Duration::from_millis(16));
+                cx.advance(Duration::from_millis(16));
             }
         }
     }
 
-    #[gpui::test]
-    fn a_sheet_keeps_touches_from_what_it_covers(cx: &mut TestAppContext) {
+    #[test]
+    fn a_sheet_keeps_touches_from_what_it_covers() {
+        let cx = &mut crate::test_frames::Driver::new();
         use crate::test_frames::{click, draw, draw_settled, long_press_at};
         let (scroll, menus, cx) = covered_phone(tall(500.), cx);
-        let drag_the_thumb = |cx: &mut gpui::VisualTestContext| {
-            scroll.set_offset(gpui::point(px(0.), px(-60.)));
+        let drag_the_thumb = |cx: &mut crate::test_frames::Driver| {
+            scroll.set_offset(fuju::Point::new(0., 60.));
             draw(cx);
             draw(cx);
             drag(cx, 1, 388., &[600., 630.]);
             scroll.offset().y
         };
-        let row = gpui::point(px(200.), px(700.));
+        let row = fuju::Point::new(200., 700.);
 
-        assert!(drag_the_thumb(cx) < px(-60.));
+        assert!(drag_the_thumb(cx) > 60.);
         draw_settled(cx);
         long_press_at(cx, row);
         assert_eq!(menus.get(), 1);
-        cx.simulate_keystrokes("escape");
+        cx.keys("escape");
         draw_settled(cx);
 
         click(cx, "sheet-trigger");
-        assert!(
-            cx.debug_bounds("touch-picker-sheet")
-                .unwrap()
-                .contains(&row)
-        );
-        assert_eq!(drag_the_thumb(cx), px(-60.));
+        assert!(cx.bounds("touch-picker-sheet").unwrap().contains(row));
+        assert_eq!(drag_the_thumb(cx), 60.);
         draw_settled(cx);
         long_press_at(cx, row);
         assert_eq!(menus.get(), 1);
     }
 
-    #[gpui::test]
-    fn a_dialog_keeps_touches_from_what_it_dims(cx: &mut TestAppContext) {
+    #[test]
+    fn a_dialog_keeps_touches_from_what_it_dims() {
+        let cx = &mut crate::test_frames::Driver::new();
         use crate::overlay::{OverlayExt as _, dialog_open};
         use crate::test_frames::{draw_settled, long_press_at, tap};
         let (_, menus, cx) = covered_phone(tall(0.), cx);
         for (sheet, dimmed) in [(false, 700.), (true, 100.)] {
-            let dimmed = gpui::point(px(200.), px(dimmed));
+            let dimmed = fuju::Point::new(200., dimmed);
             cx.update(|window, cx| {
                 window.open_dialog(cx, move |dialog, _, _| {
                     let dialog = dialog.title("Details");
@@ -875,8 +887,9 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn the_first_tap_after_a_flick_over_a_dialog_reaches_its_button(cx: &mut TestAppContext) {
+    #[test]
+    fn the_first_tap_after_a_flick_over_a_dialog_reaches_its_button() {
+        let cx = &mut crate::test_frames::Driver::new();
         use crate::overlay::{OverlayExt as _, dialog_open};
         use crate::test_frames::{draw, draw_settled, tap};
         let (_, _, cx) = covered_phone(tall(0.), cx);
@@ -887,21 +900,17 @@ mod tests {
                         let dialog = dialog.title("Details").footer(
                             Button::new("done")
                                 .label("Done")
-                                .debug_selector(|| "done".into())
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                                .test_id(|| "done".into())
+                                .on_activate(|_, window, cx| window.close_dialog(cx)),
                         );
                         if sheet { dialog.sheet() } else { dialog }
                     })
                 });
                 draw_settled(cx);
-                let done = cx.debug_bounds("done").unwrap();
-                let y = if on_the_dialog {
-                    done.top().as_f32() - 24.
-                } else {
-                    400.
-                };
+                let done = cx.bounds("done").unwrap();
+                let y = if on_the_dialog { done.y - 24. } else { 400. };
                 drag(cx, 1, 100., &[y, y + 20., y + 40., y + 60.]);
-                cx.update(|window, cx| window.simulate_next_frame(cx));
+                cx.frame();
                 draw(cx);
                 tap(cx, 2, done.center());
                 draw_settled(cx);
@@ -913,26 +922,27 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn the_first_tap_after_a_flick_over_a_sheets_footer_reaches_it(cx: &mut TestAppContext) {
+    #[test]
+    fn the_first_tap_after_a_flick_over_a_sheets_footer_reaches_it() {
+        let cx = &mut crate::test_frames::Driver::new();
         use crate::test_frames::{click, draw, tap};
         let taps = Rc::new(Cell::new(0));
         let tapped = taps.clone();
         let footer: SheetContent = Rc::new(move |_, _| {
             let tapped = tapped.clone();
-            div()
+            block()
                 .id_dbg("sheet-footer")
-                .occlude()
-                .h(px(100.))
-                .on_click(move |_, _, _| tapped.set(tapped.get() + 1))
-                .into_any_element()
+                .intercept_pointer()
+                .height(100.)
+                .on_activate(move |_, _, _| tapped.set(tapped.get() + 1))
+                .widget()
         });
         let (_, _, cx) = covered_phone(footer, cx);
         click(cx, "sheet-trigger");
-        let footer = cx.debug_bounds("sheet-footer").unwrap().center();
-        let y = footer.y.as_f32();
+        let footer = cx.bounds("sheet-footer").unwrap().center();
+        let y = footer.y;
         drag(cx, 1, 200., &[y, y - 20., y - 40., y - 60.]);
-        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.frame();
         draw(cx);
         tap(cx, 2, footer);
         assert_eq!(taps.get(), 1);

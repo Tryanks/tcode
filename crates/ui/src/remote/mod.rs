@@ -2,8 +2,8 @@ use crate::ui_prelude::*;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::{MouseButton, ScrollHandle, Subscription};
-use gpui_base::InteractiveElementExt as _;
+use crate::scene::Scroller;
+use crate::session::Subscription;
 use tcode_client::host::{ClientHost, WorkspaceScope};
 use tcode_client::pairing::PairedHost;
 
@@ -60,7 +60,7 @@ crate::actions!(tcode_hosts =>
     struct ForgetHost(String);
 );
 
-pub(crate) fn local_machine_name(cx: &App) -> Option<String> {
+pub(crate) fn local_machine_name(cx: &ClientUi) -> Option<String> {
     #[cfg(feature = "remote-hosting")]
     if let Some(controller) = cx.try_global::<RemoteController>() {
         return Some(controller.machine_name());
@@ -70,7 +70,7 @@ pub(crate) fn local_machine_name(cx: &App) -> Option<String> {
         .local_machine_name()
 }
 
-pub(crate) fn open_in_editor(path: &std::path::Path, cx: &App) -> Option<Result<(), String>> {
+pub(crate) fn open_in_editor(path: &std::path::Path, cx: &ClientUi) -> Option<Result<(), String>> {
     cx.global::<ClientAttachment>().host().open_in_editor(path)
 }
 
@@ -80,7 +80,7 @@ pub(crate) struct ZedEntry {
 }
 
 impl ZedEntry {
-    pub(crate) fn of(store: &WorkspaceStore, cx: &App) -> Option<Self> {
+    pub(crate) fn of(store: &WorkspaceStore, cx: &ClientUi) -> Option<Self> {
         if !store.space_allows(|policy| policy.editor) {
             return None;
         }
@@ -102,7 +102,7 @@ impl ZedEntry {
         })
     }
 
-    pub(crate) fn current(cx: &App) -> Option<Self> {
+    pub(crate) fn current(cx: &ClientUi) -> Option<Self> {
         match crate::shell::current_store(cx) {
             Some(store) => Self::of(store.read(cx), cx),
             None => Some(Self {
@@ -116,8 +116,8 @@ impl ZedEntry {
 pub(crate) fn open_path_in_zed(
     host: Option<&HostKey>,
     path: &std::path::Path,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     let store = match host {
         Some(host) => crate::shell::store_of_host(host, cx),
@@ -133,10 +133,10 @@ pub(crate) fn open_path_in_zed(
 }
 
 pub(crate) fn open_host_path_in_zed(
-    store: &Entity<WorkspaceStore>,
+    store: &Model<WorkspaceStore>,
     path: &std::path::Path,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     if ZedEntry::of(store.read(cx), cx).is_none() {
         return;
@@ -210,8 +210,8 @@ fn confirm_and_open(
     editor: Rc<dyn tcode_client::host::MachineEditor>,
     target: tcode_client::host::MachinePath,
     machine_name: String,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     if crate::device::DevicePreferences::remote_zed_note_dismissed(cx) {
         open_on_machine(editor.as_ref(), target, window, cx);
@@ -235,10 +235,10 @@ fn confirm_and_open(
             .content(move |content, window, cx| {
                 let compact = crate::window_seam::window_is_compact(window, cx);
                 let line =
-                    |text: gpui::SharedString| crate::typography::secondary(text, compact, cx);
+                    |text: smol_str::SmolStr| crate::typography::secondary(text, compact, cx);
                 content.child(
-                    kids!(v_flex()
-                        .gap_3()
+                    kids!(vstack()
+                        .gap(12.0)
                         .dbg("remote-zed-note"), line(
                             tr_s!("editor.zed.remote_channel", machine = machine_name.clone())
                                 .into(),
@@ -250,7 +250,7 @@ fn confirm_and_open(
                         }), crate::widgets::checkbox::Checkbox::new("remote-zed-note-dismiss")
                                 .label(tr!("editor.zed.remote_dont_show"))
                                 .checked(checked)
-                                .on_click(clone_move!(toggle => move |checked: &bool, window, _| {
+                                .on_activate(clone_move!(toggle => move |checked: &bool, window, _| {
                                         toggle.set(*checked);
                                         window.refresh();
                                     }))),
@@ -262,7 +262,7 @@ fn confirm_and_open(
                 Button::new_dbg("remote-zed-note-open")
                     .primary()
                     .label(tr!("editor.zed.remote_open"))
-                    .on_click(move |_, window, cx| {
+                    .on_activate(move |_, window, cx| {
                         if confirm.get() {
                             crate::device::DevicePreferences::dismiss_remote_zed_note(cx);
                         }
@@ -276,35 +276,34 @@ fn confirm_and_open(
 fn open_on_machine(
     editor: &dyn tcode_client::host::MachineEditor,
     target: tcode_client::host::MachinePath,
-    window: &mut Window,
-    cx: &mut App,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
-    let opening = cx.foreground_executor().spawn(editor.open(target));
+    let open = editor.open(target);
+    let opening = cx.spawn(async move |_| open.await);
     report("editor.zed.open_failed", opening, window, cx);
 }
 
 fn report<T: 'static>(
     failed: &'static str,
-    task: gpui::Task<Result<T, String>>,
-    window: &mut Window,
-    cx: &mut App,
+    task: crate::session::Task<Result<T, String>>,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     window.report_err(task, move |error| tr!(failed, error = error).into(), cx);
 }
 
 fn sync_countdown<V: 'static>(
-    ticker: &mut Option<gpui::Task<()>>,
+    ticker: &mut Option<crate::session::Task<()>>,
     live: bool,
-    cx: &mut Context<V>,
+    cx: &mut ModelCx<V>,
 ) {
     match (live, ticker.is_some()) {
         (true, false) => {
             *ticker = Some(cx.spawn(async move |this, cx| {
                 loop {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_secs(1))
-                        .await;
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    cx.clock().sleep(std::time::Duration::from_secs(1)).await;
+                    if this.update(cx, |_, cx| cx.changed()).is_err() {
                         return;
                     }
                 }
@@ -319,9 +318,9 @@ fn confirm_destructive(
     title: String,
     description: String,
     action: String,
-    on_ok: impl Fn(&mut Window, &mut App) + 'static,
-    window: &mut Window,
-    cx: &mut App,
+    on_ok: impl Fn(&mut Surface, &mut ClientUi) + 'static,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     window.confirm_destructive(
         cx,
@@ -333,16 +332,16 @@ fn confirm_destructive(
     );
 }
 
-type Submit = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
+type Submit = Rc<dyn Fn(&mut Surface, &mut ClientUi) -> bool>;
 
 #[allow(clippy::type_complexity)]
 fn open_input_dialog(
-    info: (&'static str, String, SharedString),
-    field: Entity<InputState>,
-    body: Option<(Option<&'static str>, Rc<dyn Fn(bool, &App) -> AnyElement>)>,
-    submit: impl Fn(String, &mut Window, &mut App) -> bool + 'static,
-    window: &mut Window,
-    cx: &mut App,
+    info: (&'static str, String, SmolStr),
+    field: Model<InputState>,
+    body: Option<(Option<&'static str>, Rc<dyn Fn(bool, &ClientUi) -> Widget>)>,
+    submit: impl Fn(String, &mut Surface, &mut ClientUi) -> bool + 'static,
+    window: &mut Surface,
+    cx: &mut ClientUi,
 ) {
     let (id, title, confirm) = info;
     let action: Submit = Rc::new(
@@ -359,12 +358,12 @@ fn open_input_dialog(
                     let compact = crate::window_seam::window_is_compact(window, cx);
                     content.child(match &body {
                         Some((selector, extra)) => kids!(
-                            v_flex().gap_3().when_some(*selector, |col, s| col.dbg(s)),
+                            vstack().gap(12.0).when_some(*selector, |col, s| col.dbg(s)),
                             Input::new(&input),
                             extra(compact, cx)
                         )
-                        .into_any_element(),
-                        None => Input::new(&input).into_any_element(),
+                        .widget(),
+                        None => Input::new(&input).widget(),
                     })
                 }),
             id,
@@ -375,12 +374,12 @@ fn open_input_dialog(
     field.update(cx, |field, cx| field.focus(window, cx));
 }
 
-fn secondary_line(text: impl Into<SharedString>, compact: bool, cx: &App) -> AnyElement {
-    div()
+fn secondary_line(text: impl Into<SmolStr>, compact: bool, cx: &ClientUi) -> Widget {
+    block()
         .text_secondary(compact, cx)
-        .overflow_hidden()
+        .clip()
         .child(fade_text(text.into()))
-        .into_any_element()
+        .widget()
 }
 
 fn fact_lines(mut facts: Vec<String>, standing: Option<String>, compact: bool) -> Vec<String> {
@@ -400,7 +399,7 @@ fn fact_lines(mut facts: Vec<String>, standing: Option<String>, compact: bool) -
 fn submit_actions(
     dialog: crate::overlay::Dialog,
     id: &'static str,
-    confirm: SharedString,
+    confirm: SmolStr,
     submit: Submit,
 ) -> crate::overlay::Dialog {
     let ok = submit.clone();
@@ -413,7 +412,7 @@ fn submit_actions(
                 .dbg(format!("{id}-ok"))
                 .primary()
                 .label(confirm)
-                .on_click(move |_, window, cx| {
+                .on_activate(move |_, window, cx| {
                     if submit(window, cx) {
                         window.close_dialog(cx);
                     }
@@ -421,7 +420,7 @@ fn submit_actions(
         ))
 }
 
-fn own_machine(cx: &App) -> bool {
+fn own_machine(cx: &ClientUi) -> bool {
     cx.global::<ClientAttachment>().can_attach_local()
 }
 
@@ -448,7 +447,12 @@ fn roles_line(roles: tcode_protocol::MachineRoles) -> String {
     parts.join(" · ")
 }
 
-fn open_group_page(window_state: &Entity<WindowState>, host: HostKey, group: String, cx: &mut App) {
+fn open_group_page(
+    window_state: &Model<WindowState>,
+    host: HostKey,
+    group: String,
+    cx: &mut ClientUi,
+) {
     window_state.update(cx, |state, cx| {
         state.pending_settings_section = Some("group".into());
         state.pending_settings_group = Some(group);
@@ -456,17 +460,13 @@ fn open_group_page(window_state: &Entity<WindowState>, host: HostKey, group: Str
     });
 }
 
-fn controls() -> gpui::Div {
-    h_flex()
-        .flex_none()
-        .gap_1()
-        .items_center()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+fn controls() -> crate::scene::Block {
+    hstack().fixed().gap(4.0).items_center().stop_press()
 }
 
-fn section(caption: impl Into<SharedString>, rows: AnyElement, cx: &App) -> gpui::Div {
+fn section(caption: impl Into<SmolStr>, rows: Widget, cx: &ClientUi) -> crate::scene::Block {
     kids!(
-        v_flex().w_full(),
+        vstack().fill_width(),
         flat_heading(cx).child(flat_caption(caption, cx)),
         rows
     )
@@ -480,46 +480,46 @@ enum Removal {
 }
 
 struct OwnMachine {
-    title: SharedString,
+    title: SmolStr,
     icon: Option<String>,
     roles: Option<tcode_protocol::MachineRoles>,
     groups: Vec<tcode_protocol::GroupInfo>,
 }
 
 pub struct RemotePanel {
-    stores: Vec<Entity<WorkspaceStore>>,
+    stores: Vec<Model<WorkspaceStore>>,
     local_failure: Option<String>,
-    window_state: Entity<WindowState>,
+    window_state: Model<WindowState>,
     form: PairForm,
     pairing: bool,
     focus_invitation: bool,
-    hosts_scroll: ScrollHandle,
-    pair_scroll: ScrollHandle,
+    hosts_scroll: Scroller,
+    pair_scroll: Scroller,
     own_observer: spaces::SpacesObserver,
-    followed: HashMap<gpui::EntityId, (Entity<spaces::Spaces>, Subscription)>,
+    followed: HashMap<crate::session::ModelId, (Model<spaces::Spaces>, Subscription)>,
     considered: std::collections::HashSet<String>,
     motion: crate::motion::owned::Owned,
-    updates: Entity<updates::MachineUpdates>,
+    updates: Model<updates::MachineUpdates>,
     _stores: Vec<Subscription>,
     _subscriptions: Vec<Subscription>,
-    _device_update_changes: Option<gpui::Task<()>>,
+    _device_update_changes: Option<crate::session::Task<()>>,
 }
 
 impl RemotePanel {
     pub fn new(
-        window_state: Entity<WindowState>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window_state: Model<WindowState>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) -> Self {
         let form = PairForm::new(window, cx);
         let updates = updates::MachineUpdates::shared(cx);
         let device_update = cx.global::<ClientAttachment>().host().app_update();
         let device_update_changes = device_update.map(|update| {
             use crate::ContextSpawnExt as _;
-            cx.spawn_recv(update.changes(), |_, (), cx| cx.notify())
+            cx.spawn_recv(update.changes(), |_, (), cx| cx.changed())
         });
         let subscriptions = vec![
-            cx.observe(&updates, |_, _, cx| cx.notify()),
+            cx.observe(&updates, |_, _, cx| cx.changed()),
             cx.observe_in(
                 &window_state,
                 window,
@@ -545,7 +545,7 @@ impl RemotePanel {
                 |this: &mut Self, _, event: &InputEvent, window, cx| match event {
                     InputEvent::Change => {
                         this.form.error = None;
-                        cx.notify();
+                        cx.changed();
                     }
                     InputEvent::PressEnter {
                         shift: false,
@@ -558,7 +558,7 @@ impl RemotePanel {
                 &form.address,
                 window,
                 |this: &mut Self, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::Change => cx.notify(),
+                    InputEvent::Change => cx.changed(),
                     InputEvent::PressEnter {
                         shift: false,
                         secondary: false,
@@ -574,8 +574,8 @@ impl RemotePanel {
             form,
             pairing: false,
             focus_invitation: false,
-            hosts_scroll: ScrollHandle::new(),
-            pair_scroll: ScrollHandle::new(),
+            hosts_scroll: Scroller::new(),
+            pair_scroll: Scroller::new(),
             own_observer: spaces::SpacesObserver::default(),
             followed: HashMap::new(),
             considered: Default::default(),
@@ -587,9 +587,9 @@ impl RemotePanel {
         }
     }
 
-    pub fn set_stores(&mut self, stores: Vec<Entity<WorkspaceStore>>, cx: &mut Context<Self>) {
+    pub fn set_stores(&mut self, stores: Vec<Model<WorkspaceStore>>, cx: &mut ModelCx<Self>) {
         self.followed
-            .retain(|id, _| stores.iter().any(|store| store.entity_id() == *id));
+            .retain(|id, _| stores.iter().any(|store| store.id() == *id));
         self._stores = stores
             .iter()
             .map(|store| cx.observe(store, |panel, store, cx| panel.follow(&store, cx)))
@@ -598,47 +598,46 @@ impl RemotePanel {
             self.follow(store, cx);
         }
         self.stores = stores;
-        cx.notify();
+        cx.changed();
     }
 
-    fn follow(&mut self, store: &Entity<WorkspaceStore>, cx: &mut Context<Self>) {
+    fn follow(&mut self, store: &Model<WorkspaceStore>, cx: &mut ModelCx<Self>) {
         if store.read(cx).is_own() {
             return;
         }
         let Some(spaces) = spaces::for_store(store, cx) else {
-            self.followed.remove(&store.entity_id());
+            self.followed.remove(&store.id());
             return;
         };
         if self
             .followed
-            .get(&store.entity_id())
+            .get(&store.id())
             .is_some_and(|(known, _)| *known == spaces)
         {
             return;
         }
         let subscription = cx.observe(&spaces, |panel, _, cx| panel.on_group_state(cx));
-        self.followed
-            .insert(store.entity_id(), (spaces, subscription));
+        self.followed.insert(store.id(), (spaces, subscription));
         self.on_group_state(cx);
     }
 
-    fn on_group_state(&mut self, cx: &mut Context<Self>) {
+    fn on_group_state(&mut self, cx: &mut ModelCx<Self>) {
         if own_machine(cx) {
             self.complete_memberships(cx);
         }
-        cx.notify();
+        cx.changed();
     }
 
-    pub(crate) fn set_local_failure(&mut self, reason: Option<String>, cx: &mut Context<Self>) {
+    pub(crate) fn set_local_failure(&mut self, reason: Option<String>, cx: &mut ModelCx<Self>) {
         self.local_failure = reason;
-        cx.notify();
+        cx.changed();
     }
 
     pub(crate) fn set_pairing_error(&mut self, error: Option<String>) {
         self.form.error = error;
     }
 
-    fn client(&self, cx: &App) -> Rc<dyn ClientHost> {
+    fn client(&self, cx: &ClientUi) -> Rc<dyn ClientHost> {
         cx.global::<ClientAttachment>().host()
     }
 
@@ -646,8 +645,8 @@ impl RemotePanel {
         &self,
         scope: WorkspaceScope,
         machine: Option<HostKey>,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) {
         let request = cx.global::<ClientAttachment>().requester();
         request(HostRequest::Scope(scope), window, cx);
@@ -662,8 +661,8 @@ impl RemotePanel {
         &self,
         host_id: &str,
         group: Option<&str>,
-        window: &mut Window,
-        cx: &mut App,
+        window: &mut Surface,
+        cx: &mut ClientUi,
     ) {
         let scope = match group {
             Some(id) => WorkspaceScope::Group {
@@ -676,7 +675,7 @@ impl RemotePanel {
         self.select(scope, Some(HostKey::Remote(host_id.to_owned())), window, cx);
     }
 
-    fn own_spaces(&self, cx: &mut App) -> Option<Entity<spaces::Spaces>> {
+    fn own_spaces(&self, cx: &mut ClientUi) -> Option<Model<spaces::Spaces>> {
         #[cfg(feature = "remote-hosting")]
         if let Some(spaces) = spaces::local(cx) {
             return Some(spaces);
@@ -684,7 +683,7 @@ impl RemotePanel {
         spaces::for_store(self.store_of(&HostKey::Local, cx)?, cx)
     }
 
-    fn own_unavailable(&self, cx: &App) -> String {
+    fn own_unavailable(&self, cx: &ClientUi) -> String {
         match self.store_of(&HostKey::Local, cx) {
             Some(store) if store.read(cx).is_remote() => tr_s!("spaces.detached"),
             _ => tr_s!("spaces.not_hosting"),
@@ -695,8 +694,8 @@ impl RemotePanel {
         &self,
         hosts: &[PairedHost],
         group: &str,
-        cx: &mut App,
-    ) -> Vec<Entity<spaces::Spaces>> {
+        cx: &mut ClientUi,
+    ) -> Vec<Model<spaces::Spaces>> {
         let own = self
             .own_spaces(cx)
             .filter(|own| own.read(cx).in_group(group).is_some());
@@ -725,8 +724,8 @@ impl RemotePanel {
         &self,
         hosts: &[PairedHost],
         group: &str,
-        cx: &mut App,
-    ) -> Option<(Entity<spaces::Spaces>, tcode_protocol::GroupInfo)> {
+        cx: &mut ClientUi,
+    ) -> Option<(Model<spaces::Spaces>, tcode_protocol::GroupInfo)> {
         self.group_spaces(hosts, group, cx)
             .into_iter()
             .find_map(|spaces| {
@@ -735,7 +734,7 @@ impl RemotePanel {
             })
     }
 
-    fn latest_tcode(&self, cx: &App) -> Option<String> {
+    fn latest_tcode(&self, cx: &ClientUi) -> Option<String> {
         let device = self
             .client(cx)
             .app_update()
@@ -753,7 +752,12 @@ impl RemotePanel {
             })
     }
 
-    fn update_offer(&self, host: &PairedHost, latest: Option<&str>, cx: &App) -> Option<Offer> {
+    fn update_offer(
+        &self,
+        host: &PairedHost,
+        latest: Option<&str>,
+        cx: &ClientUi,
+    ) -> Option<Offer> {
         if host.space_id.is_some() || self.closed(host, None, cx) {
             return None;
         }
@@ -764,7 +768,7 @@ impl RemotePanel {
         }
     }
 
-    fn update_host(&self, host: PairedHost, version: String, now: bool, cx: &mut Context<Self>) {
+    fn update_host(&self, host: PairedHost, version: String, now: bool, cx: &mut ModelCx<Self>) {
         let client = self.client(cx);
         let id = host.host_id.clone();
         let ask: updates::Ask = Rc::new(move |request, _| {
@@ -785,9 +789,9 @@ impl RemotePanel {
         hosts: &[PairedHost],
         latest: Option<&str>,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Option<Widget> {
         let offered: Vec<PairedHost> = hosts
             .iter()
             .filter(|host| {
@@ -812,7 +816,7 @@ impl RemotePanel {
             shown.fold(self.offered_row(version, offered, compact, cx))
         });
         (release.is_some() || offered.is_some())
-            .then(|| kids!(v_flex().w_full(), ..release, ..offered).into_any_element())
+            .then(|| kids!(vstack().fill_width(), ..release, ..offered).widget())
     }
 
     fn offered_row(
@@ -820,17 +824,17 @@ impl RemotePanel {
         version: String,
         offered: Vec<PairedHost>,
         compact: bool,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
+        cx: &mut ModelCx<Self>,
+    ) -> crate::scene::Block {
         kids!(
             flat_row(compact, cx).dbg("hosts-updates"),
-            div()
+            block()
                 .grow_min()
                 .text_body(compact, cx)
                 .child(updates::title(offered.len(), &version)),
             outlined_action(Button::new_dbg("hosts-update-all"), compact, cx)
                 .label(t!("updates.all"))
-                .on_click(cx.listener(move |panel, _, _, cx| {
+                .on_activate(cx.handler(move |panel, _, _, cx| {
                     for host in &offered {
                         panel.update_host(host.clone(), version.clone(), false, cx);
                     }
@@ -842,8 +846,8 @@ impl RemotePanel {
         &self,
         latest: Option<&str>,
         compact: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::Div> {
+        cx: &mut ModelCx<Self>,
+    ) -> Option<crate::scene::Block> {
         let updater = Updater::own(&self.stores, cx)?;
         let status = updater.status(cx);
         let title = match latest {
@@ -861,28 +865,28 @@ impl RemotePanel {
         };
         Some(kids!(
             flat_row(compact, cx).dbg("hosts-release"),
-            v_flex()
+            vstack()
                 .grow_min()
-                .child(div().text_body(compact, cx).child(title))
+                .child(block().text_body(compact, cx).child(title))
                 .children(line.map(|line| crate::typography::secondary(line, compact, cx))),
             outlined_action(Button::new_dbg("hosts-check-updates"), compact, cx)
                 .loading(status.checking)
                 .label(tr!("settings.about.check"))
-                .on_click(move |_, _, cx| updater.check(cx))
+                .on_activate(move |_, _, cx| updater.check(cx))
         ))
     }
 
-    fn store_of(&self, host: &HostKey, cx: &App) -> Option<&Entity<WorkspaceStore>> {
+    fn store_of(&self, host: &HostKey, cx: &ClientUi) -> Option<&Model<WorkspaceStore>> {
         self.stores
             .iter()
             .find(|store| store.read(cx).host_key() == *host)
     }
 
-    fn remote_store(&self, host_id: &str, cx: &App) -> Option<&Entity<WorkspaceStore>> {
+    fn remote_store(&self, host_id: &str, cx: &ClientUi) -> Option<&Model<WorkspaceStore>> {
         self.store_of(&HostKey::Remote(host_id.to_owned()), cx)
     }
 
-    fn closed(&self, host: &PairedHost, group: Option<&str>, cx: &App) -> bool {
+    fn closed(&self, host: &PairedHost, group: Option<&str>, cx: &ClientUi) -> bool {
         let claimed = match group {
             Some(id) => host.group(id).is_some_and(crate::workspace::closed_towards),
             None => crate::workspace::closed(host),
@@ -894,7 +898,7 @@ impl RemotePanel {
                 .is_some_and(|store| store.read(cx).closed_to_devices())
     }
 
-    fn own(&mut self, cx: &mut Context<Self>) -> OwnMachine {
+    fn own(&mut self, cx: &mut ModelCx<Self>) -> OwnMachine {
         let spaces = self.own_spaces(cx);
         self.own_observer.watch(spaces.as_ref(), cx);
         let (roles, groups) = spaces
@@ -920,7 +924,7 @@ impl RemotePanel {
         }
     }
 
-    fn own_square(own: &OwnMachine, compact: bool, cx: &App) -> gpui::Div {
+    fn own_square(own: &OwnMachine, compact: bool, cx: &ClientUi) -> crate::scene::Block {
         let face = match &own.icon {
             Some(icon) => MachineFace::named(&own.title, Some(icon)),
             None => MachineFace::Glyph(IconName::Laptop),
@@ -932,37 +936,37 @@ impl RemotePanel {
         &self,
         own: &OwnMachine,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let failure = self.local_failure.clone();
         let failed = failure.is_some();
         let failure =
             crate::motion::shown("hosts-local-failure", failure, window, cx).map(|shown| {
                 shown.fold(
-                    div()
+                    block()
                         .dbg("hosts-local-failure")
                         .text_secondary(compact, cx)
-                        .text_color(cx.theme().danger_foreground)
+                        .ink(cx.theme().danger_foreground)
                         .child(t!("local.unavailable", reason = shown.value.clone())),
                 )
             });
         let actions =
             crate::motion::shown_if("hosts-local-actions", failed, window, cx).map(|shown| {
                 shown.fade(kids!(
-                    h_flex().gap_2(),
+                    hstack().gap(8.0),
                     Button::new_dbg("hosts-local-retry")
                         .primary()
                         .compact()
                         .label(t!("local.retry"))
-                        .on_click(|_, window, cx| {
+                        .on_activate(|_, window, cx| {
                             let request = cx.global::<ClientAttachment>().requester();
                             request(HostRequest::Open(AttachmentTarget::Local), window, cx);
                         }),
                     Button::new("hosts-local-quit")
                         .compact()
                         .label(tr!("quit.confirm"))
-                        .on_click(|_, window, cx| {
+                        .on_activate(|_, window, cx| {
                             window.dispatch_action(Box::new(crate::shell::Quit), cx);
                         })
                 ))
@@ -994,14 +998,14 @@ impl RemotePanel {
             ..actions
         )
         .when(!failed, |row| {
-            row.on_click(cx.listener(|panel, _, window, cx| {
+            row.on_activate(cx.handler(|panel, _, window, cx| {
                 panel.select(WorkspaceScope::Local, None, window, cx);
             }))
         })
-        .into_any_element()
+        .widget()
     }
 
-    fn own_link_down(&self, cx: &App) -> Option<String> {
+    fn own_link_down(&self, cx: &ClientUi) -> Option<String> {
         let store = self.store_of(&HostKey::Local, cx)?.read(cx);
         let down = matches!(
             store.connection_state(),
@@ -1011,16 +1015,16 @@ impl RemotePanel {
         (store.is_remote() && down).then(|| connection_detail(store, cx))
     }
 
-    fn local_controls(&self, compact: bool, cx: &mut Context<Self>) -> gpui::Div {
+    fn local_controls(&self, compact: bool, cx: &mut ModelCx<Self>) -> crate::scene::Block {
         let invite = outlined_action(Button::new_dbg("hosts-invite"), compact, cx)
             .label(t!("invite.action"))
-            .on_click(cx.listener(|panel, _, window, cx| panel.invite_here(window, cx)));
+            .on_activate(cx.handler(|panel, _, window, cx| panel.invite_here(window, cx)));
         kids!(
             controls(),
             invite,
             quiet_action(Button::new_dbg("hosts-remote-settings"), compact, cx)
                 .label(t!("settings"))
-                .on_click(cx.listener(|panel, _, _, cx| {
+                .on_activate(cx.handler(|panel, _, _, cx| {
                     panel.window_state.update(cx, |state, cx| {
                         state.pending_settings_section = Some("remote".into());
                         state.open_settings_on(HostKey::Local, cx);
@@ -1029,7 +1033,7 @@ impl RemotePanel {
         )
     }
 
-    fn group_header(&self, group: &Group<'_>, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn group_header(&self, group: &Group<'_>, compact: bool, cx: &mut ModelCx<Self>) -> Widget {
         let id = group.id.to_owned();
         let opens = group.includes_local
             || group.machines.iter().any(|host| {
@@ -1054,12 +1058,12 @@ impl RemotePanel {
                 controls(),
                 quiet_action(Button::new_dbg(ss!("host-group-invite-{id}")), compact, cx)
                     .label(t!("group_invite"))
-                    .on_click(cx.listener(move |panel, _, window, cx| {
+                    .on_activate(cx.handler(move |panel, _, window, cx| {
                         panel.invite_to_group(&invite_id, invite_name.clone(), window, cx)
                     })),
                 quiet_action(Button::new_dbg(ss!("host-group-manage-{id}")), compact, cx)
                     .label(t!("manage"))
-                    .on_click(cx.listener(move |panel, _, _, cx| {
+                    .on_activate(cx.handler(move |panel, _, _, cx| {
                         open_group_page(&panel.window_state, manager.clone(), managed.clone(), cx)
                     }))
             )
@@ -1068,23 +1072,23 @@ impl RemotePanel {
             crate::material::accessible_clickable(
                 flat_heading(cx),
                 ss!("host-group-{id}"),
-                gpui::Role::Button,
+                fuju::Role::Button,
                 group.name.clone(),
                 cx,
             )
             .dbg(format!("host-group-{id}"))
-            .relative()
+
             .when(compact, |heading| {
-                heading.min_h(px(crate::material::TOUCH_TARGET))
+                heading.min_height(crate::material::TOUCH_TARGET)
             }),
             if opens => flat_hover(cx),
             flat_caption(group.name.clone(), cx),
             tag(t!("group_section"), cx),
-            div().flex_1(),
+            block().grow(),
             ..buttons
         )
         .when(opens, |header| {
-            header.on_click(cx.listener(move |panel, _, window, cx| {
+            header.on_activate(cx.handler(move |panel, _, window, cx| {
                 panel.select(
                     WorkspaceScope::Group {
                         group_id: scope.clone(),
@@ -1095,7 +1099,7 @@ impl RemotePanel {
                 );
             }))
         })
-        .into_any_element()
+        .widget()
     }
 
     fn group_section(
@@ -1104,9 +1108,9 @@ impl RemotePanel {
         own: &OwnMachine,
         saved: &[PairedHost],
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let managed = self.known_group(saved, group.id, cx).is_some();
         let header = self.group_header(group, compact, cx);
         let rows = group
@@ -1124,7 +1128,12 @@ impl RemotePanel {
                 None => self.member_row(group, own, compact, cx),
             },
         );
-        kids!(v_flex().w_full(), header, rows.render(v_flex().w_full())).into_any_element()
+        kids!(
+            vstack().fill_width(),
+            header,
+            rows.render(vstack().fill_width())
+        )
+        .widget()
     }
 
     fn member_row(
@@ -1132,8 +1141,8 @@ impl RemotePanel {
         group: &Group<'_>,
         own: &OwnMachine,
         compact: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let closed = own.roles.is_some_and(|roles| {
             let access = own
                 .groups
@@ -1159,7 +1168,7 @@ impl RemotePanel {
             Self::own_square(own, compact, cx),
             flat_body(own.title.clone(), false, tags, Vec::new(), compact, cx)
         )
-        .on_click(cx.listener(move |panel, _, window, cx| {
+        .on_activate(cx.handler(move |panel, _, window, cx| {
             panel.select(
                 WorkspaceScope::Group {
                     group_id: scope.clone(),
@@ -1169,7 +1178,7 @@ impl RemotePanel {
                 cx,
             );
         }))
-        .into_any_element()
+        .widget()
     }
 
     fn host_row(
@@ -1177,9 +1186,9 @@ impl RemotePanel {
         host: &PairedHost,
         group: Option<(&str, bool)>,
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let group_id = group.map(|(id, _)| id);
         let closed = self.closed(host, group_id, cx);
         let hidden = crate::machines::hidden(&host.host_id, cx);
@@ -1215,7 +1224,7 @@ impl RemotePanel {
             Some(space) => (space.clone(), Some(host.title().to_owned())),
             None => (host.title().to_owned(), None),
         };
-        let name = SharedString::from(name);
+        let name = SmolStr::from(name);
         let part = |part: &str| match group_id {
             Some(group) => ss!("host-{part}-{}-{group}", host.host_id),
             None => ss!("host-{part}-{}", host.host_id),
@@ -1230,9 +1239,9 @@ impl RemotePanel {
         )
         .map(|shown| {
             shown.fold(
-                div()
+                block()
                     .text_secondary(compact, cx)
-                    .text_color(cx.theme().danger_foreground)
+                    .ink(cx.theme().danger_foreground)
                     .child(shown.value.clone()),
             )
         });
@@ -1241,7 +1250,7 @@ impl RemotePanel {
                 shown.fade(
                     outlined_action(Button::new(ss!("repair-{}", host.host_id)), compact, cx)
                         .label(t!("pair_again"))
-                        .on_click(cx.listener(move |panel, _, _, cx| panel.add(cx))),
+                        .on_activate(cx.handler(move |panel, _, _, cx| panel.add(cx))),
                 )
             });
         let latest = self.latest_tcode(cx);
@@ -1271,12 +1280,7 @@ impl RemotePanel {
                 Some(Offer::LeftOut(reason)) => Some(updates::reason_line(reason)),
                 _ => None,
             })
-            .map(|line| {
-                div()
-                    .text_secondary(compact, cx)
-                    .child(line)
-                    .into_any_element()
-            });
+            .map(|line| block().text_secondary(compact, cx).child(line).widget());
         lines.extend(update);
         lines.extend(reason);
         let update = match offer {
@@ -1290,7 +1294,7 @@ impl RemotePanel {
                 Some(
                     outlined_action(Button::new_dbg(part("update")), compact, cx)
                         .label(label)
-                        .on_click(cx.listener(move |panel, _, _, cx| {
+                        .on_activate(cx.handler(move |panel, _, _, cx| {
                             panel.update_host(host.clone(), version.clone(), waiting, cx)
                         })),
                 )
@@ -1319,16 +1323,16 @@ impl RemotePanel {
             flat_entry(row_id, name.clone(), compact, cx),
             if opens => flat_hover(cx),
             machine_square(&face, square_size(compact), cx)
-                .when(muted, |square| square.text_color(cx.theme().muted_foreground)),
+                .when(muted, |square| square.ink(cx.theme().muted_foreground)),
             flat_body(name.clone(), muted, tags, lines, compact, cx),
             controls().children(update).children(repair).child(menu)
         )
         .when(opens, |row| {
-            row.on_click(cx.listener(move |panel, _, window, cx| {
+            row.on_activate(cx.handler(move |panel, _, window, cx| {
                 panel.select_machine(&host_id, scope.as_deref(), window, cx);
             }))
         })
-        .into_any_element()
+        .widget()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1338,10 +1342,10 @@ impl RemotePanel {
         group: Option<(&str, bool)>,
         opens: bool,
         hidden: bool,
-        id: SharedString,
+        id: SmolStr,
         compact: bool,
-        cx: &App,
-    ) -> impl IntoElement {
+        cx: &ClientUi,
+    ) -> impl IntoWidget {
         let host_id = host.host_id.clone();
         let linked = self.remote_store(&host_id, cx).is_some();
         let removal = match group {
@@ -1415,9 +1419,9 @@ impl RemotePanel {
         id: &'static str,
         hosts: &[&PairedHost],
         compact: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         crate::motion::keyed(
             id,
             hosts
@@ -1427,21 +1431,21 @@ impl RemotePanel {
             cx,
             |_, host, window, cx| self.host_row(host, None, compact, window, cx),
         )
-        .render(v_flex().w_full())
+        .render(vstack().fill_width())
     }
 
-    fn add(&self, cx: &mut Context<Self>) {
+    fn add(&self, cx: &mut ModelCx<Self>) {
         self.window_state
             .update(cx, |state, cx| state.go(Destination::Pair, cx));
     }
 
-    pub(crate) fn header_actions(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn header_actions(&self, cx: &mut ModelCx<Self>) -> Option<Widget> {
         let compact = self.window_state.read(cx).compact;
         let create = own_machine(cx).then(|| {
             outlined_action(Button::new_dbg("hosts-create-group"), compact, cx)
                 .label(t!("create_group"))
-                .on_click(
-                    cx.listener(|panel, _, window, cx| match panel.own_spaces(cx) {
+                .on_activate(
+                    cx.handler(|panel, _, window, cx| match panel.own_spaces(cx) {
                         Some(spaces) => group::open_create(spaces, window, cx),
                         None => window.notify_error(panel.own_unavailable(cx), cx),
                     }),
@@ -1449,21 +1453,17 @@ impl RemotePanel {
         });
         Some(
             kids!(
-                h_flex().flex_none().gap_2(),
+                hstack().fixed().gap(8.0),
                 outlined_action(Button::new_dbg("hosts-pair"), compact, cx)
                     .label(t!("add"))
-                    .on_click(cx.listener(|panel, _, _, cx| panel.add(cx))),
+                    .on_activate(cx.handler(|panel, _, _, cx| panel.add(cx))),
                 ..create
             )
-            .into_any_element(),
+            .widget(),
         )
     }
 
-    pub(crate) fn render_hosts(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(crate) fn render_hosts(&mut self, window: &mut Surface, cx: &mut ModelCx<Self>) -> Widget {
         let compact = self.window_state.read(cx).compact;
         let client = self.client(cx);
         let (saved, unreadable) = match client.load_hosts() {
@@ -1488,7 +1488,7 @@ impl RemotePanel {
             .cloned()
             .collect();
         let latest = self.latest_tcode(cx);
-        let mut column = v_flex()
+        let mut column = vstack()
             .gap(cx.theme().tokens.spacing.lg)
             .children(self.updates_group(&others, latest.as_deref(), compact, window, cx));
         if local {
@@ -1498,16 +1498,16 @@ impl RemotePanel {
         if let Some(error) = &unreadable {
             column = column.child(kids!(
                 flat_row(compact, cx).dbg("hosts-unreadable"),
-                div()
+                block()
                     .text_secondary(compact, cx)
-                    .text_color(cx.theme().danger_foreground)
+                    .ink(cx.theme().danger_foreground)
                     .child(tr!("errors.file_unreadable", error = error))
             ));
         } else if !local && others.is_empty() {
             column = column.child(
                 flat_row(compact, cx)
-                    .border_t_0()
-                    .child(div().text_secondary(compact, cx).child(t!("empty"))),
+                    .border_top(0.)
+                    .child(block().text_secondary(compact, cx).child(t!("empty"))),
             );
         }
         for group in &sections.groups {
@@ -1527,19 +1527,18 @@ impl RemotePanel {
 
     fn page(
         &self,
-        body: gpui::Div,
-        scroll: &ScrollHandle,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+        body: crate::scene::Block,
+        scroll: &Scroller,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) -> Widget {
         let compact = self.window_state.read(cx).compact;
         let content = on_actions!(
-            div()
+            block()
                 .id("hosts-scroll")
                 .grow_min_h()
-                .w_full()
+                .fill_width()
                 .overflow_y_scroll()
-                .lock_scroll_axis()
                 .track_scroll(scroll),
             cx => Self::on_open, Self::on_machine_settings, Self::on_hide, Self::on_forget,
                 Self::on_unlink, Self::on_remove_from_group, Self::on_set_label
@@ -1555,25 +1554,25 @@ impl RemotePanel {
                 cx,
             )),
         )
-        .into_any_element()
+        .widget()
     }
 
-    fn on_open(&mut self, action: &OpenMachine, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_open(&mut self, action: &OpenMachine, window: &mut Surface, cx: &mut ModelCx<Self>) {
         self.select_machine(&action.host_id, action.group.as_deref(), window, cx);
     }
 
     fn on_machine_settings(
         &mut self,
         action: &MachineSettings,
-        _: &mut Window,
-        cx: &mut Context<Self>,
+        _: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.window_state.update(cx, |state, cx| {
             state.open_settings_on(HostKey::Remote(action.0.clone()), cx)
         });
     }
 
-    fn on_hide(&mut self, action: &HideMachine, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_hide(&mut self, action: &HideMachine, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let request = cx.global::<ClientAttachment>().requester();
         request(
             HostRequest::Hide {
@@ -1589,9 +1588,9 @@ impl RemotePanel {
         &self,
         host_id: &str,
         group: &str,
-        cx: &mut App,
+        cx: &mut ClientUi,
     ) -> Option<(
-        Entity<spaces::Spaces>,
+        Model<spaces::Spaces>,
         tcode_protocol::GroupInfo,
         tcode_protocol::GroupMachineInfo,
     )> {
@@ -1602,7 +1601,12 @@ impl RemotePanel {
         Some((spaces, info, machine))
     }
 
-    fn on_set_label(&mut self, action: &SetHostLabel, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_set_label(
+        &mut self,
+        action: &SetHostLabel,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
+    ) {
         if let Some((spaces, _, machine)) =
             self.machine_in_group(&action.host_id, &action.group, cx)
         {
@@ -1622,8 +1626,8 @@ impl RemotePanel {
     fn on_remove_from_group(
         &mut self,
         action: &RemoveFromGroup,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         if let Some((spaces, info, machine)) =
             self.machine_in_group(&action.host_id, &action.group, cx)
@@ -1633,7 +1637,7 @@ impl RemotePanel {
         }
     }
 
-    fn saved_title(&self, host_id: &str, cx: &App) -> Option<String> {
+    fn saved_title(&self, host_id: &str, cx: &ClientUi) -> Option<String> {
         self.client(cx)
             .load_hosts()
             .ok()?
@@ -1642,7 +1646,7 @@ impl RemotePanel {
             .map(|host| host.title().to_owned())
     }
 
-    fn on_unlink(&mut self, action: &Unlink, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_unlink(&mut self, action: &Unlink, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let (Some(name), Some(spaces)) =
             (self.saved_title(&action.host_id, cx), self.own_spaces(cx))
         else {
@@ -1670,12 +1674,12 @@ impl RemotePanel {
         );
     }
 
-    fn on_forget(&mut self, action: &ForgetHost, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_forget(&mut self, action: &ForgetHost, window: &mut Surface, cx: &mut ModelCx<Self>) {
         let id = action.0.clone();
         let Some(name) = self.saved_title(&id, cx) else {
             return;
         };
-        let panel = cx.entity().downgrade();
+        let panel = cx.owner().downgrade();
         confirm_destructive(
             ts!("forget_title", name = name.as_str()),
             ts!("forget_description"),
@@ -1685,7 +1689,7 @@ impl RemotePanel {
                     window
                         .notify_error(t!("forget_failed", name = name.as_str(), error = error), cx);
                 }
-                let _ = panel.update(cx, |_, cx| cx.notify());
+                let _ = panel.update(cx, |_, cx| cx.changed());
             },
             window,
             cx,
@@ -1730,18 +1734,18 @@ fn relay_region(relay: &str) -> Option<String> {
     })
 }
 
-pub(crate) fn connection_label(store: &crate::store::WorkspaceStore, cx: &App) -> String {
+pub(crate) fn connection_label(store: &crate::store::WorkspaceStore, cx: &ClientUi) -> String {
     connection_line(store, false, cx)
 }
 
 pub(crate) fn connection_label_beside_pair_again(
     store: &crate::store::WorkspaceStore,
-    cx: &App,
+    cx: &ClientUi,
 ) -> String {
     connection_line(store, true, cx)
 }
 
-pub(crate) fn connection_detail(store: &crate::store::WorkspaceStore, cx: &App) -> String {
+pub(crate) fn connection_detail(store: &crate::store::WorkspaceStore, cx: &ClientUi) -> String {
     match &store.connection_state() {
         tcode_client::ConnectionState::Offline { reason }
         | tcode_client::ConnectionState::Reconnecting {
@@ -1752,14 +1756,14 @@ pub(crate) fn connection_detail(store: &crate::store::WorkspaceStore, cx: &App) 
     }
 }
 
-fn saved_of(store: &crate::store::WorkspaceStore, cx: &App) -> Option<PairedHost> {
+fn saved_of(store: &crate::store::WorkspaceStore, cx: &ClientUi) -> Option<PairedHost> {
     crate::machines::saved(store.remote_host_id()?, cx)
 }
 
 fn connection_line(
     store: &crate::store::WorkspaceStore,
     pair_again_shown: bool,
-    cx: &App,
+    cx: &ClientUi,
 ) -> String {
     use tcode_client::ConnectionState;
     match &store.connection_state() {

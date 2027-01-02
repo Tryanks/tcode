@@ -21,11 +21,12 @@ impl tcode_client::outbox::Storage for StaticOutbox {
     }
 }
 
-#[gpui::test]
-fn pending_outbox_overrides_desktop_launch_without_a_snapshot(cx: &mut TestAppContext) {
+#[test]
+fn pending_outbox_overrides_desktop_launch_without_a_snapshot() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
-    cx.update(crate::test_client::init);
-    cx.update(crate::markdown::init);
+    cx.with_client(crate::test_client::init);
+    cx.with_client(crate::markdown::init);
     let (transport, _, _, _) = transport_pair();
     let mut saved = paired_host("pending-host", "Pending host");
     saved.addrs = vec!["127.0.0.1:48442".into()];
@@ -44,18 +45,10 @@ fn pending_outbox_overrides_desktop_launch_without_a_snapshot(cx: &mut TestAppCo
     );
     attach_remote_client(client, cx);
     let (shell, cx) = open_shell_window(None, cx, |window, cx| {
-        let state = cx.new(|_| WindowState::default());
-        AppShell::new(
-            state,
-            ShellSetup {
-                restore_navigation: false,
-                ..Default::default()
-            },
-            window,
-            cx,
-        )
+        let state = cx.model(|_| WindowState::default());
+        AppShell::new(state, ShellSetup::default(), window, cx)
     });
-    cx.simulate_resize(size(px(1024.), px(700.)));
+    cx.resize(fuju::Size::new(1024., 700.));
     draw(cx);
     store_of(&shell, cx).read_with(cx, |s, cx| {
         assert_eq!(s.remote_host_name(), Some("Pending host"));
@@ -70,7 +63,7 @@ fn pending_outbox_overrides_desktop_launch_without_a_snapshot(cx: &mut TestAppCo
     assert!(bound("pending-delivery-bubble", cx));
     assert!(bound("pending-thread-row", cx));
     as_mobile(cx);
-    cx.simulate_resize(size(px(393.), px(852.)));
+    cx.resize(fuju::Size::new(393., 852.));
     let navigation = shell.read_with(cx, |s, _| s.window_state());
     navigation.update(cx, |s, cx| s.enter_workspace(cx));
     draw(cx);
@@ -87,13 +80,14 @@ fn pending_outbox_overrides_desktop_launch_without_a_snapshot(cx: &mut TestAppCo
     assert!(bound("pending-delivery-bubble", cx));
 }
 
-#[gpui::test]
-fn a_pending_delivery_shows_only_in_its_threads_pane(cx: &mut TestAppContext) {
+#[test]
+fn a_pending_delivery_shows_only_in_its_threads_pane() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
     keys("secondary-d", cx);
-    serve_thread(&host, "thread-2");
     keys("secondary-2", cx);
+    serve_thread(&host, "thread-2");
     await_restore_update(&shell, cx, |s, cx| {
         s.is_thread_open("thread-2") && !s.chat_loading_for(Some("thread-2"), cx)
     });
@@ -104,7 +98,7 @@ fn a_pending_delivery_shows_only_in_its_threads_pane(cx: &mut TestAppContext) {
     store_of(&shell, cx).update(cx, |s, _| {
         s.send_turn_for("thread-2".into(), "On its way".into(), Vec::new())
     });
-    let pane_of = |cx: &mut VisualTestContext| {
+    let pane_of = |cx: &mut Driver| {
         let bubble = bounds("pending-delivery-bubble", cx);
         shell.read_with(cx, |s, cx| {
             s.column
@@ -112,7 +106,7 @@ fn a_pending_delivery_shows_only_in_its_threads_pane(cx: &mut TestAppContext) {
                 .expect("attached")
                 .panes(cx)
                 .iter()
-                .find(|p| p.read(cx).bounds().contains(&bubble.center()))
+                .find(|p| p.read(cx).bounds().contains(bubble.center()))
                 .and_then(|p| p.read(cx).session_id().map(str::to_owned))
         })
     };
@@ -128,10 +122,55 @@ fn a_pending_delivery_shows_only_in_its_threads_pane(cx: &mut TestAppContext) {
     }
 }
 
-#[gpui::test]
-fn a_reopened_window_is_where_the_closed_one_was(cx: &mut TestAppContext) {
+fn open_local(setup: ShellSetup, cx: &mut Driver) -> (Model<AppShell>, &mut Driver) {
+    let (shell, cx) = open_shell_window(Some(1200.), cx, move |window, cx| {
+        let state = cx.model(|_| WindowState::default());
+        AppShell::new(state, setup, window, cx)
+    });
+    draw(cx);
+    (shell, cx)
+}
+
+#[test]
+fn a_browser_tab_resumes_its_thread_without_changing_the_device_preferences() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
-    cx.update(crate::test_client::init);
+    cx.with_client(crate::test_client::init);
+    let (transport, host) = MountedShell::pair();
+    let transport = RefCell::new(Some(transport));
+    let saved = Rc::new(RefCell::new(serde_json::Value::Null));
+    let tab = saved.clone();
+    let (shell, cx) = open_local(
+        ShellSetup {
+            local: Some(Rc::new(move |_| Ok(transport.take().unwrap()))),
+            navigation: Some(NavigationStore::Window {
+                saved: Some(serde_json::json!({
+                    "history": ["threads","thread"],
+                    "thread": {"host": "local", "session_id": "thread-a"}
+                })),
+                save: Rc::new(move |place| *tab.borrow_mut() = place),
+            }),
+            ..Default::default()
+        },
+        cx,
+    );
+    restore_index(&shell, &host, true, cx);
+    assert_eq!(page_id(&shell, cx).as_deref(), Some("thread-a"));
+    show(&shell, "thread-b", cx);
+    cx.advance(Duration::from_millis(151));
+    draw(cx);
+    assert_eq!(saved.borrow()["thread"]["session_id"], "thread-b");
+    assert!(
+        cx.with_client(|cx| DevicePreferences::navigation(cx))
+            .is_none()
+    );
+}
+
+#[test]
+fn a_reopened_window_is_where_the_closed_one_was() {
+    let cx = &mut crate::test_frames::Driver::new();
+    let _g = locale();
+    cx.with_client(crate::test_client::init);
     let (first, closed_host) = MountedShell::pair();
     let (second, reopened_host) = MountedShell::pair();
     let transports = Rc::new(RefCell::new(vec![first, second]));
@@ -139,19 +178,7 @@ fn a_reopened_window_is_where_the_closed_one_was(cx: &mut TestAppContext) {
         let transports = transports.clone();
         Rc::new(move |_| Ok(transports.borrow_mut().remove(0)))
     };
-    fn open(
-        setup: ShellSetup,
-        cx: &mut TestAppContext,
-    ) -> (Entity<AppShell>, &mut VisualTestContext) {
-        let (shell, cx) = open_shell_window(Some(1200.), cx, move |window, cx| {
-            let state = cx.new(|_| WindowState::default());
-            AppShell::new(state, setup, window, cx)
-        });
-        draw(cx);
-        (shell, cx)
-    }
-
-    let (closed, closed_cx) = open(
+    let (closed, closed_cx) = open_local(
         ShellSetup {
             local: Some(local.clone()),
             ..Default::default()
@@ -163,12 +190,12 @@ fn a_reopened_window_is_where_the_closed_one_was(cx: &mut TestAppContext) {
     draw(closed_cx);
     assert_eq!(page_id(&closed, closed_cx).as_deref(), Some("thread-a"));
 
-    closed_cx.update(|w, _| w.remove_window());
-    closed_cx.run_until_parked();
+    closed_cx.unmount();
+    closed_cx.flush();
     let place = closed.read_with(cx, |s, cx| s.current_place(cx));
     closed.update(cx, |s, cx| s.close_links(cx));
 
-    let (reopened, reopened_cx) = open(
+    let (reopened, reopened_cx) = open_local(
         ShellSetup {
             local: Some(local),
             reopen: Some(place),
@@ -190,8 +217,9 @@ fn a_reopened_window_is_where_the_closed_one_was(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui::test]
-fn a_saved_read_receipt_does_not_open_its_thread_at_launch(cx: &mut TestAppContext) {
+#[test]
+fn a_saved_read_receipt_does_not_open_its_thread_at_launch() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     as_mobile(cx);
     let (shell, _, _, cx) = mount_restored_with_outbox(
@@ -217,8 +245,9 @@ fn a_saved_read_receipt_does_not_open_its_thread_at_launch(cx: &mut TestAppConte
     assert!(!bound("pending-thread-row", cx));
 }
 
-#[gpui::test]
-fn a_cold_start_restores_the_thread_once_without_raising_the_keyboard(cx: &mut TestAppContext) {
+#[test]
+fn a_cold_start_restores_the_thread_once_without_raising_the_keyboard() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     as_mobile(cx);
     let (shell, host, _, cx) =
@@ -267,8 +296,9 @@ fn a_cold_start_restores_the_thread_once_without_raising_the_keyboard(cx: &mut T
     assert_eq!(typed_reaches(&host, cx), ["thread-a"], "a tap opens it");
 }
 
-#[gpui::test]
-fn cold_start_discards_transient_settings_and_pair_pages(cx: &mut TestAppContext) {
+#[test]
+fn cold_start_discards_transient_settings_and_pair_pages() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     for (saved, expected) in [
         (
@@ -294,10 +324,45 @@ fn cold_start_discards_transient_settings_and_pair_pages(cx: &mut TestAppContext
     }
 }
 
-#[gpui::test]
-fn cold_start_keeps_an_unlisted_thread_only_if_its_host_still_has_it_in_either_delivery_order(
-    cx: &mut TestAppContext,
-) {
+fn restored_family(host: &MountedShell) -> u64 {
+    asked(
+        host,
+        |query| matches!(query, tcode_protocol::Query::ThreadFamily { session_id } if session_id == "thread-a"),
+    )
+}
+
+#[test]
+fn a_restored_draft_stays_in_the_composer_when_the_thread_lookup_returns_empty() {
+    let cx = &mut Driver::new();
+    let _g = locale();
+    let (shell, host, _, cx) = mount_restored(cx, &["hosts", "threads", "thread"], true);
+    let mut draft = codex_meta("/project", "thread-a", 0);
+    let text = "unsubmitted draft on Android";
+    draft.draft_text = Some(text.into());
+    restore_index_with(&shell, &host, vec![draft], cx);
+    let read = restored_family(&host);
+    answer_query(
+        &host,
+        read,
+        Err(tcode_protocol::ProtocolError::new(
+            "thread_not_found",
+            "no thread thread-a to read",
+        )),
+    );
+    serve_status(&host, "thread-a", true);
+    host.send([
+        ev_settings(Default::default()),
+        ev_snap("thread-a", 0, Vec::new()),
+    ]);
+    await_loaded(&shell, "thread-a", cx);
+    settle(cx);
+    click("composer-card", cx);
+    assert_eq!(cx.text_input().unwrap().text.as_ref(), text);
+}
+
+#[test]
+fn cold_start_keeps_an_unlisted_thread_only_if_its_host_still_has_it_in_either_delivery_order() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     for (status_first, settled) in [(false, false), (true, false), (false, true), (true, true)] {
         let (shell, host, client, cx) =
@@ -316,20 +381,7 @@ fn cold_start_keeps_an_unlisted_thread_only_if_its_host_still_has_it_in_either_d
             restore_status(&shell, &host, cx);
         }
         restore_index(&shell, &host, false, cx);
-        host.drain_observed();
-        let read = host
-            .observed
-            .borrow()
-            .iter()
-            .find_map(|message| match &message.payload {
-                ClientPayload::Query(tcode_protocol::Query::ThreadFamily { session_id })
-                    if session_id == "thread-a" =>
-                {
-                    Some(message.id)
-                }
-                _ => None,
-            })
-            .expect("the window reads the unlisted thread from its host");
+        let read = restored_family(&host);
         let family = if settled {
             let mut meta = codex_meta("/project", "thread-a", 0);
             meta.settled_at = Some(1);
@@ -371,7 +423,7 @@ fn cold_start_keeps_an_unlisted_thread_only_if_its_host_still_has_it_in_either_d
                 settled.then(|| "thread-a".to_owned())
             );
         });
-        cx.executor().advance_clock(Duration::from_millis(151));
+        cx.advance(Duration::from_millis(151));
         draw(cx);
         assert_eq!(
             client.load_preferences().unwrap().navigation.unwrap()["history"],
@@ -384,8 +436,9 @@ fn cold_start_keeps_an_unlisted_thread_only_if_its_host_still_has_it_in_either_d
     }
 }
 
-#[gpui::test]
-fn a_cold_start_restores_the_saved_panel_tab(cx: &mut TestAppContext) {
+#[test]
+fn a_cold_start_restores_the_saved_panel_tab() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     as_mobile(cx);
     let (saved_panel, expected_tab) = ("plan", RightTab::Plan);
@@ -424,7 +477,7 @@ fn a_cold_start_restores_the_saved_panel_tab(cx: &mut TestAppContext) {
             expected_tab
         );
     });
-    cx.executor().advance_clock(Duration::from_millis(151));
+    cx.advance(Duration::from_millis(151));
     draw(cx);
     assert_eq!(
         client.load_preferences().unwrap().navigation.unwrap()["panel"],
@@ -432,8 +485,9 @@ fn a_cold_start_restores_the_saved_panel_tab(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui::test]
-fn a_restored_thread_leaves_the_checkpoint_only_while_its_content_loads(cx: &mut TestAppContext) {
+#[test]
+fn a_restored_thread_leaves_the_checkpoint_only_while_its_content_loads() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, host, client, cx) = mount_restored(cx, &["threads", "thread"], true);
     let thread = ThreadKey {
@@ -460,20 +514,19 @@ fn a_restored_thread_leaves_the_checkpoint_only_while_its_content_loads(cx: &mut
         ev_snap("thread-a", 0, Vec::new()),
     ]);
     await_loaded(&shell, "thread-a", cx);
-    cx.executor().advance_clock(Duration::from_millis(151));
+    cx.advance(Duration::from_millis(151));
     draw(cx);
     assert_eq!(next_launch_opens(&client), Some(thread));
 }
 
-#[gpui::test]
-fn navigation_is_saved_with_the_thread_and_history_and_survives_a_theme_edit(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn navigation_is_saved_with_the_thread_and_history_and_survives_a_theme_edit() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     let (shell, _, client, cx) = mount_restored(cx, &["hosts", "threads", "thread"], true);
     let store = store_of(&shell, cx);
     store.update(cx, |s, cx| s.show_thread("thread-b".into(), cx));
-    cx.executor().advance_clock(Duration::from_millis(151));
+    cx.advance(Duration::from_millis(151));
     draw(cx);
     assert_eq!(
         client.load_preferences().unwrap().navigation.unwrap(),
@@ -482,7 +535,7 @@ fn navigation_is_saved_with_the_thread_and_history_and_survives_a_theme_edit(
 
     store.update(cx, |s, cx| s.show_thread("thread-c".into(), cx));
     ws_upd(&shell, cx, |s, cx| s.go(Destination::Settings, cx));
-    cx.executor().advance_clock(Duration::from_millis(151));
+    cx.advance(Duration::from_millis(151));
     draw(cx);
     let navigation = client.load_preferences().unwrap().navigation.unwrap();
     assert_eq!(
@@ -504,14 +557,13 @@ fn navigation_is_saved_with_the_thread_and_history_and_survives_a_theme_edit(
     );
 }
 
-#[gpui::test]
-fn a_wide_mobile_window_without_a_host_shows_the_empty_threads_until_one_opens(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn a_wide_mobile_window_without_a_host_shows_the_empty_threads_until_one_opens() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _g = locale();
     as_mobile(cx);
     let (shell, _host, client, cx) = mount_restored_at_width(cx, &["hosts"], false, 1024., "plan");
-    let assert_on_empty_root = |cx: &mut VisualTestContext| {
+    let assert_on_empty_root = |cx: &mut Driver| {
         settle(cx);
         assert!(bound("no-hosts", cx), "the empty threads are the window");
         assert!(!bound("chat-route", cx), "no workspace");
@@ -549,7 +601,7 @@ fn a_wide_mobile_window_without_a_host_shows_the_empty_threads_until_one_opens(
     assert!(bound("sidebar-feature-hosts", cx), "the wide workspace");
 
     client.remove_host("last-host").unwrap();
-    cx.run_until_parked();
+    cx.flush();
     shell.read_with(cx, |s, cx| {
         assert!(s.store(cx).is_none());
         assert_eq!(s.window_state.read(cx).history(), [Destination::Threads]);
@@ -557,8 +609,9 @@ fn a_wide_mobile_window_without_a_host_shows_the_empty_threads_until_one_opens(
     assert_on_empty_root(cx);
 }
 
-#[gpui::test]
-fn an_older_profile_takes_its_device_preferences_from_the_host_once(cx: &mut TestAppContext) {
+#[test]
+fn an_older_profile_takes_its_device_preferences_from_the_host_once() {
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_core::settings::{Settings, SettingsPatch, SidebarLayout, ThemeMode};
     let _g = locale();
     let root = crate::store::tests::scratch_root("device-preferences-migration");
@@ -585,7 +638,7 @@ fn an_older_profile_takes_its_device_preferences_from_the_host_once(cx: &mut Tes
         store.read_with(cx, |s, _| s.settings_hydrated())
     });
     draw(cx);
-    let device_preferences = |cx: &mut VisualTestContext| {
+    let device_preferences = |cx: &mut Driver| {
         cx.update(|_, cx| {
             (
                 DevicePreferences::theme(cx),
@@ -620,7 +673,7 @@ fn an_older_profile_takes_its_device_preferences_from_the_host_once(cx: &mut Tes
         ),
     );
     assert!(cx.update(|_, cx| cx.theme().mode.is_dark()));
-    assert_eq!(&*rust_i18n::locale(), crate::LANGUAGE_JAPANESE);
+    assert_eq!(crate::i18n::locale(), crate::LANGUAGE_JAPANESE);
 
     let link = driver.link.clone();
     for command in [
@@ -652,14 +705,15 @@ fn an_older_profile_takes_its_device_preferences_from_the_host_once(cx: &mut Tes
     assert_eq!(device_preferences(cx), adopted);
     assert_eq!(saved().load_preferences().unwrap(), persisted);
     assert!(cx.update(|_, cx| cx.theme().mode.is_dark()));
-    assert_eq!(&*rust_i18n::locale(), crate::LANGUAGE_JAPANESE);
+    assert_eq!(crate::i18n::locale(), crate::LANGUAGE_JAPANESE);
     driver.shutdown(cx, &host);
     drop(shell);
     let _ = std::fs::remove_dir_all(root);
 }
 
-#[gpui::test]
-fn unreadable_device_files_are_reported_and_left_as_they_are(cx: &mut TestAppContext) {
+#[test]
+fn unreadable_device_files_are_reported_and_left_as_they_are() {
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::store::tests::scratch_root;
     use tcode_core::settings::ThemeMode;
     let _g = locale();
@@ -687,10 +741,10 @@ fn unreadable_device_files_are_reported_and_left_as_they_are(cx: &mut TestAppCon
         store.read_with(cx, |s, _| s.settings_hydrated())
     });
     draw(cx);
+    expand_toasts(cx);
     for said in said {
         assert!(
-            cx.debug_bounds(format!("toast-says-{said}").leak())
-                .is_some(),
+            cx.bounds(&format!("toast-says-{said}")).is_some(),
             "the window says {said}"
         );
     }

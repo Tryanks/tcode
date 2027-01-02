@@ -1,8 +1,8 @@
+use crate::test_frames::Driver;
 use agent::{
     ProviderKind,
     test_support::{ev, item},
 };
-use gpui::{AppContext as _, TestAppContext};
 use tcode_core::project::SessionMeta;
 use tcode_protocol::{
     IndexSnapshot, ServerEvent, Topic,
@@ -22,7 +22,7 @@ fn thread_meta_p(provider: ProviderKind, id: &str, parent: Option<&str>) -> Sess
     meta
 }
 
-fn host_with_index(cx: &mut TestAppContext, index: IndexSnapshot) -> ScriptedHost {
+fn host_with_index(cx: &mut Driver, index: IndexSnapshot) -> ScriptedHost {
     let host = ScriptedHost::manual(WorkspaceAttachment::Local, cx);
     host.push(Topic::Index, ServerEvent::IndexSnapshot(index));
     host.poll();
@@ -52,8 +52,9 @@ fn child_activity(
     }
 }
 
-#[gpui::test]
-fn the_summary_counts_each_row_by_the_state_the_row_shows(cx: &mut TestAppContext) {
+#[test]
+fn the_summary_counts_each_row_by_the_state_the_row_shows() {
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::store::SubThreadState;
     use tcode_core::project::WorktreeInfo;
     use tcode_core::settlement::{AgentDelivery, AgentExecution, AgentReport};
@@ -176,8 +177,9 @@ fn the_summary_counts_each_row_by_the_state_the_row_shows(cx: &mut TestAppContex
     host.link.close();
 }
 
-#[gpui::test]
-fn a_running_agents_activity_gives_way_to_its_result(cx: &mut TestAppContext) {
+#[test]
+fn a_running_agents_activity_gives_way_to_its_result() {
+    let cx = &mut crate::test_frames::Driver::new();
     use agent::ItemStatus;
     use tcode_core::session::LatestActivity;
     use tcode_core::settlement::{AgentDelivery, AgentExecution, AgentReport};
@@ -234,7 +236,7 @@ fn a_running_agents_activity_gives_way_to_its_result(cx: &mut TestAppContext) {
         ev::started(spawn(ItemStatus::InProgress, Some("Partway"))).into(),
     ];
     host.push(session_topic("lead"), session_snapshot(records, 1));
-    let lines_of = |store: &WorkspaceStore, cx: &gpui::App| {
+    let lines_of = |store: &WorkspaceStore, cx: &crate::session::ClientUi| {
         let lines = Agents::of(store, "lead", cx)
             .with_results(store, "lead", cx)
             .lines();
@@ -268,14 +270,14 @@ fn a_running_agents_activity_gives_way_to_its_result(cx: &mut TestAppContext) {
         ),
     );
 
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        let panel = cx.new(|cx| super::AgentsPanel::new(store.clone(), Some("lead".into()), cx));
-        gpui_base::Root::new(panel, window, cx)
+    let (_, cx) = cx.mount(|window, cx| {
+        let panel = cx.model(|cx| super::AgentsPanel::new(store.clone(), Some("lead".into()), cx));
+        crate::overlay::Root::new(panel, window, cx)
     });
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.set_reduce_motion(true);
     resize_phone(cx);
-    assert!(cx.debug_bounds("agent-activity-worker").is_some());
-    assert!(cx.debug_bounds("agent-activity-spawn").is_some());
+    assert!(cx.bounds("agent-activity-worker").is_some());
+    assert!(cx.bounds("agent-activity-spawn").is_some());
 
     let callback = format!(
         "{} reported.\nThe tests pass.",
@@ -318,13 +320,14 @@ fn a_running_agents_activity_gives_way_to_its_result(cx: &mut TestAppContext) {
         ]
     );
     draw(cx);
-    assert!(cx.debug_bounds("agent-activity-worker").is_none());
-    assert!(cx.debug_bounds("agent-activity-spawn").is_none());
+    assert!(cx.bounds("agent-activity-worker").is_none());
+    assert!(cx.bounds("agent-activity-spawn").is_none());
     host.link.close();
 }
 
-#[gpui::test]
-fn settle_all_button_sends_the_lead_command(cx: &mut TestAppContext) {
+#[test]
+fn settle_all_button_sends_the_lead_command() {
+    let cx = &mut crate::test_frames::Driver::new();
     use tcode_core::settlement::{AgentDelivery, AgentExecution, AgentReport};
     use tcode_protocol::Command;
     let thread = |id: &str, parent: Option<&str>| thread_meta_p(ProviderKind::Codex, id, parent);
@@ -350,16 +353,16 @@ fn settle_all_button_sends_the_lead_command(cx: &mut TestAppContext) {
         store.read_with(cx, |store, _| store.agent_status("finished").is_some())
     });
     store.update(cx, |store, cx| store.show_alone("lead".into(), cx));
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        let panel = cx.new(|cx| super::AgentsPanel::new(store.clone(), Some("lead".into()), cx));
-        gpui_base::Root::new(panel, window, cx)
+    let (_, cx) = cx.mount(|window, cx| {
+        let panel = cx.model(|cx| super::AgentsPanel::new(store.clone(), Some("lead".into()), cx));
+        crate::overlay::Root::new(panel, window, cx)
     });
     resize_phone(cx);
     draw_settled(cx);
     let button = cx
-        .debug_bounds("agents-settle-all")
+        .bounds("agents-settle-all")
         .expect("settle-all button is drawn");
-    cx.simulate_click(button.center(), gpui::Modifiers::default());
+    cx.click_at(button.center(), fuju::Modifiers::default());
     let mut commands = Vec::new();
     driver.wait_until(cx, "settle-all command", |_| {
         commands.extend(host.commands().into_iter().map(|(_, c)| c));
@@ -379,10 +382,9 @@ fn settle_all_button_sends_the_lead_command(cx: &mut TestAppContext) {
     host.link.close();
 }
 
-#[gpui::test]
-fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplicate(
-    cx: &mut TestAppContext,
-) {
+#[test]
+fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplicate() {
+    let cx = &mut crate::test_frames::Driver::new();
     use crate::store::SubThreadState;
     use agent::ItemStatus;
     use tcode_protocol::NativeSubagentStatus;
@@ -477,7 +479,7 @@ fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplic
         })
     });
 
-    let assert_consistent = |cx: &mut TestAppContext| {
+    let assert_consistent = |cx: &mut Driver| {
         store.read_with(cx, |store, cx| {
             let agents = Agents::of(store, "lead", cx);
             assert_eq!(agents.count(), 2);
@@ -543,8 +545,9 @@ fn native_subagents_outside_loaded_history_window_stay_visible_and_do_not_duplic
     host.link.close();
 }
 
-#[gpui::test]
-fn a_runs_agents_are_grouped_under_it_and_counted_as_agents(cx: &mut TestAppContext) {
+#[test]
+fn a_runs_agents_are_grouped_under_it_and_counted_as_agents() {
+    let cx = &mut crate::test_frames::Driver::new();
     use super::{Listed, RunFolds};
     use agent::{ItemStatus, RunPlace};
 
@@ -596,7 +599,7 @@ fn a_runs_agents_are_grouped_under_it_and_counted_as_agents(cx: &mut TestAppCont
         .chain(dusted)
         .chain([polishing])
         .collect();
-    let agents = |store: &WorkspaceStore, cx: &gpui::App| {
+    let agents = |store: &WorkspaceStore, cx: &crate::session::ClientUi| {
         Agents::of(store, &store.sole_thread().expect("the lead is shown"), cx)
     };
     let thread =

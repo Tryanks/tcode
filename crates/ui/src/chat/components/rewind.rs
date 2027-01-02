@@ -6,8 +6,7 @@ use agent::{
     ItemContent, LaterHistory, RewindConflictKind, RewindFailure, RewindFailureReason, RewindMode,
     RewindPreview,
 };
-use gpui::Axis;
-use gpui_base::{Radio, RadioGroup};
+
 use tcode_core::notice::HostNotice;
 use tcode_core::session::{EntryContent, Rewound, TimelineEntry};
 
@@ -20,8 +19,8 @@ crate::tr_scope!("rewind.");
 const LIST_MAX_HEIGHT: f32 = 160.;
 const REMOVED_MAX_HEIGHT: f32 = 320.;
 
-pub(crate) type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
-pub(crate) type SelectHandler = Rc<dyn Fn(RewindMode, &mut Window, &mut App)>;
+pub(crate) type Handler = Rc<dyn Fn(&mut Surface, &mut ClientUi)>;
+pub(crate) type SelectHandler = Rc<dyn Fn(RewindMode, &mut Surface, &mut ClientUi)>;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PreviewState {
@@ -127,7 +126,7 @@ pub(crate) fn dialog(
     panel: Option<Panel>,
     actions: PanelActions,
     compact: bool,
-    cx: &App,
+    cx: &ClientUi,
 ) -> Dialog {
     let destructive = panel.as_ref().is_some_and(|panel| {
         panel.selected.includes_conversation()
@@ -136,14 +135,16 @@ pub(crate) fn dialog(
     let cancel = Button::new("rewind-cancel")
         .label(t!("cancel"))
         .touch(compact)
-        .on_click(clone_move!(cancel = actions.cancel => move |_, window, cx| cancel(window, cx)));
+        .on_activate(
+            clone_move!(cancel = actions.cancel => move |_, window, cx| cancel(window, cx)),
+        );
     let confirm = panel.is_some().then(|| {
         Button::new("rewind-confirm")
             .label(t!("confirm"))
             .touch(compact)
             .when(destructive, |button| button.danger())
             .when(!destructive, |button| button.primary())
-            .on_click(
+            .on_activate(
                 clone_move!(confirm = actions.confirm => move |_, window, cx| confirm(window, cx)),
             )
     });
@@ -158,14 +159,15 @@ pub(crate) fn dialog(
         .on_close(move |_, window, cx| closed(window, cx))
 }
 
-fn panel_body(panel: Panel, actions: &PanelActions, compact: bool, cx: &App) -> AnyElement {
+fn panel_body(panel: Panel, actions: &PanelActions, compact: bool, cx: &ClientUi) -> Widget {
     let harness = panel.target.harness.clone();
-    let note = |text: String| div().w_full().text_secondary(compact, cx).child(text);
+    let note = |text: String| block().fill_width().text_secondary(compact, cx).child(text);
     let choices = (panel.choices.len() > 1).then(|| {
         let count = panel.choices.len();
         let group = panel.choices.iter().enumerate().fold(
-            RadioGroup::new("rewind-choices")
-                .axis(Axis::Vertical)
+            vstack()
+                .id("rewind-choices")
+                .role(fuju::Role::RadioGroup)
                 .aria_label(t!("restore")),
             |group, (index, &mode)| {
                 let select = actions.select.clone();
@@ -174,21 +176,21 @@ fn panel_body(panel: Panel, actions: &PanelActions, compact: bool, cx: &App) -> 
             },
         );
         kids!(
-            v_flex().gap_1(),
+            vstack().gap(4.0),
             crate::typography::caption(fade_text(t!("restore")), cx),
             group
         )
-        .into_any_element()
+        .widget()
     });
     let choices = choices.or_else(|| {
         let mode = panel.selected;
         Some(
             kids!(
-                h_flex().gap_1().dbg(format!("rewind-option-{mode:?}")),
+                hstack().gap(4.0).dbg(format!("rewind-option-{mode:?}")),
                 crate::typography::caption(fade_text(t!("restore")), cx),
                 crate::typography::secondary(fade_text(mode_label(mode)), compact, cx,)
             )
-            .into_any_element(),
+            .widget(),
         )
     });
     let preview = panel
@@ -224,15 +226,18 @@ fn panel_body(panel: Panel, actions: &PanelActions, compact: bool, cx: &App) -> 
             .then(|| ts!("summary.prompt_back")),
     ];
     kids!(
-        v_flex().id_dbg("rewind-panel").w_full().gap_3(),
-        div().w_full().text_body(compact, cx).child(summary(&panel)),
+        vstack().id_dbg("rewind-panel").fill_width().gap(12.0),
+        block()
+            .fill_width()
+            .text_body(compact, cx)
+            .child(summary(&panel)),
         ..choices,
         ..preview,
-        v_flex()
-            .gap_1()
+        vstack()
+            .gap(4.0)
             .children(notes.into_iter().flatten().map(note))
     )
-    .into_any_element()
+    .widget()
 }
 
 fn choice_row(
@@ -242,60 +247,58 @@ fn choice_row(
     count: usize,
     select: SelectHandler,
     compact: bool,
-    cx: &App,
-) -> Radio {
+    cx: &ClientUi,
+) -> crate::scene::Block {
     let ring = if checked {
         cx.theme().primary
     } else {
         cx.theme().border
     };
-    let indicator = div()
-        .size(px(14.))
-        .flex_none()
-        .rounded_full()
-        .border_1()
+    let indicator = block()
+        .size(14.)
+        .fixed()
+        .pill()
+        .border(1.)
         .border_color(ring)
         .center()
-        .child_if(checked, || div().size(px(6.)).rounded_full().bg(ring));
-    Radio::new(ss!("rewind-option-{mode:?}"))
+        .child_if(checked, || block().size(6.).pill().background(ring));
+    block()
+        .role(fuju::Role::RadioButton)
+        .id(ss!("rewind-option-{mode:?}"))
         .checked(checked)
         .set_position(index + 1, count)
-        .accessibility_label(mode_label(mode))
-        .on_change(move |chosen, _, window, cx| {
-            if chosen {
-                select(mode, window, cx);
-            }
-        })
+        .aria_label(mode_label(mode))
+        .on_activate(move |_, window, cx| select(mode, window, cx))
         .dbg(format!("rewind-option-{mode:?}"))
-        .w_full()
-        .cursor_pointer()
-        .rounded(crate::material::radius_button(cx))
-        .px_2()
-        .py(if compact { px(8.) } else { px(4.) })
-        .hover(|row| row.bg(cx.theme().muted))
+        .fill_width()
+        .pointer()
+        .round(crate::material::radius_button(cx))
+        .pad_x(8.0)
+        .pad_y(if compact { 8. } else { 4. })
+        .hover(|row| row.background(cx.theme().muted))
         .child(kids!(
-            h_flex().gap_2().items_center().text_body(compact, cx),
+            hstack().gap(8.0).items_center().text_body(compact, cx),
             indicator,
             fade_text(mode_label(mode))
         ))
 }
 
-fn line_counts(insertions: Option<u64>, deletions: Option<u64>, cx: &App) -> Option<AnyElement> {
+fn line_counts(insertions: Option<u64>, deletions: Option<u64>, cx: &ClientUi) -> Option<Widget> {
     (insertions.is_some() || deletions.is_some()).then(|| {
         kids!(
-            h_flex().gap_1().flex_none().text_xs_tok(cx),
+            hstack().gap(4.0).fixed().text_xs_tok(cx),
             ..insertions.map(|count| {
-                div()
-                    .text_color(cx.theme().success_foreground)
+                block()
+                    .ink(cx.theme().success_foreground)
                     .child(format!("+{count}"))
             }),
             ..deletions.map(|count| {
-                div()
-                    .text_color(cx.theme().danger_foreground)
+                block()
+                    .ink(cx.theme().danger_foreground)
                     .child(format!("−{count}"))
             })
         )
-        .into_any_element()
+        .widget()
     })
 }
 
@@ -315,13 +318,13 @@ fn conflict_label(kind: RewindConflictKind) -> String {
     .into_owned()
 }
 
-fn path_list(rows: Vec<AnyElement>, id: &'static str) -> impl gpui::IntoElement {
-    div()
+fn path_list(rows: Vec<Widget>, id: &'static str) -> impl crate::scene::IntoWidget {
+    block()
         .id(id)
-        .w_full()
-        .max_h(px(LIST_MAX_HEIGHT))
+        .fill_width()
+        .max_height(LIST_MAX_HEIGHT)
         .overflow_y_scroll_area()
-        .child(v_flex().w_full().gap_0p5().children(rows))
+        .child(vstack().fill_width().gap(2.0).children(rows))
 }
 
 fn preview_block(
@@ -329,36 +332,36 @@ fn preview_block(
     harness: &str,
     expanded: bool,
     actions: &PanelActions,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     let muted = cx.theme().muted_foreground;
     let xs = &cx.theme().tokens.typography.xs;
     let mono = cx.theme().mono_font_family.clone();
     match preview {
         PreviewState::Checking => kids!(
-            h_flex()
-                .gap_2()
+            hstack()
+                .gap(8.0)
                 .items_center()
                 .dbg("rewind-preview-checking")
                 .text_token(xs)
-                .text_color(muted),
+                .ink(muted),
             crate::widgets::Spinner::new().xsmall().color(muted),
             fade_text(t!("preview.checking"))
         )
-        .into_any_element(),
-        PreviewState::Refused(failure) => div()
+        .widget(),
+        PreviewState::Refused(failure) => block()
             .text_token(xs)
-            .text_color(cx.theme().warning_foreground)
+            .ink(cx.theme().warning_foreground)
             .child(t!(
                 "preview.unavailable",
                 reason = super::dividers::rewind_reason(failure, harness)
             ))
-            .into_any_element(),
-        PreviewState::Failed(error) => div()
+            .widget(),
+        PreviewState::Failed(error) => block()
             .text_token(xs)
-            .text_color(cx.theme().warning_foreground)
+            .ink(cx.theme().warning_foreground)
             .child(t!("preview.unavailable", reason = error))
-            .into_any_element(),
+            .widget(),
         PreviewState::Ready(preview) => {
             let files = &preview.files;
             let summary = (!files.files.is_empty()).then(|| {
@@ -371,11 +374,11 @@ fn preview_block(
                     } else {
                         ts!("preview.show_files")
                     })
-                    .on_click(clone_move!(toggle = actions.toggle_files => move |_, window, cx| toggle(window, cx)));
+                    .on_activate(clone_move!(toggle = actions.toggle_files => move |_, window, cx| toggle(window, cx)));
                 kids!(
-                    h_flex()
-                        .w_full()
-                        .gap_2()
+                    hstack()
+                        .fill_width()
+                        .gap(8.0)
                         .items_center()
                         .dbg("rewind-preview-files")
                         .text_token(xs),
@@ -396,17 +399,17 @@ fn preview_block(
                         .iter()
                         .map(|file| {
                             kids!(
-                                h_flex().w_full().gap_2().text_token(xs),
-                                div()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .overflow_hidden()
+                                hstack().fill_width().gap(8.0).text_token(xs),
+                                block()
+                                    .min_width(0.0)
+                                    .grow()
+                                    .clip()
                                     .font_family(mono.clone())
-                                    .text_color(muted)
+                                    .ink(muted)
                                     .child(fade_text(file.path.clone())),
                                 ..line_counts(file.insertions, file.deletions, cx)
                             )
-                            .into_any_element()
+                            .widget()
                         })
                         .collect(),
                     "rewind-preview-file-list",
@@ -414,10 +417,13 @@ fn preview_block(
             });
             let conflicts = (!preview.conflicts.is_empty()).then(|| {
                 kids!(
-                    v_flex().w_full().gap_0p5().dbg("rewind-preview-conflicts"),
-                    div()
+                    vstack()
+                        .fill_width()
+                        .gap(2.0)
+                        .dbg("rewind-preview-conflicts"),
+                    block()
                         .text_token(xs)
-                        .text_color(cx.theme().warning_foreground)
+                        .ink(cx.theme().warning_foreground)
                         .child(fade_text(counted(
                             "rewind.preview.conflicts_one",
                             "rewind.preview.conflicts",
@@ -429,19 +435,19 @@ fn preview_block(
                             .iter()
                             .map(|conflict| {
                                 kids!(
-                                    h_flex().w_full().gap_2().text_token(xs),
-                                    div()
-                                        .min_w_0()
-                                        .flex_1()
-                                        .overflow_hidden()
+                                    hstack().fill_width().gap(8.0).text_token(xs),
+                                    block()
+                                        .min_width(0.0)
+                                        .grow()
+                                        .clip()
                                         .font_family(mono.clone())
                                         .child(fade_text(conflict.path.clone())),
-                                    div()
-                                        .flex_none()
-                                        .text_color(muted)
+                                    block()
+                                        .fixed()
+                                        .ink(muted)
                                         .child(fade_text(conflict_label(conflict.kind)))
                                 )
-                                .into_any_element()
+                                .widget()
                             })
                             .collect(),
                         "rewind-preview-conflict-list",
@@ -449,20 +455,20 @@ fn preview_block(
                 )
             });
             let skipped = (files.skipped_links > 0).then(|| {
-                div().text_token(xs).text_color(muted).child(counted(
+                block().text_token(xs).ink(muted).child(counted(
                     "rewind.preview.skipped_links_one",
                     "rewind.preview.skipped_links",
                     files.skipped_links as usize,
                 ))
             });
             kids!(
-                v_flex().w_full().gap_1(),
+                vstack().fill_width().gap(4.0),
                 ..summary,
                 ..list,
                 ..conflicts,
                 ..skipped
             )
-            .into_any_element()
+            .widget()
         }
     }
 }
@@ -481,8 +487,8 @@ pub(crate) fn rewound_divider(
     undo: Option<DividerUndo>,
     (harness, writer): (String, String),
     motion: &crate::motion::owned::Owned,
-    cx: &App,
-) -> AnyElement {
+    cx: &ClientUi,
+) -> Widget {
     let EntryContent::Rewound(rewound) = &entry.content else {
         unreachable!("a rewound divider is drawn for a rewind the harness made");
     };
@@ -502,10 +508,10 @@ pub(crate) fn rewound_divider(
             Button::new(ss!("rewound-toggle-{key}"))
                 .motion(&motion)
                 .ghost_sm()
-                .h_auto()
-                .min_h_6()
-                .min_w_0()
-                .flex_shrink_1()
+                .height(crate::scene::Length::Auto)
+                .min_height(24.0)
+                .min_width(0.0)
+                .flex_shrink(1.)
                 .aria_expanded(expanded)
                 .text_xs_tok(cx)
                 .icon(
@@ -516,19 +522,19 @@ pub(crate) fn rewound_divider(
                         window,
                         cx,
                     )
-                    .text_color(tint),
+                    .ink(tint),
                 )
-                .child(div().min_w_0().text_color(tint).child(label.clone()))
-                .on_click(clone_move!(on_toggle => move |_, window, cx| on_toggle(window, cx)))
+                .child(block().min_width(0.0).ink(tint).child(label.clone()))
+                .on_activate(clone_move!(on_toggle => move |_, window, cx| on_toggle(window, cx)))
                 .dbg(format!("rewound-toggle-{key}"))
-                .into_any_element()
+                .widget()
         } else {
-            div()
-                .min_w_0()
+            block()
+                .min_width(0.0)
                 .text_xs_tok(cx)
-                .text_color(tint)
+                .ink(tint)
                 .child(label.clone())
-                .into_any_element()
+                .widget()
         };
         let undo_button = |on_undo: &Handler| {
             Button::new(ss!("rewound-undo-{key}"))
@@ -539,8 +545,8 @@ pub(crate) fn rewound_divider(
                 } else {
                     ts!("undo")
                 })
-                .on_click(clone_move!(on_undo => move |_, window, cx| on_undo(window, cx)))
-                .debug_selector({
+                .on_activate(clone_move!(on_undo => move |_, window, cx| on_undo(window, cx)))
+                .test_id({
                     let selector = if branch {
                         format!("rewound-return-{key}")
                     } else {
@@ -548,47 +554,47 @@ pub(crate) fn rewound_divider(
                     };
                     move || selector
                 })
-                .into_any_element()
+                .widget()
         };
         let undo = undo.as_ref().map(|undo| match undo {
             DividerUndo::Available(on_undo) => undo_button(on_undo),
             DividerUndo::Failed(failure, on_undo) => kids!(
-                h_flex().min_w_0().gap_2().items_center(),
+                hstack().min_width(0.0).gap(8.0).items_center(),
                 super::notices::rewind_failure(&key, failure.clone(), cx),
                 ..on_undo.as_ref().map(undo_button)
             )
-            .into_any_element(),
+            .widget(),
             DividerUndo::OpenBranch(on_open) => Button::new(ss!("rewound-open-branch-{key}"))
                 .text()
                 .xsmall()
                 .label(t!("open_branch"))
-                .on_click(clone_move!(on_open => move |_, window, cx| on_open(window, cx)))
+                .on_activate(clone_move!(on_open => move |_, window, cx| on_open(window, cx)))
                 .dbg(format!("rewound-open-branch-{key}"))
-                .into_any_element(),
-            DividerUndo::InProgress => div()
+                .widget(),
+            DividerUndo::InProgress => block()
                 .text_xs_tok(cx)
                 .muted_fg(cx)
                 .child(fade_text(t!("undoing")))
-                .into_any_element(),
+                .widget(),
         });
         let row = kids!(
-            h_flex()
+            hstack()
                 .id(ss!("rewound-{key}"))
                 .dbg(format!("rewound-{key}"))
-                .w_full()
+                .fill_width()
                 .flex_wrap()
                 .items_center()
                 .justify_center()
-                .gap_1p5(),
-            div()
-                .flex_none()
+                .gap(6.0),
+            block()
+                .fixed()
                 .text_xs_tok(cx)
-                .text_color(tint)
+                .ink(tint)
                 .child(Icon::new(IconName::Undo2)),
             label_element
         )
         .when_some(undo, |row, undo| {
-            kids!(row, div().text_xs_tok(cx).muted_fg(cx).child("·"), undo)
+            kids!(row, block().text_xs_tok(cx).muted_fg(cx).child("·"), undo)
         });
         let body = motion.fold_if(
             format!("rewound-fold-{key}"),
@@ -597,38 +603,38 @@ pub(crate) fn rewound_divider(
             cx,
             |_, cx| removed_turns(&key, &rewound, &writer, cx),
         );
-        kids!(v_flex().w_full().gap_1(), row, ..body).into_any_element()
+        kids!(vstack().fill_width().gap(4.0), row, ..body).widget()
     })
-    .into_any_element()
+    .widget()
 }
 
-fn removed_turns(key: &str, rewound: &Rewound, mut writer: &str, cx: &App) -> AnyElement {
+fn removed_turns(key: &str, rewound: &Rewound, mut writer: &str, cx: &ClientUi) -> Widget {
     let muted = cx.theme().muted_foreground;
-    let mut rows: Vec<AnyElement> = Vec::new();
+    let mut rows: Vec<Widget> = Vec::new();
     let mut work = 0usize;
-    let flush = |work: &mut usize, rows: &mut Vec<AnyElement>| {
+    let flush = |work: &mut usize, rows: &mut Vec<Widget>| {
         if *work > 0 {
             rows.push(
-                div()
+                block()
                     .text_xs_tok(cx)
-                    .text_color(muted)
+                    .ink(muted)
                     .child(if *work == 1 {
                         tr_s!("chat.work_log_tool_one")
                     } else {
                         tr_s!("chat.work_log_tools", count = work)
                     })
-                    .into_any_element(),
+                    .widget(),
             );
             *work = 0;
         }
     };
     let said = |who: String, text: &str| {
         kids!(
-            v_flex().w_full().gap_0p5(),
-            div().text_xs_tok(cx).text_color(muted).child(who),
-            if !text.is_empty() => div().w_full().text_body(false, cx).child(text.to_owned())
+            vstack().fill_width().gap(2.0),
+            block().text_xs_tok(cx).ink(muted).child(who),
+            if !text.is_empty() => block().fill_width().text_body(false, cx).child(text.to_owned())
         )
-        .into_any_element()
+        .widget()
     };
     for entry in &rewound.removed {
         if let Some(notice @ HostNotice::HandOver { note, .. }) = &user_notice(&entry.content) {
@@ -669,16 +675,15 @@ fn removed_turns(key: &str, rewound: &Rewound, mut writer: &str, cx: &App) -> An
     }
     flush(&mut work, &mut rows);
     crate::material::card(cx)
-        .w_full()
-        .block_mouse_except_scroll()
+        .fill_width()
         .child(
-            div()
+            block()
                 .id(ss!("rewound-removed-{key}"))
                 .dbg(format!("rewound-removed-{key}"))
-                .w_full()
-                .max_h(px(REMOVED_MAX_HEIGHT))
+                .fill_width()
+                .max_height(REMOVED_MAX_HEIGHT)
                 .overflow_y_scroll_area()
-                .child(v_flex().w_full().gap_3().opacity(0.8).children(rows)),
+                .child(vstack().fill_width().gap(12.0).opacity(0.8).children(rows)),
         )
-        .into_any_element()
+        .widget()
 }

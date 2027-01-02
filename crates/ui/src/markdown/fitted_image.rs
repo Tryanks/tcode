@@ -1,50 +1,44 @@
 use crate::motion::STEP;
+use crate::scene::{Control, fraction};
+use crate::session::WeakModel;
 use crate::ui_prelude::*;
-use gpui::{
-    AvailableSpace, Bounds, Element, GlobalElementId, ImageSource, InspectorElementId, LayoutId,
-    ObjectFit, Size, Style, StyledImage as _, WeakEntity, img, relative, size,
-};
+use fuju::{Interpolate, Size};
 
 use super::state::MarkdownState;
 use crate::motion::GlideState;
 
-pub(super) const MAX_HEIGHT: Pixels = px(720.);
-const MIN_SIDE: Pixels = px(15.);
-const UNPREVIEWED: Size<Pixels> = Size {
-    width: px(120.),
-    height: px(80.),
+pub(super) const MAX_HEIGHT: f32 = 720.;
+const MIN_SIDE: f32 = 15.;
+const UNPREVIEWED: Size = Size {
+    width: 120.,
+    height: 80.,
 };
 
 pub(super) struct FittedImage<E> {
-    source: ImageSource,
-    image: Option<E>,
-    owner: WeakEntity<MarkdownState>,
+    source: crate::scene::PictureSource,
+    image: E,
+    owner: WeakModel<MarkdownState>,
     path: String,
     revision: usize,
-    previous_size: Option<Size<Pixels>>,
+    previous_size: Option<Size>,
     glide: GlideState,
     motion: crate::motion::owned::Owned,
 }
 
-pub(super) struct FittedLayout {
-    intrinsic: Size<Pixels>,
-    arrived: f32,
-}
-
-impl<E: IntoElement + Styled + 'static> FittedImage<E> {
+impl<E: IntoWidget + Decorate + 'static> FittedImage<E> {
     pub(super) fn new(
-        source: ImageSource,
+        source: crate::scene::PictureSource,
         image: E,
-        owner: &Entity<MarkdownState>,
+        owner: &Model<MarkdownState>,
         path: String,
-        cx: &App,
+        cx: &ClientUi,
     ) -> Self {
         let (revision, previous_size) = owner.read(cx).image_layout(&path);
         let glide = owner.read(cx).glide(&path);
         let motion = owner.read(cx).motion();
         Self {
             source,
-            image: Some(image),
+            image,
             owner: owner.downgrade(),
             path,
             revision,
@@ -55,26 +49,11 @@ impl<E: IntoElement + Styled + 'static> FittedImage<E> {
     }
 }
 
-impl<E: IntoElement + Styled + 'static> Element for FittedImage<E> {
-    crate::element_head!(FittedLayout, Option<AnyElement>);
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, Self::RequestLayoutState) {
-        let intrinsic = img(self.source.clone())
-            .object_fit(ObjectFit::Contain)
-            .with_fallback(|| {
-                div()
-                    .w(UNPREVIEWED.width)
-                    .h(UNPREVIEWED.height)
-                    .into_any_element()
-            })
-            .into_any_element()
-            .layout_as_root(AvailableSpace::min_size(), window, cx);
+impl<E: IntoWidget + Decorate + 'static> Control for FittedImage<E> {
+    fn compose(self, window: &mut Surface, cx: &mut ClientUi) -> impl IntoWidget {
+        let intrinsic = crate::motion::image_load(&self.source, window, cx)
+            .size()
+            .unwrap_or(UNPREVIEWED);
         if self.previous_size != Some(intrinsic) {
             let owner = self.owner.clone();
             let path = self.path.clone();
@@ -93,80 +72,47 @@ impl<E: IntoElement + Styled + 'static> Element for FittedImage<E> {
             window,
             cx,
         );
-        let shows = crate::motion::size_key(intrinsic);
-        let glide = self.glide.clone();
-        let mut style = Style::default();
-        style.max_size.width = relative(1.).into();
-        let layout_id = window.request_measured_layout(
-            style,
-            move |known_dimensions, available_space, _, cx| {
-                let available_width = known_dimensions.width.or(match available_space.width {
-                    AvailableSpace::Definite(width) => Some(width),
-                    AvailableSpace::MinContent | AvailableSpace::MaxContent => None,
-                });
-                glide.toward(shows, fit(intrinsic, available_width), cx)
-            },
-        );
-        (layout_id, FittedLayout { intrinsic, arrived })
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        layout: &mut Self::RequestLayoutState,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Self::PrepaintState {
-        self.glide.painted_at(bounds.size, window);
-        let fitted = if self.glide.moving(cx.background_executor().now()) {
-            bounds.size
-        } else {
-            fit(layout.intrinsic, Some(bounds.size.width))
-        };
-        let mut image = self
-            .image
-            .take()?
-            .w(fitted.width)
-            .h(fitted.height)
-            .opacity(layout.arrived)
-            .into_any_element();
-        image.prepaint_as_root(
-            bounds.origin,
-            size(
-                AvailableSpace::Definite(fitted.width),
-                AvailableSpace::Definite(fitted.height),
-            ),
-            window,
-            cx,
-        );
-        Some(image)
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut Self::RequestLayoutState,
-        image: &mut Self::PrepaintState,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        if let Some(image) = image {
-            image.paint(window, cx);
-        }
+        let run = self.glide.start(crate::motion::size_key(intrinsic), cx);
+        block()
+            .max_width(fraction(1.))
+            .layout_children(Fit { intrinsic, run })
+            .child(self.image.opacity(arrived))
+            .widget()
+            .positioned(move |at, window, _| self.glide.painted_at(at.bounds().size(), window))
     }
 }
 
-pub(super) fn fit(intrinsic: Size<Pixels>, available_width: Option<Pixels>) -> Size<Pixels> {
-    if intrinsic.width <= Pixels::ZERO || intrinsic.height <= Pixels::ZERO {
+struct Fit {
+    intrinsic: Size,
+    run: Option<(Size, f32)>,
+}
+impl fuju::Element for Fit {
+    fn layout(&mut self, limits: fuju::Limits, children: &mut fuju::LayoutChildren) -> Size {
+        let natural = fit(self.intrinsic, Some(limits.max.width));
+        let shown = limits.constrain(
+            self.run
+                .map_or(natural, |(from, p)| from.interpolate(natural, p)),
+        );
+        let fitted = if self.run.is_some() {
+            shown
+        } else {
+            fit(self.intrinsic, Some(shown.width))
+        };
+        if !children.is_empty() {
+            children.measure(0, fuju::Limits::tight(fitted));
+            children.place(0, fitted.into());
+        }
+        shown
+    }
+}
+
+pub(super) fn fit(intrinsic: Size, available_width: Option<f32>) -> Size {
+    if intrinsic.width <= 0.0 || intrinsic.height <= 0.0 {
         return fit(UNPREVIEWED, available_width);
     }
     let ratio = intrinsic.height / intrinsic.width;
     let width = available_width
         .map_or(intrinsic.width, |available| intrinsic.width.min(available))
         .min(MAX_HEIGHT / ratio);
-    size(width.max(MIN_SIDE), (width * ratio).max(MIN_SIDE))
+    fuju::Size::new(width.max(MIN_SIDE), (width * ratio).max(MIN_SIDE))
 }

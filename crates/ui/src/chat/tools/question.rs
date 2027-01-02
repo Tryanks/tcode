@@ -1,8 +1,8 @@
 use crate::ui_prelude::*;
 use std::path::Path;
 
+use crate::scene::Decorate as _;
 use agent::{AskedQuestion, ToolFamily};
-use gpui_base::StyledExt as _;
 
 use super::window::{Argument, Chip, Header, Verb};
 use super::{Call, ToolCtx, ToolView, copy_pairs};
@@ -30,37 +30,37 @@ impl ToolView for Ask<'_> {
             )
     }
 
-    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
+    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Widget {
         let cx = ctx.app();
         let theme = cx.theme();
         let questions = self.questions.iter().enumerate().map(|(index, question)| {
             let chosen = &question.answers;
             let options = question.options.iter().map(|choice| {
                 let picked = chosen.contains(&choice.label);
-                kids!(h_flex()
+                kids!(hstack()
                     .full_min()
-                    .gap_2()
-                    .items_start(), div().flex_none().pt_0p5().child(
+                    .gap(8.0)
+                    .items_start(), block().fixed().pad_top(2.0).child(
                             Icon::new(if picked {
                                 IconName::CircleCheck
                             } else {
                                 IconName::CircleDashed
                             })
-                            .text_color(if picked {
+                            .ink(if picked {
                                 theme.success_foreground
                             } else {
                                 theme.muted_foreground
                             }),
-                        ), kids!(v_flex()
-                            .min_w_0(), div()
-                                    .text_color(if picked {
+                        ), kids!(vstack()
+                            .min_width(0.0), block()
+                                    .ink(if picked {
                                         theme.foreground
                                     } else {
                                         theme.muted_foreground
                                     })
                                     .when(picked, |label| label.font_medium())
-                                    .child(choice.label.clone()), if !choice.description.is_empty() => div()
-                                        .text_color(theme.muted_foreground)
+                                    .child(choice.label.clone()), if !choice.description.is_empty() => block()
+                                        .ink(theme.muted_foreground)
                                         .whitespace_normal()
                                         .child(choice.description.clone())))
             });
@@ -71,26 +71,26 @@ impl ToolView for Ask<'_> {
                     .any(|choice| &choice.label == *answer)
             });
             let selector = format!("tool-question-{}-{index}", call.id());
-            kids!(v_flex()
+            kids!(vstack()
                 .full_min()
-                .gap_1()
-                .dbg(selector), div()
+                .gap(4.0)
+                .dbg(selector), block()
                         .font_medium()
-                        .text_color(theme.foreground)
+                        .ink(theme.foreground)
                         .whitespace_normal()
                         .child(question.question.clone()), ..options, ..typed.map(|answer| {
-                    div()
-                        .text_color(theme.foreground)
+                    block()
+                        .ink(theme.foreground)
                         .child(tr!("tools.answered", answer = answer))
                 }))
-                .into_any_element()
+                .widget()
         });
-        let questions = v_flex()
+        let questions = vstack()
             .full_min()
-            .gap_3()
+            .gap(12.0)
             .text_secondary(false, cx)
             .children(questions)
-            .into_any_element();
+            .widget();
         let raw = call
             .output
             .filter(|output| !output.trim().is_empty())

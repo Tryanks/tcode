@@ -36,13 +36,13 @@ impl ToolView for Fetch<'_> {
         Header::new(IconName::Globe, Verb("fetch")).argument(Argument::plain(self.url))
     }
 
-    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
+    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Widget {
         let prompt = self
             .prompt
             .filter(|prompt| !prompt.is_empty())
             .map(|prompt| {
                 let text = bounded_text(call.entry, "prompt", prompt, false, Bound::HEAD, ctx);
-                section(&tr!("tools.prompt"), text, ctx.app()).into_any_element()
+                section(&tr!("tools.prompt"), text, ctx.app()).widget()
             });
         let output = output_section(call, Bound::HEAD, ctx);
         super::body(prompt.into_iter().chain(output))
@@ -73,7 +73,7 @@ impl ToolView for Search<'_> {
         search_item_header(self.query).chip(count)
     }
 
-    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> AnyElement {
+    fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Widget {
         if call.status == agent::ItemStatus::Failed || self.links.is_empty() {
             return super::body(output_section(call, Bound::HEAD, ctx));
         }
@@ -94,38 +94,38 @@ impl ToolView for Search<'_> {
                 link.title.clone()
             };
             kids!(
-                h_flex()
-                    .id(SharedString::from(selector.clone()))
+                hstack()
+                    .id(SmolStr::from(selector.clone()))
                     .dbg(selector)
                     .full_min()
-                    .gap_2()
-                    .px_1()
-                    .rounded(crate::material::radius_chip(cx))
-                    .cursor_pointer()
-                    .hover(move |row| row.bg(accent))
+                    .gap(8.0)
+                    .pad_x(4.0)
+                    .round(crate::material::radius_chip(cx))
+                    .pointer()
+                    .hover(move |row| row.background(accent))
                     .text_secondary(false, cx),
-                div()
+                block()
                     .clip_min()
-                    .text_color(theme.foreground.opacity(0.85))
+                    .ink(theme.foreground.opacity(0.85))
                     .child(fade_text(title)),
-                div()
-                    .flex_none()
-                    .max_w(px(220.))
-                    .overflow_hidden()
+                block()
+                    .fixed()
+                    .max_width(220.)
+                    .clip()
                     .child(fade_text(host))
             )
-            .on_click(move |_, _, cx| cx.open_url(&url))
+            .on_activate(move |_, _, cx| cx.open_url(&url))
             .context_menu(move |menu, _, _| {
                 menu.menu(tr_s!("chat.open"), OpenUrl(menu_url.clone()))
                     .menu(tr_s!("tools.copy_url"), CopyText(menu_url.clone()))
             })
-            .into_any_element()
+            .widget()
         });
-        let list = v_flex()
+        let list = vstack()
             .full_min()
             .dbg(format!("tool-links-{}", call.id()))
             .children(rows)
-            .into_any_element();
+            .widget();
         let raw = call
             .output
             .filter(|output| !output.trim().is_empty())

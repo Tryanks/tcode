@@ -1,7 +1,8 @@
 use super::*;
 use crate::test_client::ScriptedHost;
+use crate::test_frames::Driver;
 use crate::test_frames::{click, click_draw, draw, draw_settled, resize};
-use gpui::{Modifiers, TestAppContext, VisualTestContext};
+use fuju::Modifiers;
 use tcode_core::provider_status::ProviderAuth;
 use tcode_core::settings::{ProviderProfile, ProviderSettings};
 use tcode_protocol::{
@@ -12,7 +13,7 @@ fn host_with(
     settings: Settings,
     providers: ProvidersStatus,
     sessions: Vec<tcode_core::project::SessionMeta>,
-    cx: &mut TestAppContext,
+    cx: &mut Driver,
 ) -> ScriptedHost {
     seeded(ScriptedHost::local(cx), settings, providers, sessions, cx)
 }
@@ -22,7 +23,7 @@ fn seeded(
     settings: Settings,
     providers: ProvidersStatus,
     sessions: Vec<tcode_core::project::SessionMeta>,
-    cx: &mut TestAppContext,
+    cx: &mut Driver,
 ) -> ScriptedHost {
     host.push(Topic::Settings, ServerEvent::SettingsSnapshot(settings));
     host.push(
@@ -30,8 +31,8 @@ fn seeded(
         ServerEvent::ProvidersReplaced(Box::new(providers)),
     );
     host.seed_index(Vec::new(), sessions);
-    cx.run_until_parked();
-    cx.run_until_parked();
+    cx.flush();
+    cx.flush();
     host
 }
 
@@ -48,25 +49,24 @@ fn sent_patches(host: &ScriptedHost) -> Vec<(String, ProfileSettingsPatch)> {
 fn open<'a>(
     host: &ScriptedHost,
     harness: HarnessId,
-    cx: &'a mut TestAppContext,
-) -> (Entity<HarnessDialog>, &'a mut VisualTestContext) {
+    cx: &'a mut Driver,
+) -> (Model<HarnessDialog>, &'a mut Driver) {
     let store = host.store.clone();
-    let (dialog, cx) =
-        cx.add_window_view(|window, cx| HarnessDialog::new(store, harness, true, window, cx));
+    let (dialog, cx) = cx.mount(|window, cx| HarnessDialog::new(store, harness, true, window, cx));
     resize(cx, 900., 2400.);
     draw(cx);
     (dialog, cx)
 }
 
-fn retype(cx: &mut VisualTestContext, field: &'static str, text: &str) {
-    let bounds = cx.debug_bounds(field).expect(field);
-    cx.simulate_click(bounds.center(), Modifiers::default());
-    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+fn retype(cx: &mut Driver, field: &'static str, text: &str) {
+    let bounds = cx.bounds(field).expect(field);
+    cx.click_at(bounds.center(), Modifiers::default());
+    cx.keys(if cfg!(target_os = "macos") {
         "cmd-a"
     } else {
         "ctrl-a"
     });
-    cx.simulate_input(text);
+    cx.type_text(text);
 }
 
 fn ready(email: Option<&str>, label: Option<&str>) -> ProviderSnapshot {
@@ -148,8 +148,9 @@ fn settings_and_status() -> (Settings, ProvidersStatus) {
     (settings, status)
 }
 
-#[gpui::test]
-fn sections_follow_the_harness_description(cx: &mut TestAppContext) {
+#[test]
+fn sections_follow_the_harness_description() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (settings, status) = settings_and_status();
     let host = host_with(settings, status, Vec::new(), cx);
@@ -215,13 +216,13 @@ fn sections_follow_the_harness_description(cx: &mut TestAppContext) {
         let (_dialog, cx) = open(&host, harness.clone(), cx);
         for selector in present {
             assert!(
-                cx.debug_bounds(selector).is_some(),
+                cx.bounds(selector).is_some(),
                 "{harness:?} must show {selector}"
             );
         }
         for selector in absent {
             assert!(
-                cx.debug_bounds(selector).is_none(),
+                cx.bounds(selector).is_none(),
                 "{harness:?} must not show {selector}"
             );
         }
@@ -267,8 +268,9 @@ fn model(id: &str) -> agent::ModelSpec {
     }
 }
 
-#[gpui::test]
-fn model_switches_edit_the_default_account_and_each_profile_separately(cx: &mut TestAppContext) {
+#[test]
+fn model_switches_edit_the_default_account_and_each_profile_separately() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (mut settings, mut status) = settings_and_status();
     let kind = ProviderKind::ClaudeCode;
@@ -286,8 +288,8 @@ fn model_switches_edit_the_default_account_and_each_profile_separately(cx: &mut 
     let (_, cx) = open(&host, HarnessId::Native(kind), cx);
     click(cx, "model-shown-0");
     click(cx, "harness-account-claude");
-    assert!(cx.debug_bounds("harness-field-Name").is_some());
-    assert!(cx.debug_bounds("harness-models").is_none());
+    assert!(cx.bounds("harness-field-Name").is_some());
+    assert!(cx.bounds("harness-models").is_none());
     click(cx, "harness-back");
     click(cx, "harness-account-work");
     click(cx, "model-shown-0");
@@ -295,8 +297,8 @@ fn model_switches_edit_the_default_account_and_each_profile_separately(cx: &mut 
     click(cx, "harness-account-gateway");
     click(cx, "model-shown-0");
     click_draw(cx, "harness-field-CustomModel");
-    cx.simulate_input("extra");
-    cx.simulate_keystrokes("enter");
+    cx.type_text("extra");
+    cx.keys("enter");
     draw(cx);
     assert_eq!(
         sent_patches(&host),
@@ -312,8 +314,9 @@ fn model_switches_edit_the_default_account_and_each_profile_separately(cx: &mut 
     );
 }
 
-#[gpui::test]
-fn quick_model_switches_all_reach_the_host_in_the_form_its_protocol_takes(cx: &mut TestAppContext) {
+#[test]
+fn quick_model_switches_all_reach_the_host_in_the_form_its_protocol_takes() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let kind = ProviderKind::ClaudeCode;
     let edit = |patch| Command::UpdateProfileSettings {
@@ -358,7 +361,7 @@ fn quick_model_switches_all_reach_the_host_in_the_form_its_protocol_takes(cx: &m
         let (_, cx) = open(&host, HarnessId::Native(kind), cx);
         host.drain_outgoing();
         let mut sent = Vec::new();
-        let answer = |cx: &mut VisualTestContext, sent: &mut Vec<Command>| {
+        let answer = |cx: &mut Driver, sent: &mut Vec<Command>| {
             for (id, command) in host.commands() {
                 host.ack(id, Ok(tcode_protocol::CommandResponse::Unit));
                 sent.push(command);
@@ -379,8 +382,9 @@ fn quick_model_switches_all_reach_the_host_in_the_form_its_protocol_takes(cx: &m
     }
 }
 
-#[gpui::test]
-fn an_unnamed_env_row_keeps_its_sensitivity_choice_across_a_host_refresh(cx: &mut TestAppContext) {
+#[test]
+fn an_unnamed_env_row_keeps_its_sensitivity_choice_across_a_host_refresh() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (settings, status) = settings_and_status();
     let host = host_with(settings.clone(), status, Vec::new(), cx);
@@ -391,7 +395,7 @@ fn an_unnamed_env_row_keeps_its_sensitivity_choice_across_a_host_refresh(cx: &mu
     draw_settled(cx);
     sent_patches(&host);
     retype(cx, "claude-env-name-1", "LOG_LEVEL");
-    cx.simulate_keystrokes("enter");
+    cx.keys("enter");
     draw(cx);
     assert_eq!(
         sent_patches(&host),
@@ -402,8 +406,9 @@ fn an_unnamed_env_row_keeps_its_sensitivity_choice_across_a_host_refresh(cx: &mu
     );
 }
 
-#[gpui::test]
-fn account_edits_the_host_has_not_confirmed_stay_in_the_ones_after_them(cx: &mut TestAppContext) {
+#[test]
+fn account_edits_the_host_has_not_confirmed_stay_in_the_ones_after_them() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (mut settings, status) = settings_and_status();
     settings
@@ -420,7 +425,7 @@ fn account_edits_the_host_has_not_confirmed_stay_in_the_ones_after_them(cx: &mut
         ("harness-field-CustomModel", "more"),
     ] {
         retype(cx, field, text);
-        cx.simulate_keystrokes("enter");
+        cx.keys("enter");
         draw(cx);
     }
     let custom = |models: &[&str]| {
@@ -443,8 +448,9 @@ fn account_edits_the_host_has_not_confirmed_stay_in_the_ones_after_them(cx: &mut
     );
 }
 
-#[gpui::test]
-fn an_older_host_keeps_acp_favorites_without_a_visibility_switch(cx: &mut TestAppContext) {
+#[test]
+fn an_older_host_keeps_acp_favorites_without_a_visibility_switch() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (settings, mut status) = settings_and_status();
     status
@@ -453,7 +459,7 @@ fn an_older_host_keeps_acp_favorites_without_a_visibility_switch(cx: &mut TestAp
     let host = ScriptedHost::remote_at(40, cx);
     let host = seeded(host, settings, status, Vec::new(), cx);
     let (_, cx) = open(&host, HarnessId::Acp("gemini".into()), cx);
-    assert!(cx.debug_bounds("model-shown-0").is_none());
+    assert!(cx.bounds("model-shown-0").is_none());
     host.drain_outgoing();
     click(cx, "model-fav-0");
     assert!(matches!(
@@ -464,8 +470,9 @@ fn an_older_host_keeps_acp_favorites_without_a_visibility_switch(cx: &mut TestAp
     ));
 }
 
-#[gpui::test]
-fn an_acp_model_switch_and_favorite_target_the_installed_agent(cx: &mut TestAppContext) {
+#[test]
+fn an_acp_model_switch_and_favorite_target_the_installed_agent() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (mut settings, mut status) = settings_and_status();
     settings.acp_agents.get_mut("gemini").unwrap().hidden_models =
@@ -476,7 +483,7 @@ fn an_acp_model_switch_and_favorite_target_the_installed_agent(cx: &mut TestAppC
     let host = ScriptedHost::remote_at(41, cx);
     let host = seeded(host, settings, status, Vec::new(), cx);
     let (_, cx) = open(&host, HarnessId::Acp("gemini".into()), cx);
-    assert!(cx.debug_bounds("harness-field-CustomModel").is_none());
+    assert!(cx.bounds("harness-field-CustomModel").is_none());
     host.drain_outgoing();
     click(cx, "model-shown-0");
     click(cx, "model-fav-0");
@@ -501,24 +508,26 @@ fn an_acp_model_switch_and_favorite_target_the_installed_agent(cx: &mut TestAppC
     );
 }
 
-#[gpui::test]
-fn unreadable_secrets_are_said_beside_the_variables(cx: &mut TestAppContext) {
+#[test]
+fn unreadable_secrets_are_said_beside_the_variables() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (settings, mut status) = settings_and_status();
     status.secrets_unreadable = Some("secrets.json is unreadable".into());
     let host = host_with(settings, status, Vec::new(), cx);
     let (_dialog, cx) = open(&host, HarnessId::Native(ProviderKind::Pi), cx);
-    assert!(cx.debug_bounds("harness-secrets-unreadable").is_some());
+    assert!(cx.bounds("harness-secrets-unreadable").is_some());
 }
 
-#[gpui::test]
-fn a_harness_shows_its_own_mcp_servers_and_saves_its_default_permission(cx: &mut TestAppContext) {
+#[test]
+fn a_harness_shows_its_own_mcp_servers_and_saves_its_default_permission() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (settings, status) = settings_and_status();
     let host = host_with(settings, status, Vec::new(), cx);
     host.drain_outgoing();
     let (_dialog, cx) = open(&host, HarnessId::Native(ProviderKind::ClaudeCode), cx);
-    assert!(cx.debug_bounds("harness-native-mcp").is_none());
+    assert!(cx.bounds("harness-native-mcp").is_none());
     let id = host
         .queries()
         .into_iter()
@@ -541,14 +550,14 @@ fn a_harness_shows_its_own_mcp_servers_and_saves_its_default_permission(cx: &mut
             },
         ])),
     );
-    cx.run_until_parked();
+    cx.flush();
     draw_settled(cx);
-    assert!(cx.debug_bounds("harness-native-mcp-linear").is_some());
+    assert!(cx.bounds("harness-native-mcp-linear").is_some());
 
     click_draw(cx, "harness-permission");
     draw_settled(cx);
     click_draw(cx, "harness-permission-acceptEdits");
-    cx.run_until_parked();
+    cx.flush();
     let saved = host.commands().into_iter().any(|(_, cmd)| {
         matches!(
             cmd,
@@ -560,8 +569,9 @@ fn a_harness_shows_its_own_mcp_servers_and_saves_its_default_permission(cx: &mut
     assert!(saved, "the choice reaches the host");
 }
 
-#[gpui::test]
-fn states_show_as_banners_and_a_missing_cli_as_its_install(cx: &mut TestAppContext) {
+#[test]
+fn states_show_as_banners_and_a_missing_cli_as_its_install() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (mut settings, mut status) = settings_and_status();
     settings.provider_mut(ProviderKind::ClaudeCode).enabled = false;
@@ -635,32 +645,27 @@ fn states_show_as_banners_and_a_missing_cli_as_its_install(cx: &mut TestAppConte
     ] {
         let (_dialog, cx) = open(&host, HarnessId::Native(harness), cx);
         for selector in present {
-            assert!(
-                cx.debug_bounds(selector).is_some(),
-                "{harness:?}: {selector}"
-            );
+            assert!(cx.bounds(selector).is_some(), "{harness:?}: {selector}");
         }
         for selector in absent {
-            assert!(
-                cx.debug_bounds(selector).is_none(),
-                "{harness:?}: no {selector}"
-            );
+            assert!(cx.bounds(selector).is_none(), "{harness:?}: no {selector}");
         }
     }
 }
 
-#[gpui::test]
-fn fields_are_saved_as_they_are_left(cx: &mut TestAppContext) {
+#[test]
+fn fields_are_saved_as_they_are_left() {
+    let cx = &mut crate::test_frames::Driver::new();
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     let (settings, status) = settings_and_status();
     let host = host_with(settings, status, Vec::new(), cx);
     let (_, cx) = open(&host, HarnessId::Native(ProviderKind::ClaudeCode), cx);
     sent_patches(&host);
 
-    let field = cx.debug_bounds("harness-field-Binary").unwrap();
-    cx.simulate_click(field.center(), Modifiers::default());
-    cx.simulate_input("/opt/claude");
-    cx.simulate_keystrokes("enter");
+    let field = cx.bounds("harness-field-Binary").unwrap();
+    cx.click_at(field.center(), Modifiers::default());
+    cx.type_text("/opt/claude");
+    cx.keys("enter");
     draw(cx);
 
     click_draw(cx, "harness-account-work");

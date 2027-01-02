@@ -12,9 +12,9 @@ fn cell(ch: char, width: CellWidth) -> TerminalCell {
 
 fn palette() -> TerminalPalette {
     TerminalPalette {
-        foreground: rgb(0xffffff).into(),
-        background: rgb(0x000000).into(),
-        selection: rgb(0x336699).into(),
+        foreground: fuju::Color::hex(0xffffff),
+        background: fuju::Color::hex(0x000000),
+        selection: fuju::Color::hex(0x336699),
     }
 }
 
@@ -42,9 +42,9 @@ fn shell_quotes_paths() {
 
 #[test]
 fn clipboard_shortcuts_are_platform_specific() {
-    let mods = |platform, control, shift| gpui::Modifiers {
-        platform,
-        control,
+    let mods = |platform, control, shift| fuju::Modifiers {
+        meta: platform,
+        ctrl: control,
         shift,
         ..Default::default()
     };
@@ -142,6 +142,53 @@ fn grid_paint_preserves_column_boundaries_and_style() {
             );
         }
     }
+}
+
+#[test]
+fn an_underline_includes_both_columns_of_the_last_wide_character() {
+    let state = model_with_styles(
+        vec![
+            cell('a', CellWidth::Narrow),
+            cell('中', CellWidth::Wide),
+            cell(' ', CellWidth::Spacer),
+            cell('b', CellWidth::Narrow),
+        ],
+        vec![TerminalStyle {
+            flags: CellFlags::UNDERLINE.bits(),
+            ..Default::default()
+        }],
+    );
+    let mut app = fuju::App::new(|ui| {
+        ui.element(TerminalRows {
+            grid: CellGrid {
+                width: 8.,
+                height: 18.,
+                palette: palette(),
+            },
+            data: layout_grid(&state, palette(), false, None, false, false),
+            cursor: false,
+            preedit: None,
+        })
+        .size(32., 18.);
+    });
+    let scene = app.scene();
+    let mut lines = Vec::new();
+    let mut text = Vec::new();
+    for draw in &scene.items {
+        match &draw.paint {
+            fuju::Paint::Text {
+                origin,
+                text: glyphs,
+                ..
+            } => text.push((origin.x, glyphs.as_ref())),
+            fuju::Paint::Quad { rect, .. } if rect.height == 1. => {
+                lines.push((rect.x, rect.right()))
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(text, [(0., "a中"), (24., "b")]);
+    assert_eq!(lines, [(0., 24.), (24., 32.)]);
 }
 
 #[test]

@@ -1,14 +1,3 @@
-//! Each engine's half of the page agent: installing its scripts at document
-//! start in a world of Tcode's own where the engine has one, the channel it
-//! posts through, and the native sources of a page's [`Event`]s —
-//! navigation, failed loads, new-window requests, and the console where the
-//! engine reports it itself.
-//!
-//! Gap: gpui-webview and wry expose neither script worlds, nor failed
-//! navigations, nor console events, so this reaches each engine
-//! directly; their initialization scripts and IPC handler run in the page's
-//! own world, where the page could see and spoof them.
-
 use preview_mcp::page::{self, Transport};
 
 use super::events::Event;

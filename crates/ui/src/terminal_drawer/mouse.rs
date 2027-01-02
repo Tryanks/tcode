@@ -4,12 +4,12 @@ impl TerminalDrawer {
     pub(super) fn grid_point_and_side(
         &self,
         terminal_id: u64,
-        position: gpui::Point<Pixels>,
+        position: fuju::Point,
     ) -> Option<((usize, usize), SelectionSide)> {
         let geometry = *self.grid_bounds.borrow().get(&terminal_id)?;
         Some(grid_point_and_side(
-            f32::from(position.x - geometry.bounds.left()),
-            f32::from(position.y - geometry.bounds.top()),
+            position.x - geometry.bounds.x,
+            position.y - geometry.bounds.y,
             geometry.cols,
             geometry.rows,
             geometry.cell_width,
@@ -20,13 +20,14 @@ impl TerminalDrawer {
     pub(super) fn terminal_mouse_down(
         &mut self,
         terminal_id: u64,
-        event: &MouseDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        event: &Pointer,
+        window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         self.focus_handle.focus(window, cx);
-        window.request_virtual_keyboard();
-        if event.button == MouseButton::Middle {
+        self.pointer_button = Some(event.button);
+        cx.capture_pointer();
+        if event.button == PointerButton::Middle {
             cx.stop_propagation();
         }
         let Some((point, side)) = self.grid_point_and_side(terminal_id, event.position) else {
@@ -40,10 +41,11 @@ impl TerminalDrawer {
         }
         let workspace_store = self.workspace_store.clone();
         let mut stop_propagation = false;
-        #[cfg(target_os = "linux")]
-        let primary_text = (event.button == MouseButton::Middle)
-            .then(|| cx.read_from_primary().and_then(|item| item.text()))
-            .flatten();
+        #[cfg(all(target_os = "linux", feature = "native"))]
+        let primary_text = (event.button == PointerButton::Middle
+            && cx.has_global::<fuju::native::Clipboard>())
+        .then(|| cx.global_mut::<fuju::native::Clipboard>().read_primary())
+        .flatten();
         workspace_store.read(cx).with_terminal_workspace_for(
             self.session_id.as_deref(),
             |workspace| {
@@ -64,12 +66,12 @@ impl TerminalDrawer {
                         {
                             entry.terminal.write_raw(bytes);
                         }
-                        if event.button == MouseButton::Right {
+                        if event.button == PointerButton::Secondary {
                             stop_propagation = true;
                         }
                         return;
                     }
-                    if event.button == MouseButton::Right {
+                    if event.button == PointerButton::Secondary {
                         if entry.terminal.selected_text().is_none() {
                             entry
                                 .terminal
@@ -77,8 +79,8 @@ impl TerminalDrawer {
                         }
                         return;
                     }
-                    #[cfg(target_os = "linux")]
-                    if event.button == MouseButton::Middle {
+                    #[cfg(all(target_os = "linux", feature = "native"))]
+                    if event.button == PointerButton::Middle {
                         if let Some(text) = primary_text {
                             let text =
                                 prepare_terminal_paste(&text, mode.contains(Mode::BRACKETED_PASTE));
@@ -86,10 +88,10 @@ impl TerminalDrawer {
                         }
                         return;
                     }
-                    if event.button != MouseButton::Left {
+                    if event.button != PointerButton::Primary {
                         return;
                     }
-                    if terminal_link_modifier(event.modifiers, cfg!(target_os = "macos"))
+                    if terminal_link_modifier(event.modifiers, cx.apple_keys())
                         && let Some(link) = entry.terminal.hyperlink_at(point.0, point.1)
                     {
                         self.pressed_link = Some((terminal_id, link.url));
@@ -98,12 +100,12 @@ impl TerminalDrawer {
                     let action = self.selection_drag.on_down(
                         terminal_id,
                         ScreenPoint {
-                            x: f32::from(event.position.x),
-                            y: f32::from(event.position.y),
+                            x: event.position.x,
+                            y: event.position.y,
                         },
                         point,
                         side,
-                        event.click_count,
+                        event.clicks.into(),
                         event.modifiers.shift,
                     );
                     match action {
@@ -126,21 +128,24 @@ impl TerminalDrawer {
         if stop_propagation {
             cx.stop_propagation();
         }
-        cx.notify();
+        cx.changed();
     }
 
     pub(super) fn terminal_mouse_move(
         &mut self,
         terminal_id: u64,
-        event: &MouseMoveEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
+        event: &Pointer,
+        _window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
         let Some((point, _)) = self.grid_point_and_side(terminal_id, event.position) else {
             self.hovered_link = None;
             return;
         };
-        let now = cx.background_executor().now();
+        if self.selection_drag.pressed_on(terminal_id) {
+            self.drag_selection(terminal_id, event, cx);
+        }
+        let now = cx.clock().now();
         let workspace_store = self.workspace_store.clone();
         workspace_store.read(cx).with_terminal_workspace_for(
             self.session_id.as_deref(),
@@ -158,7 +163,7 @@ impl TerminalDrawer {
                                 row: point.0,
                                 column: point.1,
                             },
-                            event.pressed_button.and_then(term_mouse_button),
+                            self.pointer_button.and_then(term_mouse_button),
                             term_modifiers(event.modifiers),
                             mode,
                         )
@@ -167,7 +172,7 @@ impl TerminalDrawer {
                     }
                     return;
                 }
-                if terminal_link_modifier(event.modifiers, cfg!(target_os = "macos")) {
+                if terminal_link_modifier(event.modifiers, cx.apple_keys()) {
                     if self
                         .last_link_hover
                         .is_none_or(|last| now - last >= Duration::from_millis(16))
@@ -184,20 +189,20 @@ impl TerminalDrawer {
             },
             cx,
         );
-        cx.notify();
+        cx.changed();
     }
 
     pub(super) fn drag_selection(
         &mut self,
         terminal_id: u64,
-        event: &MouseMoveEvent,
-        cx: &mut Context<Self>,
+        event: &Pointer,
+        cx: &mut ModelCx<Self>,
     ) {
-        if event.pressed_button != Some(MouseButton::Left) {
+        if self.pointer_button != Some(PointerButton::Primary) {
             self.end_selection_drag(terminal_id, cx);
             return;
         }
-        if terminal_link_modifier(event.modifiers, cfg!(target_os = "macos")) {
+        if terminal_link_modifier(event.modifiers, cx.apple_keys()) {
             return;
         }
         let Some(geometry) = self.grid_bounds.borrow().get(&terminal_id).copied() else {
@@ -209,8 +214,8 @@ impl TerminalDrawer {
         let action = self.selection_drag.on_move(
             terminal_id,
             ScreenPoint {
-                x: f32::from(event.position.x),
-                y: f32::from(event.position.y),
+                x: event.position.x,
+                y: event.position.y,
             },
             point,
             side,
@@ -250,28 +255,28 @@ impl TerminalDrawer {
             return;
         };
         let delta = scrolls
-            .then(|| gpui_base::AutoScroll::compute_delta(event.position.y, geometry.bounds))
+            .then(|| crate::scroll::EdgeScroll::speed(event.position.y, geometry.bounds))
             .flatten();
-        self.drag_scroll.last_drag_position = Some(event.position);
+        self.drag_scroll.pointer = Some(event.position);
         self.drag_scroll.set(delta, cx, move |delta, drawer, cx| {
             drawer.drag_scroll_tick(terminal_id, delta, cx)
         });
-        cx.notify();
+        cx.changed();
     }
 
     pub(super) fn drag_scroll_tick(
         &mut self,
         terminal_id: u64,
-        delta: Pixels,
-        cx: &mut Context<Self>,
+        delta: f32,
+        cx: &mut ModelCx<Self>,
     ) {
-        let Some(position) = self.drag_scroll.last_drag_position else {
+        let Some(position) = self.drag_scroll.pointer else {
             return;
         };
         let Some((point, side)) = self.grid_point_and_side(terminal_id, position) else {
             return;
         };
-        let lines = self.whole_lines(terminal_id, -f32::from(delta));
+        let lines = self.whole_lines(terminal_id, -delta);
         self.workspace_store.read(cx).with_terminal_workspace_for(
             self.session_id.as_deref(),
             |workspace| {
@@ -282,13 +287,13 @@ impl TerminalDrawer {
             },
             cx,
         );
-        cx.notify();
+        cx.changed();
     }
 
-    pub(super) fn end_selection_drag(&mut self, terminal_id: u64, cx: &mut Context<Self>) {
+    pub(super) fn end_selection_drag(&mut self, terminal_id: u64, cx: &mut ModelCx<Self>) {
         self.drag_scroll.stop();
         if self.selection_drag.on_up(terminal_id) {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "native"))]
             if let Some(text) = self
                 .workspace_store
                 .read(cx)
@@ -303,20 +308,23 @@ impl TerminalDrawer {
                     cx,
                 )
                 .flatten()
+                && cx.has_global::<fuju::native::Clipboard>()
             {
-                cx.write_to_primary(ClipboardItem::new_string(text));
+                cx.global_mut::<fuju::native::Clipboard>()
+                    .write_primary(text);
             }
         }
-        cx.notify();
+        cx.changed();
     }
 
     pub(super) fn terminal_mouse_up(
         &mut self,
         terminal_id: u64,
-        event: &MouseUpEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
+        event: &Pointer,
+        _window: &mut Surface,
+        cx: &mut ModelCx<Self>,
     ) {
+        self.pointer_button = None;
         let released_url = self
             .grid_point_and_side(terminal_id, event.position)
             .and_then(|(point, _side)| {
@@ -342,11 +350,8 @@ impl TerminalDrawer {
                                 {
                                     entry.terminal.write_raw(bytes);
                                 }
-                            } else if event.button == MouseButton::Left
-                                && terminal_link_modifier(
-                                    event.modifiers,
-                                    cfg!(target_os = "macos"),
-                                )
+                            } else if event.button == PointerButton::Primary
+                                && terminal_link_modifier(event.modifiers, cx.apple_keys())
                             {
                                 let released = entry
                                     .terminal

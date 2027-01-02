@@ -2,71 +2,31 @@ use crate::ui_prelude::*;
 use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 
 use crate::highlight::HighlightTheme;
-use crate::recent_cache::RecentCache;
+use crate::scene::{ImageFit, PointerButton, em};
 use crate::widgets::copy::copy_button;
 use crate::widgets::menu::ContextMenuExt as _;
-use gpui::{
-    AvailableSpace, Bounds, Display, Element, EntityId, FlexDirection, FontStyle, FontWeight,
-    Global, GlobalElementId, HighlightStyle, InspectorElementId, LayoutId, ListOffset, ListState,
-    MouseButton, ObjectFit, Style, StyledImage as _, StyledText, TextLayout, img, relative, rems,
-    size,
-};
 
 use crate::highlight;
 
 use super::{
     fitted_image::FittedImage,
-    inline::{Inline, InlineState},
-    inline_flow::{InlineCodeStyle, InlineFlow, InlineFlowItem, TextRun, image_with_actions},
+    inline::Inline,
+    inline_flow::{self, image_with_actions},
     mermaid,
-    nodes::{BlockNode, CodeBlock, ColumnumnAlign, HeldHighlights, Paragraph, Table, TextMark},
+    nodes::{BlockNode, CodeBlock, ColumnAlign, HeldHighlights, Paragraph, Table},
     selection::RunOrigin,
     state::{MarkdownState, PendingContextTarget},
     utils::list_item_prefix,
 };
 
-const BLOCK_OVERDRAW: Pixels = px(300.);
+const BLOCK_OVERDRAW: f32 = 300.;
 const CODE_LINES_PER_ITEM: usize = 32;
 const LIST_ITEMS_PER_ITEM: usize = 8;
 const TABLE_BORDER_PX: f32 = 1.;
-pub(super) const BLOCK_GAP: Pixels = px(14.);
+pub(super) const BLOCK_GAP: f32 = 14.;
 pub(super) const CODE_BLOCK_RADIUS: f32 = 12.;
 pub(super) const CODE_BLOCK_PADDING: f32 = 14.;
-type HighlightRuns = Vec<(Range<usize>, HighlightStyle)>;
 type SharedHighlightRuns = Arc<highlight::HighlightedSource>;
-type LinkRuns = Vec<(Range<usize>, super::nodes::LinkMark)>;
-type FontOverrides = Vec<(Range<usize>, SharedString)>;
-type ParagraphTextStyle = (String, LinkRuns, HighlightRuns, FontOverrides);
-type MarkRuns = (LinkRuns, HighlightRuns, FontOverrides);
-
-const CODE_MEASUREMENT_WEIGHT_LIMIT: usize = 8 * 1024 * 1024;
-#[derive(Default)]
-struct CodeMeasurement {
-    layouts: Vec<TextLayout>,
-    source_bytes: usize,
-    logical_lines: usize,
-}
-impl CodeMeasurement {
-    fn weight(&self) -> usize {
-        self.source_bytes
-            .saturating_add(self.logical_lines.saturating_mul(128))
-    }
-}
-struct CodeMeasurements(RecentCache<EntityId, Rc<RefCell<CodeMeasurement>>>);
-impl Global for CodeMeasurements {}
-impl Default for CodeMeasurements {
-    fn default() -> Self {
-        Self(RecentCache::with_weight_limit(
-            4,
-            CODE_MEASUREMENT_WEIGHT_LIMIT,
-            |_, value| value.borrow().weight(),
-        ))
-    }
-}
-pub(super) fn clear_code_measurements(owner: EntityId, cx: &mut App) {
-    cx.default_global::<CodeMeasurements>().0.remove(&owner);
-}
-
 #[derive(Clone)]
 struct RenderOptions {
     path: String,
@@ -75,7 +35,6 @@ struct RenderOptions {
     list_start: u32,
     depth: usize,
     is_last: bool,
-    measurement: Option<Rc<RefCell<CodeMeasurement>>>,
 }
 
 impl Default for RenderOptions {
@@ -87,7 +46,6 @@ impl Default for RenderOptions {
             list_start: 1,
             depth: 0,
             is_last: true,
-            measurement: None,
         }
     }
 }
@@ -101,9 +59,9 @@ impl RenderOptions {
         }
     }
 
-    fn gap(&self) -> Pixels {
+    fn gap(&self) -> f32 {
         if self.in_list || self.is_last {
-            px(0.)
+            0.
         } else {
             BLOCK_GAP
         }
@@ -193,31 +151,63 @@ pub(super) fn item_renders_alike(
 pub(super) fn render_root(
     node: Rc<BlockNode>,
     items: Rc<[RootItem]>,
-    list_state: ListState,
     heights: Rc<RefCell<ItemHeights>>,
-    state: &Entity<MarkdownState>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    state: &Model<MarkdownState>,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     if !matches!(*node, BlockNode::Root { .. }) {
         return render_block(&node, RenderOptions::default(), state, window, cx);
     }
-    if list_state.item_count() != items.len() {
-        list_state.reset(items.len());
-        heights.borrow_mut().reset(items.len());
-    }
-
-    div()
-        .id("root")
-        .w_full()
-        .child(VirtualizedBlockList {
-            root: node,
-            items,
-            list_state,
-            heights,
-            state: state.clone(),
-        })
-        .into_any_element()
+    let owner = state.clone();
+    Widget::build(move |window, cx| {
+        let heights_for_rows = heights.clone();
+        let heights_for_view = heights.clone();
+        let id = owner.id();
+        let mut body = vstack()
+            .id("root")
+            .fill_width()
+            .on_children_layout(move |rows, _, cx| {
+                let mut saved = heights_for_rows.borrow_mut();
+                if saved.heights.len() != rows.len() {
+                    return;
+                }
+                for (height, row) in saved.heights.iter_mut().zip(rows) {
+                    *height = Some(row.height);
+                }
+                if saved.update_visible() {
+                    cx.redraw(id);
+                }
+            })
+            .on_geometry(move |geometry, w, cx| {
+                if !geometry.arranged {
+                    return;
+                }
+                let mut saved = heights_for_view.borrow_mut();
+                let size = (geometry.size.width, w.scale_factor());
+                let resize = saved.width_scale.is_some_and(|old| old != size);
+                saved.width_scale = Some(size);
+                let offset = geometry.visible.y - geometry.bounds.y;
+                saved.viewport = Some(
+                    offset - BLOCK_OVERDRAW..offset + geometry.visible.height + BLOCK_OVERDRAW,
+                );
+                if resize {
+                    saved.heights.fill(None);
+                    cx.redraw(id);
+                } else if saved.update_visible() {
+                    cx.redraw(id);
+                }
+            });
+        for ix in 0..items.len() {
+            let hidden = heights.borrow().spacer(ix);
+            let row = match hidden {
+                Some(height) => block().fill_width().height(height).fixed().widget(),
+                None => render_root_item(&node, &items, ix, &owner, window, cx),
+            };
+            body = body.child(row);
+        }
+        body.widget()
+    })
 }
 
 pub(super) fn item_at(items: &[RootItem], path: &[u32], line: u32) -> usize {
@@ -255,94 +245,86 @@ pub(super) fn root_block_of(path: &str) -> Option<usize> {
 }
 
 pub(super) struct ItemHeights {
-    width: Option<Pixels>,
-    scale: f32,
-    heights: Vec<Option<Pixels>>,
+    width_scale: Option<(f32, f32)>,
+    heights: Vec<Option<f32>>,
+    viewport: Option<Range<f32>>,
+    visible: Range<usize>,
 }
 
 impl ItemHeights {
     pub(super) fn new(count: usize) -> Self {
         Self {
-            width: None,
-            scale: 0.,
+            width_scale: None,
             heights: vec![None; count],
+            viewport: None,
+            visible: 0..count,
         }
     }
-
     pub(super) fn splice(&mut self, start: usize, count: usize) {
         self.heights.truncate(start);
         self.heights.resize(count, None);
     }
-
+    pub(super) fn reset(&mut self, count: usize) {
+        *self = Self::new(count);
+    }
     pub(super) fn invalidate(&mut self, items: Range<usize>) {
         self.heights[items].fill(None);
     }
-
-    pub(super) fn reset(&mut self, count: usize) {
-        self.splice(0, count);
-    }
-
-    fn at_scale(&mut self, scale: f32) {
-        if self.scale != scale {
-            self.scale = scale;
-            self.reset(self.heights.len());
-        }
-    }
-
-    pub(super) fn total(&self) -> Pixels {
+    pub(super) fn total(&self) -> f32 {
         self.top_of(self.heights.len())
     }
-
-    pub(super) fn top_of(&self, ix: usize) -> Pixels {
-        self.heights[..ix]
+    pub(super) fn top_of(&self, ix: usize) -> f32 {
+        self.heights[..ix.min(self.heights.len())]
             .iter()
             .flatten()
-            .fold(px(0.), |sum, h| sum + *h)
+            .sum()
     }
-
-    fn offset_at(&self, y: Pixels) -> ListOffset {
-        let mut item_ix = 0;
-        let mut offset_in_item = y;
-        for height in self.heights.iter().map(|height| height.unwrap_or_default()) {
-            if offset_in_item < height || item_ix + 1 == self.heights.len() {
-                break;
+    fn spacer(&self, index: usize) -> Option<f32> {
+        if self.visible.contains(&index) {
+            None
+        } else {
+            self.heights.get(index).copied().flatten()
+        }
+    }
+    fn update_visible(&mut self) -> bool {
+        let Some(viewport) = &self.viewport else {
+            return false;
+        };
+        if self.heights.iter().any(Option::is_none) {
+            return false;
+        }
+        let (mut top, mut start, mut end) = (0., 0, 0);
+        for (index, height) in self.heights.iter().enumerate() {
+            if top <= viewport.end {
+                end = index + 1;
             }
-            offset_in_item -= height;
-            item_ix += 1;
+            top += height.unwrap_or_default();
+            if top < viewport.start {
+                start = index + 1;
+            }
         }
-        ListOffset {
-            item_ix,
-            offset_in_item,
+        let visible = start..end.max(start);
+        if self.visible == visible {
+            return false;
         }
+        self.visible = visible;
+        true
     }
-}
-
-enum RootItemLayout {
-    Measure(Rc<RefCell<CodeMeasurement>>),
-    Visible(Pixels),
 }
 
 fn render_root_item(
     root: &BlockNode,
     items: &[RootItem],
     ix: usize,
-    layout: RootItemLayout,
-    state: &Entity<MarkdownState>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    state: &Model<MarkdownState>,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let BlockNode::Root { children } = root else {
         unreachable!("the root list renders the children of a root")
     };
     let item = &items[ix];
-    let mut options = RenderOptions::default().child(item.block, item.block + 1 == children.len());
-    let width = match layout {
-        RootItemLayout::Measure(measurement) => {
-            options.measurement = Some(measurement);
-            px(0.)
-        }
-        RootItemLayout::Visible(width) => width,
-    };
+    let options = RenderOptions::default().child(item.block, item.block + 1 == children.len());
     let content = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         match (&children[item.block], item.span.clone()) {
             (BlockNode::CodeBlock(code), Some(span)) => {
@@ -367,297 +349,55 @@ fn render_root_item(
             crate::empty()
         }
     };
-    div()
-        .w_full()
-        .when(width > px(0.), |block| block.w(width))
+    block()
+        .fill_width()
+        .fixed()
         .child(content)
         .dbg(format!("markdown-block-{ix}"))
-        .into_any_element()
-}
-
-struct VirtualizedBlockList {
-    root: Rc<BlockNode>,
-    items: Rc<[RootItem]>,
-    list_state: ListState,
-    heights: Rc<RefCell<ItemHeights>>,
-    state: Entity<MarkdownState>,
-}
-
-struct ColumnLayout {
-    _items: Vec<AnyElement>,
-    item_layouts: Vec<LayoutId>,
-}
-
-impl VirtualizedBlockList {
-    fn measuring<R>(
-        &self,
-        f: impl FnOnce(&Rc<RefCell<CodeMeasurement>>, &mut App) -> R,
-        cx: &mut App,
-    ) -> R {
-        let measurement = Rc::new(RefCell::new(CodeMeasurement::default()));
-        let result = f(&measurement, cx);
-        let keep = {
-            let measurement = measurement.borrow();
-            !measurement.layouts.is_empty() && measurement.weight() <= CODE_MEASUREMENT_WEIGHT_LIMIT
-        };
-        if keep {
-            let owner = self.state.entity_id();
-            let measurements = &mut cx.default_global::<CodeMeasurements>().0;
-            measurements.remove(&owner);
-            measurements.get_or_insert_with(owner, || measurement);
-        }
-        result
-    }
-
-    fn measure_missing(&self, width: Pixels, window: &mut Window, cx: &mut App) {
-        let missing = {
-            let heights = self.heights.borrow();
-            heights
-                .heights
-                .iter()
-                .enumerate()
-                .filter_map(|(ix, height)| height.is_none().then_some(ix))
-                .collect::<Vec<_>>()
-        };
-        if missing.is_empty() {
-            return;
-        }
-        let measured = self.measuring(
-            |measurement, cx| {
-                missing
-                    .into_iter()
-                    .map(|ix| {
-                        let item = render_root_item(
-                            &self.root,
-                            &self.items,
-                            ix,
-                            RootItemLayout::Measure(measurement.clone()),
-                            &self.state,
-                            window,
-                            cx,
-                        );
-                        let mut item = div()
-                            .id(("markdown-measured-item", ix))
-                            .w_full()
-                            .child(item)
-                            .into_any_element();
-                        let size = item.layout_as_root(
-                            size(AvailableSpace::Definite(width), AvailableSpace::MinContent),
-                            window,
-                            cx,
-                        );
-                        (ix, size.height)
-                    })
-                    .collect::<Vec<_>>()
-            },
-            cx,
-        );
-        let mut heights = self.heights.borrow_mut();
-        for (ix, height) in measured {
-            heights.heights[ix] = Some(height);
-        }
-    }
-}
-
-impl Element for VirtualizedBlockList {
-    crate::element_head!(Option<ColumnLayout>, Option<AnyElement>);
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, Self::RequestLayoutState) {
-        self.heights.borrow_mut().at_scale(window.scale_factor());
-        let Some(width) = self.heights.borrow().width else {
-            let (items, item_layouts): (Vec<_>, Vec<_>) = self.measuring(
-                |measurement, cx| {
-                    (0..self.items.len())
-                        .map(|ix| {
-                            let mut item = render_root_item(
-                                &self.root,
-                                &self.items,
-                                ix,
-                                RootItemLayout::Measure(measurement.clone()),
-                                &self.state,
-                                window,
-                                cx,
-                            );
-                            let layout = item.request_layout(window, cx);
-                            (item, layout)
-                        })
-                        .unzip()
-                },
-                cx,
-            );
-            let mut style = Style {
-                display: Display::Flex,
-                flex_direction: FlexDirection::Column,
-                ..Default::default()
-            };
-            style.size.width = relative(1.).into();
-            let layout_id = window.request_layout(style, item_layouts.iter().copied(), cx);
-            return (
-                layout_id,
-                Some(ColumnLayout {
-                    _items: items,
-                    item_layouts,
-                }),
-            );
-        };
-        self.measure_missing(width, window, cx);
-        let content_height = self.heights.borrow().total();
-        let layout_id = window.request_measured_layout(
-            Style::default(),
-            move |known_dimensions, available_space, _, _| {
-                let width = known_dimensions
-                    .width
-                    .unwrap_or(match available_space.width {
-                        AvailableSpace::Definite(width) => width,
-                        AvailableSpace::MinContent | AvailableSpace::MaxContent => px(0.),
-                    });
-                size(width, content_height)
-            },
-        );
-        (layout_id, None)
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        column: &mut Self::RequestLayoutState,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Self::PrepaintState {
-        {
-            let mut heights = self.heights.borrow_mut();
-            if heights.width != Some(bounds.size.width) {
-                let resized = heights.width.is_some();
-                heights.width = Some(bounds.size.width);
-                let count = heights.heights.len();
-                heights.reset(count);
-                if let Some(column) = column {
-                    for (height, layout) in heights.heights.iter_mut().zip(&column.item_layouts) {
-                        *height = Some(window.layout_bounds(*layout).size.height);
-                    }
-                } else if resized {
-                    drop(heights);
-                    self.state.update(cx, |_, cx| cx.notify());
-                }
-            }
-        }
-
-        let visible = bounds.intersect(&window.content_mask().bounds);
-        if visible.size.width <= px(0.) || visible.size.height <= px(0.) {
-            return None;
-        }
-
-        let viewport = Bounds::from_corners(
-            gpui::point(
-                bounds.left(),
-                (visible.top() - BLOCK_OVERDRAW).max(bounds.top()),
-            ),
-            gpui::point(
-                bounds.right(),
-                (visible.bottom() + BLOCK_OVERDRAW).min(bounds.bottom()),
-            ),
-        );
-        let desired_offset = viewport.top() - bounds.top();
-        let anchor = self.heights.borrow().offset_at(desired_offset);
-        let ix = anchor.item_ix;
-        self.list_state.scroll_to(anchor);
-        if self.state.read(cx).is_selectable() {
-            self.list_state.remeasure_items(ix..ix + 1);
-        }
-
-        let root = self.root.clone();
-        let items = self.items.clone();
-        let state = self.state.clone();
-        let width = viewport.size.width;
-        let mut list = gpui::list(self.list_state.clone(), move |ix, window, cx| {
-            render_root_item(
-                &root,
-                &items,
-                ix,
-                RootItemLayout::Visible(width),
-                &state,
-                window,
-                cx,
-            )
-        })
-        .size_full()
-        .into_any_element();
-        list.layout_as_root(
-            size(
-                AvailableSpace::Definite(viewport.size.width),
-                AvailableSpace::Definite(viewport.size.height),
-            ),
-            window,
-            cx,
-        );
-        list.prepaint_at(viewport.origin, window, cx);
-        Some(list)
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut Self::RequestLayoutState,
-        list: &mut Self::PrepaintState,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        if let Some(list) = list {
-            list.paint(window, cx);
-        }
-    }
+        .widget()
 }
 
 fn render_block(
     node: &BlockNode,
     options: RenderOptions,
-    state: &Entity<MarkdownState>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    state: &Model<MarkdownState>,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let gap = options.gap();
     match node {
         BlockNode::Root { children, .. } => {
             let len = children.len();
-            v_flex()
+            vstack()
                 .id(options.path.clone())
-                .w_full()
+                .fill_width()
                 .children(children.iter().enumerate().map(|(ix, child)| {
                     render_block(child, options.child(ix, ix + 1 == len), state, window, cx)
                 }))
-                .into_any_element()
+                .widget()
         }
-        BlockNode::Paragraph(paragraph) => div()
+        BlockNode::Paragraph(paragraph) => block()
             .id(options.path.clone())
-            .w_full()
-            .pb(gap)
+            .fill_width()
+            .pad_bottom(gap)
             .whitespace_normal()
             .child(
-                pending_images(paragraph, &options.path, state, window, cx)
-                    .unwrap_or_else(|| render_paragraph(paragraph, &options.path, state, cx)),
+                pending_images(paragraph, &options.path, state, window, cx).unwrap_or_else(|| {
+                    render_paragraph(paragraph, &options.path, state, window, cx)
+                }),
             )
-            .into_any_element(),
+            .widget(),
         BlockNode::Heading {
             level, children, ..
         } => {
             let (scale, weight) = match level {
-                1 => (2., FontWeight::BOLD),
-                2 => (1.5, FontWeight::SEMIBOLD),
-                3 => (1.25, FontWeight::SEMIBOLD),
-                4 => (1.125, FontWeight::SEMIBOLD),
-                5 => (1., FontWeight::SEMIBOLD),
-                6 => (1., FontWeight::MEDIUM),
-                _ => (1., FontWeight::NORMAL),
+                1 => (2., 700),
+                2 => (1.5, 600),
+                3 => (1.25, 600),
+                4 => (1.125, 600),
+                5 => (1., 600),
+                6 => (1., 500),
+                _ => (1., 400),
             };
             let typography = &cx.theme().tokens.typography;
             let size = if state.read(cx).compact_headings {
@@ -669,33 +409,33 @@ fn render_block(
             } else {
                 typography.md.size * scale
             };
-            div()
+            block()
                 .id(options.path.clone())
-                .pb(rems(0.3))
+                .pad_bottom(em(0.3))
                 .whitespace_normal()
                 .text_size(size)
                 .font_weight(weight)
-                .child(render_paragraph(children, &options.path, state, cx))
-                .into_any_element()
+                .child(render_paragraph(children, &options.path, state, window, cx))
+                .widget()
         }
         BlockNode::Blockquote { children, .. } => {
             let len = children.len();
-            div()
+            block()
                 .id(options.path.clone())
-                .w_full()
-                .pb(gap)
+                .fill_width()
+                .pad_bottom(gap)
                 .child(
-                    v_flex()
-                        .w_full()
+                    vstack()
+                        .fill_width()
                         .muted_fg(cx)
-                        .border_l_3()
+                        .border_left(3.)
                         .border_color(cx.theme().secondary_active)
-                        .px_4()
+                        .pad_x(16.0)
                         .children(children.iter().enumerate().map(|(ix, child)| {
                             render_block(child, options.child(ix, ix + 1 == len), state, window, cx)
                         })),
                 )
-                .into_any_element()
+                .widget()
         }
         BlockNode::List {
             children,
@@ -731,10 +471,10 @@ fn render_block(
             } else {
                 Vec::new()
             };
-            div()
+            block()
                 .id(options.path.clone())
-                .w_full()
-                .pb(gap)
+                .fill_width()
+                .pad_bottom(gap)
                 .child(super::directive_view::block(
                     directive,
                     &options.path,
@@ -743,14 +483,19 @@ fn render_block(
                     window,
                     cx,
                 ))
-                .into_any_element()
+                .widget()
         }
         BlockNode::Table(table) => render_table(table, &options, state, window, cx),
-        BlockNode::HorizontalRule => div()
+        BlockNode::HorizontalRule => block()
             .id(options.path)
-            .pb(gap)
-            .child(div().h(px(2.)).w_full().bg(cx.theme().border))
-            .into_any_element(),
+            .pad_bottom(gap)
+            .child(
+                block()
+                    .height(2.)
+                    .fill_width()
+                    .background(cx.theme().border),
+            )
+            .widget(),
         BlockNode::Unknown => crate::empty(),
     }
 }
@@ -758,10 +503,10 @@ fn render_block(
 fn pending_images(
     paragraph: &Paragraph,
     path: &str,
-    state: &Entity<MarkdownState>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<AnyElement> {
+    state: &Model<MarkdownState>,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Option<Widget> {
     let resolver = state.read(cx).image_resolver.clone()?;
     if paragraph
         .children
@@ -783,9 +528,9 @@ fn pending_images(
         return None;
     }
     Some(
-        v_flex()
-            .w_full()
-            .gap_1()
+        vstack()
+            .fill_width()
+            .gap(4.0)
             .children(
                 images
                     .into_iter()
@@ -802,35 +547,38 @@ fn pending_images(
                         );
                         let content = pending.unwrap_or_else(|| {
                             let source = state.read(cx).image_source(&image.url);
-                            div()
-                                .w_full()
+                            block()
+                                .fill_width()
                                 .opacity(arrived)
                                 .child(FittedImage::new(
                                     source.clone(),
-                                    img(source).object_fit(ObjectFit::Contain).with_fallback(
-                                        crate::image_viewer::unpreviewed(true, true, cx),
-                                    ),
+                                    crate::scene::picture(source)
+                                        .object_fit(ImageFit::Contain)
+                                        .with_fallback(crate::image_viewer::unpreviewed(
+                                            true, true, cx,
+                                        )),
                                     state,
                                     format!("{path}/image/{ix}"),
                                     cx,
                                 ))
-                                .into_any_element()
+                                .widget()
                         });
                         crate::motion::SizeGlide::new(&state.read(cx).glide(&slot), content)
                             .on_change(standing as u64)
-                            .into_any_element()
+                            .widget()
                     }),
             )
-            .into_any_element(),
+            .widget(),
     )
 }
 
 fn render_paragraph(
     paragraph: &Paragraph,
     id: &str,
-    view: &Entity<MarkdownState>,
-    cx: &mut App,
-) -> AnyElement {
+    view: &Model<MarkdownState>,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let has_image = paragraph.children.iter().any(|child| child.image.is_some());
     let has_text = paragraph
         .children
@@ -846,13 +594,7 @@ fn render_paragraph(
         || has_inline_badge
         || paragraph.children.iter().any(|child| child.math.is_some())
     {
-        return InlineFlow::new(
-            id.to_string(),
-            super::selection::render_path(id),
-            view.clone(),
-            inline_flow_items(paragraph, id, cx),
-        )
-        .into_any_element();
+        return inline_flow::mixed(paragraph, id, view, window, cx);
     }
     if has_image {
         let images = paragraph
@@ -860,10 +602,10 @@ fn render_paragraph(
             .iter()
             .filter_map(|child| child.image.as_ref());
         let view = view.clone();
-        return h_flex()
+        return hstack()
             .id(id.to_string())
             .flex_wrap()
-            .gap_1()
+            .gap(4.0)
             .children(images.enumerate().map(move |(ix, image)| {
                 let image_owner = view.clone();
                 let path = format!("{id}/image/{ix}");
@@ -876,271 +618,19 @@ fn render_paragraph(
                     cx,
                 )
             }))
-            .into_any_element();
+            .widget();
     }
 
-    let (text, links, highlights, fonts) = paragraph_text_style(paragraph, cx);
-    paragraph.state.lock().unwrap().set_text(text.into());
-    Inline::new(
-        id.to_string(),
-        view.clone(),
-        paragraph.state.clone(),
-        links,
-        highlights,
-        fonts,
-    )
-    .origin(Some(RunOrigin::new(super::selection::render_path(id))))
-    .into_any_element()
-}
-
-fn extend_links(
-    links: &mut LinkRuns,
-    more: impl IntoIterator<Item = (Range<usize>, super::nodes::LinkMark)>,
-) {
-    for (range, link) in more {
-        if let Some((last_range, last_link)) = links.last_mut()
-            && last_range.end == range.start
-            && *last_link == link
-        {
-            last_range.end = range.end;
-        } else {
-            links.push((range, link));
-        }
-    }
-}
-
-fn paragraph_text_style(paragraph: &Paragraph, cx: &mut App) -> ParagraphTextStyle {
-    let mut text = String::new();
-    let mut links = Vec::new();
-    let mut highlights = Vec::new();
-    let mut fonts = Vec::new();
+    let mut inline = Inline::new(id.to_owned(), view.clone(), String::new());
     for child in &paragraph.children {
-        let offset = text.len();
-        text.push_str(&child.text);
-        let (node_links, node_highlights, node_fonts) = marks_for_node(&child.marks, offset, cx);
-        extend_links(&mut links, node_links);
-        highlights = gpui::combine_highlights(highlights, node_highlights).collect();
-        fonts.extend(node_fonts);
+        inline.push_text(child, None, cx);
     }
-    (text, links, highlights, fonts)
+    inline
+        .origin(Some(RunOrigin::new(super::selection::render_path(id))))
+        .widget()
 }
 
-fn marks_for_node(marks: &[(Range<usize>, TextMark)], offset: usize, cx: &mut App) -> MarkRuns {
-    let mut links = Vec::new();
-    let mut highlights = Vec::new();
-    let mut fonts = Vec::new();
-    for (range, mark) in marks {
-        let range = (offset + range.start)..(offset + range.end);
-        let mut highlight = HighlightStyle::default();
-        if mark.bold {
-            highlight.font_weight = Some(FontWeight::BOLD);
-        }
-        if mark.italic {
-            highlight.font_style = Some(FontStyle::Italic);
-        }
-        if mark.strikethrough {
-            highlight.strikethrough = Some(gpui::StrikethroughStyle {
-                thickness: px(1.),
-                ..Default::default()
-            });
-        }
-        if mark.code {
-            highlight.background_color = Some(cx.theme().tokens.colors.muted);
-            fonts.push((range.clone(), cx.theme().mono_font_family.clone()));
-        }
-        if let Some(link) = mark.link.clone() {
-            highlight.color = Some(cx.theme().link);
-            highlight.underline = Some(gpui::UnderlineStyle {
-                thickness: px(1.),
-                ..Default::default()
-            });
-            links.push((range.clone(), link));
-        }
-        highlights.push((range, highlight));
-    }
-    (links, highlights, fonts)
-}
-
-fn inline_flow_items(paragraph: &Paragraph, id: &str, cx: &mut App) -> Vec<InlineFlowItem> {
-    struct TextAcc {
-        items: Vec<InlineFlowItem>,
-        text: String,
-        links: LinkRuns,
-        highlights: HighlightRuns,
-        state: Option<Arc<std::sync::Mutex<InlineState>>>,
-        base: usize,
-        fallback: Arc<std::sync::Mutex<InlineState>>,
-    }
-    impl TextAcc {
-        fn flush(&mut self) {
-            if self.text.is_empty() {
-                return;
-            }
-            let state = self.state.take().unwrap_or_else(|| self.fallback.clone());
-            state.lock().unwrap().set_text(self.text.clone().into());
-            self.items.push(InlineFlowItem::Text {
-                state,
-                base: self.base,
-                run: TextRun {
-                    text: std::mem::take(&mut self.text).into(),
-                    links: std::mem::take(&mut self.links),
-                    highlights: std::mem::take(&mut self.highlights),
-                    code_style: None,
-                },
-            });
-        }
-        fn push_run(
-            &mut self,
-            start: usize,
-            slice: &str,
-            marks: &[(Range<usize>, TextMark)],
-            state: impl FnOnce() -> Arc<std::sync::Mutex<InlineState>>,
-            cx: &mut App,
-        ) {
-            if self.text.is_empty() {
-                self.state = Some(state());
-                self.base = start;
-            }
-            let offset = self.text.len();
-            self.text.push_str(slice);
-            let (node_links, node_highlights, _) = marks_for_node(marks, offset, cx);
-            extend_links(&mut self.links, node_links);
-            self.highlights =
-                gpui::combine_highlights(std::mem::take(&mut self.highlights), node_highlights)
-                    .collect();
-        }
-    }
-    let code_run = |text: SharedString, marks: &[(Range<usize>, TextMark)], cx: &mut App| {
-        let (links, highlights, _) = marks_for_node(marks, 0, cx);
-        TextRun {
-            text,
-            links,
-            highlights: gpui::combine_highlights(std::iter::empty(), highlights).collect(),
-            code_style: Some(InlineCodeStyle {
-                font_family: cx.theme().mono_font_family.clone(),
-                font_size: cx.theme().tokens.typography.mono_md.size,
-                background: cx.theme().tokens.colors.muted,
-                radius: crate::material::radius_chip(cx),
-            }),
-        }
-    };
-    let mut acc = TextAcc {
-        items: Vec::new(),
-        text: String::new(),
-        links: Vec::new(),
-        highlights: Vec::new(),
-        state: None,
-        base: 0,
-        fallback: paragraph.state.clone(),
-    };
-    let mut child_end = 0;
-    for (ix, child) in paragraph.children.iter().enumerate() {
-        let child_start = child_end;
-        child_end += child.rendered_text().len();
-        if let Some(math) = &child.math {
-            acc.flush();
-            acc.items.push(InlineFlowItem::Math {
-                math: math.clone(),
-                state: child.state.clone(),
-                base: child_start,
-                path: format!("{id}-math-{ix}"),
-            });
-            continue;
-        }
-        if let Some(directive) = &child.directive {
-            acc.flush();
-            acc.items.push(InlineFlowItem::Directive(directive.clone()));
-            continue;
-        }
-        if let Some((url, label)) = super::link_target::mention_for_node(child) {
-            acc.flush();
-            acc.items.push(InlineFlowItem::Mention {
-                url: url.into(),
-                label: label.into(),
-            });
-            continue;
-        }
-        if let Some(quote) = super::link_target::quote_for_node(child) {
-            acc.flush();
-            acc.items.push(InlineFlowItem::Quote {
-                source: quote.source,
-                text: quote.text.into(),
-            });
-            continue;
-        }
-        if let Some(link) = super::image_link::for_node(child) {
-            acc.flush();
-            acc.items.push(InlineFlowItem::ImageLink {
-                url: link.url.clone(),
-                label: child.text.clone(),
-            });
-            continue;
-        }
-        if let Some(image) = &child.image {
-            acc.flush();
-            acc.items.push(InlineFlowItem::Image {
-                url: image.url.clone(),
-                link: image.link.clone(),
-                title: image.title(),
-            });
-            continue;
-        }
-        if child.marks.iter().any(|(_, mark)| mark.code) {
-            if child.marks.len() == 1
-                && child.marks[0].0 == (0..child.text.len())
-                && child.marks[0].1.code
-            {
-                acc.flush();
-                child.state.lock().unwrap().set_text(child.text.clone());
-                acc.items.push(InlineFlowItem::Text {
-                    state: child.state.clone(),
-                    base: child_start,
-                    run: code_run(child.text.clone(), &child.marks, cx),
-                });
-                continue;
-            }
-            let len = child.text.len();
-            for (range, mark) in &child.marks {
-                let start = child.text.floor_char_boundary(range.start.min(len));
-                let end = child.text.ceil_char_boundary(range.end.min(len));
-                if start >= end {
-                    continue;
-                }
-                let slice = &child.text[start..end];
-                let slice_marks = [(0..slice.len(), mark.clone())];
-                if mark.code {
-                    acc.flush();
-                    let shared: SharedString = slice.to_string().into();
-                    acc.items.push(InlineFlowItem::Text {
-                        state: InlineState::shared(shared.clone()),
-                        base: child_start + start,
-                        run: code_run(shared, &slice_marks, cx),
-                    });
-                } else {
-                    acc.push_run(
-                        child_start + start,
-                        slice,
-                        &slice_marks,
-                        || InlineState::shared(SharedString::default()),
-                        cx,
-                    );
-                }
-            }
-            continue;
-        }
-        acc.push_run(
-            child_start,
-            &child.text,
-            &child.marks,
-            || child.state.clone(),
-            cx,
-        );
-    }
-    acc.flush();
-    acc.items
-}
-
-fn span_id(path: &str, span: &Range<usize>) -> SharedString {
+fn span_id(path: &str, span: &Range<usize>) -> SmolStr {
     if span.start == 0 {
         path.to_string().into()
     } else {
@@ -1155,15 +645,15 @@ fn render_list(
     start: u32,
     span: Range<usize>,
     options: RenderOptions,
-    state: &Entity<MarkdownState>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    state: &Model<MarkdownState>,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let len = items.len();
-    v_flex()
+    vstack()
         .id(span_id(&options.path, &span))
-        .w_full()
-        .when(span.end == len, |list| list.pb(options.gap()))
+        .fill_width()
+        .when(span.end == len, |list| list.pad_bottom(options.gap()))
         .children(items[span.clone()].iter().zip(span).map(|(item, ix)| {
             render_list_item(
                 item,
@@ -1180,17 +670,17 @@ fn render_list(
                 cx,
             )
         }))
-        .into_any_element()
+        .widget()
 }
 
 fn render_list_item(
     item: &BlockNode,
-    item_ix: usize,
+    index: usize,
     options: RenderOptions,
-    state: &Entity<MarkdownState>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    state: &Model<MarkdownState>,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let BlockNode::ListItem {
         children,
         spread,
@@ -1217,19 +707,19 @@ fn render_list_item(
                     super::stream_fade::surround_opacity(&fades, 1)
                 };
                 let content =
-                    div()
+                    block()
                         .grow_min()
                         .child(render_block(child, child_options, state, window, cx));
                 rows.push(
-                    h_flex()
+                    hstack()
                         .full_min()
                         .items_start()
                         .child_if(checked.is_none(), || {
-                            div()
-                                .flex_none()
+                            block()
+                                .fixed()
                                 .opacity(marker_opacity)
                                 .child(list_item_prefix(
-                                    item_ix,
+                                    index,
                                     options.ordered,
                                     options.list_start,
                                     options.depth,
@@ -1237,19 +727,19 @@ fn render_list_item(
                         })
                         .when_some(*checked, |this, checked| {
                             this.child(
-                                div()
+                                block()
                                     .opacity(marker_opacity)
-                                    .mt(rems(0.35))
-                                    .mr_1p5()
-                                    .size(rems(0.875))
+                                    .margin_top(em(0.35))
+                                    .margin_right(6.0)
+                                    .size(em(0.875))
                                     .center()
-                                    .rounded(px(3.))
-                                    .border_1()
+                                    .round(3.)
+                                    .border(1.)
                                     .border_color(cx.theme().primary)
                                     .when(checked, |this| {
-                                        this.bg(cx.theme().tokens.colors.primary)
-                                            .text_color(cx.theme().primary_foreground)
-                                            .text_xs()
+                                        this.background(cx.theme().primary)
+                                            .ink(cx.theme().primary_foreground)
+                                            .text_size(12.)
                                             .child("✓")
                                     }),
                             )
@@ -1257,14 +747,14 @@ fn render_list_item(
                         .child(content),
                 );
             }
-            BlockNode::List { .. } => rows.push(div().ml(rems(1.)).child(render_block(
+            BlockNode::List { .. } => rows.push(block().margin_left(em(1.)).child(render_block(
                 child,
                 child_options,
                 state,
                 window,
                 cx,
             ))),
-            _ => rows.push(div().w_full().pl(rems(1.25)).child(render_block(
+            _ => rows.push(block().fill_width().pad_left(em(1.25)).child(render_block(
                 child,
                 child_options,
                 state,
@@ -1273,12 +763,12 @@ fn render_list_item(
             ))),
         }
     }
-    v_flex()
+    vstack()
         .id(options.path.clone())
         .full_min()
-        .when(*spread, |this| this.gap_2())
+        .when(*spread, |this| this.gap(8.0))
         .children(rows)
-        .into_any_element()
+        .widget()
 }
 
 fn cached_highlights(code: &CodeBlock, theme: &HighlightTheme) -> SharedHighlightRuns {
@@ -1316,9 +806,9 @@ fn render_code_lines(
     code: &CodeBlock,
     span: Range<usize>,
     path: &str,
-    view: &Entity<MarkdownState>,
-    cx: &mut App,
-) -> AnyElement {
+    view: &Model<MarkdownState>,
+    cx: &mut ClientUi,
+) -> Widget {
     let scroll = view.read(cx).code_scroll(path);
     let viewport_id = ss!("{path}-lines@{}", span.start);
     let path = super::selection::render_path(path);
@@ -1329,159 +819,56 @@ fn render_code_lines(
     for ix in span {
         let line = prepared.lines[ix].clone();
         let runs = highlighted.runs_between(line.start, line.end);
-        let line_state = InlineState::shared(prepared.text[line].to_string().into());
-        let line = div()
+        let line = block()
             .id(("code-line", ix))
-            .min_h(px(18.))
-            .whitespace_nowrap()
+            .min_height(18.)
+            .single_line()
             .font_family(mono_font_family.clone())
             .text_size(cx.theme().tokens.typography.mono_md.size)
             .child(
-                Inline::new(ix, view.clone(), line_state, Vec::new(), runs, Vec::new())
+                Inline::new(ix, view.clone(), prepared.text[line].to_owned())
+                    .highlighted(runs)
                     .origin(Some(RunOrigin::new(path.clone()).line(ix as u32))),
             )
             .dbg(format!("markdown-code-line-{ix}"));
         rendered_lines.push(line);
     }
-    let lines = v_flex()
-        .flex_none()
-        .min_w(scroll.width.get())
+    let lines = vstack()
+        .fixed()
+        .min_width(scroll.width.get())
         .children(rendered_lines);
-    let (width, entity) = (scroll.width.clone(), view.entity_id());
-    div()
-        .w_full()
-        .flex()
-        .on_children_prepainted(move |bounds, _, cx| {
-            let laid_out = bounds.first().map_or(px(0.), |lines| lines.size.width);
+    let (width, entity) = (scroll.width.clone(), view.id());
+    block()
+        .fill_width()
+        .horizontal()
+        .on_children_layout(move |bounds, _, cx| {
+            let laid_out = bounds.first().map_or(0., |lines| lines.width);
             if laid_out > width.get() {
                 width.set(laid_out);
-                cx.notify(entity);
+                cx.invalidate(entity);
             }
         })
         .id(viewport_id)
         .overflow_x_scroll_area()
         .track_scroll(&scroll.handle)
         .child(lines)
-        .into_any_element()
-}
-
-struct CodeSliceMeasure {
-    measurement: Rc<RefCell<CodeMeasurement>>,
-    code: CodeBlock,
-    span: Range<usize>,
-    path: String,
-    view: Entity<MarkdownState>,
-}
-
-impl Element for CodeSliceMeasure {
-    crate::element_head!(AnyElement, ());
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, AnyElement) {
-        let style = window.text_style();
-        let font_size = style.font_size.to_pixels(window.rem_size());
-        let line_height = window.pixel_snap(
-            style
-                .line_height
-                .to_pixels(font_size.into(), window.rem_size()),
-        );
-        let prepared = self.code.prepared();
-        let mut text_layout = None;
-        let mut content = if line_height >= px(18.)
-            && style.line_clamp.is_none()
-            && style.text_overflow.is_none()
-            && !self.span.is_empty()
-        {
-            let start = prepared.lines[self.span.start].start;
-            let end = prepared.lines[self.span.end - 1].end;
-            let runs =
-                cached_highlights(&self.code, &cx.theme().highlight_theme).runs_between(start, end);
-            let text = StyledText::new(prepared.text[start..end].to_string()).with_highlights(runs);
-            text_layout = Some((text.layout().clone(), end - start));
-            text.into_any_element()
-        } else {
-            render_code_lines(&self.code, self.span.clone(), &self.path, &self.view, cx)
-        };
-        let layout = content.request_layout(window, cx);
-        if let Some((text_layout, source_bytes)) = text_layout {
-            let mut measurement = self.measurement.borrow_mut();
-            measurement.source_bytes = measurement.source_bytes.saturating_add(source_bytes);
-            measurement.logical_lines = measurement.logical_lines.saturating_add(self.span.len());
-            if measurement.weight() <= CODE_MEASUREMENT_WEIGHT_LIMIT {
-                measurement.layouts.push(text_layout);
-            } else {
-                measurement.layouts.clear();
-            }
-        }
-        (layout, content)
-    }
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        content: &mut AnyElement,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        content.prepaint_at(bounds.origin, window, cx);
-    }
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        content: &mut AnyElement,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        content.paint(window, cx);
-    }
-}
-
-fn code_lines(
-    code: &CodeBlock,
-    span: Range<usize>,
-    options: &RenderOptions,
-    view: &Entity<MarkdownState>,
-    cx: &mut App,
-) -> AnyElement {
-    match &options.measurement {
-        Some(measurement) => div()
-            .w_full()
-            .whitespace_nowrap()
-            .mono(cx)
-            .text_size(cx.theme().tokens.typography.mono_md.size)
-            .child(CodeSliceMeasure {
-                measurement: measurement.clone(),
-                code: code.clone(),
-                span,
-                path: options.path.clone(),
-                view: view.clone(),
-            })
-            .into_any_element(),
-        None => render_code_lines(code, span, &options.path, view, cx),
-    }
+        .widget()
 }
 
 fn render_code_block(
     code: &CodeBlock,
     span: Option<Range<usize>>,
     options: &RenderOptions,
-    view: &Entity<MarkdownState>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    view: &Model<MarkdownState>,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let prepared = code.prepared();
     let code_text = prepared.text.as_ref();
     let span = span.unwrap_or(0..prepared.lines.len());
     if mermaid::is_mermaid(code.lang.as_deref()) {
-        let lines = |cx: &mut App| code_lines(code, span.clone(), options, view, cx);
+        let lines =
+            |cx: &mut ClientUi| render_code_lines(code, span.clone(), &options.path, view, cx);
         return mermaid::block(
             code,
             &options.path,
@@ -1493,10 +880,10 @@ fn render_code_block(
         );
     }
     let (first, last) = (span.start == 0, span.end == prepared.lines.len());
-    let lines = code_lines(code, span.clone(), options, view, cx);
-    let radius = px(CODE_BLOCK_RADIUS);
+    let lines = render_code_lines(code, span.clone(), &options.path, view, cx);
+    let radius = CODE_BLOCK_RADIUS;
     let source = &code.code;
-    let whole_code: SharedString = source
+    let whole_code: SmolStr = source
         .strip_suffix('\n')
         .map_or(source.as_ref(), |code| {
             code.strip_suffix('\r').unwrap_or(code)
@@ -1528,23 +915,24 @@ fn render_code_block(
             super::view::code_items(menu, &whole_code, lang.as_deref(), cx)
         }))
         .touch(crate::window_seam::is_mobile(cx));
-        let corner = div()
+        let corner = block()
             .absolute()
-            .block_mouse_except_scroll()
-            .top_1()
-            .right_1()
-            .rounded(crate::material::radius_card(cx))
-            .bg(cx.theme().tokens.colors.muted)
+            .top(4.0)
+            .right(4.0)
+            .round(crate::material::radius_card(cx))
+            .background(cx.theme().muted)
             .child(button);
         let path = options.path.clone();
         corner.dbg(format!("markdown-code-copy-{path}"))
     });
-    let content = div()
+    let content = block()
         .id(span_id(&options.path, &span))
-        .when(last && !options.is_last, |block| block.pb(BLOCK_GAP))
+        .when(last && !options.is_last, |block| {
+            block.pad_bottom(BLOCK_GAP)
+        })
         .when(!is_math, |block| {
-            block.on_mouse_down(
-                MouseButton::Right,
+            block.on_press(
+                PointerButton::Secondary,
                 update_cb!(context_view => |state, cx| {
                     state.set_pending_context(
                         Some(PendingContextTarget::CodeBlock {
@@ -1557,20 +945,19 @@ fn render_code_block(
             )
         })
         .child(kids!(
-            div()
-                .px(px(CODE_BLOCK_PADDING))
+            block()
+                .pad_x(CODE_BLOCK_PADDING)
                 .when(first, |block| {
-                    block.pt(px(CODE_BLOCK_PADDING)).rounded_t(radius)
+                    block.pad_top(CODE_BLOCK_PADDING).round_top(radius)
                 })
                 .when(last, |block| {
-                    block.pb(px(CODE_BLOCK_PADDING)).rounded_b(radius)
+                    block.pad_bottom(CODE_BLOCK_PADDING).round_bottom(radius)
                 })
-                .bg(cx.theme().tokens.colors.muted)
-                .relative(),
+                .background(cx.theme().muted),
             lines,
             ..copy
         ))
-        .into_any_element();
+        .widget();
     if is_math {
         super::math::block(
             code_text,
@@ -1589,10 +976,10 @@ fn render_code_block(
 fn render_table(
     table: &Table,
     options: &RenderOptions,
-    view: &Entity<MarkdownState>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    view: &Model<MarkdownState>,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     let mut column_count = 0;
     for row in &table.children {
         column_count = column_count.max(row.children.len());
@@ -1610,57 +997,56 @@ fn render_scroll_table(
     table: &Table,
     column_count: usize,
     options: &RenderOptions,
-    view: &Entity<MarkdownState>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+    view: &Model<MarkdownState>,
+    window: &mut Surface,
+    cx: &mut ClientUi,
+) -> Widget {
     const CELL_PAD_PX: f32 = 16.;
     const CELL_MIN_PX: f32 = 48.;
     const COL_MIN_PX: f32 = 100.;
 
-    let text_style = window.text_style();
-    let font_size = text_style.font_size.to_pixels(window.rem_size());
+    let text_style = fuju::Font {
+        family: cx.theme().font_family.as_str().into(),
+        size: cx.theme().tokens.typography.md.size,
+        ..Default::default()
+    };
     let mut widths = vec![CELL_MIN_PX; column_count];
     for (row_ix, row) in table.children.iter().enumerate() {
         for (ix, cell) in row.children.iter().enumerate() {
             let Some(slot) = widths.get_mut(ix) else {
                 continue;
             };
-            let mut width = Pixels::ZERO;
-            let mut line_width = Pixels::ZERO;
+            let mut width = 0f32;
+            let mut line_width = 0f32;
             for child in &cell.children.children {
                 let mut run_style = text_style.clone();
                 if row_ix == 0 {
-                    run_style.font_weight = FontWeight::SEMIBOLD;
+                    run_style.weight = 600;
                 }
                 for (_, mark) in &child.marks {
                     if mark.bold {
-                        run_style.font_weight = FontWeight::BOLD;
+                        run_style.weight = 700;
                     }
                     if mark.italic {
-                        run_style.font_style = FontStyle::Italic;
+                        run_style.italic = true;
                     }
                     if mark.code {
-                        run_style.font_family = cx.theme().mono_font_family.clone();
+                        run_style.family = cx.theme().mono_font_family.as_str().into();
                     }
                 }
                 for (line_ix, fragment) in child.text.split('\n').enumerate() {
                     if line_ix > 0 {
                         width = width.max(line_width);
-                        line_width = Pixels::ZERO;
+                        line_width = 0.0;
                     }
                     if fragment.is_empty() {
                         continue;
                     }
-                    let run = run_style.to_run(fragment.len());
-                    line_width += window
-                        .text_system()
-                        .layout_line(fragment, font_size, &[run], None)
-                        .width;
+                    line_width += window.fonts.measure(fragment, &run_style).width;
                 }
             }
             width = width.max(line_width);
-            *slot = slot.max(f32::from(width) + CELL_PAD_PX);
+            *slot = slot.max(width + CELL_PAD_PX);
         }
     }
     let minimums = widths
@@ -1674,75 +1060,72 @@ fn render_scroll_table(
         .iter()
         .enumerate()
         .map(|(row_ix, row)| {
-            div()
+            block()
                 .id(("table-row", row_ix))
-                .w_full()
-                .flex()
-                .flex_row()
+                .fill_width()
+                .horizontal()
                 .when(row_ix == 0, |this| {
-                    this.bg(cx.theme().tokens.colors.muted)
-                        .font_weight(FontWeight::SEMIBOLD)
+                    this.background(cx.theme().muted).font_weight(600)
                 })
                 .when(row_ix + 1 < row_count, |this| {
-                    this.border_b_1().border_color(cx.theme().border)
+                    this.border_bottom(1.).border_color(cx.theme().border)
                 })
                 .children(row.children.iter().enumerate().map(|(ix, cell)| {
                     let align = table.column_align(ix);
                     let width = widths.get(ix).copied().unwrap_or(CELL_MIN_PX);
                     let minimum = minimums.get(ix).copied().unwrap_or(CELL_MIN_PX);
-                    let cell_content = div()
-                        .min_w_0()
+                    let cell_content = block()
+                        .min_width(0.0)
                         .child(render_paragraph(
                             &cell.children,
                             &format!("{}-{row_ix}-{ix}", options.path),
                             view,
+                            window,
                             cx,
                         ))
                         .dbg(format!("markdown-table-cell-content-{row_ix}-{ix}"));
-                    div()
+                    block()
                         .id(("table-cell", ix))
-                        .flex_basis(px(width))
+                        .basis(width)
                         .flex_grow(width)
-                        .min_w(px(minimum))
+                        .min_width(minimum)
                         .whitespace_normal()
-                        .flex()
-                        .px_2()
-                        .py_1()
-                        .when(align == ColumnumnAlign::Center, |this| this.text_center())
-                        .when(align == ColumnumnAlign::Right, |this| this.text_right())
-                        .when(align == ColumnumnAlign::Center, |this| {
-                            this.justify_center()
-                        })
-                        .when(align == ColumnumnAlign::Right, |this| this.justify_end())
+                        .horizontal()
+                        .pad_x(8.0)
+                        .pad_y(4.0)
+                        .when(align == ColumnAlign::Center, |this| this.text_center())
+                        .when(align == ColumnAlign::Right, |this| this.text_right())
+                        .when(align == ColumnAlign::Center, |this| this.justify_center())
+                        .when(align == ColumnAlign::Right, |this| this.justify_end())
                         .when(ix + 1 < row.children.len(), |this| {
-                            this.border_r_1().border_color(cx.theme().border)
+                            this.border_right(1.).border_color(cx.theme().border)
                         })
                         .child(cell_content)
                 }))
         })
         .collect::<Vec<_>>();
-    let track = v_flex()
-        .min_w_full()
-        .w(px(total_width))
-        .border_1()
+    let track = vstack()
+        .min_width(crate::scene::fraction(1.))
+        .width(total_width)
+        .border(1.)
         .border_color(cx.theme().border)
-        .rounded(crate::material::radius_card(cx))
-        .overflow_hidden()
+        .round(crate::material::radius_card(cx))
+        .clip()
         .children(rows);
-    div()
+    block()
         .id(options.path.clone())
-        .w_full()
-        .pb(if options.is_last { px(0.) } else { BLOCK_GAP })
+        .fill_width()
+        .pad_bottom(if options.is_last { 0. } else { BLOCK_GAP })
         .child(
-            div()
+            block()
                 .id(ss!("{}-viewport", options.path))
-                .w_full()
+                .fill_width()
                 .overflow_x_scroll_area()
                 .sideways_bar()
                 .child(track)
                 .child(crate::scroll::SidewaysBarRoom {
-                    content_width: px(total_width),
+                    content_width: total_width,
                 }),
         )
-        .into_any_element()
+        .widget()
 }

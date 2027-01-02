@@ -5,10 +5,7 @@ use tcode_core::session::TimelineEntry;
 use super::generic::Generic;
 use super::{Call, ToolCtx, ToolView as _, code_block};
 
-pub(in crate::chat) fn launch(
-    entry: &TimelineEntry,
-    ctx: &mut ToolCtx<'_, '_>,
-) -> Option<AnyElement> {
+pub(in crate::chat) fn launch(entry: &TimelineEntry, ctx: &mut ToolCtx<'_, '_>) -> Option<Widget> {
     let call = Call::of(entry)?;
     let mut input = call.input.clone();
     let script = input

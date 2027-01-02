@@ -9,8 +9,7 @@ name = "tcode_ios"
 crate-type = ["staticlib", "rlib"]
 
 [target.'cfg(target_os = "ios")'.dependencies]
-gpui = { package = "gpui-fast", version = "0.1.20", default-features = false }
-gpui-ios = { path = "../platform/gpui-ios" }
+fuju = { path = "../fuju", features = ["webview"] }
 log = "0.4"
 tcode-client = { path = "../client", features = ["microphone"] }
 # No default features: `fast-apple-datapath` (iroh's Apple UDP fast path,
@@ -18,7 +17,7 @@ tcode-client = { path = "../client", features = ["microphone"] }
 # while this crate is built alone, as CI and build.sh do; a workspace-wide
 # build unifies the desktop's features into it.
 tcode-traverse = { path = "../traverse", default-features = false, features = ["native"] }
-tcode-ui = { path = "../ui", default-features = false, features = ["native-preview"] }
+tcode-ui = { path = "../ui", default-features = false, features = ["native","native-preview"] }
 tcode-core = { path = "../core", default-features = false }
 tcode-protocol = { path = "../protocol" }
 async-channel = "2"
